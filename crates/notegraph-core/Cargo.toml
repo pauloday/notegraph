@@ -1,0 +1,10 @@
+[package]
+name = "notegraph-core"
+version = "0.1.0"
+description = "Frontend-agnostic document model for notegraph"
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+# JSON Canvas I/O. Only untyped values are used, so no serde derive macros.
+serde_json = "1"

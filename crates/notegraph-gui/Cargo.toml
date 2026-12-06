@@ -1,0 +1,24 @@
+[package]
+name = "notegraph-gui"
+version = "0.1.0"
+description = "Software-rendered Wayland frontend for notegraph (winit + softbuffer)"
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "notegraph"
+path = "src/main.rs"
+
+[dependencies]
+notegraph-core = { path = "../notegraph-core" }
+# Windowing and input. Wayland only, libwayland loaded at runtime, and no
+# client-side decoration crate (KDE draws server-side decorations).
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+# Presents a CPU-drawn framebuffer to the compositor via wl_shm.
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
+# Glyph outlines and rasterization; parses the font lazily.
+ab_glyph = "0.2"
+# Locates the user's monospace font the same way the desktop does.
+fontconfig = { version = "0.11", features = ["dlopen"] }
+# Wayland clipboard for paste.
+smithay-clipboard = "=0.7.2"

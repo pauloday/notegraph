@@ -1,0 +1,34 @@
+//! Frontend-agnostic core of notegraph.
+//!
+//! This crate holds the document model and editing logic. It has no UI,
+//! windowing or rendering dependencies so any frontend (GUI, TUI, ...) can
+//! drive it by translating its own input events into [`EditCommand`]s and
+//! drawing the resulting state.
+//!
+//! - [`Document`]: all [`Page`]s; a page's first line is its title, every
+//!   other line a paragraph that may link to another page.
+//! - [`Workspace`]: which pages are in the two editors and the index.
+//! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
+//! - [`wrap`]: word wrapping in character columns.
+//! - [`settings`]: the user settings file and its editor rules.
+//! - [`fuzzy`]: fuzzy matching for pick lists.
+
+pub mod buffer;
+pub mod document;
+pub mod fuzzy;
+pub mod id;
+pub mod jsoncanvas;
+pub mod page;
+pub mod settings;
+pub mod viewport;
+pub mod workspace;
+pub mod wrap;
+
+pub use buffer::{Cursor, EditCommand, TextBuffer};
+pub use document::Document;
+pub use id::NodeId;
+pub use jsoncanvas::Canvas;
+pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
+pub use settings::{Color, Settings, SettingsText, Theme};
+pub use viewport::{column_at_x, Viewport};
+pub use workspace::{Panel, Workspace};

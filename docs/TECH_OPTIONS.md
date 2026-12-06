@@ -75,5 +75,48 @@ option already proven at ~6 MB RSS on a plain window, with software
 rendering and cross-platform support, leaving headroom for markdown parsing
 inside 10 MB. Keep the core UI-free so **Option 3** (hand-rolled
 winit/softbuffer) remains a drop-in alternative frontend if FLTK's look or
-widget limits bite, and the same core drives a future ratatui TUI. The
-chosen stack is recorded here once confirmed.
+widget limits bite, and the same core drives a future ratatui TUI.
+
+## Decision
+
+**Option 3 (Rust + winit + softbuffer, hand-rolled rendering) is the v1
+stack**, targeting **Wayland only** (X11 ignored for now; see "Display
+server" in `docs/DESIGN.md`). Option 1 (FLTK) was built first and measured;
+option 3 replaced it after the comparison below roughly halved RSS and
+removed every build-time system dependency.
+
+## Option 1 vs option 3 measurements
+
+The same notepad milestone rebuilt without FLTK, to compare against option 1.
+Deviations from option 3 as listed above, both for RAM:
+
+- **ab_glyph** instead of cosmic-text. cosmic-text indexes every installed
+  font and brings a full shaping stack; ab_glyph parses one font lazily.
+  Complex-script shaping and font fallback are not available yet.
+  ab_glyph has no hinting or LCD filtering, so the app adds what the
+  desktop asks for itself (x-height snapping, FreeType's LCD filter; see
+  "Text rendering" in `DESIGN.md`) instead of linking FreeType, which
+  would need build-time system headers.
+- **No tiny-skia**: filled rectangles and glyph-mask blending are a few
+  lines of code (`canvas.rs`).
+
+Measured under identical conditions (release build, headless sway,
+window tiled to 1024×768):
+
+| Metric | FLTK (option 1) | winit + softbuffer (option 3) |
+| --- | --- | --- |
+| Binary size (stripped, LTO) | ~0.9 MB | ~1.5 MB |
+| RSS total | ~23.4 MB | ~12.9 MB |
+| — private heap/anon | ~5.7 MB | ~1.7 MB |
+| — window buffers (wl_shm) | ~4.9 MB | ~6.1 MB |
+| — file-backed shared libraries | ~12.7 MB | ~5.0 MB |
+| Build-time system packages | C++ toolchain, cmake, wayland/pango/cairo `-dev` | none (Rust + linker) |
+
+Private memory (anon + window buffers) is ~7.8 MB for option 3 against
+~10.6 MB for FLTK, inside the < 10 MB target. Most of what remains is the
+two full-window framebuffers, which scale with window size; drawing only
+damaged regions into a single buffer is the next lever.
+
+With the full v1 editor (three pages, two editors and the index on screen)
+RSS stays at ~13.2 MB (~1.9 MB private heap); the binary is ~1.6 MB with
+serde_json added for the file format.
