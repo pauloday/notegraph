@@ -21,6 +21,16 @@ Debian/Ubuntu, install the build dependencies:
 sudo apt install build-essential cmake libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libegl-dev libpango1.0-dev libcairo2-dev
 ```
 
+On Fedora (including atomic variants such as Bazzite, inside a
+`toolbox`/`distrobox` container):
+
+```bash
+sudo dnf install gcc-c++ libstdc++-static cmake wayland-devel wayland-protocols-devel libxkbcommon-devel dbus-devel mesa-libEGL-devel pango-devel cairo-devel fontconfig-devel
+```
+
+`libstdc++-static` provides `libsupc++.a`, which fltk links statically;
+without it linking fails with `unable to find library -lsupc++`.
+
 Then build, test and run:
 
 ```bash
