@@ -1,0 +1,16 @@
+[package]
+name = "notegraph-gui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Minimal software-rendered GUI frontend for notegraph (winit + softbuffer)"
+
+[dependencies]
+notegraph-core = { path = "../core" }
+winit = "0.30"
+softbuffer = "0.4"
+tiny-skia = "0.11"
+cosmic-text = "0.14"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
