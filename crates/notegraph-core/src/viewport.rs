@@ -25,7 +25,7 @@ impl Viewport {
 /// `width` measures the rendered width of a string in the same units as `x`
 /// (pixels, terminal cells, ...), so every frontend can map a pointer
 /// position to a cursor column with its own font metrics.
-pub fn column_at_x(line: &str, x: f64, width: impl Fn(&str) -> f64) -> usize {
+pub fn column_at_x(line: &str, x: f64, mut width: impl FnMut(&str) -> f64) -> usize {
     let mut best = (0, x.abs());
     for (col, (byte, ch)) in line.char_indices().enumerate() {
         let right_edge = width(&line[..byte + ch.len_utf8()]);
