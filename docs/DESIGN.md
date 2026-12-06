@@ -24,7 +24,7 @@ prompt, verbatim). This document summarizes the design derived from it.
 ```
 ┌─────────────┐     ┌──────────────────────┐     ┌─────────┐
 │ GUI frontend│     │                      │     │  TUI    │
-│ (Slint/FLTK)│────▶│   core (notegraph)   │◀────│frontend │
+│   (FLTK)    │────▶│   core (notegraph)   │◀────│frontend │
 │  or other   │     │  document model      │     │(ratatui)│
 └─────────────┘     │  markdown rendering  │     └─────────┘
                     │  layout/index logic  │
@@ -32,9 +32,13 @@ prompt, verbatim). This document summarizes the design derived from it.
                     └──────────────────────┘
 ```
 
-- **Core library** (`notegraph-core`): pure document model, paragraph/page
+- **Core library** (`crates/notegraph-core`): pure document model, paragraph/page
   graph, subject links, JSON Canvas serialization, markdown parsing, text
   wrapping/layout math. No UI types, no windowing, no GPU. Fully unit-tested.
+- **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): FLTK via
+  fltk-rs. The editor is a custom-drawn widget (not `Fl_Text_Editor`) so
+  wrapping, paragraph blocks and markdown preview can be painted freely.
+  It maps FLTK key events to core `EditCommand`s and draws core state.
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -75,9 +79,25 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 ## Technology
 
-See `docs/TECH_OPTIONS.md` for the evaluated options (Rust/Go stacks, GUI
-toolkits, software vs GPU rendering) and the rationale for the chosen stack.
-Low RAM is the deciding factor; GPU-based toolkits are ruled out.
+**Chosen stack: Rust + FLTK (fltk-rs)** — option 1 in
+`docs/TECH_OPTIONS.md`, which lists the evaluated options (Rust/Go stacks,
+GUI toolkits, software vs GPU rendering) and the rationale. Low RAM is the
+deciding factor; GPU-based toolkits are ruled out.
+
+## Display server: Wayland only (for now)
+
+notegraph is a **Wayland-first** project. The GUI is built against FLTK's
+Wayland backend only; **X11 is intentionally ignored for now** — it is not
+built, tested or supported. Do not spend effort on X11-specific behavior or
+fixes until this section says otherwise.
+
+- fltk is built with the `use-wayland` feature, and `.cargo/config.toml` sets
+  `CFLTK_WAYLAND_ONLY=1` so FLTK compiles without its X11 backend. Removing
+  that variable produces a hybrid Wayland/X11 build if X11 is ever needed.
+- FLTK's Wayland backend draws with cairo and lays out text with pango, so
+  those are required dependencies (the `no-pango` feature is not an option).
+- GUI tests run under a headless Wayland compositor (e.g. sway with
+  `WLR_BACKENDS=headless`), not Xvfb.
 
 ## Out of scope for v1
 

@@ -12,6 +12,25 @@ features — built for the absolute minimum RAM and disk usage.
 - The core is frontend-agnostic: GUI first (Linux/KDE), TUI and other GUI
   frontends plug into the same core.
 
+## Building
+
+notegraph targets **Wayland** (X11 is not supported for now). On
+Debian/Ubuntu, install the build dependencies:
+
+```bash
+sudo apt install build-essential cmake libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libegl-dev libpango1.0-dev libcairo2-dev
+```
+
+Then build, test and run:
+
+```bash
+cargo test --workspace
+cargo run --release
+```
+
+The workspace has two crates: `crates/notegraph-core` (UI-free document
+model) and `crates/notegraph-gui` (FLTK frontend, binary `notegraph`).
+
 ## Docs
 
 - [Original prompt (verbatim)](docs/PROMPT.md)

@@ -75,5 +75,26 @@ option already proven at ~6 MB RSS on a plain window, with software
 rendering and cross-platform support, leaving headroom for markdown parsing
 inside 10 MB. Keep the core UI-free so **Option 3** (hand-rolled
 winit/softbuffer) remains a drop-in alternative frontend if FLTK's look or
-widget limits bite, and the same core drives a future ratatui TUI. The
-chosen stack is recorded here once confirmed.
+widget limits bite, and the same core drives a future ratatui TUI.
+
+## Decision
+
+**Option 1 (Rust + FLTK) is confirmed** as the v1 stack, targeting
+**Wayland only** (X11 ignored for now; see "Display server" in
+`docs/DESIGN.md`).
+
+First measurement (basic notepad milestone: one window, custom-drawn editor,
+blinking cursor; release build, headless sway, 800×600 window):
+
+| Metric | Value |
+| --- | --- |
+| Binary size (stripped, LTO) | ~0.9 MB |
+| RSS total | ~23 MB |
+| — private heap/anon | ~6 MB |
+| — shared window buffers (wl_shm) | ~5 MB |
+| — file-backed shared libraries | ~13 MB |
+
+The file-backed part is mostly cairo/pango/glib/harfbuzz/fontconfig, which a
+KDE/Wayland session already has mapped in other processes. Private memory
+(anon + window buffers) is ~11 MB, so the < 10 MB target is not met yet;
+reducing it (fontconfig/pango caches, buffer count) is follow-up work.
