@@ -45,9 +45,15 @@ file, created if missing), by default
 - Ctrl+V pastes, Ctrl+S saves immediately.
 - Right-click for the menu: Copy, Paste, Add subject…, Open… (another
   canvas file), Settings, and the page's subjects (click one to open its
-  page).
+  page). Add subject… suggests subjects used elsewhere: type to search,
+  Tab to complete, Enter to add.
 - Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
-  you type in the Settings editor. For now there is one: `font_size`.
+  you type in the Settings editor: `font_size`, `font` (empty for the
+  system font; the button at the end of the line lists installed fonts)
+  and every color.
+- Text follows the desktop's font settings (hinting and subpixel order
+  from fontconfig, as set by KDE) and is drawn at the display's physical
+  resolution, including fractional scales.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
 model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).

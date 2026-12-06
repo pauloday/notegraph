@@ -119,19 +119,62 @@ prompt, verbatim). This document summarizes the design derived from it.
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
-- **Add subject…** opens a one-line prompt at the top of the window; Enter
-  adds the subject to the focused page, Esc cancels.
+- **Pickers.** Add subject… and the font setting share one control: a
+  search field at the top of the window over a scrollable list. Typing
+  filters the list fuzzily (characters in order, word starts and runs rank
+  first), Up/Down move the selection, Tab fills in the top (or selected)
+  suggestion, Enter chooses, a click on an entry chooses it, the wheel
+  scrolls, Esc or a click outside cancels.
+- **Add subject…** lists every subject used on other pages that the focused
+  page does not have yet. Enter adds the typed text, so new subjects need
+  no extra step; picking a suggestion (arrows or Tab) reuses its spelling.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
-- **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` (created with
-  defaults if missing) in a full-window plain editor. Every keypress saves
-  the file and applies it; Esc closes it. The only setting so far is
-  `font_size` (pixels before display scaling, 6–96, default 16). Values
-  that don't parse or are out of range are ignored, keeping the last valid
-  one, so half-typed numbers never break the view.
+- **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` in a
+  full-window editor. The file is created with every setting at its
+  default; settings added in later versions are appended when it is opened.
+  Every keypress saves the file and applies it; Esc closes it.
+  - Each line is a comment (`# ...`), a setting (`name = value`, the value
+    running to the end of the line) or ignored. Only the first line for a
+    name counts. Invalid or out-of-range values are ignored, keeping the
+    last valid one, so half-typed values never break the view.
+  - The `name = ` part of each setting cannot be deleted and the cursor
+    never enters it. It is drawn dimmer than values; comments are dimmer
+    still.
+  - `font_size`: the em size in pixels before display scaling (6–96,
+    default 16), the same unit as font sizes in KDE, FreeType and CSS.
+  - `font`: a font family. Empty means the system's monospace font: KDE's
+    "Fixed width" font (`fixed=` in `kdeglobals`), else fontconfig's
+    `monospace`. A button at the end of the line opens a picker of the
+    installed monospace families. A name that is not installed keeps the
+    current font.
+  - Colors (`#rrggbb` or `#rgb`) for everything the app draws, each with a
+    swatch that shows the value as you type (crossed out while invalid).
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
+
+## Text rendering
+
+Text is drawn by the app (ab_glyph rasterizes outlines; no FreeType), so it
+follows the desktop's font settings itself:
+
+- **Physical pixels.** winit uses the Wayland fractional-scale protocol
+  with a viewport, and the app draws its buffer at the window's physical
+  size, so nothing is resampled by the compositor at 125%, 150%, ... Font
+  sizes and spacing are multiplied by the scale and rounded to whole
+  pixels.
+- **Pixel grid.** Every character cell is a whole number of pixels wide
+  and every baseline sits on a pixel row, so all glyphs are drawn at the
+  same subpixel phase and look identical wherever they appear.
+- **Hinting.** When fontconfig's `hintstyle` is slight or stronger (KDE's
+  default), glyphs are stretched vertically by up to 12% so the x-height
+  lands on a whole pixel, which keeps the tops of lowercase letters sharp.
+- **Subpixel rendering.** When fontconfig's `rgba` is `rgb` or `bgr`,
+  glyphs are rasterized at triple horizontal resolution and filtered with
+  FreeType's LCD filter (`lcdfilter`: default, light or none), and each
+  color channel is blended separately. Vertical layouts fall back to
+  grayscale.
 
 ## Technology
 

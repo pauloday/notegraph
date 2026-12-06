@@ -93,6 +93,10 @@ Deviations from option 3 as listed above, both for RAM:
 - **ab_glyph** instead of cosmic-text. cosmic-text indexes every installed
   font and brings a full shaping stack; ab_glyph parses one font lazily.
   Complex-script shaping and font fallback are not available yet.
+  ab_glyph has no hinting or LCD filtering, so the app adds what the
+  desktop asks for itself (x-height snapping, FreeType's LCD filter; see
+  "Text rendering" in `DESIGN.md`) instead of linking FreeType, which
+  would need build-time system headers.
 - **No tiny-skia**: filled rectangles and glyph-mask blending are a few
   lines of code (`canvas.rs`).
 
