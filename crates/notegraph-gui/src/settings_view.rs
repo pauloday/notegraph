@@ -1,14 +1,15 @@
 //! The settings editor: the settings file in a full-window editor built on
 //! the same [`TextArea`] as the note editors. Comments and setting names
 //! are dim and cannot be edited; values are in the text color. Colors show
-//! a swatch between the `=` and the value, and a font value is a link that
-//! opens a font picker. The header has links to reset everything to the
-//! defaults, to close without saving and to close.
+//! a swatch at the start of their line. A font value is a link that opens a
+//! font picker, and the link style a link that opens a dialog of options.
+//! The header has links to reset everything to the defaults, to close
+//! without saving and to close.
 
 use std::path::{Path, PathBuf};
 
-use notegraph_core::settings::{default_settings, Kind, Line, FONT, LINK_FONT};
-use notegraph_core::{Color, Cursor, EditCommand, SettingsText, Theme, WRAP_COLUMNS};
+use notegraph_core::settings::{default_settings, Kind, Line, LINK_FONT, LINK_STYLE};
+use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
@@ -16,6 +17,8 @@ use crate::link::draw_link;
 use crate::overlay::{Confirm, Picker};
 use crate::view::{draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
 
+/// Space around the style dialog's contents, in logical pixels.
+const DIALOG_PAD: f32 = 16.0;
 /// Width of a color swatch, in columns; one more blank column follows it.
 const SWATCH_COLUMNS: usize = 4;
 /// Narrowest wrap width.
@@ -28,6 +31,8 @@ pub enum SettingsHit {
     Text(Cursor),
     /// The value of a font setting, which opens the font picker.
     FontLink(&'static str),
+    /// The link style value, which opens the style dialog.
+    StyleLink,
     Reset,
     /// Close without saving: put back the file as it was when opened.
     Discard,
@@ -59,6 +64,8 @@ pub struct SettingsEditor {
     pub picker: Option<(&'static str, Picker)>,
     /// "Reset to defaults?", while asking.
     pub confirm: Option<Confirm>,
+    /// The link style dialog, while open.
+    pub style_dialog: Option<StyleDialog>,
     pub hover: SettingsHit,
     drawn: Drawn,
 }
@@ -73,6 +80,7 @@ impl SettingsEditor {
             follow_cursor: true,
             picker: None,
             confirm: None,
+            style_dialog: None,
             hover: SettingsHit::Nothing,
             drawn: Drawn::default(),
         }
@@ -180,7 +188,7 @@ impl SettingsEditor {
         TextLayout::new(self.text.buffer(), columns, m, |line| {
             let inset = match lines[line] {
                 Line::Setting(s) if s.kind == Kind::Color => Inset {
-                    at: s.value_start,
+                    at: 0,
                     columns: SWATCH_COLUMNS + 1,
                 },
                 _ => Inset::default(),
@@ -245,28 +253,35 @@ impl SettingsEditor {
             },
         );
         clip.clip(canvas);
-        let mut font_links = Vec::new();
+        let mut value_links = Vec::new();
         for line in area.visible() {
             let Line::Setting(s) = lines[line.line] else {
                 continue;
             };
             let row_top = area.row_top(line, 0, m);
-            let value_x = area.column_x(s.value_start, m);
+            let value_x = area.column_x(line.locate(s.value_start).1, m);
             match s.kind {
                 Kind::Color => {
-                    draw_swatch(canvas, m, theme, Color::parse(s.value), (value_x, row_top))
+                    draw_swatch(canvas, m, theme, Color::parse(s.value), (area.x, row_top))
                 }
-                Kind::Font => font_links.push((s.name, s.value.to_owned(), value_x, row_top)),
+                Kind::Font => value_links.push((
+                    SettingsHit::FontLink(s.name),
+                    s.value.to_owned(),
+                    value_x,
+                    row_top,
+                )),
+                Kind::Style => {
+                    value_links.push((SettingsHit::StyleLink, s.value.to_owned(), value_x, row_top))
+                }
                 _ => {}
             }
         }
-        for (name, value, x, row_top) in font_links {
-            let label = match (value.is_empty(), name) {
+        for (hit, value, x, row_top) in value_links {
+            let label = match (value.trim().is_empty(), hit) {
                 (false, _) => value,
-                (true, FONT) => format!("System default ({system_font})"),
-                (true, _) => "Same as text".to_owned(),
+                (true, SettingsHit::FontLink(name)) => font_default_label(name, system_font),
+                (true, _) => "plain".to_owned(),
             };
-            let hit = SettingsHit::FontLink(name);
             let hovered = self.hover == hit;
             let rect = draw_link(
                 canvas,
@@ -281,7 +296,8 @@ impl SettingsEditor {
             self.drawn.links.push((hit, rect));
         }
         canvas.reset_clip();
-        let editing = self.picker.is_none() && self.confirm.is_none();
+        let editing =
+            self.picker.is_none() && self.confirm.is_none() && self.style_dialog.is_none();
         if cursor_visible && editing {
             area.draw_cursor(canvas, m, self.text.buffer(), theme.text.0);
         }
@@ -293,6 +309,15 @@ impl SettingsEditor {
         if let Some(confirm) = &mut self.confirm {
             confirm.draw(canvas, fonts, m, theme, (width, height));
         }
+        if let Some(dialog) = &mut self.style_dialog {
+            dialog.draw(canvas, fonts, m, theme, (width, height));
+        }
+    }
+
+    /// Opens the link style dialog on the current style.
+    pub fn open_style_dialog(&mut self) {
+        let style = TextStyle::parse(&self.value(LINK_STYLE)).unwrap_or_default();
+        self.style_dialog = Some(StyleDialog::new(style));
     }
 
     /// "Settings · path" on the left; Reset to defaults, Close without
@@ -308,7 +333,7 @@ impl SettingsEditor {
         let pad = m.px(PADDING);
         let gap = 2.0 * m.advance();
         let links = [
-            (SettingsHit::Close, "Close", theme.accent.0),
+            (SettingsHit::Close, "Close (esc)", theme.accent.0),
             (SettingsHit::Discard, "Close without saving", theme.accent.0),
             (SettingsHit::Reset, "Reset to defaults", theme.important.0),
         ];
@@ -325,7 +350,141 @@ impl SettingsEditor {
         let title = truncate(&title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
-        canvas.fill_rect(0, rule_y, width as i32, 1, theme.line.0);
+        canvas.fill_rect(0, rule_y, width as i32, 1, theme.control.0);
+    }
+}
+
+/// An option of the link style dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleChoice {
+    Bold,
+    Italic,
+    Underline,
+    Done,
+}
+
+/// A dialog of the link style options, each a link that turns it on or
+/// off, with a sample link drawn in the style as it is applied.
+#[derive(Debug, Clone)]
+pub struct StyleDialog {
+    pub style: TextStyle,
+    pub hover: Option<StyleChoice>,
+    /// Where the links were last drawn.
+    links: Vec<(StyleChoice, Rect)>,
+}
+
+impl StyleDialog {
+    pub fn new(style: TextStyle) -> Self {
+        Self {
+            style,
+            hover: None,
+            links: Vec::new(),
+        }
+    }
+
+    /// Turns option `choice` on or off.
+    pub fn toggle(&mut self, choice: StyleChoice) {
+        let option = match choice {
+            StyleChoice::Bold => &mut self.style.bold,
+            StyleChoice::Italic => &mut self.style.italic,
+            StyleChoice::Underline => &mut self.style.underline,
+            StyleChoice::Done => return,
+        };
+        *option = !*option;
+    }
+
+    /// The link at (`x`, `y`), as last drawn.
+    pub fn choice_at(&self, x: f32, y: f32) -> Option<StyleChoice> {
+        self.links
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(choice, _)| *choice)
+    }
+
+    fn options(&self) -> [(StyleChoice, &'static str, bool); 3] {
+        [
+            (StyleChoice::Bold, "bold", self.style.bold),
+            (StyleChoice::Italic, "italic", self.style.italic),
+            (StyleChoice::Underline, "underline", self.style.underline),
+        ]
+    }
+
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        theme: &Theme,
+        (width, height): (f32, f32),
+    ) {
+        const TITLE: &str = "Link style";
+        const SAMPLE: &str = "A sample link";
+        let pad = m.px(DIALOG_PAD);
+        let row = m.line_height().max(m.link_line_height());
+        let w = (TITLE.len().max(SAMPLE.len() + 4) as f32 * m.advance() + 2.0 * pad).min(width);
+        // Title, a blank row, three options, the sample, Done.
+        let h = 7.0 * row + 2.0 * pad;
+        let r = Rect {
+            x: ((width - w) / 2.0).round(),
+            y: ((height - h) / 2.0).round(),
+            w,
+            h,
+        };
+        r.fill(canvas, theme.background.0);
+        canvas.stroke_rect(
+            r.x as i32,
+            r.y as i32,
+            r.w as i32,
+            r.h as i32,
+            theme.control.0,
+        );
+        let (x, mut top) = (r.x + pad, r.y + pad);
+        draw_chars(canvas, &mut fonts.regular, m, TITLE, x, top, theme.text.0);
+        top += 2.0 * row;
+        self.links.clear();
+        for (choice, label, on) in self.options() {
+            let mark = if on { "[x]" } else { "[ ]" };
+            draw_chars(canvas, &mut fonts.regular, m, mark, x, top, theme.dim.0);
+            let label_x = x + 4.0 * m.advance();
+            let hovered = self.hover == Some(choice);
+            let rect = draw_link(
+                canvas,
+                &mut fonts.link,
+                m,
+                label,
+                label_x,
+                top,
+                theme.accent.0,
+                hovered,
+            );
+            self.links.push((choice, rect));
+            top += row;
+        }
+        // The link font already has the style: changes apply as made.
+        draw_link(
+            canvas,
+            &mut fonts.link,
+            m,
+            SAMPLE,
+            x,
+            top,
+            theme.dim.0,
+            false,
+        );
+        top += row;
+        let done_x = r.right() - pad - fonts.link.width("Done");
+        let hovered = self.hover == Some(StyleChoice::Done);
+        let rect = draw_link(
+            canvas,
+            &mut fonts.link,
+            m,
+            "Done",
+            done_x,
+            top,
+            theme.accent.0,
+            hovered,
+        );
+        self.links.push((StyleChoice::Done, rect));
     }
 }
 
@@ -349,7 +508,7 @@ fn draw_swatch(
             draw_line(canvas, x, y + h - 1, x + w - 1, y, theme.dim.0);
         }
     }
-    canvas.stroke_rect(x, y, w, h, theme.line.0);
+    canvas.stroke_rect(x, y, w, h, theme.control.0);
 }
 
 /// A one-pixel line between two points (Bresenham).
@@ -388,7 +547,7 @@ pub fn font_default_label(name: &str, system_font: &str) -> String {
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::LINK_STYLE;
+    use notegraph_core::settings::{FONT, LINK_SIZE};
 
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
@@ -442,6 +601,7 @@ mod tests {
             SettingsHit::Close,
             SettingsHit::FontLink(FONT),
             SettingsHit::FontLink(LINK_FONT),
+            SettingsHit::StyleLink,
         ] {
             let (x, y) = centre(link(&editor, hit));
             assert_eq!(editor.hit(x, y, &m), hit);
@@ -449,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn swatches_sit_between_the_equals_sign_and_the_value() {
+    fn swatches_sit_at_the_start_of_the_line() {
         let (mut editor, mut fonts, m) = setup();
         draw(&mut editor, &mut fonts, &m);
         let text = editor.text();
@@ -459,17 +619,36 @@ mod tests {
         let row = &layout.lines[line];
         let value_start = "$accent = ".len();
         let y = area.row_top(row, 0, &m) + 2.0;
-        // Clicking just after "= " lands before the value, which is drawn
-        // past the swatch.
-        let swatch_x = area.column_x(value_start, &m) + 1.0;
+        assert_eq!(row.locate(0).1, SWATCH_COLUMNS + 1, "the name after it");
+        // Clicking the value lands in it, past the swatch.
+        let value_x = area.column_x(value_start + SWATCH_COLUMNS + 1, &m) + 1.0;
         assert_eq!(
-            editor.hit(swatch_x, y, &m),
+            editor.hit(value_x, y, &m),
             SettingsHit::Text(Cursor {
                 line,
                 col: value_start
             })
         );
-        assert_eq!(row.locate(value_start).1, value_start + SWATCH_COLUMNS + 1);
+    }
+
+    #[test]
+    fn the_style_dialog_toggles_options() {
+        let (mut editor, mut fonts, m) = setup();
+        editor.open_style_dialog();
+        draw(&mut editor, &mut fonts, &m);
+        let dialog = editor.style_dialog.as_mut().unwrap();
+        assert!(dialog.style.italic);
+        let bold = dialog
+            .links
+            .iter()
+            .find(|(c, _)| *c == StyleChoice::Bold)
+            .unwrap()
+            .1;
+        let (x, y) = centre(bold);
+        assert_eq!(dialog.choice_at(x, y), Some(StyleChoice::Bold));
+        dialog.toggle(StyleChoice::Bold);
+        dialog.toggle(StyleChoice::Italic);
+        assert_eq!(dialog.style.to_string(), "bold");
     }
 
     #[test]
@@ -479,7 +658,7 @@ mod tests {
         let text = editor.text();
         let line = text
             .lines()
-            .position(|l| l.starts_with("$link_style"))
+            .position(|l| l.starts_with("$link_size"))
             .unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);
@@ -488,11 +667,12 @@ mod tests {
             panic!("text expected");
         };
         assert!(editor.move_to(start, false));
+        editor.insert("12");
+        assert_eq!(editor.value(LINK_SIZE), "12");
+        editor.move_to(start, false);
         let below = editor.text_at(area.x, y + 300.0, &m).unwrap();
         editor.move_to(below, true);
-        assert_eq!(editor.selected_text(), "italic");
-        editor.insert("bold");
-        assert_eq!(editor.value(LINK_STYLE), "bold");
+        assert_eq!(editor.selected_text(), "12", "the drag stays in the value");
         // Comments cannot be clicked into.
         let SettingsHit::Text(comment) =
             editor.hit(area.x, area.row_top(&layout.lines[0], 0, &m), &m)

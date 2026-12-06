@@ -28,13 +28,14 @@ pub enum MenuAction {
     Cut,
     Copy,
     Paste,
-    AddSubject,
+    /// Link the paragraph the menu was opened on to another note.
+    AddLink,
+    /// Pick a note to open, most recently edited first.
+    Index,
     Open,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
-    /// Open the page for this subject (creating it if needed).
-    OpenSubject(String),
 }
 
 /// "Delete “title”…", naming the note it deletes.
@@ -62,7 +63,6 @@ enum Entry {
         enabled: bool,
     },
     Separator,
-    Heading(String),
 }
 
 /// What the menu offers, from where it was opened.
@@ -75,11 +75,11 @@ pub struct MenuSpec {
     /// The title of the page the menu was opened on, offered for
     /// deletion; `None` if there is no such page.
     pub delete: Option<String>,
-    /// Subjects of the page the menu was opened on.
-    pub subjects: Vec<String>,
+    /// Whether there is a paragraph to link from.
+    pub can_link: bool,
 }
 
-/// The right-click menu: application commands and the page's subjects.
+/// The right-click menu: every application command.
 #[derive(Debug, Clone)]
 pub struct Menu {
     entries: Vec<Entry>,
@@ -97,29 +97,18 @@ impl Menu {
             action,
             enabled,
         };
-        let mut entries = vec![
+        let entries = vec![
             item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
             item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
-            item("Add subject…", "", MenuAction::AddSubject, spec.can_paste),
+            item("Add link…", "", MenuAction::AddLink, spec.can_link),
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
+            item("Index…", "", MenuAction::Index, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
         ];
-        if !spec.subjects.is_empty() {
-            entries.push(Entry::Separator);
-            entries.push(Entry::Heading("Subjects".into()));
-            for subject in &spec.subjects {
-                entries.push(item(
-                    subject,
-                    "",
-                    MenuAction::OpenSubject(subject.clone()),
-                    true,
-                ));
-            }
-        }
 
         let widest = entries
             .iter()
@@ -128,7 +117,6 @@ impl Menu {
                     let gap = if hint.is_empty() { 0 } else { 4 };
                     label.chars().count() + gap + hint.chars().count()
                 }
-                Entry::Heading(text) => text.chars().count(),
                 Entry::Separator => 0,
             })
             .max()
@@ -192,7 +180,7 @@ impl Menu {
         let r = self.rect;
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.line.0);
+        canvas.stroke_rect(x, y, w, h, theme.control.0);
         canvas.set_clip(x, y, w, h);
         let pad_x = m.px(MENU_PAD_X);
         let pad_y = m.px(MENU_PAD_Y);
@@ -204,20 +192,7 @@ impl Menu {
             match entry {
                 Entry::Separator => {
                     let mid = (top + height / 2.0) as i32;
-                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.line.0);
-                }
-                Entry::Heading(text) => {
-                    let text = truncate(text, max_chars);
-                    let color = theme.dim.0;
-                    draw_chars(
-                        canvas,
-                        &mut fonts.regular,
-                        m,
-                        &text,
-                        r.x + pad_x,
-                        text_top,
-                        color,
-                    );
+                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.control.0);
                 }
                 Entry::Item {
                     label,
@@ -518,7 +493,7 @@ impl Picker {
         // The list first, so the field's border is drawn over its top.
         let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.line.0);
+        canvas.stroke_rect(x, y, w, h, theme.control.0);
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
         let pad = m.px(PICKER_PAD);
         let row_h = Self::row_height(m);
@@ -570,7 +545,7 @@ impl Picker {
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
-            let color = theme.line.0;
+            let color = theme.control.0;
             canvas.fill_rect(
                 bar_x as i32,
                 thumb_y as i32,
@@ -588,7 +563,7 @@ impl Picker {
             field.h as i32,
         );
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.line.0);
+        canvas.stroke_rect(x, y, w, h, theme.control.0);
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
         let color = theme.dim.0;
@@ -687,7 +662,7 @@ impl Confirm {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, theme.line.0);
+        canvas.stroke_rect(x, y, w, h, theme.control.0);
         let pad = 2.0 * m.px(PICKER_PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         for (i, line) in self.lines.iter().enumerate() {
@@ -773,7 +748,7 @@ mod tests {
             can_copy: true,
             can_paste: true,
             delete: Some("Notes".into()),
-            subjects: vec!["Rust".into(), "Notes".into()],
+            can_link: true,
         }
     }
 
@@ -787,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_lists_commands_then_subjects() {
+    fn menu_lists_every_command() {
         let m = metrics();
         let menu = Menu::new(&spec(), 10.0, 10.0, 800.0, 600.0, &m);
         let actions: Vec<_> = (0..menu.entries.len())
@@ -799,21 +774,13 @@ mod tests {
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
-                MenuAction::AddSubject,
+                MenuAction::AddLink,
                 MenuAction::DeleteNote,
+                MenuAction::Index,
                 MenuAction::Open,
                 MenuAction::Settings,
-                MenuAction::OpenSubject("Rust".into()),
-                MenuAction::OpenSubject("Notes".into()),
             ]
         );
-    }
-
-    #[test]
-    fn menu_without_subjects_has_no_subject_heading() {
-        let m = metrics();
-        let menu = Menu::new(&MenuSpec::default(), 0.0, 0.0, 800.0, 600.0, &m);
-        assert!(!menu.entries.iter().any(|e| matches!(e, Entry::Heading(_))));
     }
 
     #[test]
@@ -894,7 +861,7 @@ mod tests {
     #[test]
     fn free_text_picker_takes_typed_text_unless_a_suggestion_is_picked() {
         let items = vec![PickItem::plain("Rust"), PickItem::plain("Rustaceans")];
-        let mut picker = Picker::new("Subject:", items, true, "");
+        let mut picker = Picker::new("Note:", items, true, "");
         picker.insert("rus");
         assert_eq!(picker.choice().as_deref(), Some("rus"));
         picker.apply(EditCommand::Move(Motion::Down));
@@ -903,7 +870,7 @@ mod tests {
         assert_eq!(picker.choice().as_deref(), Some("rus"));
         picker.insert("t");
         assert_eq!(picker.choice().as_deref(), Some("Rust"), "list's spelling");
-        let mut empty = Picker::new("Subject:", Vec::new(), true, "");
+        let mut empty = Picker::new("Note:", Vec::new(), true, "");
         assert_eq!(empty.choice(), None);
         empty.insert("New one\nignored");
         assert_eq!(empty.choice().as_deref(), Some("New one"));

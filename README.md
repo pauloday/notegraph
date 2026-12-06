@@ -5,10 +5,10 @@ features — built for the absolute minimum RAM and disk usage.
 
 - Launch into a blinking cursor; paragraphs wrap at ~90 columns with a live
   markdown preview.
-- Paragraphs link directionally to pages, and pages carry tag-like
-  **subjects**.
+- Paragraphs link to paragraphs or whole pages of other notes, and links
+  can carry short labels.
 - Storage is [JSON Canvas](https://jsoncanvas.org/spec/1.0/) with extensions
-  for paragraph→page links and subjects.
+  for paragraph links.
 - The core is frontend-agnostic: GUI first (Linux/KDE), TUI and other GUI
   frontends plug into the same core.
 
@@ -40,23 +40,23 @@ file, created if missing), by default
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
   select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
-- The "link" beside a paragraph creates a new page linked from it; a
-  paragraph can link to any number of pages.
-- The middle column lists the paragraphs that link to the current page,
-  with their context; click one to edit that page in place.
-- The right column lists every other page; click one to open it. Empty
-  pages are discarded when you leave them.
-- Right-click for the menu: Cut, Copy, Paste, Add subject…, Delete
-  (with confirmation), Open… (another
-  canvas file), Settings, and the page's subjects (click one to open its
-  page). Add subject… suggests subjects used elsewhere: type to search,
-  Tab to complete, Enter to add.
+- Click the gutter beside a paragraph to create a new page linked to it.
+  Esc on a still-empty page deletes it; empty pages are also discarded
+  when you leave them.
+- The right panel lists the pages linked to the current paragraph (or to
+  the whole page), each centred on its linked paragraph. Type a label in
+  the box beside a section. Click a section to edit it in place; then
+  click a main paragraph to link it, or a red one to unlink it. Esc
+  collapses the section.
+- Right-click for the menu: Cut, Copy, Paste, Add link… (pick a page,
+  then click one of its paragraphs), Delete (with confirmation), Index…
+  (pages by last edit), Open… (another canvas file) and Settings.
 - Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
   you type in the Settings editor. Lines like `$font_size = 16` are
   settings (only the value is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
-  font), `link_font`, `link_size`, `link_style` (bold, italic, underline
-  or plain) and nine colors. The header links reset to defaults (with
+  font), `link_font`, `link_size`, `link_style` (click it for a dialog)
+  and nine colors. The header links reset to defaults (with
   confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
   from fontconfig, as set by KDE) and is drawn at the display's physical

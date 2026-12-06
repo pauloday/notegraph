@@ -3,21 +3,26 @@
 //!
 //! Left to right:
 //!
-//! - the **editor**, showing the primary page;
-//! - a **gutter** with a "link" label beside each paragraph of the editor,
-//!   which creates a new page linked from it. Dotted lines between the
-//!   paragraphs run into the gutter, so each label's paragraph is clear;
-//! - the **backlinks** panel: one section per paragraph (in other pages)
-//!   that links to the primary page, showing it with as much of its page
-//!   around it as fits. A section can be expanded into an editor for its
-//!   page; while it is, a second gutter holds that page's link labels;
-//! - the **index** of every other page, most recently opened first.
+//! - the **main panel**, an editor for the primary note, with its
+//!   scrollbar on the left. It scrolls until its text is gone, so a note
+//!   can be read from the top of the window;
+//! - the **gutter**. Hovering it beside a main paragraph highlights that
+//!   paragraph; clicking makes a new note linked to it. Beside each
+//!   section of the right panel it holds the link's label in a small text
+//!   box joined to the section;
+//! - the **right panel**, with its own scrollbar on the left: one section
+//!   per note connected to the current paragraph or to the whole note,
+//!   centred on the paragraph at the other end. A section can be expanded
+//!   into an editor; while one is, clicking a main paragraph links it to
+//!   the section's current paragraph, or unlinks it if they are linked
+//!   (such paragraphs have a red background). When adding a link, the
+//!   right panel shows the chosen note whole, to pick its paragraph.
 //!
-//! With a single page only the editor and its gutter are shown.
+//! With a single note there is no right panel.
 
 use std::collections::HashMap;
 
-use notegraph_core::{Cursor, TextBuffer};
+use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
     Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
 };
@@ -25,32 +30,37 @@ use notegraph_core::{
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
 use crate::fonts;
-use crate::link::{draw_link, link_rect, LinkFont};
+use crate::link::LinkFont;
 use crate::text::{Bitmap, FontError, FontFace};
 
 /// Text size in logical pixels for tests.
 #[cfg(test)]
 pub const FONT_SIZE: f32 = 16.0;
 
-/// The text of the link beside each paragraph.
-pub const LINK_LABEL: &str = "link";
-
 // Spacing in logical pixels; multiplied by the display scale.
 pub(crate) const PADDING: f32 = 16.0;
 const SECTION_PAD: f32 = 8.0;
 const PARAGRAPH_GAP: f32 = 9.0;
 const TITLE_GAP: f32 = 10.0;
-/// Space on each side of a gutter's link labels.
-const GUTTER_PAD: f32 = 8.0;
-const INDEX_WIDTH: f32 = 240.0;
-const INDEX_ENTRY_PAD: f32 = 4.0;
+/// Space on the left of the gutter's label boxes.
+const GUTTER_PAD: f32 = 6.0;
+/// Space between a label box's frame and its text.
+const LABEL_PAD: f32 = 4.0;
+/// Width of the thick side of a label box, which joins it to its section.
+const LABEL_JOIN: f32 = 3.0;
+const SCROLLBAR: f32 = 14.0;
+const MIN_THUMB: f32 = 28.0;
 const LINK_BAR_WIDTH: f32 = 3.0;
-/// Distance between the dots of a paragraph separator.
-const DOT_SPACING: f32 = 4.0;
-/// Text rows a backlink section shows at least, before the panel scrolls.
-const MIN_SECTION_ROWS: f32 = 3.0;
+/// Columns of an empty label box, and the most before its text wraps.
+pub const LABEL_MIN_COLUMNS: usize = 4;
+pub const LABEL_MAX_COLUMNS: usize = 30;
+/// Text rows an expanded section shows at least, before the panel scrolls.
+const MIN_EXPANDED_ROWS: f32 = 6.0;
 /// Narrowest wrap width, for very small windows.
 const MIN_COLUMNS: usize = 8;
+/// How strongly the important color tints a paragraph a click would
+/// unlink, out of 256.
+const UNLINK_TINT: u32 = 48;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the link face.
@@ -108,8 +118,6 @@ pub struct Metrics {
     ascent: f32,
     link_ascent: f32,
     link_line_height: f32,
-    /// Width of [`LINK_LABEL`] in the link font.
-    link_label: f32,
 }
 
 impl Metrics {
@@ -122,7 +130,6 @@ impl Metrics {
             ascent: font.ascent().round(),
             link_ascent: fonts.link.ascent(),
             link_line_height: fonts.link.line_height(),
-            link_label: fonts.link.width(LINK_LABEL),
         }
     }
 
@@ -148,18 +155,13 @@ impl Metrics {
         self.link_line_height
     }
 
-    /// Width of a link gutter: the label and some space around it.
-    pub fn gutter_width(&self) -> f32 {
-        (self.link_label + 2.0 * self.px(GUTTER_PAD)).round()
-    }
-
     /// Logical pixels to whole physical pixels.
     pub fn px(&self, logical: f32) -> f32 {
         (logical * self.scale).round()
     }
 }
 
-/// Round numbers for layout tests: 10×20 pixel cells, a 40 pixel label.
+/// Round numbers for layout tests: 10×20 pixel cells.
 #[cfg(test)]
 pub fn test_metrics() -> Metrics {
     Metrics {
@@ -169,7 +171,6 @@ pub fn test_metrics() -> Metrics {
         ascent: 15.0,
         link_ascent: 15.0,
         link_line_height: 20.0,
-        link_label: 40.0,
     }
 }
 
@@ -203,60 +204,95 @@ impl Rect {
         let (x, y, w, h) = (self.x as i32, self.y as i32, self.w as i32, self.h as i32);
         canvas.set_clip(x, y, w, h);
     }
+
+    /// The part of `self` inside `other`.
+    fn intersect(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        Rect {
+            x,
+            y,
+            w: (self.right().min(other.right()) - x).max(0.0),
+            h: (self.bottom().min(other.bottom()) - y).max(0.0),
+        }
+    }
 }
 
-/// Where each column sits in the window.
+/// `a` mixed with `b`: `amount` out of 256 parts `a`.
+fn mix(a: Rgb, b: Rgb, amount: u32) -> Rgb {
+    let channel = |shift: u32| {
+        let (x, y) = ((a >> shift) & 0xff, (b >> shift) & 0xff);
+        ((x * amount + y * (256 - amount)) / 256) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// The two panels that scroll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Main,
+    Right,
+}
+
+/// Where each part sits in the window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
-    pub editor: Rect,
+    pub main_bar: Rect,
+    pub main: Rect,
     pub gutter: Rect,
-    pub backlinks: Option<Rect>,
-    /// The second gutter, while a backlink section is expanded.
-    pub section_gutter: Option<Rect>,
-    pub index: Option<Rect>,
+    pub right_bar: Option<Rect>,
+    pub right: Option<Rect>,
 }
 
 impl Layout {
-    pub fn new(width: f32, height: f32, page_count: usize, expanded: bool, m: &Metrics) -> Self {
-        let gutter_w = m.gutter_width();
+    /// The layout for a window `width`×`height`, with a right panel or not,
+    /// and a gutter wide enough for label boxes `label_columns` wide.
+    pub fn new(width: f32, height: f32, right: bool, label_columns: usize, m: &Metrics) -> Self {
+        let bar_w = m.px(SCROLLBAR);
+        let gutter_w = (m.px(GUTTER_PAD) + label_width(label_columns, m)).round();
         let column = |x: f32, w: f32| Rect {
             x,
             y: 0.0,
             w: w.max(0.0),
             h: height,
         };
-        if page_count < 2 {
-            let editor_w = (width - gutter_w).max(0.0);
+        let main_bar = column(0.0, bar_w);
+        if !right {
+            let main_w = (width - bar_w - gutter_w).max(0.0);
+            let main = column(bar_w, main_w);
             return Self {
-                editor: column(0.0, editor_w),
-                gutter: column(editor_w, gutter_w),
-                backlinks: None,
-                section_gutter: None,
-                index: None,
+                main_bar,
+                main,
+                gutter: column(main.right(), gutter_w),
+                right_bar: None,
+                right: None,
             };
         }
-        let index_w = m.px(INDEX_WIDTH).min((width / 4.0).floor());
-        let gutters = if expanded { 2.0 } else { 1.0 } * gutter_w;
-        let shared = (width - index_w - gutters).max(0.0);
-        let editor_w = (shared / 2.0).floor();
-        let backlinks_w = shared - editor_w;
-        let editor = column(0.0, editor_w);
-        let gutter = column(editor_w, gutter_w);
-        let backlinks = column(gutter.right(), backlinks_w);
-        let mut x = backlinks.right();
-        let section_gutter = expanded.then(|| {
-            let g = column(x, gutter_w);
-            x += gutter_w;
-            g
-        });
+        let shared = (width - 2.0 * bar_w - gutter_w).max(0.0);
+        let main_w = (shared / 2.0).floor();
+        let main = column(bar_w, main_w);
+        let right_bar = column(main.right(), bar_w);
+        let gutter = column(right_bar.right(), gutter_w);
+        let right = column(gutter.right(), width - gutter.right());
         Self {
-            editor,
+            main_bar,
+            main,
             gutter,
-            backlinks: Some(backlinks),
-            section_gutter,
-            index: Some(column(x, width - x)),
+            right_bar: Some(right_bar),
+            right: Some(right),
         }
     }
+
+    pub fn bar(&self, panel: Panel) -> Option<Rect> {
+        match panel {
+            Panel::Main => Some(self.main_bar),
+            Panel::Right => self.right_bar,
+        }
+    }
+}
+
+/// Width of a label box `columns` wide, frame included.
+fn label_width(columns: usize, m: &Metrics) -> f32 {
+    columns as f32 * m.advance + 2.0 * m.px(LABEL_PAD) + m.px(LABEL_JOIN)
 }
 
 /// Wrap width in columns for text `pad` pixels inside `rect`: up to
@@ -279,13 +315,45 @@ pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
     })
 }
 
+/// A link label laid out in a box: at least [`LABEL_MIN_COLUMNS`] wide,
+/// wrapping after [`LABEL_MAX_COLUMNS`].
+fn label_layout(buffer: &TextBuffer, m: &Metrics) -> (TextLayout, usize) {
+    let layout = TextLayout::new(buffer, LABEL_MAX_COLUMNS, m, |_| LineSpec::default());
+    let longest = wrap(buffer.line(0), LABEL_MAX_COLUMNS)
+        .iter()
+        .map(|row| row.len())
+        .max()
+        .unwrap_or(0);
+    // One column more than the text, so the cursor fits after it.
+    let columns = (longest + 1).clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
+    (layout, columns)
+}
+
 /// The two places a page can be edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
-    /// The editor column, showing the primary page.
+    /// The main panel, showing the primary page.
     Primary,
-    /// The expanded backlink section.
+    /// The expanded section of the right panel.
     Section,
+}
+
+/// What has keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Pane(Pane),
+    /// The label box of a link.
+    Label(LinkId),
+}
+
+/// Part of a scrollbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPart {
+    Thumb,
+    /// The track above the thumb.
+    Before,
+    /// The track below the thumb.
+    After,
 }
 
 /// What lies under a point.
@@ -296,16 +364,31 @@ pub enum Hit {
         pane: Pane,
         cursor: Cursor,
     },
-    /// The link label beside paragraph `line` of the page in `pane`.
-    LinkLabel {
-        pane: Pane,
-        line: usize,
-    },
-    /// Backlink section `index`, outside its editor if it is expanded.
+    /// The gutter beside paragraph `line` of the main panel: a click makes
+    /// a new note linked to it.
+    Band(usize),
+    /// Paragraph `line` of the main panel while a section is expanded: a
+    /// click links or unlinks it.
+    MainParagraph(usize),
+    /// Section `index` of the right panel, outside its editor if it is
+    /// expanded.
     Section(usize),
-    /// An entry of the index, by position.
-    IndexEntry(usize),
+    /// Paragraph `line` of the note shown for picking a link end.
+    Pick(usize),
+    /// A text position in a link's label box.
+    Label {
+        link: LinkId,
+        cursor: Cursor,
+    },
+    Scrollbar(Panel, BarPart),
     Nothing,
+}
+
+/// The label being edited, which is drawn instead of the stored one.
+#[derive(Debug, Clone, Copy)]
+pub struct LabelEdit<'a> {
+    pub link: LinkId,
+    pub buffer: &'a TextBuffer,
 }
 
 /// The state needed to lay out a window.
@@ -316,59 +399,101 @@ pub struct Scene<'a> {
     pub metrics: &'a Metrics,
     pub width: f32,
     pub height: f32,
-    /// The page of the expanded backlink section, if one is expanded.
-    pub expanded: Option<&'a NodeId>,
-    /// The pane with keyboard focus.
-    pub focus: Pane,
+    /// The link whose section is expanded, if any.
+    pub expanded: Option<LinkId>,
+    pub focus: Focus,
+    /// The note shown whole in the right panel, to pick a paragraph to
+    /// link to.
+    pub picking: Option<&'a NodeId>,
+    /// A main paragraph to highlight: where the menu was opened, or the
+    /// paragraph a link is being added to.
+    pub highlight: Option<usize>,
+    pub label_edit: Option<LabelEdit<'a>>,
 }
 
 impl Scene<'_> {
-    fn layout(&self) -> Layout {
-        Layout::new(
-            self.width,
-            self.height,
-            self.document.pages().len(),
-            self.expanded_section().is_some(),
-            self.metrics,
-        )
-    }
-
-    fn primary(&self) -> Option<&Page> {
+    pub fn primary(&self) -> Option<&Page> {
         self.workspace
             .primary()
             .and_then(|id| self.document.page(id))
     }
 
-    /// The paragraphs linking to the primary page, as (page, line).
-    pub fn backlinks(&self) -> Vec<(NodeId, usize)> {
-        self.workspace
-            .primary()
-            .map(|id| self.document.linking_paragraphs(id))
-            .unwrap_or_default()
+    /// The main paragraph the right panel is about: the cursor's line.
+    pub fn current_line(&self) -> usize {
+        self.primary().map_or(0, |p| p.cursor().line)
     }
 
-    /// Position of the expanded section among the backlinks.
+    /// What the current paragraph is connected to, one section each.
+    pub fn connections(&self) -> Vec<Connection> {
+        match self.primary() {
+            Some(page) => self.document.connections(page.id(), page.cursor().line),
+            None => Vec::new(),
+        }
+    }
+
+    fn has_right_panel(&self) -> bool {
+        self.document.pages().len() > 1
+    }
+
+    /// The text of `link`'s label, as being edited if it is.
+    fn label_buffer(&self, link: LinkId) -> TextBuffer {
+        match self.label_edit {
+            Some(edit) if edit.link == link => edit.buffer.clone(),
+            _ => TextBuffer::from_text(self.document.link(link).map_or("", |l| &l.label)),
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        let widest = if self.picking.is_some() {
+            LABEL_MIN_COLUMNS
+        } else {
+            self.connections()
+                .iter()
+                .map(|c| label_layout(&self.label_buffer(c.link), self.metrics).1)
+                .max()
+                .unwrap_or(LABEL_MIN_COLUMNS)
+        };
+        Layout::new(
+            self.width,
+            self.height,
+            self.has_right_panel(),
+            widest,
+            self.metrics,
+        )
+    }
+
+    /// Position of the expanded section among the connections.
     fn expanded_section(&self) -> Option<usize> {
-        let page = self.expanded?;
-        self.backlinks().iter().position(|(p, _)| p == page)
+        let link = self.expanded?;
+        self.connections().iter().position(|c| c.link == link)
     }
 
     /// The page shown in `pane`.
     pub fn page_in(&self, pane: Pane) -> Option<&Page> {
         match pane {
             Pane::Primary => self.primary(),
-            Pane::Section => self
-                .expanded_section()
-                .and(self.expanded)
-                .and_then(|id| self.document.page(id)),
+            Pane::Section => {
+                let index = self.expanded_section()?;
+                let connection = self.connections().into_iter().nth(index)?;
+                self.document.page(&connection.page)
+            }
         }
     }
 
-    fn gutter_of(&self, pane: Pane, layout: &Layout) -> Option<Rect> {
-        match pane {
-            Pane::Primary => Some(layout.gutter),
-            Pane::Section => layout.section_gutter,
-        }
+    /// The main lines linked to the expanded section's current paragraph:
+    /// clicking one unlinks it.
+    pub fn unlinkable(&self) -> Vec<usize> {
+        let (Some(primary), Some(section)) = (self.primary(), self.page_in(Pane::Section)) else {
+            return Vec::new();
+        };
+        let other = (section.id(), section.cursor().line);
+        (0..primary.buffer().line_count())
+            .filter(|&line| {
+                self.document
+                    .link_between((primary.id(), line), other)
+                    .is_some()
+            })
+            .collect()
     }
 }
 
@@ -385,35 +510,106 @@ struct Frame {
     view: f32,
 }
 
-/// A backlink section on screen.
+/// A section of the right panel on screen.
 #[derive(Debug, Clone)]
 struct SectionBox {
-    page: NodeId,
-    line: usize,
+    connection: Connection,
     rect: Rect,
     header: Rect,
     body: Rect,
     expanded: bool,
 }
 
-/// A link label beside a paragraph.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Label {
-    line: usize,
-    x: f32,
-    row_top: f32,
-    hit: Rect,
+/// A link's label box beside its section.
+#[derive(Debug, Clone)]
+struct LabelBox {
+    link: LinkId,
+    rect: Rect,
+    layout: TextLayout,
+    buffer: TextBuffer,
 }
 
-/// Scroll positions, and a request to bring the cursor into view.
+impl LabelBox {
+    fn area(&self, m: &Metrics) -> TextArea<'_> {
+        let pad = m.px(LABEL_PAD);
+        TextArea {
+            layout: &self.layout,
+            x: self.rect.x + pad,
+            origin: self.rect.y + pad,
+            clip: self.rect,
+        }
+    }
+}
+
+/// A scrollbar on screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scrollbar {
+    pub track: Rect,
+    pub thumb: Rect,
+    /// How far the panel can scroll.
+    pub range: f32,
+}
+
+impl Scrollbar {
+    fn new(track: Rect, scroll: f32, range: f32, view: f32, m: &Metrics) -> Self {
+        let total = range + view;
+        let min = m.px(MIN_THUMB).min(track.h);
+        let h = if total > 0.0 {
+            (track.h * view / total).max(min).min(track.h)
+        } else {
+            track.h
+        };
+        let travel = track.h - h;
+        let y = if range > 0.0 {
+            track.y + travel * (scroll / range).clamp(0.0, 1.0)
+        } else {
+            track.y
+        };
+        Self {
+            track,
+            thumb: Rect {
+                y: y.round(),
+                h: h.round(),
+                ..track
+            },
+            range,
+        }
+    }
+
+    /// The scroll position that puts the thumb's top at `top`.
+    pub fn scroll_for(&self, top: f32) -> f32 {
+        let travel = self.track.h - self.thumb.h;
+        if travel <= 0.0 {
+            return 0.0;
+        }
+        ((top - self.track.y) / travel).clamp(0.0, 1.0) * self.range
+    }
+
+    fn part_at(&self, y: f32) -> BarPart {
+        if y < self.thumb.y {
+            BarPart::Before
+        } else if y < self.thumb.bottom() {
+            BarPart::Thumb
+        } else {
+            BarPart::After
+        }
+    }
+}
+
+/// Scroll positions, and requests to bring things into view.
 #[derive(Debug, Default)]
 pub struct Screen {
     primary_scroll: HashMap<NodeId, f32>,
     section_scroll: HashMap<NodeId, f32>,
-    backlinks_scroll: f32,
+    /// Scroll of the right panel's section list.
+    right_scroll: f32,
+    /// Scroll of the note shown for picking a paragraph.
+    pick_scroll: f32,
     /// Set after editing or moving the cursor: the next draw scrolls the
     /// focused editor so the cursor is visible.
     pub follow_cursor: bool,
+    /// A link whose section the next draw scrolls into view.
+    pub reveal: Option<LinkId>,
 }
 
 impl Screen {
@@ -432,33 +628,61 @@ impl Screen {
         scrolls.get(page).copied().unwrap_or(0.0)
     }
 
+    /// Starts showing a note for picking a paragraph, from its top.
+    pub fn start_picking(&mut self) {
+        self.pick_scroll = 0.0;
+    }
+
     fn header_height(m: &Metrics) -> f32 {
         m.line_height + 2.0 * m.px(SECTION_PAD / 2.0)
     }
 
+    /// Height of the paragraph a section is centred on, the least its
+    /// body shows.
+    fn linked_height(scene: &Scene, connection: &Connection, panel: Rect) -> f32 {
+        let m = scene.metrics;
+        let Some(page) = scene.document.page(&connection.page) else {
+            return m.line_height;
+        };
+        let text = page_layout(page, columns(panel, m.px(SECTION_PAD), m), m);
+        match text.lines.get(connection.line.max(1)) {
+            Some(line) if connection.line > 0 => line.bottom - line.top,
+            _ => m.line_height,
+        }
+    }
+
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
-        let Some(panel) = layout.backlinks else {
+        let Some(panel) = layout.right.filter(|_| scene.picking.is_none()) else {
             return Vec::new();
         };
         let m = scene.metrics;
-        let links = scene.backlinks();
+        let connections = scene.connections();
         let expanded = scene.expanded_section();
-        let count = links.len() as f32;
+        let count = connections.len() as f32;
         let header = Self::header_height(m);
-        let min_body = MIN_SECTION_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
-        let heights: Vec<f32> = (0..links.len())
-            .map(|i| match expanded {
-                Some(e) if e == i => (panel.h - (count - 1.0) * header).max(header + min_body),
+        let pad = 2.0 * m.px(SECTION_PAD);
+        let heights: Vec<f32> = connections
+            .iter()
+            .enumerate()
+            .map(|(i, c)| match expanded {
+                Some(e) if e == i => {
+                    let least = header + MIN_EXPANDED_ROWS * m.line_height + pad;
+                    (panel.h - (count - 1.0) * header).max(least)
+                }
                 Some(_) => header,
-                None => (panel.h / count).floor().max(header + min_body),
+                None => {
+                    // Never smaller than the linked paragraph: it is not cut.
+                    let least = header + Self::linked_height(scene, c, panel) + pad;
+                    (panel.h / count).floor().max(least)
+                }
             })
             .collect();
-        let mut y = panel.y - self.backlinks_scroll;
-        links
+        let mut y = panel.y - self.right_scroll;
+        connections
             .into_iter()
             .zip(heights)
             .enumerate()
-            .map(|(i, ((page, line), h))| {
+            .map(|(i, (connection, h))| {
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -467,8 +691,7 @@ impl Screen {
                 };
                 y += h;
                 SectionBox {
-                    page,
-                    line,
+                    connection,
                     rect,
                     header: Rect { h: header, ..rect },
                     body: Rect {
@@ -486,7 +709,7 @@ impl Screen {
         let m = scene.metrics;
         let layout = scene.layout();
         let (clip, pad) = match pane {
-            Pane::Primary => (layout.editor, m.px(PADDING)),
+            Pane::Primary => (layout.main, m.px(PADDING)),
             Pane::Section => {
                 let section = self
                     .sections(scene, &layout)
@@ -510,9 +733,9 @@ impl Screen {
         self.frame(scene, pane).map_or(WRAP_COLUMNS, |f| f.columns)
     }
 
-    /// The page backlink section `index` shows, and its linking line.
-    pub fn section(&self, scene: &Scene, index: usize) -> Option<(NodeId, usize)> {
-        scene.backlinks().into_iter().nth(index)
+    /// The connection section `index` shows.
+    pub fn section(&self, scene: &Scene, index: usize) -> Option<Connection> {
+        scene.connections().into_iter().nth(index)
     }
 
     /// The editor in `pane`: its frame, page and laid-out text.
@@ -532,34 +755,184 @@ impl Screen {
         }
     }
 
-    /// The link labels in the gutter of `pane`, one per non-empty
-    /// paragraph, level with its first row.
-    fn labels(&self, scene: &Scene, pane: Pane) -> Vec<Label> {
+    /// The note shown for picking a paragraph: its page, the text area it
+    /// is drawn in and the area's header.
+    fn pick_view<'s>(&self, scene: &'s Scene) -> Option<(&'s Page, TextLayout, Rect, Rect)> {
+        let panel = scene.layout().right?;
+        let page = scene.document.page(scene.picking?)?;
         let m = scene.metrics;
-        let Some(gutter) = scene.gutter_of(pane, &scene.layout()) else {
-            return Vec::new();
+        let header = Rect {
+            h: Self::header_height(m),
+            ..panel
         };
-        let Some((frame, page, layout)) = self.editor(scene, pane) else {
-            return Vec::new();
+        let body = Rect {
+            y: header.bottom(),
+            h: (panel.h - header.h).max(0.0),
+            ..panel
         };
-        let area = self.area(&frame, page, &layout);
-        let x = (gutter.x + (gutter.w - m.link_label) / 2.0).round();
-        area.visible()
-            .skip_while(|line| line.line == 0)
-            .filter(|line| !page.buffer().line(line.line).trim().is_empty())
-            .map(|line| {
-                let row_top = area.row_top(line, 0, m);
-                Label {
-                    line: line.line,
-                    x,
-                    row_top,
-                    hit: link_rect(m, m.link_label, x, row_top),
+        let text = page_layout(page, columns(body, m.px(PADDING), m), m);
+        Some((page, text, header, body))
+    }
+
+    fn pick_area<'l>(&self, text: &'l TextLayout, body: Rect, m: &Metrics) -> TextArea<'l> {
+        let pad = m.px(PADDING);
+        TextArea {
+            layout: text,
+            x: body.x + pad,
+            origin: body.y + pad - self.pick_scroll,
+            clip: body,
+        }
+    }
+
+    /// Where the paragraph a collapsed section is centred on starts: the
+    /// layout of its page and the text area showing it.
+    fn context(scene: &Scene, page: &Page, section: &SectionBox) -> (TextLayout, f32, f32) {
+        let m = scene.metrics;
+        let body = section.body;
+        let pad = m.px(SECTION_PAD);
+        let text = page_layout(page, columns(body, pad, m), m);
+        let view = body.h - 2.0 * pad;
+        let line = section.connection.line.max(1).min(text.lines.len() - 1);
+        let linked = &text.lines[line];
+        // Centre the linked paragraph; never show the title (the header
+        // does).
+        let first = text.lines.get(1).map_or(0.0, |l| l.top);
+        let centred = (linked.top + linked.bottom) / 2.0 - view / 2.0;
+        let offset = centred.min(text.height - view).max(first);
+        (text, body.x + pad, body.y + pad - offset)
+    }
+
+    /// The top of the row a section's label sits level with: the linked
+    /// paragraph's first row, or the header for a whole-note link or a
+    /// collapsed section.
+    fn label_top(&self, scene: &Scene, section: &SectionBox) -> f32 {
+        let m = scene.metrics;
+        let header_row = section.header.y + (section.header.h - m.line_height) / 2.0;
+        let line = section.connection.line;
+        if line == 0 || section.body.h <= 0.0 {
+            return header_row;
+        }
+        if section.expanded {
+            if let Some((frame, page, text)) = self.editor(scene, Pane::Section) {
+                if let Some(linked) = text.lines.get(line) {
+                    return self.area(&frame, page, &text).row_top(linked, 0, m);
+                }
+            }
+            return header_row;
+        }
+        let Some(page) = scene.document.page(&section.connection.page) else {
+            return header_row;
+        };
+        let (text, _, origin) = Self::context(scene, page, section);
+        text.lines.get(line).map_or(header_row, |l| origin + l.top)
+    }
+
+    /// The label boxes in the gutter, beside their sections.
+    fn labels(&self, scene: &Scene, layout: &Layout) -> Vec<LabelBox> {
+        let m = scene.metrics;
+        let pad = m.px(LABEL_PAD);
+        self.sections(scene, layout)
+            .iter()
+            .map(|section| {
+                let link = section.connection.link;
+                let buffer = scene.label_buffer(link);
+                let (text, columns) = label_layout(&buffer, m);
+                let w = label_width(columns, m);
+                let rect = Rect {
+                    x: layout.gutter.right() - w,
+                    y: (self.label_top(scene, section) - pad).round(),
+                    w,
+                    h: (text.height + 2.0 * pad).round(),
+                };
+                LabelBox {
+                    link,
+                    rect,
+                    layout: text,
+                    buffer,
                 }
             })
-            .filter(|label| {
-                label.row_top + m.line_height > frame.clip.y && label.row_top < frame.clip.bottom()
+            .collect()
+    }
+
+    /// The span of each main paragraph on screen, gaps included, by line.
+    fn main_bands(&self, scene: &Scene) -> Vec<(usize, f32, f32)> {
+        let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
+            return Vec::new();
+        };
+        let area = self.area(&frame, page, &text);
+        let gaps: Vec<f32> = text
+            .lines
+            .windows(2)
+            .map(|pair| pair[1].top - pair[0].bottom)
+            .collect();
+        text.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let above = if i == 0 { 0.0 } else { gaps[i - 1] / 2.0 };
+                let below = gaps.get(i).map_or(0.0, |g| g / 2.0);
+                let top = area.origin + line.top - above;
+                let bottom = area.origin + line.bottom + below;
+                (line.line, top.round(), bottom.round())
             })
             .collect()
+    }
+
+    /// The scrollbar of `panel`, if it is shown.
+    pub fn scrollbar(&self, scene: &Scene, panel: Panel) -> Option<Scrollbar> {
+        let layout = scene.layout();
+        let track = layout.bar(panel)?;
+        let m = scene.metrics;
+        match panel {
+            Panel::Main => {
+                let (frame, page, text) = self.editor(scene, Pane::Primary)?;
+                let scroll = self.scroll_of(Pane::Primary, page.id());
+                // The text can scroll away entirely.
+                Some(Scrollbar::new(track, scroll, text.height, frame.view, m))
+            }
+            Panel::Right => {
+                let right = layout.right?;
+                if let Some((_, text, _, body)) = self.pick_view(scene) {
+                    let view = body.h - 2.0 * m.px(PADDING);
+                    let range = (text.height - view).max(0.0);
+                    return Some(Scrollbar::new(track, self.pick_scroll, range, view, m));
+                }
+                let range = (self.sections_height(scene, &layout) - right.h).max(0.0);
+                Some(Scrollbar::new(track, self.right_scroll, range, right.h, m))
+            }
+        }
+    }
+
+    fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
+        self.sections(scene, layout).iter().map(|s| s.rect.h).sum()
+    }
+
+    /// Scrolls `panel` to `scroll`, clamped.
+    pub fn set_scroll(&mut self, scene: &Scene, panel: Panel, scroll: f32) {
+        let Some(bar) = self.scrollbar(scene, panel) else {
+            return;
+        };
+        let scroll = scroll.clamp(0.0, bar.range);
+        match panel {
+            Panel::Main => {
+                if let Some(page) = scene.primary() {
+                    self.primary_scroll.insert(page.id().clone(), scroll);
+                }
+            }
+            Panel::Right if scene.picking.is_some() => self.pick_scroll = scroll,
+            Panel::Right => self.right_scroll = scroll,
+        }
+    }
+
+    /// The scroll position of `panel`.
+    pub fn scroll(&self, scene: &Scene, panel: Panel) -> f32 {
+        match panel {
+            Panel::Main => scene
+                .primary()
+                .map_or(0.0, |p| self.scroll_of(Pane::Primary, p.id())),
+            Panel::Right if scene.picking.is_some() => self.pick_scroll,
+            Panel::Right => self.right_scroll,
+        }
     }
 
     /// The cursor position for (`x`, `y`) in the editor in `pane`, clamped
@@ -572,22 +945,34 @@ impl Screen {
         )
     }
 
+    /// The cursor position for (`x`, `y`) in `link`'s label box.
+    pub fn label_text_at(&self, scene: &Scene, link: LinkId, x: f32, y: f32) -> Option<Cursor> {
+        let labels = self.labels(scene, &scene.layout());
+        let label = labels.iter().find(|l| l.link == link)?;
+        Some(label.area(scene.metrics).cursor_at(x, y, scene.metrics))
+    }
+
     /// What is under (`x`, `y`).
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
         let layout = scene.layout();
-        for pane in [Pane::Primary, Pane::Section] {
-            let Some(gutter) = scene.gutter_of(pane, &layout) else {
-                continue;
-            };
-            if gutter.contains(x, y) {
-                let label = self
-                    .labels(scene, pane)
-                    .into_iter()
-                    .find(|l| l.hit.contains(x, y));
-                return label.map_or(Hit::Nothing, |l| Hit::LinkLabel { pane, line: l.line });
+        for panel in [Panel::Main, Panel::Right] {
+            if let Some(bar) = self.scrollbar(scene, panel) {
+                if bar.track.contains(x, y) {
+                    return Hit::Scrollbar(panel, bar.part_at(y));
+                }
             }
         }
-        if layout.editor.contains(x, y) {
+        if layout.gutter.contains(x, y) {
+            return self.gutter_hit(scene, &layout, x, y);
+        }
+        if layout.main.contains(x, y) {
+            if scene.expanded.is_some() {
+                return self
+                    .main_bands(scene)
+                    .into_iter()
+                    .find(|&(_, top, bottom)| y >= top && y < bottom)
+                    .map_or(Hit::Nothing, |(line, ..)| Hit::MainParagraph(line));
+            }
             return self
                 .text_at(scene, Pane::Primary, x, y)
                 .map_or(Hit::Nothing, |cursor| Hit::Text {
@@ -595,35 +980,55 @@ impl Screen {
                     cursor,
                 });
         }
-        if layout.backlinks.is_some_and(|r| r.contains(x, y)) {
-            for (i, section) in self.sections(scene, &layout).iter().enumerate() {
-                if !section.rect.contains(x, y) {
-                    continue;
-                }
-                if section.expanded && section.body.contains(x, y) {
-                    if let Some(cursor) = self.text_at(scene, Pane::Section, x, y) {
-                        return Hit::Text {
-                            pane: Pane::Section,
-                            cursor,
-                        };
-                    }
-                }
-                return Hit::Section(i);
-            }
+        let Some(right) = layout.right.filter(|r| r.contains(x, y)) else {
             return Hit::Nothing;
+        };
+        if let Some((_, text, _, body)) = self.pick_view(scene) {
+            if !body.contains(x, y) {
+                return Hit::Nothing;
+            }
+            let area = self.pick_area(&text, body, scene.metrics);
+            let line = area.layout.line_at(y - area.origin).line;
+            return Hit::Pick(line);
         }
-        if let Some(rect) = layout.index.filter(|r| r.contains(x, y)) {
-            let m = scene.metrics;
-            let entry_height = m.line_height + 2.0 * m.px(INDEX_ENTRY_PAD);
-            let offset = y - rect.y - m.px(PADDING);
-            if offset >= 0.0 {
-                let entry = (offset / entry_height) as usize;
-                if entry < scene.workspace.index().len() {
-                    return Hit::IndexEntry(entry);
+        for (i, section) in self.sections(scene, &layout).iter().enumerate() {
+            if !section.rect.intersect(&right).contains(x, y) {
+                continue;
+            }
+            if section.expanded && section.body.contains(x, y) {
+                if let Some(cursor) = self.text_at(scene, Pane::Section, x, y) {
+                    return Hit::Text {
+                        pane: Pane::Section,
+                        cursor,
+                    };
                 }
             }
+            return Hit::Section(i);
         }
         Hit::Nothing
+    }
+
+    fn gutter_hit(&self, scene: &Scene, layout: &Layout, x: f32, y: f32) -> Hit {
+        let m = scene.metrics;
+        let labels = self.labels(scene, layout);
+        let label = labels
+            .iter()
+            .find(|l| l.rect.intersect(&layout.gutter).contains(x, y));
+        if let Some(label) = label {
+            return Hit::Label {
+                link: label.link,
+                cursor: label.area(m).cursor_at(x, y, m),
+            };
+        }
+        if scene.picking.is_some() {
+            return Hit::Nothing;
+        }
+        let page = scene.primary();
+        self.main_bands(scene)
+            .into_iter()
+            .filter(|&(line, ..)| page.is_some_and(|p| !p.buffer().line(line).trim().is_empty()))
+            .find(|&(_, top, bottom)| y >= top && y < bottom && y < layout.main.bottom())
+            .map_or(Hit::Nothing, |(line, ..)| Hit::Band(line))
     }
 
     /// Scrolls whatever is under (`x`, `y`) by `dy` physical pixels.
@@ -632,19 +1037,28 @@ impl Screen {
         let section = self
             .frame(scene, Pane::Section)
             .filter(|f| f.clip.contains(x, y));
-        let pane = if layout.editor.contains(x, y) {
-            Some(Pane::Primary)
-        } else {
-            section.map(|f| f.pane)
-        };
-        if let Some(pane) = pane {
-            if let Some(page) = scene.page_in(pane) {
-                let scroll = self.scrolls(pane).entry(page.id().clone()).or_default();
+        if let Some(frame) = section {
+            if let Some(page) = scene.page_in(frame.pane) {
+                let scroll = self
+                    .scrolls(frame.pane)
+                    .entry(page.id().clone())
+                    .or_default();
                 *scroll = (*scroll + dy).max(0.0);
             }
-        } else if layout.backlinks.is_some_and(|r| r.contains(x, y)) {
-            self.backlinks_scroll = (self.backlinks_scroll + dy).max(0.0);
+            return;
         }
+        let main = Rect {
+            x: 0.0,
+            w: layout.main.right(),
+            ..layout.main
+        };
+        let panel = if main.contains(x, y) {
+            Panel::Main
+        } else {
+            Panel::Right
+        };
+        let scroll = self.scroll(scene, panel);
+        self.set_scroll(scene, panel, scroll + dy);
     }
 
     /// Paints the whole window.
@@ -659,89 +1073,91 @@ impl Screen {
         let theme = scene.theme;
         canvas.clear(theme.background.0);
         let layout = scene.layout();
-        self.clamp_backlinks_scroll(scene, &layout);
-        for pane in [Pane::Primary, Pane::Section] {
-            self.update_scroll(scene, pane);
-        }
-        if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
-            let area = self.area(&frame, page, &text);
-            let cursor = scene.focus == Pane::Primary && cursor_visible;
-            draw_page(canvas, fonts, scene, page, &area, cursor);
-        }
-        if let Some(panel) = layout.backlinks {
-            self.draw_backlinks(canvas, fonts, scene, &layout, panel, cursor_visible, hover);
-        }
-        for pane in [Pane::Primary, Pane::Section] {
-            let Some(gutter) = scene.gutter_of(pane, &layout) else {
-                continue;
-            };
-            draw_gutter_background(canvas, theme, gutter);
-            self.draw_separators(canvas, scene, pane, gutter);
-            let Some(frame) = self.frame(scene, pane) else {
-                continue;
-            };
-            Rect {
-                y: frame.clip.y,
-                h: frame.clip.h,
-                ..gutter
+        self.update_scroll(scene, Pane::Primary);
+        self.update_scroll(scene, Pane::Section);
+        self.update_right_scroll(scene, &layout);
+
+        self.draw_main(canvas, fonts, scene, &layout, cursor_visible, hover);
+        if let Some(panel) = layout.right {
+            if scene.picking.is_some() {
+                self.draw_pick(canvas, fonts, scene, hover);
+            } else {
+                self.draw_sections(canvas, fonts, scene, &layout, panel, cursor_visible, hover);
             }
-            .clip(canvas);
-            for label in self.labels(scene, pane) {
-                let hovered = *hover
-                    == Hit::LinkLabel {
-                        pane,
-                        line: label.line,
-                    };
-                let color = theme.accent.0;
-                let (x, top) = (label.x, label.row_top);
-                draw_link(
+        }
+        self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
+        for panel in [Panel::Main, Panel::Right] {
+            if let Some(bar) = self.scrollbar(scene, panel) {
+                draw_scrollbar(
                     canvas,
-                    &mut fonts.link,
-                    scene.metrics,
-                    LINK_LABEL,
-                    x,
-                    top,
-                    color,
-                    hovered,
+                    theme,
+                    &bar,
+                    *hover == Hit::Scrollbar(panel, BarPart::Thumb),
                 );
             }
-            canvas.reset_clip();
-        }
-        if let Some(rect) = layout.index {
-            draw_index(canvas, fonts, scene, rect, hover);
         }
         self.follow_cursor = false;
     }
 
-    /// Dotted lines between the paragraphs of the editor in `pane`, from
-    /// the text's left edge to the far side of its gutter.
-    fn draw_separators(&self, canvas: &mut Canvas, scene: &Scene, pane: Pane, gutter: Rect) {
-        let Some((frame, page, text)) = self.editor(scene, pane) else {
-            return;
+    /// The main panel: paragraph backgrounds (hover, highlight, unlink),
+    /// then the page.
+    fn draw_main(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        layout: &Layout,
+        cursor_visible: bool,
+        hover: &Hit,
+    ) {
+        let theme = scene.theme;
+        let bands = self.main_bands(scene);
+        let unlinkable = if scene.expanded.is_some() {
+            scene.unlinkable()
+        } else {
+            Vec::new()
         };
-        let m = scene.metrics;
-        let area = self.area(&frame, page, &text);
-        Rect {
-            x: frame.clip.x,
-            w: gutter.right() - frame.clip.x,
-            ..frame.clip
-        }
-        .clip(canvas);
-        let gap = m.px(PARAGRAPH_GAP);
-        let step = m.px(DOT_SPACING).max(2.0) as usize;
-        let dot = m.px(1.0).max(1.0) as i32;
-        let paragraphs = text.lines.iter().skip(1);
-        for line in paragraphs.take(text.lines.len().saturating_sub(2)) {
-            let y = (area.origin + line.bottom + gap / 2.0).floor() as i32;
-            for x in (frame.x as i32..gutter.right() as i32).step_by(step) {
-                canvas.fill_rect(x, y, dot, dot, scene.theme.dim.0);
-            }
+        let unlink = mix(theme.important.0, theme.background.0, UNLINK_TINT);
+        let gutter = layout.gutter;
+        layout.main.clip(canvas);
+        for &(line, top, bottom) in &bands {
+            let hovered = matches!(hover, Hit::Band(l) | Hit::MainParagraph(l) if *l == line);
+            let color = if unlinkable.contains(&line) {
+                unlink
+            } else if hovered || scene.highlight == Some(line) {
+                theme.highlight.0
+            } else {
+                continue;
+            };
+            let band = Rect {
+                y: top,
+                h: bottom - top,
+                ..layout.main
+            };
+            band.fill(canvas, color);
         }
         canvas.reset_clip();
+        // The gutter: surface, with the hovered paragraph's band.
+        gutter.fill(canvas, theme.surface.0);
+        if let Hit::Band(line) = hover {
+            if let Some(&(_, top, bottom)) = bands.iter().find(|b| b.0 == *line) {
+                let band = Rect {
+                    y: top,
+                    h: bottom - top,
+                    ..gutter
+                };
+                band.fill(canvas, theme.highlight.0);
+            }
+        }
+        if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
+            let area = self.area(&frame, page, &text);
+            let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
+            draw_page(canvas, fonts, scene, page, &area, cursor);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_backlinks(
+    fn draw_sections(
         &self,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
@@ -757,28 +1173,24 @@ impl Screen {
             panel.clip(canvas);
             let pad = m.px(PADDING);
             let max = ((panel.w - 2.0 * pad) / m.advance).max(1.0) as usize;
-            let lines = ["Paragraphs that link to", "this note appear here."];
+            let lines = ["Notes linked to this", "paragraph appear here."];
             for (i, text) in lines.iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height;
                 let text = truncate(text, max);
-                draw_chars(
-                    canvas,
-                    &mut fonts.regular,
-                    m,
-                    &text,
-                    panel.x + pad,
-                    top,
-                    theme.dim.0,
-                );
+                let x = panel.x + pad;
+                draw_chars(canvas, &mut fonts.regular, m, &text, x, top, theme.dim.0);
             }
             canvas.reset_clip();
             return;
         }
         for (i, section) in sections.iter().enumerate() {
-            let Some(page) = scene.document.page(&section.page) else {
+            let Some(page) = scene.document.page(&section.connection.page) else {
                 continue;
             };
             let r = section.rect;
+            if r.bottom() < panel.y || r.y > panel.bottom() {
+                continue;
+            }
             panel.clip(canvas);
             if *hover == Hit::Section(i) && !section.expanded {
                 r.fill(canvas, theme.highlight.0);
@@ -797,45 +1209,158 @@ impl Screen {
                 r.bottom() as i32 - 1,
                 r.w as i32,
                 1,
-                theme.line.0,
+                theme.control.0,
             );
             canvas.reset_clip();
             if section.expanded {
                 if let Some((frame, page, text)) = self.editor(scene, Pane::Section) {
                     let area = self.area(&frame, page, &text);
-                    let cursor = scene.focus == Pane::Section && cursor_visible;
+                    let clip = area.clip.intersect(&panel);
+                    let area = TextArea { clip, ..area };
+                    let cursor = scene.focus == Focus::Pane(Pane::Section) && cursor_visible;
                     draw_page(canvas, fonts, scene, page, &area, cursor);
                 }
             } else if section.body.h > 0.0 {
-                draw_context(canvas, fonts, m, theme, page, section);
+                draw_context(canvas, fonts, scene, page, section, panel);
             }
         }
     }
 
-    fn clamp_backlinks_scroll(&mut self, scene: &Scene, layout: &Layout) {
-        let Some(panel) = layout.backlinks else {
-            self.backlinks_scroll = 0.0;
+    /// The note being picked from, whole, with the hovered paragraph
+    /// highlighted.
+    fn draw_pick(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, hover: &Hit) {
+        let Some((page, text, header, body)) = self.pick_view(scene) else {
             return;
         };
-        let saved = self.backlinks_scroll;
-        self.backlinks_scroll = 0.0;
-        let total: f32 = self.sections(scene, layout).iter().map(|s| s.rect.h).sum();
-        self.backlinks_scroll = saved.clamp(0.0, (total - panel.h).max(0.0));
+        let (m, theme) = (scene.metrics, scene.theme);
+        header.fill(canvas, theme.surface.0);
+        let pad = m.px(SECTION_PAD);
+        let max = ((header.w - 2.0 * pad) / m.advance).max(1.0) as usize;
+        let prompt = truncate(
+            "Click a paragraph to link it; the title links the note",
+            max,
+        );
+        let top = header.y + (header.h - m.line_height) / 2.0;
+        draw_chars(
+            canvas,
+            &mut fonts.regular,
+            m,
+            &prompt,
+            header.x + pad,
+            top,
+            theme.dim.0,
+        );
+        let area = self.pick_area(&text, body, m);
+        if let Hit::Pick(line) = hover {
+            if let Some(l) = text.lines.get(*line) {
+                let gap = m.px(PARAGRAPH_GAP) / 2.0;
+                body.clip(canvas);
+                Rect {
+                    y: area.origin + l.top - gap,
+                    h: l.bottom - l.top + 2.0 * gap,
+                    ..body
+                }
+                .fill(canvas, theme.highlight.0);
+                canvas.reset_clip();
+            }
+        }
+        draw_page(canvas, fonts, scene, page, &area, false);
+    }
+
+    fn draw_labels(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        layout: &Layout,
+        cursor_visible: bool,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let visible = layout.gutter;
+        let join = m.px(LABEL_JOIN);
+        for label in self.labels(scene, layout) {
+            let r = label.rect;
+            visible.clip(canvas);
+            r.fill(canvas, theme.background.0);
+            canvas.stroke_rect(
+                r.x as i32,
+                r.y as i32,
+                r.w as i32,
+                r.h as i32,
+                theme.control.0,
+            );
+            // The thick side joins the box to its section.
+            Rect {
+                x: r.right() - join,
+                w: join,
+                ..r
+            }
+            .fill(canvas, theme.control.0);
+            let area = label.area(m);
+            let area = TextArea {
+                clip: area.clip.intersect(&visible),
+                ..area
+            };
+            let editing = scene.focus == Focus::Label(label.link);
+            let color = theme.text.0;
+            area.draw_text(canvas, fonts, m, &label.buffer, theme.selection.0, |_| {
+                LineStyle::plain(color)
+            });
+            if editing && cursor_visible {
+                area.draw_cursor(canvas, m, &label.buffer, theme.text.0);
+            }
+            canvas.reset_clip();
+        }
+    }
+
+    /// Keeps the section list scrolled within range, and shows a link
+    /// whose section was asked for.
+    fn update_right_scroll(&mut self, scene: &Scene, layout: &Layout) {
+        let Some(panel) = layout.right else {
+            self.right_scroll = 0.0;
+            return;
+        };
+        if let Some(link) = self.reveal.take() {
+            let saved = self.right_scroll;
+            self.right_scroll = 0.0;
+            let sections = self.sections(scene, layout);
+            self.right_scroll = saved;
+            if let Some(s) = sections.iter().find(|s| s.connection.link == link) {
+                let top = s.rect.y - panel.y;
+                if top < self.right_scroll {
+                    self.right_scroll = top;
+                } else if top + s.rect.h > self.right_scroll + panel.h {
+                    self.right_scroll = top + s.rect.h - panel.h;
+                }
+            }
+        }
+        let total = {
+            let saved = self.right_scroll;
+            self.right_scroll = 0.0;
+            let total = self.sections_height(scene, layout);
+            self.right_scroll = saved;
+            total
+        };
+        self.right_scroll = self.right_scroll.clamp(0.0, (total - panel.h).max(0.0));
     }
 
     /// Clamps the scroll position of the page in `pane`, first bringing
-    /// the cursor into view if it has focus and that was requested.
+    /// the cursor into view if it has focus and that was requested. The
+    /// main panel scrolls until its text is gone.
     fn update_scroll(&mut self, scene: &Scene, pane: Pane) {
         let Some((frame, page, text)) = self.editor(scene, pane) else {
             return;
         };
-        let follow = scene.focus == pane && self.follow_cursor;
+        let follow = scene.focus == Focus::Pane(pane) && self.follow_cursor;
         let m = scene.metrics;
         let scroll = self.scrolls(pane).entry(page.id().clone()).or_default();
         if follow {
             *scroll = text.follow(*scroll, page.cursor(), frame.view, m);
         }
-        *scroll = text.clamp_scroll(*scroll, frame.view);
+        *scroll = match pane {
+            Pane::Primary => scroll.clamp(0.0, text.height),
+            Pane::Section => text.clamp_scroll(*scroll, frame.view),
+        };
     }
 }
 
@@ -881,7 +1406,8 @@ fn draw_page(
 }
 
 /// A section's header: the page title, and when collapsed to just the
-/// header, the linking paragraph after it.
+/// header, the linked paragraph after it. An accent bar marks the header
+/// of a link to the whole note, and the whole expanded section.
 fn draw_section_header(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
@@ -893,11 +1419,16 @@ fn draw_section_header(
 ) {
     let h = section.header;
     h.fill(canvas, theme.surface.0);
-    if section.expanded {
-        let bar = m.px(LINK_BAR_WIDTH).max(1.0);
+    let bar = m.px(LINK_BAR_WIDTH).max(1.0);
+    if section.expanded || section.connection.line == 0 {
+        let height = if section.expanded {
+            section.rect.h
+        } else {
+            h.h
+        };
         Rect {
             w: bar,
-            h: section.rect.h,
+            h: height,
             ..h
         }
         .fill(canvas, theme.accent.0);
@@ -913,51 +1444,47 @@ fn draw_section_header(
     let title = truncate(title, max);
     let title_len = title.chars().count();
     draw_chars(canvas, fonts.title(), m, &title, h.x + pad, top, color);
-    if header_only && title_len + 3 < max {
-        let snippet = format!("· {}", page.buffer().line(section.line));
+    let line = section.connection.line;
+    if header_only && line > 0 && title_len + 3 < max {
+        let snippet = format!("· {}", page.buffer().line(line));
         let snippet = truncate(&snippet, max - title_len - 1);
         let x = h.x + pad + (title_len + 1) as f32 * m.advance;
         draw_chars(canvas, &mut fonts.regular, m, &snippet, x, top, theme.dim.0);
     }
 }
 
-/// The linking paragraph of a collapsed section with as much of its page
+/// The linked paragraph of a collapsed section with as much of its page
 /// around it as fits; the rest of the page is dimmed.
 fn draw_context(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
-    m: &Metrics,
-    theme: &Theme,
+    scene: &Scene,
     page: &Page,
     section: &SectionBox,
+    panel: Rect,
 ) {
-    let body = section.body;
-    let pad = m.px(SECTION_PAD);
-    let text = page_layout(page, columns(body, pad, m), m);
-    let view = body.h - 2.0 * pad;
-    let Some(linked) = text.lines.get(section.line) else {
-        return;
-    };
-    // Centre the linking paragraph; never show the title (the header does).
-    let first = text.lines.get(1).map_or(0.0, |l| l.top);
-    let centred = (linked.top + linked.bottom) / 2.0 - view / 2.0;
-    let offset = centred.min(text.height - view).max(first);
+    let (m, theme) = (scene.metrics, scene.theme);
+    let body = section.body.intersect(&panel);
+    let (text, x, origin) = Screen::context(scene, page, section);
     let area = TextArea {
         layout: &text,
-        x: body.x + pad,
-        origin: body.y + pad - offset,
+        x,
+        origin,
         clip: body,
     };
-    body.clip(canvas);
-    let bar = m.px(LINK_BAR_WIDTH).max(1.0);
-    Rect {
-        x: body.x,
-        y: area.origin + linked.top,
-        w: bar,
-        h: linked.bottom - linked.top,
+    let linked_line = section.connection.line;
+    if let Some(linked) = text.lines.get(linked_line).filter(|_| linked_line > 0) {
+        body.clip(canvas);
+        let bar = m.px(LINK_BAR_WIDTH).max(1.0);
+        Rect {
+            x: section.body.x,
+            y: area.origin + linked.top,
+            w: bar,
+            h: linked.bottom - linked.top,
+        }
+        .fill(canvas, theme.accent.0);
+        canvas.reset_clip();
     }
-    .fill(canvas, theme.accent.0);
-    canvas.reset_clip();
     // Context drawn without selection: it is not being edited.
     let unselected = TextBuffer::from_lines(page.buffer().lines().to_vec());
     area.draw_text(canvas, fonts, m, &unselected, theme.selection.0, |line| {
@@ -968,55 +1495,22 @@ fn draw_context(
                     spans: Vec::new(),
                 }
             }
-            l if l == section.line => theme.text.0,
+            l if l == linked_line || linked_line == 0 => theme.text.0,
             _ => theme.dim.0,
         };
         LineStyle::plain(color)
     });
 }
 
-fn draw_gutter_background(canvas: &mut Canvas, theme: &Theme, g: Rect) {
-    g.fill(canvas, theme.surface.0);
-    let (x, y, w, h) = (g.x as i32, g.y as i32, g.w as i32, g.h as i32);
-    canvas.fill_rect(x, y, 1, h, theme.line.0);
-    canvas.fill_rect(x + w - 1, y, 1, h, theme.line.0);
-}
-
-fn draw_index(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, rect: Rect, hover: &Hit) {
-    let (m, theme) = (scene.metrics, scene.theme);
-    rect.fill(canvas, theme.surface.0);
-    canvas.fill_rect(rect.x as i32, rect.y as i32, 1, rect.h as i32, theme.line.0);
-    rect.clip(canvas);
-
-    let pad = m.px(INDEX_ENTRY_PAD);
-    let entry_height = m.line_height + 2.0 * pad;
-    let x = rect.x + m.px(PADDING);
-    let max_chars = ((rect.w - 2.0 * m.px(PADDING) - 2.0 * pad) / m.advance).max(1.0) as usize;
-    for (i, id) in scene.workspace.index().iter().enumerate() {
-        let top = rect.y + m.px(PADDING) + i as f32 * entry_height;
-        if top > rect.bottom() {
-            break;
-        }
-        if *hover == Hit::IndexEntry(i) {
-            let w = rect.w - 2.0 * m.px(PADDING) + 2.0 * pad;
-            Rect {
-                x: x - pad,
-                y: top,
-                w,
-                h: entry_height,
-            }
-            .fill(canvas, theme.highlight.0);
-        }
-        let title = scene.document.page(id).map_or("", Page::title);
-        let (label, color) = if title.trim().is_empty() {
-            ("Untitled", theme.dim.0)
-        } else {
-            (title, theme.text.0)
-        };
-        let label = truncate(label, max_chars);
-        draw_chars(canvas, &mut fonts.regular, m, &label, x, top + pad, color);
-    }
-    canvas.reset_clip();
+/// A blocky scrollbar: a surface track and a solid thumb.
+fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, hovered: bool) {
+    bar.track.fill(canvas, theme.surface.0);
+    let thumb = if hovered {
+        theme.dim.0
+    } else {
+        theme.control.0
+    };
+    bar.thumb.fill(canvas, thumb);
 }
 
 /// `text` cut to `max` chars, ending in an ellipsis if shortened.
@@ -1087,7 +1581,8 @@ mod tests {
             page.apply(EditCommand::Newline, 90);
             page.insert(p);
         }
-        let child = doc.create_link(&root, 1).unwrap();
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let child = doc.create_linked_page(&root, 1).unwrap();
         doc.page_mut(&child).unwrap().insert("Child\nbody");
         (doc, root, child)
     }
@@ -1097,7 +1592,6 @@ mod tests {
         ws: &'a Workspace,
         m: &'a Metrics,
         theme: &'a Theme,
-        expanded: Option<&'a NodeId>,
     ) -> Scene<'a> {
         Scene {
             document: doc,
@@ -1106,33 +1600,42 @@ mod tests {
             metrics: m,
             width: 1000.0,
             height: 600.0,
-            expanded,
-            focus: Pane::Primary,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            picking: None,
+            highlight: None,
+            label_edit: None,
         }
     }
 
+    fn workspace(doc: &Document, primary: &NodeId) -> Workspace {
+        Workspace::new(doc, std::slice::from_ref(primary), &[])
+    }
+
     #[test]
-    fn layout_has_editor_and_gutter_alone_then_backlinks_and_index() {
+    fn layout_has_scrollbars_on_the_left_of_both_panels() {
         let m = test_metrics();
-        let gutter_w = 40.0 + 2.0 * GUTTER_PAD;
-        let one = Layout::new(1000.0, 500.0, 1, false, &m);
+        let gutter_w = GUTTER_PAD + 40.0 + 2.0 * LABEL_PAD + LABEL_JOIN;
+        let one = Layout::new(1000.0, 500.0, false, 4, &m);
+        assert_eq!(one.main_bar.x, 0.0);
+        assert_eq!(one.main.x, SCROLLBAR);
         assert_eq!(one.gutter.right(), 1000.0);
         assert_eq!(one.gutter.w, gutter_w);
-        assert_eq!((one.backlinks, one.index), (None, None));
+        assert_eq!((one.right, one.right_bar), (None, None));
 
-        let two = Layout::new(1000.0, 500.0, 2, false, &m);
-        let backlinks = two.backlinks.unwrap();
-        let index = two.index.unwrap();
-        assert_eq!(two.gutter.x, two.editor.w);
-        assert_eq!(backlinks.x, two.gutter.right());
-        assert_eq!(index.right(), 1000.0);
-        assert_eq!(index.w, INDEX_WIDTH);
-        assert_eq!(two.section_gutter, None);
+        let two = Layout::new(1000.0, 500.0, true, 4, &m);
+        let (bar, right) = (two.right_bar.unwrap(), two.right.unwrap());
+        assert_eq!(bar.x, two.main.right());
+        assert_eq!(two.gutter.x, bar.right());
+        assert_eq!(right.x, two.gutter.right());
+        assert_eq!(right.right(), 1000.0);
 
-        let expanded = Layout::new(1000.0, 500.0, 2, true, &m);
-        let gutter = expanded.section_gutter.unwrap();
-        assert_eq!(gutter.x, expanded.backlinks.unwrap().right());
-        assert_eq!(expanded.index.unwrap().x, gutter.right());
+        let wide = Layout::new(1000.0, 500.0, true, 30, &m);
+        assert_eq!(
+            wide.gutter.w,
+            gutter_w + 260.0,
+            "the gutter grows with labels"
+        );
     }
 
     #[test]
@@ -1153,11 +1656,11 @@ mod tests {
     #[test]
     fn clicking_text_places_the_cursor() {
         let (doc, root, _) = linked_document(&["first", "second"]);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&root));
+        let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme, None);
+        let scene = scene(&doc, &ws, &m, &theme);
         let y = PADDING + 20.0 + TITLE_GAP + 5.0;
-        let x = PADDING + 2.0 * 10.0;
+        let x = SCROLLBAR + PADDING + 2.0 * 10.0;
         assert_eq!(
             Screen::default().hit(&scene, x, y),
             Hit::Text {
@@ -1168,39 +1671,35 @@ mod tests {
     }
 
     #[test]
-    fn link_labels_sit_beside_non_empty_paragraphs() {
+    fn the_gutter_beside_a_paragraph_is_its_band() {
         let (doc, root, _) = linked_document(&["first", "", "third"]);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&root));
+        let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme, None);
+        let scene = scene(&doc, &ws, &m, &theme);
         let screen = Screen::default();
-        let labels = screen.labels(&scene, Pane::Primary);
-        let lines: Vec<usize> = labels.iter().map(|l| l.line).collect();
-        assert_eq!(lines, [1, 3]);
-        let first_row = PADDING + 20.0 + TITLE_GAP;
-        assert_eq!(labels[0].row_top, first_row, "level with its paragraph");
         let gutter = scene.layout().gutter;
-        assert!(gutter.contains(labels[0].x, first_row));
-        let (x, y) = (labels[0].x + 20.0, first_row + 10.0);
+        let x = gutter.x + 2.0;
+        let first = PADDING + 20.0 + TITLE_GAP + 5.0;
+        assert_eq!(screen.hit(&scene, x, first), Hit::Band(1));
+        assert_eq!(screen.hit(&scene, x, PADDING + 5.0), Hit::Band(0));
+        let empty = first + 20.0 + PARAGRAPH_GAP;
         assert_eq!(
-            screen.hit(&scene, x, y),
-            Hit::LinkLabel {
-                pane: Pane::Primary,
-                line: 1
-            }
+            screen.hit(&scene, x, empty),
+            Hit::Nothing,
+            "empty paragraph"
         );
-        assert_eq!(screen.hit(&scene, x, first_row + 200.0), Hit::Nothing);
     }
 
     #[test]
-    fn backlinks_list_paragraphs_linking_to_the_primary_page() {
+    fn sections_list_the_current_paragraphs_connections() {
         let (doc, root, child) = linked_document(&["first", "second"]);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&child));
+        let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme, None);
+        let scene = scene(&doc, &ws, &m, &theme);
         let screen = Screen::default();
-        assert_eq!(screen.section(&scene, 0), Some((root.clone(), 1)));
-        let panel = scene.layout().backlinks.unwrap();
+        let section = screen.section(&scene, 0).unwrap();
+        assert_eq!((section.page, section.line), (child, 0));
+        let panel = scene.layout().right.unwrap();
         assert_eq!(
             screen.hit(&scene, panel.x + 20.0, panel.y + 30.0),
             Hit::Section(0)
@@ -1208,44 +1707,116 @@ mod tests {
     }
 
     #[test]
-    fn an_expanded_section_is_an_editor_with_its_own_gutter() {
-        let (doc, root, child) = linked_document(&["first", "second"]);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&child));
+    fn each_section_has_a_label_box_joined_to_it() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.set_label(link, "a reason");
+        let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme, Some(&root));
+        let scene = scene(&doc, &ws, &m, &theme);
         let screen = Screen::default();
-        assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&root));
-        let frame = screen.frame(&scene, Pane::Section).unwrap();
-        let hit = screen.hit(&scene, frame.x + 1.0, frame.top + 1.0);
+        let layout = scene.layout();
+        let labels = screen.labels(&scene, &layout);
+        assert_eq!(labels.len(), 1);
+        let rect = labels[0].rect;
+        assert_eq!(rect.right(), layout.gutter.right(), "touches the section");
+        assert_eq!(rect.w, label_width(9, &m), "the text and the cursor");
+        let hit = screen.hit(&scene, rect.x + LABEL_PAD + 1.0, rect.y + LABEL_PAD + 1.0);
         assert_eq!(
             hit,
+            Hit::Label {
+                link,
+                cursor: Cursor { line: 0, col: 0 }
+            }
+        );
+    }
+
+    #[test]
+    fn long_labels_wrap_at_thirty_columns() {
+        let m = test_metrics();
+        let (text, columns) = label_layout(&TextBuffer::from_text(&"word ".repeat(10)), &m);
+        assert_eq!(columns, LABEL_MAX_COLUMNS);
+        assert_eq!(text.lines[0].rows.len(), 2);
+        let (_, empty) = label_layout(&TextBuffer::new(), &m);
+        assert_eq!(empty, LABEL_MIN_COLUMNS);
+    }
+
+    #[test]
+    fn expanded_sections_turn_main_clicks_into_link_targets() {
+        let (mut doc, root, child) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let link = doc.links()[0].id;
+        doc.page_mut(&child).unwrap().set_cursor(Cursor::default());
+        let (m, theme) = (test_metrics(), Theme::default());
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.expanded = Some(link);
+        let screen = Screen::default();
+        assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&child));
+        assert_eq!(
+            scene.unlinkable(),
+            [1],
+            "the child's title is linked to line 1"
+        );
+        let y = PADDING + 20.0 + TITLE_GAP + 5.0;
+        assert_eq!(
+            screen.hit(&scene, SCROLLBAR + 30.0, y),
+            Hit::MainParagraph(1)
+        );
+        let frame = screen.frame(&scene, Pane::Section).unwrap();
+        assert_eq!(
+            screen.hit(&scene, frame.x + 1.0, frame.top + 1.0),
             Hit::Text {
                 pane: Pane::Section,
                 cursor: Cursor { line: 0, col: 0 }
             }
         );
-        assert!(scene.layout().section_gutter.is_some());
-        assert_eq!(screen.labels(&scene, Pane::Section).len(), 2);
     }
 
     #[test]
-    fn index_entries_are_hit_by_row() {
-        let (mut doc, root, _) = linked_document(&["a"]);
-        let third = doc.create_page();
-        doc.page_mut(&third).unwrap().insert("Third");
-        let ws = Workspace::new(&doc, &[root]);
+    fn picking_shows_a_note_whole() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme, None);
-        let index = scene.layout().index.unwrap();
-        let entry = 20.0 + 2.0 * INDEX_ENTRY_PAD;
-        let x = index.x + 20.0;
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.picking = Some(&child);
         let screen = Screen::default();
-        assert_eq!(screen.hit(&scene, x, PADDING + 1.0), Hit::IndexEntry(0));
+        let panel = scene.layout().right.unwrap();
+        let header = Screen::header_height(&m);
+        let title = panel.y + header + PADDING + 5.0;
+        assert_eq!(screen.hit(&scene, panel.x + 40.0, title), Hit::Pick(0));
+        let body = title + 20.0 + TITLE_GAP;
+        assert_eq!(screen.hit(&scene, panel.x + 40.0, body), Hit::Pick(1));
+    }
+
+    #[test]
+    fn the_main_panel_scrolls_until_its_text_is_gone() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        screen.set_scroll(&scene, Panel::Main, 1e6);
+        let height = 20.0 + TITLE_GAP + 20.0 + PARAGRAPH_GAP;
+        assert_eq!(screen.scroll(&scene, Panel::Main), height);
+        let bar = screen.scrollbar(&scene, Panel::Main).unwrap();
+        assert_eq!(bar.thumb.bottom(), bar.track.bottom());
+        assert_eq!(bar.scroll_for(bar.track.y), 0.0);
+        let x = bar.track.x + 1.0;
         assert_eq!(
-            screen.hit(&scene, x, PADDING + entry + 1.0),
-            Hit::IndexEntry(1)
+            screen.hit(&scene, x, bar.thumb.y + 1.0),
+            Hit::Scrollbar(Panel::Main, BarPart::Thumb)
         );
-        assert_eq!(screen.hit(&scene, x, PADDING + 5.0 * entry), Hit::Nothing);
+        assert_eq!(
+            screen.hit(&scene, x, bar.track.y + 1.0),
+            Hit::Scrollbar(Panel::Main, BarPart::Before)
+        );
+    }
+
+    #[test]
+    fn mixing_colors() {
+        assert_eq!(mix(0xff0000, 0x0000ff, 256), 0xff0000);
+        assert_eq!(mix(0xff0000, 0x0000ff, 0), 0x0000ff);
+        assert_eq!(mix(0xff0000, 0xffffff, 128), 0xff7f7f);
     }
 
     #[test]
@@ -1254,7 +1825,7 @@ mod tests {
         assert_eq!(truncate("a long title", 6), "a lon…");
     }
 
-    fn render(scene: &Scene, fonts: &mut Fonts, screen: &mut Screen) -> Vec<u32> {
+    fn render(scene: &Scene, fonts: &mut Fonts, screen: &mut Screen, hover: &Hit) -> Vec<u32> {
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         screen.draw(
@@ -1262,52 +1833,68 @@ mod tests {
             scene,
             fonts,
             true,
-            &Hit::Nothing,
+            hover,
         );
         pixels
     }
 
     #[test]
-    fn drawing_shows_labels_separators_backlinks_selection_and_index() {
-        let (mut doc, _, child) = linked_document(&["first", "second"]);
-        let page = doc.page_mut(&child).unwrap();
-        page.insert("\nmore");
-        page.apply(EditCommand::Select(Motion::Left), 90);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&child));
+    fn drawing_shows_sections_labels_scrollbars_and_selection() {
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        let page = doc.page_mut(&root).unwrap();
+        page.apply(EditCommand::Select(Motion::Right), 90);
+        let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme, None);
-        let pixels = render(&scene, &mut fonts, &mut Screen::default());
-        assert!(pixels.contains(&theme.accent.0), "link bar and labels");
+        let scene = scene(&doc, &ws, &m, &theme);
+        let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Band(1));
+        assert!(pixels.contains(&theme.accent.0), "the whole-note link bar");
         assert!(pixels.contains(&theme.selection.0), "selection is drawn");
         assert!(
-            pixels.contains(&theme.surface.0),
-            "gutter, headers and index"
+            pixels.contains(&theme.control.0),
+            "scrollbars and label boxes"
         );
-        // The separator between the child's two paragraphs crosses the
-        // gutter, which is otherwise surface colored.
-        let gutter = scene.layout().gutter;
-        let mid = (gutter.x + gutter.w / 2.0) as usize;
-        let column = (0..600).map(|y| pixels[y * 1000 + mid]);
-        assert!(column.clone().any(|c| c == theme.dim.0), "separator dots");
+        assert!(pixels.contains(&theme.highlight.0), "the hovered band");
+    }
+
+    #[test]
+    fn linked_main_paragraphs_turn_red_while_a_section_is_expanded() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        // The link is to the whole child note: its title.
+        doc.page_mut(&child)
+            .unwrap()
+            .set_cursor(Cursor { line: 0, col: 0 });
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.expanded = Some(doc.links()[0].id);
+        scene.focus = Focus::Pane(Pane::Section);
+        let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
+        let red = mix(theme.important.0, theme.background.0, UNLINK_TINT);
+        assert!(pixels.contains(&red));
     }
 
     #[test]
     fn follow_cursor_scrolls_the_focused_page() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let (doc, root, _) = linked_document(&refs);
-        let ws = Workspace::new(&doc, std::slice::from_ref(&root));
+        let (mut doc, root, _) = linked_document(&refs);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 60, col: 0 });
+        let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme, None);
+        let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen {
             follow_cursor: true,
             ..Screen::default()
         };
-        render(&scene, &mut fonts, &mut screen);
+        render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(screen.scroll_of(Pane::Primary, &root) > 0.0);
         assert!(!screen.follow_cursor);
     }
