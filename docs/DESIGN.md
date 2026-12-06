@@ -24,8 +24,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 ```
 ┌─────────────┐     ┌──────────────────────┐     ┌─────────┐
 │ GUI frontend│     │                      │     │  TUI    │
-│   (FLTK)    │────▶│   core (notegraph)   │◀────│frontend │
-│  or other   │     │  document model      │     │(ratatui)│
+│(winit+soft- │────▶│   core (notegraph)   │◀────│frontend │
+│  buffer)    │     │  document model      │     │(ratatui)│
 └─────────────┘     │  markdown rendering  │     └─────────┘
                     │  layout/index logic  │
                     │  JSON Canvas I/O     │
@@ -35,10 +35,15 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Core library** (`crates/notegraph-core`): pure document model, paragraph/page
   graph, subject links, JSON Canvas serialization, markdown parsing, text
   wrapping/layout math. No UI types, no windowing, no GPU. Fully unit-tested.
-- **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): FLTK via
-  fltk-rs. The editor is a custom-drawn widget (not `Fl_Text_Editor`) so
-  wrapping, paragraph blocks and markdown preview can be painted freely.
-  It maps FLTK key events to core `EditCommand`s and draws core state.
+- **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): no widget
+  toolkit. winit provides the window and input, softbuffer presents a
+  CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
+  the fontconfig `monospace` font, and smithay-clipboard reads the Wayland
+  clipboard. Modules: `canvas` (rect fill, glyph-mask blending), `text`
+  (font loading, glyph cache, measurement), `keymap` (winit keys →
+  `EditCommand`), `editor` (state, blink timer, painting; no winit types),
+  `main` (event loop). Everything is painted by hand, so wrapping, paragraph
+  blocks and markdown preview need no toolkit support.
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -79,23 +84,25 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 ## Technology
 
-**Chosen stack: Rust + FLTK (fltk-rs)** — option 1 in
-`docs/TECH_OPTIONS.md`, which lists the evaluated options (Rust/Go stacks,
+**This branch: Rust + winit + softbuffer (hand-rolled)** — option 3 in
+`docs/TECH_OPTIONS.md`, built as an alternative to the FLTK frontend (option
+1) for comparison. `docs/TECH_OPTIONS.md` which lists the evaluated options (Rust/Go stacks,
 GUI toolkits, software vs GPU rendering) and the rationale. Low RAM is the
 deciding factor; GPU-based toolkits are ruled out.
 
 ## Display server: Wayland only (for now)
 
-notegraph is a **Wayland-first** project. The GUI is built against FLTK's
-Wayland backend only; **X11 is intentionally ignored for now** — it is not
-built, tested or supported. Do not spend effort on X11-specific behavior or
-fixes until this section says otherwise.
+notegraph is a **Wayland-first** project. The GUI is built against Wayland
+only; **X11 is intentionally ignored for now** — it is not built, tested or
+supported. Do not spend effort on X11-specific behavior or fixes until this
+section says otherwise.
 
-- fltk is built with the `use-wayland` feature, and `.cargo/config.toml` sets
-  `CFLTK_WAYLAND_ONLY=1` so FLTK compiles without its X11 backend. Removing
-  that variable produces a hybrid Wayland/X11 build if X11 is ever needed.
-- FLTK's Wayland backend draws with cairo and lays out text with pango, so
-  those are required dependencies (the `no-pango` feature is not an option).
+- winit and softbuffer are built with only their `wayland` and
+  `wayland-dlopen` features. libwayland, libxkbcommon and libfontconfig are
+  loaded at runtime, so building needs no system `-dev` packages.
+- No client-side decoration crate is enabled: KDE draws server-side
+  decorations. Compositors that require client-side decorations (GNOME) get
+  winit's minimal fallback frame.
 - GUI tests run under a headless Wayland compositor (e.g. sway with
   `WLR_BACKENDS=headless`), not Xvfb.
 

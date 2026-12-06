@@ -98,3 +98,31 @@ The file-backed part is mostly cairo/pango/glib/harfbuzz/fontconfig, which a
 KDE/Wayland session already has mapped in other processes. Private memory
 (anon + window buffers) is ~11 MB, so the < 10 MB target is not met yet;
 reducing it (fontconfig/pango caches, buffer count) is follow-up work.
+
+## Option 3 prototype (branch `claude/winit-softbuffer-frontend`)
+
+The same notepad milestone rebuilt without FLTK, to compare against option 1.
+Deviations from option 3 as listed above, both for RAM:
+
+- **ab_glyph** instead of cosmic-text. cosmic-text indexes every installed
+  font and brings a full shaping stack; ab_glyph parses one font lazily.
+  Complex-script shaping and font fallback are not available yet.
+- **No tiny-skia**: filled rectangles and glyph-mask blending are a few
+  lines of code (`canvas.rs`).
+
+Measured under identical conditions (release build, headless sway,
+window tiled to 1024×768):
+
+| Metric | FLTK (option 1) | winit + softbuffer (option 3) |
+| --- | --- | --- |
+| Binary size (stripped, LTO) | ~0.9 MB | ~1.5 MB |
+| RSS total | ~23.4 MB | ~12.9 MB |
+| — private heap/anon | ~5.7 MB | ~1.7 MB |
+| — window buffers (wl_shm) | ~4.9 MB | ~6.1 MB |
+| — file-backed shared libraries | ~12.7 MB | ~5.0 MB |
+| Build-time system packages | C++ toolchain, cmake, wayland/pango/cairo `-dev` | none (Rust + linker) |
+
+Private memory (anon + window buffers) is ~7.8 MB for option 3 against
+~10.6 MB for FLTK, inside the < 10 MB target. Most of what remains is the
+two full-window framebuffers, which scale with window size; drawing only
+damaged regions into a single buffer is the next lever.

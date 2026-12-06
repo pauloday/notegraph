@@ -14,22 +14,11 @@ features — built for the absolute minimum RAM and disk usage.
 
 ## Building
 
-notegraph targets **Wayland** (X11 is not supported for now). On
-Debian/Ubuntu, install the build dependencies:
-
-```bash
-sudo apt install build-essential cmake libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libegl-dev libpango1.0-dev libcairo2-dev
-```
-
-On Fedora (including atomic variants such as Bazzite, inside a
-`toolbox`/`distrobox` container):
-
-```bash
-sudo dnf install gcc-c++ libstdc++-static cmake wayland-devel wayland-protocols-devel libxkbcommon-devel dbus-devel mesa-libEGL-devel pango-devel cairo-devel fontconfig-devel
-```
-
-`libstdc++-static` provides `libsupc++.a`, which fltk links statically;
-without it linking fails with `unable to find library -lsupc++`.
+notegraph targets **Wayland** (X11 is not supported for now). Building
+needs only a Rust toolchain and a C linker (`cc`); no system `-dev`
+packages. At runtime it loads libwayland-client, libxkbcommon and
+libfontconfig, which every Wayland desktop already has, and uses the
+desktop's `monospace` font.
 
 Then build, test and run:
 
@@ -39,7 +28,7 @@ cargo run --release
 ```
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
-model) and `crates/notegraph-gui` (FLTK frontend, binary `notegraph`).
+model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).
 
 ## Docs
 
