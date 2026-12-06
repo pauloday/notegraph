@@ -40,13 +40,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
   the fontconfig `monospace` font (bold for titles), and smithay-clipboard
   reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
-  glyph-mask blending), `text` (font loading, glyph cache), `view` (panel
+  glyph-mask blending), `text` (font loading, glyph cache), `view` (column
   layout, painting and hit testing; no winit types), `keymap` (winit keys →
   commands), `blink`, `storage` (file location, atomic saves) and `app`
   (event loop).
 - **Core modules**: `buffer` (text + per-line links + cursor), `page`
   (title + paragraphs, wrapped cursor movement), `document` (pages, links,
-  subjects), `workspace` (panel order and focus), `wrap` (word wrap in
+  subjects), `workspace` (most-recently-opened order: primary page and index), `wrap` (word wrap in
   columns), `jsoncanvas` (file format and node layout).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
@@ -80,45 +80,60 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 ## UI behavior (GUI)
 
-- 1 page: single blank editor, like notepad.
-- 2 pages: two editor panels.
-- 3+ pages: two editor panels + an index column listing remaining pages in
-  opened order.
-- Left editor = most recently created/opened page; right = second most
-  recent. Focus switching does not swap panels; only creating/opening a page
-  shifts them. A page pushed out of focus goes to the top of the index.
-- Typing wraps at ~90 columns regardless of window width; a border appears
-  around the paragraph block once wrapping is active.
-- Enter finalizes the current paragraph: it is de-emphasized (faded
-  background) and becomes clickable. Clicking it shifts the current panel
-  right and opens a new linked page editor on the left.
-- The "current" paragraph is the one holding the page's cursor; every other
-  non-empty paragraph is faded and clickable. Hovering highlights it and
-  shows a hand pointer. Clicking a paragraph that already links somewhere
-  reopens that page instead of creating one. Linked paragraphs carry a blue
-  bar on their left edge.
-- **Ctrl+click** places the cursor in any paragraph (to edit a finished
-  one) without following its link. Arrow keys also move into finished
-  paragraphs.
+- **Layout**, left to right: the **editor** (the primary page), a **link
+  gutter**, the **backlinks** panel and the **index**. With a single page
+  only the editor and its gutter are shown, like notepad. The editor and
+  backlinks share the width evenly; the index is a fixed-width column.
+- The editor behaves like a regular text editor: clicking places the
+  cursor, dragging or Shift+click selects, a double-click selects a word,
+  Shift+arrows extend the selection, Ctrl+arrows move by word and
+  Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
+  Delete, Enter and paste replace the selection. Ctrl+A selects all,
+  Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
+- **Link gutter.** Beside each non-empty paragraph sits a chain-link
+  button. If the paragraph has no link, clicking it creates a new page
+  linked from the paragraph and opens it in the editor; if it has one
+  (the button is filled with the accent color), it opens the linked page.
+- **Backlinks.** The middle panel lists every paragraph (in any page) that
+  links to the primary page, one section each, splitting the height evenly
+  (with a minimum height, scrolling beyond it). A section shows the source
+  page's title, then the linking paragraph centred, marked with an accent
+  bar, with as much of the surrounding page in dim text as fits.
+- Clicking a section **expands** it into an editor for that page, with the
+  cursor at the end of the linking paragraph; the other sections shrink to
+  a header line (title · paragraph). While a section is expanded a second
+  link gutter appears between the backlinks and the index with buttons for
+  that page's paragraphs. Clicking the primary editor, pressing Esc or
+  opening another page collapses it.
+- **Index.** Every other page, most recently opened first. Clicking one
+  opens it in the editor; the page it replaces goes to the top of the
+  index.
+- **Empty notes are not kept.** A page with no text and no subjects is
+  deleted (with any link to it) when another page replaces it in the
+  editor, and is never written to the file.
+- Typing wraps at ~90 columns regardless of window width, or narrower when
+  a column is too small for that.
 - The `# ` title prefix appears once the page has any text, so a brand new
   notepad shows nothing but the cursor.
-- Clicking a page in the index opens it in the left editor (everything else
-  shifts right). Clicking in an editor focuses it without moving pages.
-- Up/Down move by wrapped row and keep the screen column. Paragraphs wrap at
-  90 columns, or narrower when a panel is too small for that.
+- Up/Down move by wrapped row and keep the screen column.
 - Notes autosave one second after the last change, on Ctrl+S and on exit,
   to `notegraph [FILE]` or by default
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
-- **Right-click menu** holds every command for now: Copy (the paragraph
-  under the pointer, until there is a text selection), Paste, Add subject…,
-  Open…, Settings, and a "Subjects" list of the focused page's subjects.
+- **Right-click menu** holds every command for now: Cut, Copy (the
+  selection), Paste, Add subject…, Delete "title"…, Open…, Settings, and a
+  "Subjects" list of the page's subjects. The page is the one under the
+  pointer (editor, backlink section or index entry), else the primary page.
   Clicking a subject opens that subject's page (a page titled with the
   subject), creating it if none exists. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
+- **Delete "title"…** asks for confirmation in a centred dialog (Cancel, or
+  Delete in the important color; Enter confirms, Esc cancels). The page and
+  every link to it are removed; the next most recently opened page takes
+  its place in the editor.
 - **Pickers.** Add subject… and the font setting share one control: a
   search field at the top of the window over a scrollable list. Typing
   filters the list fuzzily (characters in order, word starts and runs rank
@@ -149,8 +164,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     `monospace`. A button at the end of the line opens a picker of the
     installed monospace families. A name that is not installed keeps the
     current font.
-  - Colors (`#rrggbb` or `#rgb`) for everything the app draws, each with a
-    swatch that shows the value as you type (crossed out while invalid).
+  - Ten colors (`#rrggbb` or `#rgb`), each with a swatch that shows the
+    value as you type (crossed out while invalid): `background`, `surface`
+    (gutters, headers, index, buttons), `text`, `dim` (secondary text,
+    setting names), `faint` (comments, hints), `line` (borders), `accent`
+    (links, the expanded section), `highlight` (hover), `selection` and
+    `important` (destructive actions). Colors are reused across roles where
+    contrast allows. Names from earlier versions are dropped from the file
+    when Settings is opened.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 

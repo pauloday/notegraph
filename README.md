@@ -5,8 +5,8 @@ features — built for the absolute minimum RAM and disk usage.
 
 - Launch into a blinking cursor; paragraphs wrap at ~90 columns with a live
   markdown preview.
-- Enter finalizes a paragraph; paragraphs link directionally to pages, and
-  pages carry tag-like **subjects**.
+- Paragraphs link directionally to pages, and pages carry tag-like
+  **subjects**.
 - Storage is [JSON Canvas](https://jsoncanvas.org/spec/1.0/) with extensions
   for paragraph→page links and subjects.
 - The core is frontend-agnostic: GUI first (Linux/KDE), TUI and other GUI
@@ -38,19 +38,23 @@ file, created if missing), by default
 `$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
-- Click a finished (faded) paragraph to open a new page linked from it; the
-  page you were on moves to the right. Ctrl+click edits a paragraph instead.
-- With three or more pages, the rightmost column lists the rest; click one
-  to open it.
-- Ctrl+V pastes, Ctrl+S saves immediately.
-- Right-click for the menu: Copy, Paste, Add subject…, Open… (another
+  Editing works like any text editor: click, drag or Shift+arrows to
+  select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
+- The link button beside a paragraph creates a new page linked from it (or
+  opens the page it already links to).
+- The middle column lists the paragraphs that link to the current page,
+  with their context; click one to edit that page in place.
+- The right column lists every other page; click one to open it. Empty
+  pages are discarded when you leave them.
+- Right-click for the menu: Cut, Copy, Paste, Add subject…, Delete
+  (with confirmation), Open… (another
   canvas file), Settings, and the page's subjects (click one to open its
   page). Add subject… suggests subjects used elsewhere: type to search,
   Tab to complete, Enter to add.
 - Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
   you type in the Settings editor: `font_size`, `font` (empty for the
   system font; the button at the end of the line lists installed fonts)
-  and every color.
+  and ten colors.
 - Text follows the desktop's font settings (hinting and subpixel order
   from fontconfig, as set by KDE) and is drawn at the display's physical
   resolution, including fractional scales.
