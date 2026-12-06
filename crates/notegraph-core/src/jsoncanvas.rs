@@ -75,8 +75,7 @@ impl Canvas {
 
     /// Parses a JSON Canvas file.
     pub fn from_json(json: &str) -> Result<Self, CanvasError> {
-        let Value::Object(mut top) = serde_json::from_str(json).map_err(CanvasError::Json)?
-        else {
+        let Value::Object(mut top) = serde_json::from_str(json).map_err(CanvasError::Json)? else {
             return Err(CanvasError::Format("top level is not an object"));
         };
         let nodes = take_array(&mut top, "nodes")?;
@@ -85,7 +84,12 @@ impl Canvas {
             .get("notegraph")
             .and_then(|n| n.get("open"))
             .and_then(Value::as_array)
-            .map(|ids| ids.iter().filter_map(Value::as_str).map(NodeId::from).collect())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(NodeId::from)
+                    .collect()
+            })
             .unwrap_or_default();
         top.remove("notegraph");
 

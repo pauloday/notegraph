@@ -75,7 +75,10 @@ mod tests {
 
     #[test]
     fn breaks_after_spaces() {
-        assert_eq!(rows_of("the quick brown fox", 10), ["the quick ", "brown fox"]);
+        assert_eq!(
+            rows_of("the quick brown fox", 10),
+            ["the quick ", "brown fox"]
+        );
         assert_eq!(rows_of("aaa bbb ccc", 4), ["aaa ", "bbb ", "ccc"]);
     }
 

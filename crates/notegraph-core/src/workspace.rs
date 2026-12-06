@@ -141,7 +141,12 @@ mod tests {
         ws.open(&ids[3], None);
         assert_eq!(
             ws.order(),
-            [ids[3].clone(), ids[0].clone(), ids[1].clone(), ids[2].clone()]
+            [
+                ids[3].clone(),
+                ids[0].clone(),
+                ids[1].clone(),
+                ids[2].clone()
+            ]
         );
     }
 
