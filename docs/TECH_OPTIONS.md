@@ -79,27 +79,13 @@ widget limits bite, and the same core drives a future ratatui TUI.
 
 ## Decision
 
-**Option 1 (Rust + FLTK) is confirmed** as the v1 stack, targeting
-**Wayland only** (X11 ignored for now; see "Display server" in
-`docs/DESIGN.md`).
+**Option 3 (Rust + winit + softbuffer, hand-rolled rendering) is the v1
+stack**, targeting **Wayland only** (X11 ignored for now; see "Display
+server" in `docs/DESIGN.md`). Option 1 (FLTK) was built first and measured;
+option 3 replaced it after the comparison below roughly halved RSS and
+removed every build-time system dependency.
 
-First measurement (basic notepad milestone: one window, custom-drawn editor,
-blinking cursor; release build, headless sway, 800×600 window):
-
-| Metric | Value |
-| --- | --- |
-| Binary size (stripped, LTO) | ~0.9 MB |
-| RSS total | ~23 MB |
-| — private heap/anon | ~6 MB |
-| — shared window buffers (wl_shm) | ~5 MB |
-| — file-backed shared libraries | ~13 MB |
-
-The file-backed part is mostly cairo/pango/glib/harfbuzz/fontconfig, which a
-KDE/Wayland session already has mapped in other processes. Private memory
-(anon + window buffers) is ~11 MB, so the < 10 MB target is not met yet;
-reducing it (fontconfig/pango caches, buffer count) is follow-up work.
-
-## Option 3 prototype (branch `claude/winit-softbuffer-frontend`)
+## Option 1 vs option 3 measurements
 
 The same notepad milestone rebuilt without FLTK, to compare against option 1.
 Deviations from option 3 as listed above, both for RAM:
@@ -126,3 +112,7 @@ Private memory (anon + window buffers) is ~7.8 MB for option 3 against
 ~10.6 MB for FLTK, inside the < 10 MB target. Most of what remains is the
 two full-window framebuffers, which scale with window size; drawing only
 damaged regions into a single buffer is the next lever.
+
+With the full v1 editor (three pages, two editors and the index on screen)
+RSS stays at ~13.2 MB (~1.9 MB private heap); the binary is ~1.6 MB with
+serde_json added for the file format.

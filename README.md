@@ -20,12 +20,29 @@ packages. At runtime it loads libwayland-client, libxkbcommon and
 libfontconfig, which every Wayland desktop already has, and uses the
 desktop's `monospace` font.
 
-Then build, test and run:
+Build, test and run:
 
 ```bash
 cargo test --workspace
 cargo run --release
 ```
+
+## Using it
+
+```bash
+notegraph [FILE]
+```
+
+Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
+file, created if missing), by default
+`$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
+
+- The first line of a page is its title; each Enter starts a new paragraph.
+- Click a finished (faded) paragraph to open a new page linked from it; the
+  page you were on moves to the right. Ctrl+click edits a paragraph instead.
+- With three or more pages, the rightmost column lists the rest; click one
+  to open it.
+- Ctrl+V pastes, Ctrl+S saves immediately.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
 model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).

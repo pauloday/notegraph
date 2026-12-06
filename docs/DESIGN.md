@@ -38,12 +38,16 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): no widget
   toolkit. winit provides the window and input, softbuffer presents a
   CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
-  the fontconfig `monospace` font, and smithay-clipboard reads the Wayland
-  clipboard. Modules: `canvas` (rect fill, glyph-mask blending), `text`
-  (font loading, glyph cache, measurement), `keymap` (winit keys →
-  `EditCommand`), `editor` (state, blink timer, painting; no winit types),
-  `main` (event loop). Everything is painted by hand, so wrapping, paragraph
-  blocks and markdown preview need no toolkit support.
+  the fontconfig `monospace` font (bold for titles), and smithay-clipboard
+  reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
+  glyph-mask blending), `text` (font loading, glyph cache), `view` (panel
+  layout, painting and hit testing; no winit types), `keymap` (winit keys →
+  commands), `blink`, `storage` (file location, atomic saves) and `app`
+  (event loop).
+- **Core modules**: `buffer` (text + per-line links + cursor), `page`
+  (title + paragraphs, wrapped cursor movement), `document` (pages, links,
+  subjects), `workspace` (panel order and focus), `wrap` (word wrap in
+  columns), `jsoncanvas` (file format and node layout).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -51,9 +55,16 @@ prompt, verbatim). This document summarizes the design derived from it.
 ## Data model
 
 - Storage format is [JSON Canvas](https://jsoncanvas.org/spec/1.0/) with
-  extensions: text nodes carry `title`, `text`, `subjects` (array of
-  strings), and paragraph-level links from specific paragraphs to other
-  node ids.
+  these extensions (see `crates/notegraph-core/src/jsoncanvas.rs`):
+  - text node `title`: the page title; `text` holds the paragraphs, one
+    per line;
+  - text node `subjects`: array of subject strings;
+  - edge `fromParagraph`: zero-based paragraph index of `fromNode` that
+    links to `toNode` (edges also carry `fromSide: right`, `toSide: left`
+    so other viewers draw them sensibly);
+  - top-level `notegraph.open`: page ids in most-recently-opened order.
+  Other nodes, edges and fields from other apps are preserved on save. Text
+  nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
 - A **paragraph** is a block of text separated by Enter. Each paragraph can
@@ -61,8 +72,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph → paragraph).
 - A **subject** is a tag-like string on a page. If another page's title
   matches that string, the two pages become linked.
-- Node `x`/`y` coordinates are computed by an automatic layout algorithm so
-  the file renders sensibly in other JSON Canvas viewers. There is no
+- Node `x`/`y` coordinates are computed on every save: pages form a
+  left-to-right tree along paragraph links (linked pages one column to the
+  right, starting level with their source), unlinked pages start new trees
+  below. There is no
   drag-and-drop editor (a node viewer may come later).
 
 ## UI behavior (GUI)
@@ -79,16 +92,34 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Enter finalizes the current paragraph: it is de-emphasized (faded
   background) and becomes clickable. Clicking it shifts the current panel
   right and opens a new linked page editor on the left.
+- The "current" paragraph is the one holding the page's cursor; every other
+  non-empty paragraph is faded and clickable. Hovering highlights it and
+  shows a hand pointer. Clicking a paragraph that already links somewhere
+  reopens that page instead of creating one. Linked paragraphs carry a blue
+  bar on their left edge.
+- **Ctrl+click** places the cursor in any paragraph (to edit a finished
+  one) without following its link. Arrow keys also move into finished
+  paragraphs.
+- The `# ` title prefix appears once the page has any text, so a brand new
+  notepad shows nothing but the cursor.
+- Clicking a page in the index opens it in the left editor (everything else
+  shifts right). Clicking in an editor focuses it without moving pages.
+- Up/Down move by wrapped row and keep the screen column. Paragraphs wrap at
+  90 columns, or narrower when a panel is too small for that.
+- Notes autosave one second after the last change, on Ctrl+S and on exit,
+  to `notegraph [FILE]` or by default
+  `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
+  rename). A file that exists but fails to parse is never overwritten: the
+  app refuses to start.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 
 ## Technology
 
-**This branch: Rust + winit + softbuffer (hand-rolled)** — option 3 in
-`docs/TECH_OPTIONS.md`, built as an alternative to the FLTK frontend (option
-1) for comparison. `docs/TECH_OPTIONS.md` which lists the evaluated options (Rust/Go stacks,
-GUI toolkits, software vs GPU rendering) and the rationale. Low RAM is the
-deciding factor; GPU-based toolkits are ruled out.
+**Chosen stack: Rust + winit + softbuffer (hand-rolled rendering)** —
+option 3 in `docs/TECH_OPTIONS.md`, which lists the evaluated options and
+the measurements behind the choice. Low RAM is the deciding factor;
+GPU-based toolkits are ruled out.
 
 ## Display server: Wayland only (for now)
 
