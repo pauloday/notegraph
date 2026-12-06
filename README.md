@@ -40,8 +40,8 @@ file, created if missing), by default
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
   select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
-- The link button beside a paragraph creates a new page linked from it (or
-  opens the page it already links to).
+- The "link" beside a paragraph creates a new page linked from it; a
+  paragraph can link to any number of pages.
 - The middle column lists the paragraphs that link to the current page,
   with their context; click one to edit that page in place.
 - The right column lists every other page; click one to open it. Empty
@@ -52,9 +52,12 @@ file, created if missing), by default
   page). Add subject… suggests subjects used elsewhere: type to search,
   Tab to complete, Enter to add.
 - Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
-  you type in the Settings editor: `font_size`, `font` (empty for the
-  system font; the button at the end of the line lists installed fonts)
-  and ten colors.
+  you type in the Settings editor. Lines like `$font_size = 16` are
+  settings (only the value is editable); everything else is a comment.
+  There are `font_size`, `font` (click the name to pick an installed
+  font), `link_font`, `link_size`, `link_style` (bold, italic, underline
+  or plain) and nine colors. The header links reset to defaults (with
+  confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
   from fontconfig, as set by KDE) and is drawn at the display's physical
   resolution, including fractional scales.

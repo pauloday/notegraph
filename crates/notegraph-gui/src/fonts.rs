@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use fontconfig::{
     list_fonts, Fontconfig, ObjectSet, Pattern, FC_FAMILY, FC_FILE, FC_HINT_STYLE, FC_INDEX,
-    FC_LCD_FILTER, FC_MONO, FC_RGBA, FC_SPACING, FC_STYLE,
+    FC_LCD_FILTER, FC_MONO, FC_RGBA, FC_SLANT, FC_SLANT_ITALIC, FC_SPACING, FC_WEIGHT,
+    FC_WEIGHT_BOLD,
 };
 
 /// The generic family fontconfig maps to the desktop's monospace font.
@@ -48,14 +49,39 @@ pub struct RenderOptions {
     pub hinting: bool,
 }
 
-/// The regular and (if installed) bold faces of a family, and how to
-/// render them.
+/// The faces of a family, and how to render them. Bold and italic faces
+/// are `None` when the family has none (fontconfig would substitute
+/// another face).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FamilyFiles {
     pub family: String,
     pub regular: FontFile,
     pub bold: Option<FontFile>,
+    pub italic: Option<FontFile>,
+    pub bold_italic: Option<FontFile>,
     pub options: RenderOptions,
+}
+
+impl FamilyFiles {
+    /// The face for `bold` and `italic`, falling back to the nearest one
+    /// installed. The flag says whether italic is real (else the caller
+    /// slants the upright face).
+    pub fn face(&self, bold: bool, italic: bool) -> (&FontFile, bool) {
+        let bold_face = || self.bold.as_ref().filter(|_| bold);
+        match (italic, bold) {
+            (true, true) => self
+                .bold_italic
+                .as_ref()
+                .or(self.italic.as_ref())
+                .map(|f| (f, true))
+                .unwrap_or((bold_face().unwrap_or(&self.regular), false)),
+            (true, false) => self
+                .italic
+                .as_ref()
+                .map_or((&self.regular, false), |f| (f, true)),
+            (false, _) => (bold_face().unwrap_or(&self.regular), true),
+        }
+    }
 }
 
 /// KDE's "Fixed width" font family from `kdeglobals`, if set.
@@ -103,36 +129,42 @@ pub fn locate(family: &str) -> Option<FamilyFiles> {
 /// The regular and bold faces of `family`. With `exact`, `None` unless
 /// fontconfig found that very family.
 fn load_family(fc: &Fontconfig, family: &str, exact: bool) -> Option<FamilyFiles> {
-    let (found, regular, options) = matched(fc, family, None)?;
+    let (found, regular, options) = matched(fc, family, false, false)?;
     if exact && !found.eq_ignore_ascii_case(family) {
         return None;
     }
-    let bold = matched(fc, &found, Some("Bold"))
-        .filter(|(bold_family, file, _)| bold_family == &found && file != &regular)
-        .map(|(_, file, _)| file);
+    let variant = |bold, italic| {
+        matched(fc, &found, bold, italic)
+            .filter(|(variant_family, file, _)| variant_family == &found && file != &regular)
+            .map(|(_, file, _)| file)
+    };
     Some(FamilyFiles {
+        bold: variant(true, false),
+        italic: variant(false, true),
+        bold_italic: variant(true, true).filter(|f| Some(f) != variant(true, false).as_ref()),
         family: found,
         regular,
-        bold,
         options,
     })
 }
 
-/// fontconfig's best match for `family` and `style`: the matched family,
-/// its file and the render options configured for it.
+/// fontconfig's best match for `family`, bold and/or italic: the matched
+/// family, its file and the render options configured for it.
 fn matched(
     fc: &Fontconfig,
     family: &str,
-    style: Option<&str>,
+    bold: bool,
+    italic: bool,
 ) -> Option<(String, FontFile, RenderOptions)> {
     let mut pattern = Pattern::new(fc).ok()?;
     pattern
         .add_string(FC_FAMILY, &CString::new(family).ok()?)
         .ok()?;
-    if let Some(style) = style {
-        pattern
-            .add_string(FC_STYLE, &CString::new(style).ok()?)
-            .ok()?;
+    if bold {
+        pattern.add_integer(FC_WEIGHT, FC_WEIGHT_BOLD).ok()?;
+    }
+    if italic {
+        pattern.add_integer(FC_SLANT, FC_SLANT_ITALIC).ok()?;
     }
     let found = pattern.font_match().ok()?;
     let name = found.get_string(FC_FAMILY).ok()?.to_owned();
@@ -207,6 +239,28 @@ mod tests {
             .all(|w| w[0].to_lowercase() <= w[1].to_lowercase()));
         let first = locate(&families[0]).expect("listed families can be loaded");
         assert!(first.family.eq_ignore_ascii_case(&families[0]));
+    }
+
+    #[test]
+    fn faces_fall_back_to_the_nearest_installed_one() {
+        let file = |name: &str| FontFile {
+            path: PathBuf::from(name),
+            index: 0,
+        };
+        let mut family = FamilyFiles {
+            family: "F".into(),
+            regular: file("r"),
+            bold: Some(file("b")),
+            italic: None,
+            bold_italic: None,
+            options: RenderOptions::default(),
+        };
+        assert_eq!(family.face(true, false), (&file("b"), true));
+        assert_eq!(family.face(false, true), (&file("r"), false), "slanted");
+        assert_eq!(family.face(true, true), (&file("b"), false));
+        family.italic = Some(file("i"));
+        assert_eq!(family.face(true, true), (&file("i"), true));
+        assert_eq!(family.face(false, true), (&file("i"), true));
     }
 
     #[test]

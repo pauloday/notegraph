@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::settings::{complete, default_settings, FONT};
+use notegraph_core::settings::{complete, default_settings, LINK_FONT};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, NodeId, Settings, Workspace,
 };
@@ -26,10 +26,11 @@ use crate::canvas::Canvas;
 use crate::dialog;
 use crate::fonts;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
+use crate::link::LinkFont;
 use crate::overlay::{
     draw_status, Confirm, ConfirmButton, Menu, MenuAction, MenuSpec, PickItem, Picker,
-    SettingsClick, SettingsEditor,
 };
+use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit};
 use crate::storage;
 use crate::text::FontError;
 use crate::view::{Fonts, Hit, Metrics, Pane, Scene, Screen};
@@ -77,7 +78,14 @@ enum Mode {
         picker: Picker,
         page: NodeId,
     },
-    Settings(SettingsEditor),
+    Settings(Box<SettingsEditor>),
+}
+
+/// Where a left-button drag selects text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Pane(Pane),
+    Settings,
 }
 
 /// What a key press does in a [`Picker`].
@@ -108,11 +116,11 @@ pub struct App {
     expanded: Option<NodeId>,
     /// The pane with keyboard focus.
     focus: Pane,
-    /// The pane being drag-selected in while the left button is held.
-    drag: Option<Pane>,
+    /// Where text is being drag-selected while the left button is held.
+    drag: Option<Target>,
     /// When and where the last left click placed the cursor, to detect
     /// double-clicks.
-    last_click: Option<(Instant, Pane, Cursor)>,
+    last_click: Option<(Instant, Target, Cursor)>,
     blink: Blink,
     modifiers: ModifiersState,
     pointer: PhysicalPosition<f64>,
@@ -132,14 +140,18 @@ impl App {
         let settings_path = storage::settings_path();
         let mut status = None;
         let mut settings = match storage::read_settings(&settings_path) {
-            Ok(text) => Settings::parse(text.as_deref().unwrap_or(""), &Settings::default()),
+            // `complete` also upgrades a file from before `$` settings.
+            Ok(text) => {
+                let text = complete(text.as_deref().unwrap_or(""));
+                Settings::parse(&text, &Settings::default())
+            }
             Err(err) => {
                 let message = format!("Could not read {}: {err}", settings_path.display());
                 status = Some((message, Instant::now()));
                 Settings::default()
             }
         };
-        let fonts = match Fonts::load(&settings.font, settings.font_size) {
+        let mut fonts = match Fonts::load(&settings.font, settings.font_size) {
             Ok(fonts) => fonts,
             Err(err) => {
                 status = Some((format!("{err}; using the system font"), Instant::now()));
@@ -147,6 +159,16 @@ impl App {
                 Fonts::load("", settings.font_size)?
             }
         };
+        match load_link_font(&settings, &fonts.family, settings.font_size) {
+            Ok(link) => fonts.link = link,
+            Err(err) => {
+                status = Some((
+                    format!("{err}; using the text font for links"),
+                    Instant::now(),
+                ));
+                settings.link_font.clear();
+            }
+        }
         let system_font = fonts::locate("").map_or_else(|| fonts.family.clone(), |f| f.family);
         let workspace = Workspace::new(&file.document, &file.open);
         let mut app = Self {
@@ -182,8 +204,11 @@ impl App {
     /// Re-derives font sizes from the display scale and the settings.
     fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
-        self.fonts.set_size(self.settings.font_size * scale as f32);
-        self.metrics = Metrics::new(&mut self.fonts, scale as f32);
+        let size = self.settings.font_size;
+        let link_size = self.settings.link_size.unwrap_or(size);
+        let scale = scale as f32;
+        self.fonts.set_size(size * scale, link_size * scale);
+        self.metrics = Metrics::new(&mut self.fonts, scale);
     }
 
     /// Switches to new settings. A font that is not installed (yet: it
@@ -192,10 +217,23 @@ impl App {
         if settings == self.settings {
             return;
         }
-        if settings.font != self.settings.font {
-            match Fonts::load(&settings.font, settings.font_size * self.scale as f32) {
+        let px = settings.font_size * self.scale as f32;
+        let font_changed = settings.font != self.settings.font;
+        if font_changed {
+            match Fonts::load(&settings.font, px) {
                 Ok(fonts) => self.fonts = fonts,
                 Err(_) => settings.font = self.settings.font.clone(),
+            }
+        }
+        let link_changed = settings.link_font != self.settings.link_font
+            || settings.link_style != self.settings.link_style;
+        if font_changed || link_changed {
+            match load_link_font(&settings, &self.fonts.family, px) {
+                Ok(link) => self.fonts.link = link,
+                Err(_) => {
+                    settings.link_font = self.settings.link_font.clone();
+                    settings.link_style = self.settings.link_style;
+                }
             }
         }
         self.settings = settings;
@@ -271,10 +309,7 @@ impl App {
             let mut canvas = Canvas::new(&mut buffer, size.width as usize, size.height as usize);
             match &mut self.mode {
                 Mode::Settings(editor) => {
-                    editor.draw(&mut canvas, fonts, m, theme, h, cursor, system_font);
-                    if let Some(picker) = &editor.picker {
-                        picker.draw(&mut canvas, fonts, m, theme, w, h, cursor);
-                    }
+                    editor.draw(&mut canvas, fonts, m, theme, (w, h), cursor, system_font);
                 }
                 mode => {
                     // The picker owns the cursor while it is open.
@@ -465,9 +500,7 @@ impl App {
             self.collapse();
         }
         self.focus = pane;
-        let double = self
-            .last_click
-            .is_some_and(|(at, p, c)| now - at < DOUBLE_CLICK && p == pane && c == cursor);
+        let double = self.is_double_click(Target::Pane(pane), cursor, now);
         let shift = self.modifiers.shift_key();
         if let Some(id) = self.focused_page() {
             if let Some(page) = self.file.document.page_mut(&id) {
@@ -478,9 +511,46 @@ impl App {
                 }
             }
         }
-        self.last_click = (!double).then_some((now, pane, cursor));
-        self.drag = (!double).then_some(pane);
+        self.press(Target::Pane(pane), cursor, double, now);
         self.after_input(now);
+    }
+
+    /// Whether a click at `cursor` in `target` completes a double-click.
+    fn is_double_click(&self, target: Target, cursor: Cursor, now: Instant) -> bool {
+        self.last_click
+            .is_some_and(|(at, t, c)| now - at < DOUBLE_CLICK && t == target && c == cursor)
+    }
+
+    /// Records a text click: a single click may start a drag or a
+    /// double-click; a double-click ends both.
+    fn press(&mut self, target: Target, cursor: Cursor, double: bool, now: Instant) {
+        self.last_click = (!double).then_some((now, target, cursor));
+        self.drag = (!double).then_some(target);
+    }
+
+    /// Extends the selection to the pointer while dragging.
+    fn drag_to_pointer(&mut self) {
+        match self.drag {
+            Some(Target::Pane(pane)) => self.drag_to(pane),
+            Some(Target::Settings) => self.drag_settings(),
+            None => {}
+        }
+    }
+
+    /// Extends the settings selection to the pointer, within one value.
+    fn drag_settings(&mut self) {
+        let (x, y) = self.pointer_xy();
+        let Mode::Settings(editor) = &mut self.mode else {
+            return;
+        };
+        let Some(cursor) = editor.text_at(x, y, &self.metrics) else {
+            return;
+        };
+        if editor.move_to(cursor, true) {
+            editor.follow_cursor = true;
+            self.blink.restart(Instant::now());
+            self.request_redraw();
+        }
     }
 
     /// Extends the selection to the pointer while dragging.
@@ -521,11 +591,11 @@ impl App {
         let (x, y) = self.pointer_xy();
         match self.screen.hit(&self.scene(), x, y) {
             Hit::Text { pane, cursor } => self.click_text(pane, cursor, now),
-            Hit::LinkButton { pane, line } => {
+            Hit::LinkLabel { pane, line } => {
                 let Some(from) = self.scene().page_in(pane).map(|p| p.id().clone()) else {
                     return;
                 };
-                if let Some(target) = self.file.document.follow_or_create_link(&from, line) {
+                if let Some(target) = self.file.document.create_link(&from, line) {
                     self.open_page(&target, now);
                 }
             }
@@ -544,7 +614,7 @@ impl App {
     fn page_at(&self, hit: &Hit) -> Option<NodeId> {
         let scene = self.scene();
         match hit {
-            Hit::Text { pane, .. } | Hit::LinkButton { pane, .. } => {
+            Hit::Text { pane, .. } | Hit::LinkLabel { pane, .. } => {
                 scene.page_in(*pane).map(|p| p.id().clone())
             }
             Hit::Section(index) => self.screen.section(&scene, *index).map(|(page, _)| page),
@@ -681,16 +751,126 @@ impl App {
         }
     }
 
-    /// The font picker: the system default, then every installed
-    /// monospace family.
-    fn font_picker(&self) -> Picker {
-        let system = PickItem {
-            label: format!("System default ({})", self.system_font),
+    /// The picker for font setting `name`: its default, then every
+    /// installed monospace family, with `current` selected.
+    fn font_picker(&self, name: &str, current: &str) -> Picker {
+        let default = PickItem {
+            label: font_default_label(name, &self.system_font),
             value: String::new(),
         };
         let families = fonts::monospace_families().into_iter().map(PickItem::plain);
-        let items = std::iter::once(system).chain(families).collect();
-        Picker::new("Font:", items, false, "No matching fonts")
+        let items = std::iter::once(default).chain(families).collect();
+        let label = if name == LINK_FONT {
+            "Link font:"
+        } else {
+            "Font:"
+        };
+        Picker::new(label, items, false, "No matching fonts").with_value(current)
+    }
+
+    /// An edit key in the settings editor (no picker or dialog open).
+    fn settings_key(
+        &mut self,
+        editor: &mut SettingsEditor,
+        shortcut: Option<Shortcut>,
+        command: Option<EditCommand>,
+    ) {
+        let before = editor.text();
+        match shortcut {
+            Some(Shortcut::Paste) => {
+                if let Some(text) = self.clipboard_text() {
+                    editor.insert(&text);
+                }
+            }
+            Some(Shortcut::Copy | Shortcut::Cut) => {
+                let text = editor.selected_text();
+                if !text.is_empty() {
+                    self.copy(&text);
+                    if shortcut == Some(Shortcut::Cut) {
+                        editor.apply(EditCommand::Delete);
+                    }
+                }
+            }
+            Some(Shortcut::SelectAll) => editor.apply(EditCommand::SelectAll),
+            Some(Shortcut::Save) => {}
+            None => {
+                if let Some(command) = command {
+                    editor.apply(command);
+                }
+            }
+        }
+        let after = editor.text();
+        if after != before {
+            let path = editor.path().to_path_buf();
+            self.settings_changed(&after, &path);
+        }
+    }
+
+    /// A left click in the settings editor. The editor goes back into
+    /// `self.mode` unless the click closed it.
+    fn settings_click(&mut self, mut editor: Box<SettingsEditor>, x: f32, y: f32, now: Instant) {
+        let (width, height) = self.window_size();
+        let m = &self.metrics;
+        if let Some((name, picker)) = editor.picker.take() {
+            match picker.item_at(x, y, width, height, m) {
+                Some(index) => {
+                    if let Some(font) = picker.value_at(index) {
+                        self.set_setting(&mut editor, name, &font);
+                    }
+                }
+                None if picker.contains(x, y, width, height, m) => {
+                    editor.picker = Some((name, picker));
+                }
+                // A click outside closes the picker.
+                None => {}
+            }
+        } else if let Some(dialog) = editor.confirm.take() {
+            match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.reset_settings(&mut editor),
+                Some(ConfirmButton::Cancel) => {}
+                // The dialog is modal: other clicks do nothing.
+                None => editor.confirm = Some(dialog),
+            }
+        } else {
+            match editor.hit(x, y, m) {
+                SettingsHit::Text(cursor) => {
+                    let double = self.is_double_click(Target::Settings, cursor, now);
+                    let moved = if double {
+                        editor.select_word(cursor)
+                    } else {
+                        editor.move_to(cursor, self.modifiers.shift_key())
+                    };
+                    // Clicks on comments and names place nothing.
+                    if moved || double {
+                        self.press(Target::Settings, cursor, double, now);
+                    }
+                }
+                SettingsHit::FontLink(name) => {
+                    let current = editor.value(name);
+                    editor.picker = Some((name, self.font_picker(name, &current)));
+                }
+                SettingsHit::Reset => {
+                    let lines = vec!["Reset all settings to their defaults?".to_owned()];
+                    editor.confirm = Some(Confirm::new(lines, "Reset"));
+                }
+                SettingsHit::Discard => {
+                    let original = editor.original().to_owned();
+                    let path = editor.path().to_path_buf();
+                    self.settings_changed(&original, &path);
+                    return;
+                }
+                SettingsHit::Close => return,
+                SettingsHit::Nothing => {}
+            }
+        }
+        self.mode = Mode::Settings(editor);
+    }
+
+    /// Puts every setting back to its default, after confirmation.
+    fn reset_settings(&mut self, editor: &mut SettingsEditor) {
+        editor.reset();
+        let path = editor.path().to_path_buf();
+        self.settings_changed(&editor.text(), &path);
     }
 
     /// Puts `value` into setting `name` in the settings editor.
@@ -727,7 +907,7 @@ impl App {
                 return;
             }
         };
-        self.mode = Mode::Settings(SettingsEditor::new(path, &text));
+        self.mode = Mode::Settings(Box::new(SettingsEditor::new(path, &text)));
         self.blink.restart(now);
     }
 
@@ -806,28 +986,36 @@ impl App {
                 return;
             }
             Mode::Settings(editor) => {
-                let over_button = editor.over_button(x, y, &self.metrics, &self.system_font);
-                let icon = match &mut editor.picker {
-                    Some(picker) => {
-                        let item = picker.item_at(x, y, width, height, &self.metrics);
-                        if picker.set_hover(item) {
-                            self.request_redraw();
-                        }
-                        CursorIcon::Default
+                let icon = if let Some((_, picker)) = &mut editor.picker {
+                    let item = picker.item_at(x, y, width, height, &self.metrics);
+                    if picker.set_hover(item) {
+                        self.request_redraw();
                     }
-                    None if over_button => CursorIcon::Pointer,
-                    None => CursorIcon::Text,
+                    CursorIcon::Default
+                } else if let Some(dialog) = &mut editor.confirm {
+                    let icon = confirm_hover(dialog, x, y);
+                    self.request_redraw();
+                    icon
+                } else {
+                    let hit = editor.hit(x, y, &self.metrics);
+                    let link = !matches!(hit, SettingsHit::Text(_) | SettingsHit::Nothing);
+                    let hover = if link { hit } else { SettingsHit::Nothing };
+                    if editor.hover != hover {
+                        editor.hover = hover;
+                        self.request_redraw();
+                    }
+                    match hit {
+                        SettingsHit::Text(_) => CursorIcon::Text,
+                        SettingsHit::Nothing => CursorIcon::Default,
+                        _ => CursorIcon::Pointer,
+                    }
                 };
                 self.set_cursor_icon(icon);
                 return;
             }
             Mode::ConfirmDelete { dialog, .. } => {
-                let button = dialog.button_at(x, y, width, height, &self.metrics);
-                if dialog.hover != button {
-                    dialog.hover = button;
-                    self.request_redraw();
-                }
-                let icon = button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer);
+                let icon = confirm_hover(dialog, x, y);
+                self.request_redraw();
                 self.set_cursor_icon(icon);
                 return;
             }
@@ -838,7 +1026,7 @@ impl App {
             return;
         }
         self.set_cursor_icon(match hover {
-            Hit::LinkButton { .. } | Hit::Section(_) | Hit::IndexEntry(_) => CursorIcon::Pointer,
+            Hit::LinkLabel { .. } | Hit::Section(_) | Hit::IndexEntry(_) => CursorIcon::Pointer,
             Hit::Text { .. } => CursorIcon::Text,
             Hit::Nothing => CursorIcon::Default,
         });
@@ -856,7 +1044,17 @@ impl App {
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::Subject { picker, .. } => Some(picker),
-            Mode::Settings(editor) => editor.picker.as_mut(),
+            Mode::Settings(editor) => match &mut editor.picker {
+                Some((_, picker)) => Some(picker),
+                None if editor.confirm.is_some() => return,
+                None => {
+                    editor.scroll_by(dy);
+                    self.drag_to_pointer();
+                    self.update_hover();
+                    self.request_redraw();
+                    return;
+                }
+            },
             Mode::Menu { .. } | Mode::ConfirmDelete { .. } => return,
         };
         if let Some(picker) = picker {
@@ -882,9 +1080,7 @@ impl App {
         };
         let (x, y) = self.pointer_xy();
         self.screen.scroll_by(&scene, x, y, dy);
-        if let Some(pane) = self.drag {
-            self.drag_to(pane);
-        }
+        self.drag_to_pointer();
         self.update_hover();
         self.request_redraw();
     }
@@ -908,8 +1104,7 @@ impl App {
                 self.request_redraw();
             }
             Mode::ConfirmDelete { dialog, page } => {
-                let (width, height) = self.window_size();
-                match dialog.button_at(x, y, width, height, &self.metrics) {
+                match dialog.button_at(x, y) {
                     Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
                     Some(ConfirmButton::Cancel) => {}
                     // The dialog is modal: other clicks do nothing.
@@ -935,29 +1130,8 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Mode::Settings(mut editor) => {
-                let (width, height) = self.window_size();
-                match editor.picker.take() {
-                    Some(picker) => match picker.item_at(x, y, width, height, &self.metrics) {
-                        Some(index) => {
-                            if let Some(font) = picker.value_at(index) {
-                                self.set_setting(&mut editor, FONT, &font);
-                            }
-                        }
-                        None if picker.contains(x, y, width, height, &self.metrics) => {
-                            editor.picker = Some(picker);
-                        }
-                        // A click outside closes the picker.
-                        None => {}
-                    },
-                    None => {
-                        let clicked = editor.click(x, y, &self.metrics, &self.system_font);
-                        if clicked == SettingsClick::FontButton {
-                            editor.picker = Some(self.font_picker());
-                        }
-                    }
-                }
-                self.mode = Mode::Settings(editor);
+            Mode::Settings(editor) => {
+                self.settings_click(editor, x, y, now);
                 self.blink.restart(now);
                 self.update_hover();
                 self.request_redraw();
@@ -1008,48 +1182,25 @@ impl App {
                 self.blink.restart(now);
             }
             Mode::Settings(mut editor) => {
-                let keep_open = match editor.picker.take() {
-                    Some(mut picker) => {
-                        match self.picker_key(&mut picker, event) {
-                            PickerKey::Stay => editor.picker = Some(picker),
-                            PickerKey::Close => {}
-                            PickerKey::Chosen(font) => self.set_setting(&mut editor, FONT, &font),
-                        }
-                        true
+                let keep_open = if let Some((name, mut picker)) = editor.picker.take() {
+                    match self.picker_key(&mut picker, event) {
+                        PickerKey::Stay => editor.picker = Some((name, picker)),
+                        PickerKey::Close => {}
+                        PickerKey::Chosen(font) => self.set_setting(&mut editor, name, &font),
                     }
-                    None if escape => false,
-                    None => {
-                        let before = editor.text();
-                        match shortcut {
-                            Some(Shortcut::Paste) => {
-                                if let Some(text) = self.clipboard_text() {
-                                    editor.insert(&text);
-                                }
-                            }
-                            Some(Shortcut::Copy | Shortcut::Cut) => {
-                                let text = editor.selected_text();
-                                if !text.is_empty() {
-                                    self.copy(&text);
-                                    if shortcut == Some(Shortcut::Cut) {
-                                        editor.apply(EditCommand::Delete);
-                                    }
-                                }
-                            }
-                            Some(Shortcut::SelectAll) => editor.apply(EditCommand::SelectAll),
-                            Some(Shortcut::Save) => {}
-                            None => {
-                                if let Some(command) = command {
-                                    editor.apply(command);
-                                }
-                            }
-                        }
-                        let after = editor.text();
-                        if after != before {
-                            let path = editor.path().to_path_buf();
-                            self.settings_changed(&after, &path);
-                        }
-                        true
+                    true
+                } else if let Some(dialog) = editor.confirm.take() {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Enter) => self.reset_settings(&mut editor),
+                        Key::Named(NamedKey::Escape) => {}
+                        _ => editor.confirm = Some(dialog),
                     }
+                    true
+                } else if escape {
+                    false
+                } else {
+                    self.settings_key(&mut editor, shortcut, command);
+                    true
                 };
                 if keep_open {
                     self.mode = Mode::Settings(editor);
@@ -1153,9 +1304,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = position;
-                if let Some(pane) = self.drag {
-                    self.drag_to(pane);
-                }
+                self.drag_to_pointer();
                 self.update_hover();
             }
             WindowEvent::CursorLeft { .. } => {
@@ -1215,4 +1364,22 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.gui = None;
     }
+}
+
+/// Updates a dialog's hovered link; the pointer shape for (`x`, `y`).
+fn confirm_hover(dialog: &mut Confirm, x: f32, y: f32) -> CursorIcon {
+    let button = dialog.button_at(x, y);
+    dialog.hover = button;
+    button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
+}
+
+/// The link font the settings ask for: `link_font`, or the text
+/// `family` when empty, in `link_style`, at `px`.
+fn load_link_font(settings: &Settings, family: &str, px: f32) -> Result<LinkFont, FontError> {
+    let link_family = if settings.link_font.is_empty() {
+        family
+    } else {
+        &settings.link_font
+    };
+    LinkFont::load(link_family, px, settings.link_style)
 }

@@ -16,6 +16,8 @@ use crate::fonts::{FontFile, LcdFilter, RenderOptions, Subpixel};
 
 /// How far x-height snapping may stretch glyphs vertically.
 const MAX_HINT_STRETCH: f32 = 0.12;
+/// Horizontal shift per pixel of height for slanted (faux italic) text.
+const SLANT: f32 = 0.2;
 
 /// A rasterized glyph placed relative to the pen position on the baseline:
 /// 8-bit coverage, one value per pixel or (for subpixel rendering) three,
@@ -68,6 +70,8 @@ pub struct FontFace {
     /// The scale glyphs are rasterized at: `px`, stretched vertically by
     /// hinting and horizontally for subpixel rendering.
     raster: PxScale,
+    /// Slant glyphs, for italic text in a family without an italic face.
+    slant: bool,
     glyphs: HashMap<char, Glyph>,
 }
 
@@ -90,8 +94,16 @@ impl FontFace {
             px,
             options,
             raster,
+            slant: false,
             glyphs: HashMap::new(),
         })
+    }
+
+    /// This face with its glyphs slanted like italics.
+    pub fn slanted(mut self) -> Self {
+        self.slant = true;
+        self.glyphs.clear();
+        self
     }
 
     /// Changes the pixel size, dropping cached glyphs.
@@ -125,11 +137,16 @@ impl FontFace {
             px,
             options,
             raster,
+            slant,
             glyphs,
         } = self;
-        glyphs
-            .entry(ch)
-            .or_insert_with(|| rasterize(font, *px, *raster, *options, ch))
+        glyphs.entry(ch).or_insert_with(|| {
+            let mut glyph = rasterize(font, *px, *raster, *options, ch);
+            if *slant {
+                glyph.bitmap = glyph.bitmap.map(slanted);
+            }
+            glyph
+        })
     }
 }
 
@@ -187,6 +204,42 @@ fn rasterize(font: &FontVec, px: f32, raster: PxScale, options: RenderOptions, c
             order => subpixel(&outlined, order, options.filter),
         });
     Glyph { advance, bitmap }
+}
+
+/// `bitmap` sheared to lean right, by [`SLANT`] pixels per pixel above the
+/// baseline, sampling between pixels so edges stay smooth.
+fn slanted(bitmap: Bitmap) -> Bitmap {
+    let channels = if bitmap.subpixel { 3 } else { 1 };
+    let shift = |row: usize| -((bitmap.top + row as i32) as f32 + 0.5) * SLANT;
+    let (lowest, highest) = (shift(bitmap.height.saturating_sub(1)), shift(0));
+    let offset = lowest.floor() as i32;
+    let width = bitmap.width + (highest.ceil() as i32 - offset) as usize;
+    let mut coverage = vec![0u8; width * bitmap.height * channels];
+    for row in 0..bitmap.height {
+        let source_row =
+            &bitmap.coverage[row * bitmap.width * channels..][..bitmap.width * channels];
+        let sample = |x: i32, c: usize| -> f32 {
+            usize::try_from(x)
+                .ok()
+                .filter(|&x| x < bitmap.width)
+                .map_or(0.0, |x| f32::from(source_row[x * channels + c]))
+        };
+        for x in 0..width {
+            let from = x as f32 + offset as f32 - shift(row);
+            let (whole, frac) = (from.floor(), from - from.floor());
+            for c in 0..channels {
+                let value =
+                    sample(whole as i32, c) * (1.0 - frac) + sample(whole as i32 + 1, c) * frac;
+                coverage[(row * width + x) * channels + c] = value.round() as u8;
+            }
+        }
+    }
+    Bitmap {
+        left: bitmap.left + offset,
+        width,
+        coverage,
+        ..bitmap
+    }
 }
 
 /// Coverage of `outlined` as an `f32` per raster pixel, with its bounds.
@@ -407,5 +460,32 @@ mod tests {
         for filter in [LcdFilter::Default, LcdFilter::Light, LcdFilter::None] {
             assert_eq!(filter_weights(filter).iter().sum::<u32>(), 256);
         }
+    }
+
+    #[test]
+    fn slanting_leans_the_top_to_the_right() {
+        // A one-pixel vertical bar from 4 pixels above the baseline to it.
+        let bar = Bitmap {
+            left: 0,
+            top: -4,
+            width: 1,
+            height: 4,
+            subpixel: false,
+            coverage: vec![255; 4],
+        };
+        let slanted = slanted(bar);
+        let centre = |row: usize| {
+            let cells = &slanted.coverage[row * slanted.width..][..slanted.width];
+            let total: f32 = cells.iter().map(|&c| f32::from(c)).sum();
+            let weighted: f32 = cells
+                .iter()
+                .enumerate()
+                .map(|(x, &c)| x as f32 * f32::from(c))
+                .sum();
+            slanted.left as f32 + weighted / total
+        };
+        assert!(centre(0) > centre(3) + 0.5, "the top row is further right");
+        let ink: u32 = slanted.coverage.iter().map(|&c| u32::from(c)).sum();
+        assert!((ink as i32 - 4 * 255).abs() <= 8, "coverage is kept");
     }
 }

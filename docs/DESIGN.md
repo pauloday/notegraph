@@ -61,14 +61,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   - text node `subjects`: array of subject strings;
   - edge `fromParagraph`: zero-based paragraph index of `fromNode` that
     links to `toNode` (edges also carry `fromSide: right`, `toSide: left`
-    so other viewers draw them sensibly);
+    so other viewers draw them sensibly). A paragraph's edges have ids
+    `{page}-p{index}`, then `{page}-p{index}-1`, `-2`, ...;
   - top-level `notegraph.open`: page ids in most-recently-opened order.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
 - A **paragraph** is a block of text separated by Enter. Each paragraph can
-  link directionally to another page (paragraph → page, never
+  link directionally to any number of pages (paragraph → page, never
   paragraph → paragraph).
 - A **subject** is a tag-like string on a page. If another page's title
   matches that string, the two pages become linked.
@@ -90,10 +91,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
-- **Link gutter.** Beside each non-empty paragraph sits a chain-link
-  button. If the paragraph has no link, clicking it creates a new page
-  linked from the paragraph and opens it in the editor; if it has one
-  (the button is filled with the accent color), it opens the linked page.
+- **Link gutter.** Beside each non-empty paragraph sits a text link,
+  "link". Clicking it always creates a new page linked from that paragraph
+  and opens it in the editor, so a paragraph can link to many pages; the
+  linked pages are reached through their backlinks and the index. A dim
+  dotted line separates paragraphs and runs on into the gutter, so it is
+  clear which paragraph each "link" belongs to.
+- **Text links, not buttons or icons.** Every clickable command drawn in
+  the window (gutter links, dialog choices, the settings header, font
+  names in settings) is a text link: accent color, italic by default,
+  underlined while hovered. Destructive ones use the important color.
+  There are no image icons: text needs no extra assets, scales with the
+  font and says what it does. Menus and pickers are lists of plain
+  entries.
 - **Backlinks.** The middle panel lists every paragraph (in any page) that
   links to the primary page, one section each, splitting the height evenly
   (with a minimum height, scrolling beyond it). A section shows the source
@@ -102,7 +112,7 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Clicking a section **expands** it into an editor for that page, with the
   cursor at the end of the linking paragraph; the other sections shrink to
   a header line (title · paragraph). While a section is expanded a second
-  link gutter appears between the backlinks and the index with buttons for
+  link gutter appears between the backlinks and the index with links for
   that page's paragraphs. Clicking the primary editor, pressing Esc or
   opening another page collapses it.
 - **Index.** Every other page, most recently opened first. Clicking one
@@ -130,11 +140,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
-- **Delete "title"…** asks for confirmation in a centred dialog (Cancel, or
-  Delete in the important color; Enter confirms, Esc cancels). The page and
+- **Delete "title"…** asks for confirmation in a centred dialog (the links
+  Cancel, and Delete in the important color; Enter confirms, Esc
+  cancels). The page and
   every link to it are removed; the next most recently opened page takes
   its place in the editor.
-- **Pickers.** Add subject… and the font setting share one control: a
+- **Pickers.** Add subject… and the font settings share one control: a
   search field at the top of the window over a scrollable list. Typing
   filters the list fuzzily (characters in order, word starts and runs rank
   first), Up/Down move the selection, Tab fills in the top (or selected)
@@ -147,31 +158,43 @@ prompt, verbatim). This document summarizes the design derived from it.
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
 - **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` in a
-  full-window editor. The file is created with every setting at its
-  default; settings added in later versions are appended when it is opened.
-  Every keypress saves the file and applies it; Esc closes it.
-  - Each line is a comment (`# ...`), a setting (`name = value`, the value
-    running to the end of the line) or ignored. Only the first line for a
-    name counts. Invalid or out-of-range values are ignored, keeping the
-    last valid one, so half-typed values never break the view.
-  - The `name = ` part of each setting cannot be deleted and the cursor
-    never enters it. It is drawn dimmer than values; comments are dimmer
-    still.
+  full-window editor built on the same text editor as pages (layout,
+  drawing, clicks, drag selection). The file is created with every setting
+  at its default; settings added in later versions are appended when it is
+  opened, and settings no longer used are dropped. Every keypress saves the
+  file and applies it; Esc closes it. The header holds three links: Reset
+  to defaults (asks for confirmation first), Close without saving (puts
+  back the file as it was when opened) and Close.
+  - A line starting with `$` followed by a name is a setting:
+    `$name = value`, the value running to the end of the line. Every other
+    line is a comment; no `#` is needed. Only the first line for a name
+    counts. Invalid or out-of-range values are ignored, keeping the last
+    valid one, so half-typed values never break the view.
+  - Only values can be edited: comments and `$name = ` are drawn dim, and
+    clicks, drags and selections stay inside one value. Enter, Up and Down
+    move between values; Home/End go to the ends of the value.
   - `font_size`: the em size in pixels before display scaling (6–96,
     default 16), the same unit as font sizes in KDE, FreeType and CSS.
   - `font`: a font family. Empty means the system's monospace font: KDE's
     "Fixed width" font (`fixed=` in `kdeglobals`), else fontconfig's
-    `monospace`. A button at the end of the line opens a picker of the
-    installed monospace families. A name that is not installed keeps the
-    current font.
-  - Ten colors (`#rrggbb` or `#rgb`), each with a swatch that shows the
-    value as you type (crossed out while invalid): `background`, `surface`
-    (gutters, headers, index, buttons), `text`, `dim` (secondary text,
-    setting names), `faint` (comments, hints), `line` (borders), `accent`
-    (links, the expanded section), `highlight` (hover), `selection` and
-    `important` (destructive actions). Colors are reused across roles where
-    contrast allows. Names from earlier versions are dropped from the file
-    when Settings is opened.
+    `monospace`. The value is drawn as a link (the family name, or "System
+    default (family)"); clicking it opens a picker of the installed
+    monospace families with the current one filled in and selected, so
+    typing replaces it. A name that is not installed keeps the current
+    font.
+  - `link_font` (empty: the text font, picked the same way), `link_size`
+    (empty: the text size) and `link_style`: any of `bold`, `italic` and
+    `underline`, or `plain` (default `italic`). A family without an italic
+    face gets slanted glyphs instead.
+  - Nine colors (`#rrggbb` or `#rgb`), each with a swatch between `=` and
+    the value that shows it as you type (crossed out while invalid):
+    `background`, `surface` (gutters, headers, index), `text`, `dim`
+    (secondary text, comments, setting names, hints), `line` (borders),
+    `accent` (links, the expanded section), `highlight` (hover),
+    `selection` and `important` (destructive actions). Colors are reused
+    across roles where contrast allows; `dim` replaced the former `faint`.
+  - A file from before `$` settings (`name = value` lines) is read as such
+    at startup and rewritten in the new format when Settings is opened.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 
