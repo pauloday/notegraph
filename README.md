@@ -43,6 +43,11 @@ file, created if missing), by default
 - With three or more pages, the rightmost column lists the rest; click one
   to open it.
 - Ctrl+V pastes, Ctrl+S saves immediately.
+- Right-click for the menu: Copy, Paste, Add subject…, Open… (another
+  canvas file), Settings, and the page's subjects (click one to open its
+  page).
+- Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
+  you type in the Settings editor. For now there is one: `font_size`.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
 model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).

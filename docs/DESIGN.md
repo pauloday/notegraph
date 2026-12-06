@@ -111,6 +111,25 @@ prompt, verbatim). This document summarizes the design derived from it.
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
+- **Right-click menu** holds every command for now: Copy (the paragraph
+  under the pointer, until there is a text selection), Paste, Add subject…,
+  Open…, Settings, and a "Subjects" list of the focused page's subjects.
+  Clicking a subject opens that subject's page (a page titled with the
+  subject), creating it if none exists. The menu is drawn inside the window
+  rather than as a native Qt/GTK menu: a native menu needs
+  a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
+  closes it.
+- **Add subject…** opens a one-line prompt at the top of the window; Enter
+  adds the subject to the focused page, Esc cancels.
+- **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
+  switches to the chosen `.canvas` file after saving the current one. With
+  neither installed, a status message says so.
+- **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` (created with
+  defaults if missing) in a full-window plain editor. Every keypress saves
+  the file and applies it; Esc closes it. The only setting so far is
+  `font_size` (pixels before display scaling, 6–96, default 16). Values
+  that don't parse or are out of range are ignored, keeping the last valid
+  one, so half-typed numbers never break the view.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 
