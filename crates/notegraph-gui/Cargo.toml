@@ -1,0 +1,14 @@
+[package]
+name = "notegraph-gui"
+version = "0.1.0"
+description = "FLTK desktop frontend for notegraph"
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "notegraph"
+path = "src/main.rs"
+
+[dependencies]
+notegraph-core = { path = "../notegraph-core" }
+fltk = { version = "1.5", features = ["use-wayland"] }

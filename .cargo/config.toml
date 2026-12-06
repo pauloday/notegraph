@@ -1,0 +1,4 @@
+# notegraph targets Wayland only for now (see docs/DESIGN.md, "Display
+# server"). This tells fltk-sys to build FLTK without its X11 backend.
+[env]
+CFLTK_WAYLAND_ONLY = "1"
