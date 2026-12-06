@@ -118,23 +118,29 @@ impl Canvas {
     }
 
     /// Serializes to pretty-printed JSON Canvas.
+    /// Empty pages are left out (see [`Page::is_empty`]).
     pub fn to_json(&self) -> String {
-        let positions = layout(&self.document);
-        let mut nodes: Vec<Value> = self
-            .document
+        let document = self.document.without_empty_pages();
+        let positions = layout(&document);
+        let mut nodes: Vec<Value> = document
             .pages()
             .iter()
             .map(|page| self.page_node(page, positions[page.id()]))
             .collect();
         nodes.extend(self.extra_nodes.iter().cloned());
 
-        let mut edges = paragraph_edges(&self.document);
+        let mut edges = paragraph_edges(&document);
         edges.extend(self.extra_edges.iter().cloned());
 
         let mut top = self.extra_top_level.clone();
         top.insert("nodes".into(), Value::Array(nodes));
         top.insert("edges".into(), Value::Array(edges));
-        let open: Vec<&str> = self.open.iter().map(NodeId::as_str).collect();
+        let open: Vec<&str> = self
+            .open
+            .iter()
+            .filter(|id| document.page(id).is_some())
+            .map(NodeId::as_str)
+            .collect();
         top.insert("notegraph".into(), json!({ "open": open }));
         serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
     }
@@ -443,5 +449,18 @@ mod tests {
                 assert!(apart, "{r:?} overlaps {s:?}");
             }
         }
+    }
+
+    #[test]
+    fn empty_pages_and_links_to_them_are_not_written() {
+        let mut canvas = sample();
+        let root = canvas.document.pages()[0].id().clone();
+        let empty = canvas.document.follow_or_create_link(&root, 1).unwrap();
+        canvas.open.insert(0, empty.clone());
+        let json = canvas.to_json();
+        assert!(!json.contains(empty.as_str()));
+        let loaded = Canvas::from_json(&json).unwrap();
+        assert_eq!(loaded.document.pages().len(), 2);
+        assert_eq!(loaded.document.page(&root).unwrap().link(1), None);
     }
 }

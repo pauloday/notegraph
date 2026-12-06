@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::buffer::{Cursor, EditCommand, TextBuffer};
+use crate::buffer::{Cursor, EditCommand, Motion, TextBuffer};
 use crate::id::NodeId;
 use crate::wrap::{column_in_row, locate, wrap};
 
@@ -66,8 +66,26 @@ impl Page {
     }
 
     pub fn set_cursor(&mut self, cursor: Cursor) {
-        self.buffer.set_cursor(cursor);
+        self.move_to(cursor, false);
+    }
+
+    /// Moves the cursor to `cursor`, extending the selection with `select`
+    /// (Shift+click and dragging) or dropping it.
+    pub fn move_to(&mut self, cursor: Cursor, select: bool) {
+        self.buffer.move_to(cursor, select);
         self.preferred_column = None;
+    }
+
+    /// Selects the word at `cursor` (double-click).
+    pub fn select_word(&mut self, cursor: Cursor) {
+        self.buffer.select_word(cursor);
+        self.preferred_column = None;
+    }
+
+    /// Whether the page has no text and no subjects: such a page is never
+    /// saved.
+    pub fn is_empty(&self) -> bool {
+        self.subjects.is_empty() && self.buffer.lines().iter().all(|l| l.trim().is_empty())
     }
 
     /// Paragraph texts with their links, in order (the title excluded).
@@ -126,8 +144,10 @@ impl Page {
     /// `Down` move by wrapped rows, keeping the screen column.
     pub fn apply(&mut self, command: EditCommand, width: usize) {
         match command {
-            EditCommand::Up => self.move_vertical(-1, width),
-            EditCommand::Down => self.move_vertical(1, width),
+            EditCommand::Move(Motion::Up) => self.move_vertical(-1, width, false),
+            EditCommand::Move(Motion::Down) => self.move_vertical(1, width, false),
+            EditCommand::Select(Motion::Up) => self.move_vertical(-1, width, true),
+            EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             other => {
                 self.buffer.apply(other);
                 self.buffer.set_link(0, None);
@@ -142,7 +162,7 @@ impl Page {
         self.preferred_column = None;
     }
 
-    fn move_vertical(&mut self, delta: isize, width: usize) {
+    fn move_vertical(&mut self, delta: isize, width: usize, select: bool) {
         let Cursor { line, col } = self.buffer.cursor();
         let rows = self.rows(line, width);
         let (row, vcol) = locate(&rows, col);
@@ -170,7 +190,9 @@ impl Page {
             let rows = self.rows(line, width);
             let vcol = screen_col.saturating_sub(Self::indent(line));
             let col = column_in_row(&rows, row, vcol);
-            self.buffer.set_cursor(Cursor { line, col });
+            self.buffer.move_to(Cursor { line, col }, select);
+        } else if !select {
+            self.buffer.move_to(self.buffer.cursor(), false);
         }
     }
 }
@@ -234,14 +256,14 @@ mod tests {
         // Paragraph wraps as "aaa ", "bbb ", "ccc" at width 4.
         let mut page = page("t", &["aaa bbb ccc", "dd"]);
         page.set_cursor(at(1, 1));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(1, 5));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(1, 9));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(2, 1));
-        page.apply(EditCommand::Up, 4);
-        page.apply(EditCommand::Up, 4);
+        page.apply(EditCommand::Move(Motion::Up), 4);
+        page.apply(EditCommand::Move(Motion::Up), 4);
         assert_eq!(page.cursor(), at(1, 5));
     }
 
@@ -249,20 +271,20 @@ mod tests {
     fn vertical_movement_keeps_screen_column_across_title_prefix() {
         let mut page = page("title", &["paragraph"]);
         page.set_cursor(at(1, 6));
-        page.apply(EditCommand::Up, 90);
+        page.apply(EditCommand::Move(Motion::Up), 90);
         // Screen column 6 is title column 4, after the "# " prefix.
         assert_eq!(page.cursor(), at(0, 4));
-        page.apply(EditCommand::Down, 90);
+        page.apply(EditCommand::Move(Motion::Down), 90);
         assert_eq!(page.cursor(), at(1, 6));
     }
 
     #[test]
     fn vertical_movement_stops_at_edges() {
         let mut page = page("t", &["x"]);
-        page.apply(EditCommand::Up, 90);
+        page.apply(EditCommand::Move(Motion::Up), 90);
         assert_eq!(page.cursor(), at(0, 0));
         page.set_cursor(at(1, 1));
-        page.apply(EditCommand::Down, 90);
+        page.apply(EditCommand::Move(Motion::Down), 90);
         assert_eq!(page.cursor(), at(1, 1));
     }
 
@@ -276,5 +298,25 @@ mod tests {
         assert_eq!(page.subjects(), ["rust", "notes"]);
         page.remove_subject("rust");
         assert_eq!(page.subjects(), ["notes"]);
+    }
+
+    #[test]
+    fn shift_down_selects_by_wrapped_row() {
+        let mut page = page("t", &["aaa bbb ccc"]);
+        page.set_cursor(at(1, 1));
+        page.apply(EditCommand::Select(Motion::Down), 4);
+        assert_eq!(page.buffer().selected_text().as_deref(), Some("aa b"));
+        page.apply(EditCommand::Move(Motion::Up), 4);
+        assert_eq!(page.buffer().selection(), None);
+        assert_eq!(page.cursor(), at(1, 1));
+    }
+
+    #[test]
+    fn empty_pages_have_no_text_or_subjects() {
+        let mut page = page("", &["", "  "]);
+        assert!(page.is_empty());
+        page.add_subject("x");
+        assert!(!page.is_empty());
+        assert!(!self::page("t", &[]).is_empty());
     }
 }

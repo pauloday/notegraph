@@ -1,25 +1,48 @@
 //! Translation of winit key events into core editing commands.
 
-use notegraph_core::EditCommand;
+use notegraph_core::{EditCommand, Motion};
 use winit::keyboard::{Key, NamedKey};
+
+/// The modifier keys that matter for editing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub shift: bool,
+    /// Alt or Super: chords with them are never text.
+    pub other: bool,
+}
 
 /// The editing command for a key press, if any.
 ///
 /// `text` is the text the key produced (already composed for dead keys).
-/// `modified` is true when Ctrl, Alt or Super is held: such chords are
-/// shortcuts, never text.
-pub fn command_for(key: &Key, text: Option<&str>, modified: bool) -> Option<EditCommand> {
+/// Shift turns movement into selection; Ctrl moves by words, or to the
+/// start or end of the page with Home and End.
+pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditCommand> {
+    let motion = match key {
+        Key::Named(NamedKey::ArrowLeft) if mods.ctrl => Some(Motion::WordLeft),
+        Key::Named(NamedKey::ArrowRight) if mods.ctrl => Some(Motion::WordRight),
+        Key::Named(NamedKey::ArrowLeft) => Some(Motion::Left),
+        Key::Named(NamedKey::ArrowRight) => Some(Motion::Right),
+        Key::Named(NamedKey::ArrowUp) => Some(Motion::Up),
+        Key::Named(NamedKey::ArrowDown) => Some(Motion::Down),
+        Key::Named(NamedKey::Home) if mods.ctrl => Some(Motion::Start),
+        Key::Named(NamedKey::End) if mods.ctrl => Some(Motion::End),
+        Key::Named(NamedKey::Home) => Some(Motion::LineStart),
+        Key::Named(NamedKey::End) => Some(Motion::LineEnd),
+        _ => None,
+    };
+    if let Some(motion) = motion {
+        return Some(if mods.shift {
+            EditCommand::Select(motion)
+        } else {
+            EditCommand::Move(motion)
+        });
+    }
     let command = match key {
         Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
-        Key::Named(NamedKey::ArrowLeft) => EditCommand::Left,
-        Key::Named(NamedKey::ArrowRight) => EditCommand::Right,
-        Key::Named(NamedKey::ArrowUp) => EditCommand::Up,
-        Key::Named(NamedKey::ArrowDown) => EditCommand::Down,
-        Key::Named(NamedKey::Home) => EditCommand::LineStart,
-        Key::Named(NamedKey::End) => EditCommand::LineEnd,
-        _ if modified => return None,
+        _ if mods.ctrl || mods.other => return None,
         _ => EditCommand::Insert(text.filter(|t| is_printable(t))?.to_owned()),
     };
     Some(command)
@@ -28,7 +51,10 @@ pub fn command_for(key: &Key, text: Option<&str>, modified: bool) -> Option<Edit
 /// Application shortcuts, as opposed to editing commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
+    Copy,
+    Cut,
     Paste,
+    SelectAll,
     Save,
 }
 
@@ -41,7 +67,10 @@ pub fn shortcut_for(key: &Key, ctrl: bool) -> Option<Shortcut> {
         return None;
     }
     match c.to_ascii_lowercase().as_str() {
+        "c" => Some(Shortcut::Copy),
+        "x" => Some(Shortcut::Cut),
         "v" => Some(Shortcut::Paste),
+        "a" => Some(Shortcut::SelectAll),
         "s" => Some(Shortcut::Save),
         _ => None,
     }
@@ -59,35 +88,55 @@ mod tests {
         Key::Character(c.into())
     }
 
+    const NONE: Mods = Mods {
+        ctrl: false,
+        shift: false,
+        other: false,
+    };
+    const CTRL: Mods = Mods { ctrl: true, ..NONE };
+    const SHIFT: Mods = Mods {
+        shift: true,
+        ..NONE
+    };
+
     #[test]
     fn printable_text_is_inserted() {
         assert_eq!(
-            command_for(&character("a"), Some("a"), false),
+            command_for(&character("a"), Some("a"), NONE),
             Some(EditCommand::Insert("a".into()))
         );
         assert_eq!(
-            command_for(&Key::Named(NamedKey::Space), Some(" "), false),
+            command_for(&character("A"), Some("A"), SHIFT),
+            Some(EditCommand::Insert("A".into()))
+        );
+        assert_eq!(
+            command_for(&Key::Named(NamedKey::Space), Some(" "), NONE),
             Some(EditCommand::Insert(" ".into()))
         );
         assert_eq!(
-            command_for(&Key::Dead(Some('´')), Some("é"), false),
+            command_for(&Key::Dead(Some('´')), Some("é"), NONE),
             Some(EditCommand::Insert("é".into()))
         );
     }
 
     #[test]
     fn modified_chords_are_not_text() {
-        assert_eq!(command_for(&character("s"), Some("s"), true), None);
+        assert_eq!(command_for(&character("s"), Some("s"), CTRL), None);
+        let alt = Mods {
+            other: true,
+            ..NONE
+        };
+        assert_eq!(command_for(&character("s"), Some("s"), alt), None);
     }
 
     #[test]
     fn control_characters_and_missing_text_are_ignored() {
         let escape = Key::Named(NamedKey::Escape);
-        assert_eq!(command_for(&escape, Some("\u{1b}"), false), None);
+        assert_eq!(command_for(&escape, Some("\u{1b}"), NONE), None);
         let tab = Key::Named(NamedKey::Tab);
-        assert_eq!(command_for(&tab, Some("\t"), false), None);
+        assert_eq!(command_for(&tab, Some("\t"), NONE), None);
         let shift = Key::Named(NamedKey::Shift);
-        assert_eq!(command_for(&shift, None, false), None);
+        assert_eq!(command_for(&shift, None, NONE), None);
     }
 
     #[test]
@@ -96,22 +145,50 @@ mod tests {
             (NamedKey::Backspace, EditCommand::Backspace),
             (NamedKey::Delete, EditCommand::Delete),
             (NamedKey::Enter, EditCommand::Newline),
-            (NamedKey::ArrowLeft, EditCommand::Left),
-            (NamedKey::ArrowRight, EditCommand::Right),
-            (NamedKey::ArrowUp, EditCommand::Up),
-            (NamedKey::ArrowDown, EditCommand::Down),
-            (NamedKey::Home, EditCommand::LineStart),
-            (NamedKey::End, EditCommand::LineEnd),
+            (NamedKey::ArrowLeft, EditCommand::Move(Motion::Left)),
+            (NamedKey::ArrowRight, EditCommand::Move(Motion::Right)),
+            (NamedKey::ArrowUp, EditCommand::Move(Motion::Up)),
+            (NamedKey::ArrowDown, EditCommand::Move(Motion::Down)),
+            (NamedKey::Home, EditCommand::Move(Motion::LineStart)),
+            (NamedKey::End, EditCommand::Move(Motion::LineEnd)),
         ];
         for (key, expected) in cases {
-            assert_eq!(command_for(&Key::Named(key), None, false), Some(expected));
+            assert_eq!(command_for(&Key::Named(key), None, NONE), Some(expected));
         }
+    }
+
+    #[test]
+    fn shift_selects_and_ctrl_moves_further() {
+        let left = Key::Named(NamedKey::ArrowLeft);
+        assert_eq!(
+            command_for(&left, None, SHIFT),
+            Some(EditCommand::Select(Motion::Left))
+        );
+        assert_eq!(
+            command_for(&left, None, CTRL),
+            Some(EditCommand::Move(Motion::WordLeft))
+        );
+        let both = Mods {
+            ctrl: true,
+            shift: true,
+            other: false,
+        };
+        assert_eq!(
+            command_for(&Key::Named(NamedKey::End), None, both),
+            Some(EditCommand::Select(Motion::End))
+        );
     }
 
     #[test]
     fn shortcuts_need_ctrl() {
         assert_eq!(shortcut_for(&character("v"), true), Some(Shortcut::Paste));
         assert_eq!(shortcut_for(&character("V"), true), Some(Shortcut::Paste));
+        assert_eq!(shortcut_for(&character("c"), true), Some(Shortcut::Copy));
+        assert_eq!(shortcut_for(&character("x"), true), Some(Shortcut::Cut));
+        assert_eq!(
+            shortcut_for(&character("a"), true),
+            Some(Shortcut::SelectAll)
+        );
         assert_eq!(shortcut_for(&character("s"), true), Some(Shortcut::Save));
         assert_eq!(shortcut_for(&character("v"), false), None);
         assert_eq!(shortcut_for(&character("q"), true), None);

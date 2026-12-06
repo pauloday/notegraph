@@ -6,7 +6,7 @@
 //! Only the first line for each name counts. While editing, [`SettingsText`]
 //! keeps the `name = ` part of those lines from being deleted.
 
-use crate::buffer::{Cursor, EditCommand, TextBuffer};
+use crate::buffer::{Cursor, EditCommand, Motion, TextBuffer};
 
 /// Font sizes outside this range are ignored, keeping the last valid size.
 pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.0..=96.0;
@@ -50,48 +50,44 @@ impl Color {
     }
 }
 
-/// Every color the app draws with.
+/// Every color the app draws with. Each has a role rather than a single
+/// use, so a theme only needs a handful of values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
+    /// Panels, gutters, buttons and the backlink headers.
+    pub surface: Color,
+    /// Text and the cursor.
     pub text: Color,
-    pub cursor: Color,
-    /// Secondary text: the `# ` before titles, "Untitled", menu hints.
-    pub muted_text: Color,
-    /// Background of paragraphs that are done and can be clicked.
-    pub finished_paragraph: Color,
-    pub hover: Color,
-    /// Border around paragraphs that wrap, and around menus.
-    pub border: Color,
-    /// Bar on the left of paragraphs that link to a page.
-    pub link_marker: Color,
-    pub separator: Color,
-    pub index_background: Color,
-    pub status_background: Color,
-    pub status_text: Color,
-    /// Setting names in the settings editor.
-    pub setting_name: Color,
-    /// Comments in the settings editor.
-    pub comment: Color,
+    /// Secondary text: context paragraphs, setting names, menu hints.
+    pub dim: Color,
+    /// Least important text: comments, placeholders, the `# ` prefix.
+    pub faint: Color,
+    /// Borders and separators.
+    pub line: Color,
+    /// Links, link buttons and the focused section.
+    pub accent: Color,
+    /// Hovered items.
+    pub highlight: Color,
+    /// Selected text.
+    pub selection: Color,
+    /// Destructive actions, such as deleting a note.
+    pub important: Color,
 }
 
 impl Default for Theme {
     fn default() -> Self {
         Self {
             background: Color::rgb(0xff, 0xff, 0xff),
+            surface: Color::rgb(0xf3, 0xf3, 0xf1),
             text: Color::rgb(0x20, 0x20, 0x20),
-            cursor: Color::rgb(0x20, 0x20, 0x20),
-            muted_text: Color::rgb(0x9a, 0x9a, 0x9a),
-            finished_paragraph: Color::rgb(0xf3, 0xf3, 0xf1),
-            hover: Color::rgb(0xe6, 0xee, 0xf9),
-            border: Color::rgb(0xd0, 0xd0, 0xcc),
-            link_marker: Color::rgb(0x4a, 0x7b, 0xd0),
-            separator: Color::rgb(0xe0, 0xe0, 0xdc),
-            index_background: Color::rgb(0xfa, 0xfa, 0xf8),
-            status_background: Color::rgb(0x30, 0x30, 0x30),
-            status_text: Color::rgb(0xf4, 0xf4, 0xf4),
-            setting_name: Color::rgb(0x66, 0x66, 0x66),
-            comment: Color::rgb(0x80, 0x80, 0x80),
+            dim: Color::rgb(0x66, 0x66, 0x66),
+            faint: Color::rgb(0x8c, 0x8c, 0x8c),
+            line: Color::rgb(0xd6, 0xd6, 0xd2),
+            accent: Color::rgb(0x3d, 0x6f, 0xc4),
+            highlight: Color::rgb(0xe6, 0xee, 0xf9),
+            selection: Color::rgb(0xc4, 0xd7, 0xf5),
+            important: Color::rgb(0xc0, 0x39, 0x2b),
         }
     }
 }
@@ -102,65 +98,22 @@ pub struct ColorKey {
     pub field: fn(&mut Theme) -> &mut Color,
 }
 
+macro_rules! color_keys {
+    ($($name:ident),* $(,)?) => {
+        &[$(ColorKey { name: stringify!($name), field: |t| &mut t.$name }),*]
+    };
+}
+
 /// The color settings, in file order.
-pub const COLORS: &[ColorKey] = &[
-    ColorKey {
-        name: "background",
-        field: |t| &mut t.background,
-    },
-    ColorKey {
-        name: "text",
-        field: |t| &mut t.text,
-    },
-    ColorKey {
-        name: "cursor",
-        field: |t| &mut t.cursor,
-    },
-    ColorKey {
-        name: "muted_text",
-        field: |t| &mut t.muted_text,
-    },
-    ColorKey {
-        name: "finished_paragraph",
-        field: |t| &mut t.finished_paragraph,
-    },
-    ColorKey {
-        name: "hover",
-        field: |t| &mut t.hover,
-    },
-    ColorKey {
-        name: "border",
-        field: |t| &mut t.border,
-    },
-    ColorKey {
-        name: "link_marker",
-        field: |t| &mut t.link_marker,
-    },
-    ColorKey {
-        name: "separator",
-        field: |t| &mut t.separator,
-    },
-    ColorKey {
-        name: "index_background",
-        field: |t| &mut t.index_background,
-    },
-    ColorKey {
-        name: "status_background",
-        field: |t| &mut t.status_background,
-    },
-    ColorKey {
-        name: "status_text",
-        field: |t| &mut t.status_text,
-    },
-    ColorKey {
-        name: "setting_name",
-        field: |t| &mut t.setting_name,
-    },
-    ColorKey {
-        name: "comment",
-        field: |t| &mut t.comment,
-    },
+pub const COLORS: &[ColorKey] = color_keys![
+    background, surface, text, dim, faint, line, accent, highlight, selection, important,
 ];
+
+const COLORS_COMMENT: &str = "\
+# Colors, as #rrggbb. surface: panels, gutters and buttons. dim: secondary
+# text. faint: comments and hints. line: borders. accent: links and focus.
+# highlight: hovered items. important: destructive actions.
+";
 
 /// What a known setting holds, which decides how the editor shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,11 +140,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
         ),
     ];
     let colors = COLORS.iter().enumerate().map(|(i, key)| {
-        let comment = if i == 0 {
-            "# Colors, as #rrggbb.\n"
-        } else {
-            ""
-        };
+        let comment = if i == 0 { COLORS_COMMENT } else { "" };
         (key.name, Kind::Color, comment)
     });
     fixed.into_iter().chain(colors)
@@ -242,9 +191,20 @@ pub fn complete(text: &str) -> String {
         .lines()
         .filter_map(|l| setting(l).map(|s| s.name))
         .collect();
-    let mut out = text.to_owned();
+    let mut out = drop_retired(text);
     let mut previous = None;
+    let mut colors_explained = out.contains(COLORS_COMMENT);
     for (name, kind, comment) in known_keys().filter(|(n, ..)| !present.contains(n)) {
+        // The colors comment goes above the first color added, if the file
+        // does not have it yet.
+        let comment = match kind {
+            Kind::Color if !colors_explained => {
+                colors_explained = true;
+                COLORS_COMMENT
+            }
+            Kind::Color => "",
+            _ => comment,
+        };
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -256,6 +216,35 @@ pub fn complete(text: &str) -> String {
         previous = Some(kind);
     }
     out
+}
+
+/// Color names from earlier versions, replaced by the current [`COLORS`].
+const RETIRED: &[&str] = &[
+    "cursor",
+    "muted_text",
+    "finished_paragraph",
+    "hover",
+    "border",
+    "link_marker",
+    "separator",
+    "index_background",
+    "status_background",
+    "status_text",
+    "setting_name",
+    "comment",
+];
+
+/// `text` without the lines of retired settings (and the old colors
+/// comment), so an old file does not keep names that do nothing.
+fn drop_retired(text: &str) -> String {
+    let retired = |line: &str| {
+        line.trim() == "# Colors, as #rrggbb."
+            || line
+                .split_once('=')
+                .is_some_and(|(name, _)| RETIRED.contains(&name.trim()))
+    };
+    let kept: Vec<&str> = text.split('\n').filter(|l| !retired(l)).collect();
+    kept.join("\n")
 }
 
 /// A setting line, split into its parts. Positions are `char` columns.
@@ -407,33 +396,64 @@ impl SettingsText {
         }
     }
 
-    pub fn apply(&mut self, command: EditCommand) {
-        let Cursor { line, col } = self.buffer.cursor();
-        let protected = self.protected(line);
-        match command {
-            EditCommand::Backspace if protected > 0 && col <= protected => {}
-            EditCommand::Delete
-                if col == self.buffer.line_len(line) && self.protected(line + 1) > 0 => {}
-            EditCommand::Left if col <= protected && protected > 0 => {
-                if line > 0 {
-                    self.buffer.set_cursor(Cursor {
-                        line: line - 1,
-                        col: usize::MAX,
-                    });
-                }
-            }
-            EditCommand::LineStart => self.buffer.set_cursor(Cursor {
-                line,
-                col: protected,
-            }),
-            command => self.buffer.apply(command),
+    /// The protected `name = ` parts, as (name, text) pairs.
+    fn names(&self) -> Vec<(&'static str, String)> {
+        let lines = self.buffer.lines();
+        self.lines()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| match line {
+                Line::Setting(s) => Some((s.name, lines[i].chars().take(s.value_start).collect())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs `edit`, undoing it if it removed or changed any protected
+    /// `name = ` part. New settings typed by the user are allowed.
+    fn guarded(&mut self, edit: impl FnOnce(&mut TextBuffer)) {
+        let before = self.names();
+        let saved = self.buffer.clone();
+        edit(&mut self.buffer);
+        let after = self.names();
+        if !before.iter().all(|name| after.contains(name)) {
+            self.buffer = saved;
         }
         self.clamp_cursor();
     }
 
+    pub fn apply(&mut self, command: EditCommand) {
+        let Cursor { line, col } = self.buffer.cursor();
+        let protected = self.protected(line);
+        match command {
+            // Moving left out of a value skips the name, to the line above.
+            EditCommand::Move(Motion::Left) | EditCommand::Select(Motion::Left)
+                if protected > 0 && col <= protected && self.buffer.selection().is_none() =>
+            {
+                let select = matches!(command, EditCommand::Select(_));
+                if line > 0 {
+                    let end = Cursor {
+                        line: line - 1,
+                        col: usize::MAX,
+                    };
+                    self.buffer.move_to(end, select);
+                }
+                self.clamp_cursor();
+            }
+            EditCommand::Move(Motion::LineStart) | EditCommand::Select(Motion::LineStart) => {
+                let select = matches!(command, EditCommand::Select(_));
+                let start = Cursor {
+                    line,
+                    col: protected,
+                };
+                self.buffer.move_to(start, select);
+            }
+            command => self.guarded(|buffer| buffer.apply(command)),
+        }
+    }
+
     pub fn insert(&mut self, text: &str) {
-        self.buffer.insert(text);
-        self.clamp_cursor();
+        self.guarded(|buffer| buffer.insert(text));
     }
 
     /// Moves the cursor to `pos`, kept out of protected text.
@@ -471,10 +491,12 @@ impl SettingsText {
         let cursor = self.buffer.cursor();
         let protected = self.protected(cursor.line);
         if cursor.col < protected {
-            self.buffer.set_cursor(Cursor {
+            let selecting = self.buffer.selection().is_some();
+            let clamped = Cursor {
                 col: protected,
                 ..cursor
-            });
+            };
+            self.buffer.move_to(clamped, selecting);
         }
     }
 }
@@ -539,10 +561,10 @@ mod tests {
 
     #[test]
     fn reads_colors() {
-        let theme = parse("background = #000000\ntext = #abc\nlink_marker = 00ff00").theme;
+        let theme = parse("background = #000000\ntext = #abc\naccent = 00ff00").theme;
         assert_eq!(theme.background, Color(0));
         assert_eq!(theme.text, Color(0xaabbcc));
-        assert_eq!(theme.link_marker, Color(0x00ff00));
+        assert_eq!(theme.accent, Color(0x00ff00));
         assert_eq!(parse("text = #12345").theme.text, Theme::default().text);
         assert_eq!(parse("text = #zzzzzz").theme.text, Theme::default().text);
     }
@@ -581,11 +603,11 @@ mod tests {
         let mut text = SettingsText::new("# c\nfont_size = 16");
         at(&mut text, 1, 3);
         assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 12 });
-        text.apply(EditCommand::LineStart);
+        text.apply(EditCommand::Move(Motion::LineStart));
         assert_eq!(text.buffer().cursor().col, 12);
-        text.apply(EditCommand::Left);
+        text.apply(EditCommand::Move(Motion::Left));
         assert_eq!(text.buffer().cursor(), Cursor { line: 0, col: 3 });
-        text.apply(EditCommand::Down);
+        text.apply(EditCommand::Move(Motion::Down));
         assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 12 });
     }
 
@@ -623,5 +645,47 @@ mod tests {
         assert_eq!(text.text(), "# c\nfont =   Hack\nfont_size = 3");
         assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 13 });
         assert!(!text.set_value("missing", "x"));
+    }
+
+    #[test]
+    fn selections_cannot_delete_names() {
+        let mut text = SettingsText::new("# c\nfont_size = 16\nfont = x");
+        text.apply(EditCommand::SelectAll);
+        text.apply(EditCommand::Backspace);
+        assert_eq!(text.text(), "# c\nfont_size = 16\nfont = x");
+        text.insert("replaced");
+        assert_eq!(text.text(), "# c\nfont_size = 16\nfont = x");
+        // A selection inside a value is fine.
+        at(&mut text, 1, usize::MAX);
+        text.apply(EditCommand::Select(Motion::Left));
+        text.apply(EditCommand::Select(Motion::Left));
+        text.insert("24");
+        assert_eq!(text.text(), "# c\nfont_size = 24\nfont = x");
+        // Shift+Home selects the value only.
+        text.apply(EditCommand::Select(Motion::LineStart));
+        assert_eq!(text.buffer().selected_text().as_deref(), Some("24"));
+    }
+
+    #[test]
+    fn new_settings_can_be_typed_and_removed_again() {
+        let mut text = SettingsText::new("font_size = 16\n");
+        at(&mut text, 1, 0);
+        text.insert("font = a");
+        assert_eq!(text.protected(1), 7);
+        text.apply(EditCommand::Select(Motion::LineStart));
+        text.apply(EditCommand::Backspace);
+        assert_eq!(text.text(), "font_size = 16\nfont = ");
+    }
+
+    #[test]
+    fn complete_drops_retired_colors() {
+        let old = "font_size = 20\n\n# Colors, as #rrggbb.\nbackground = #000000\nlink_marker = #123456\n";
+        let text = complete(old);
+        assert!(!text.contains("link_marker"));
+        assert!(!text.contains("# Colors, as #rrggbb.\n"));
+        assert!(text.contains("background = #000000"));
+        assert!(text.contains("\naccent = "));
+        assert!(text.contains(&format!("{COLORS_COMMENT}surface = ")));
+        assert_eq!(complete(&text), text, "completing twice changes nothing");
     }
 }

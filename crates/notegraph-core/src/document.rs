@@ -98,6 +98,55 @@ impl Document {
         subjects
     }
 
+    /// Deletes page `id` and every link to it. Returns whether it existed.
+    pub fn delete_page(&mut self, id: &NodeId) -> bool {
+        let before = self.pages.len();
+        self.pages.retain(|p| p.id() != id);
+        if self.pages.len() == before {
+            return false;
+        }
+        for page in &mut self.pages {
+            for line in 1..page.buffer().line_count() {
+                if page.link(line) == Some(id) {
+                    page.set_link(line, None);
+                }
+            }
+        }
+        true
+    }
+
+    /// The paragraphs that link to `target`, as (page, line) pairs in
+    /// document order. Empty paragraphs are left out: there is nothing to
+    /// show for them.
+    pub fn linking_paragraphs(&self, target: &NodeId) -> Vec<(NodeId, usize)> {
+        let mut found = Vec::new();
+        for page in &self.pages {
+            for line in 1..page.buffer().line_count() {
+                if page.link(line) == Some(target) && !page.buffer().line(line).trim().is_empty() {
+                    found.push((page.id().clone(), line));
+                }
+            }
+        }
+        found
+    }
+
+    /// A copy without empty pages (see [`Page::is_empty`]) or links to
+    /// them; possibly with no pages at all. Used when saving, so empty
+    /// notes are never written.
+    pub(crate) fn without_empty_pages(&self) -> Document {
+        let mut copy = self.clone();
+        let empty: Vec<NodeId> = self
+            .pages
+            .iter()
+            .filter(|p| p.is_empty())
+            .map(|p| p.id().clone())
+            .collect();
+        for id in &empty {
+            copy.delete_page(id);
+        }
+        copy
+    }
+
     /// Pages tagged with `subject`.
     pub fn pages_with_subject<'a>(&'a self, subject: &'a str) -> impl Iterator<Item = &'a Page> {
         self.pages
@@ -213,5 +262,44 @@ mod tests {
         doc.page_mut(&a).unwrap().add_subject("Notes");
         doc.page_mut(&b).unwrap().add_subject("rust");
         assert_eq!(doc.all_subjects(), ["Notes", "rust"]);
+    }
+
+    #[test]
+    fn deleting_a_page_removes_links_to_it() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\nidea");
+        let target = doc.follow_or_create_link(&root, 1).unwrap();
+        assert_eq!(doc.linking_paragraphs(&target), [(root.clone(), 1)]);
+        assert!(doc.delete_page(&target));
+        assert!(doc.page(&target).is_none());
+        assert_eq!(doc.page(&root).unwrap().link(1), None);
+        assert!(!doc.delete_page(&target));
+    }
+
+    #[test]
+    fn empty_paragraphs_are_not_listed_as_links() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\nidea");
+        let target = doc.follow_or_create_link(&root, 1).unwrap();
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(crate::Cursor { line: 1, col: 4 });
+        for _ in 0..4 {
+            page.apply(EditCommand::Backspace, 90);
+        }
+        assert!(doc.linking_paragraphs(&target).is_empty());
+    }
+
+    #[test]
+    fn copies_for_saving_drop_empty_pages() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\nidea");
+        let empty = doc.follow_or_create_link(&root, 1).unwrap();
+        let saved = doc.without_empty_pages();
+        assert!(saved.page(&empty).is_none());
+        assert_eq!(saved.page(&root).unwrap().link(1), None);
+        assert_eq!(doc.pages().len(), 2, "the original is untouched");
     }
 }

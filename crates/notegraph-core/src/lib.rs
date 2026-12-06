@@ -7,7 +7,7 @@
 //!
 //! - [`Document`]: all [`Page`]s; a page's first line is its title, every
 //!   other line a paragraph that may link to another page.
-//! - [`Workspace`]: which pages are in the two editors and the index.
+//! - [`Workspace`]: which page is in the primary editor, and the index order.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
 //! - [`settings`]: the user settings file and its editor rules.
@@ -24,11 +24,11 @@ pub mod viewport;
 pub mod workspace;
 pub mod wrap;
 
-pub use buffer::{Cursor, EditCommand, TextBuffer};
+pub use buffer::{Cursor, EditCommand, Motion, TextBuffer};
 pub use document::Document;
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
 pub use settings::{Color, Settings, SettingsText, Theme};
 pub use viewport::{column_at_x, Viewport};
-pub use workspace::{Panel, Workspace};
+pub use workspace::Workspace;
