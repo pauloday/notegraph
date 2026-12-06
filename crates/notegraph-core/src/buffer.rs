@@ -1,8 +1,14 @@
 //! A plain-text buffer with a single cursor.
 //!
-//! Text is stored as one `String` per line. Column positions are counted in
-//! `char`s (Unicode scalar values), never bytes, so frontends can map them to
-//! screen cells or glyphs without worrying about UTF-8 boundaries.
+//! Text is stored as one `String` per line; in notegraph each line is a
+//! paragraph. Every line also carries an optional link to another page,
+//! which travels with the line's text through splits and joins.
+//!
+//! Column positions are counted in `char`s (Unicode scalar values), never
+//! bytes, so frontends can map them to screen cells or glyphs without
+//! worrying about UTF-8 boundaries.
+
+use crate::id::NodeId;
 
 /// A position in the buffer: zero-based line and `char` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,7 +20,7 @@ pub struct Cursor {
 /// A frontend-independent editing action.
 ///
 /// Frontends map their native key events to these commands and hand them to
-/// [`TextBuffer::apply`].
+/// [`TextBuffer::apply`] (or [`crate::Page::apply`] for wrapped text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditCommand {
     Insert(String),
@@ -33,6 +39,8 @@ pub enum EditCommand {
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
     lines: Vec<String>,
+    /// One entry per line: the page that line links to, if any.
+    links: Vec<Option<NodeId>>,
     cursor: Cursor,
     /// Column the cursor tries to return to when moving vertically through
     /// shorter lines, like every desktop text editor does.
@@ -48,21 +56,26 @@ impl Default for TextBuffer {
 impl TextBuffer {
     /// An empty buffer: one empty line, cursor at the origin.
     pub fn new() -> Self {
-        Self {
-            lines: vec![String::new()],
-            cursor: Cursor::default(),
-            preferred_col: 0,
-        }
+        Self::from_lines(vec![String::new()])
     }
 
     /// A buffer holding `text`, cursor at the origin. Accepts `\n` and
     /// `\r\n` line endings.
     pub fn from_text(text: &str) -> Self {
-        let lines = text
-            .split('\n')
-            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-            .collect();
+        Self::from_lines(
+            text.split('\n')
+                .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+                .collect(),
+        )
+    }
+
+    /// A buffer holding `lines` (at least one is kept), cursor at the origin.
+    pub fn from_lines(mut lines: Vec<String>) -> Self {
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
         Self {
+            links: vec![None; lines.len()],
             lines,
             cursor: Cursor::default(),
             preferred_col: 0,
@@ -78,8 +91,25 @@ impl TextBuffer {
         &self.lines
     }
 
+    pub fn line(&self, line: usize) -> &str {
+        &self.lines[line]
+    }
+
     pub fn line_count(&self) -> usize {
         self.lines.len()
+    }
+
+    /// Length of `line` in `char`s.
+    pub fn line_len(&self, line: usize) -> usize {
+        self.lines[line].chars().count()
+    }
+
+    pub fn link(&self, line: usize) -> Option<&NodeId> {
+        self.links[line].as_ref()
+    }
+
+    pub fn set_link(&mut self, line: usize, link: Option<NodeId>) {
+        self.links[line] = link;
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -94,7 +124,8 @@ impl TextBuffer {
         self.preferred_col = col;
     }
 
-    /// Applies one editing command.
+    /// Applies one editing command. `Up`/`Down` move by whole lines; use
+    /// [`crate::Page::apply`] to move by wrapped rows.
     pub fn apply(&mut self, command: EditCommand) {
         match command {
             EditCommand::Insert(text) => self.insert(&text),
@@ -128,12 +159,20 @@ impl TextBuffer {
         }
     }
 
-    /// Splits the current line at the cursor.
+    /// Splits the current line at the cursor. The line's link stays with
+    /// the text before the cursor, unless the cursor is at column 0, in
+    /// which case the whole paragraph (and its link) moves down.
     pub fn newline(&mut self) {
         let Cursor { line, col } = self.cursor;
         let at = byte_index(&self.lines[line], col);
         let rest = self.lines[line].split_off(at);
+        let link = if col == 0 {
+            self.links[line].take()
+        } else {
+            None
+        };
         self.lines.insert(line + 1, rest);
+        self.links.insert(line + 1, link);
         self.set_cursor(Cursor {
             line: line + 1,
             col: 0,
@@ -149,9 +188,8 @@ impl TextBuffer {
             self.lines[line].replace_range(start..end, "");
             self.set_cursor(Cursor { line, col: col - 1 });
         } else if line > 0 {
-            let removed = self.lines.remove(line);
             let join_col = self.line_len(line - 1);
-            self.lines[line - 1].push_str(&removed);
+            self.join_with_next(line - 1);
             self.set_cursor(Cursor {
                 line: line - 1,
                 col: join_col,
@@ -167,8 +205,18 @@ impl TextBuffer {
             let end = byte_index(&self.lines[line], col + 1);
             self.lines[line].replace_range(start..end, "");
         } else if line + 1 < self.lines.len() {
-            let next = self.lines.remove(line + 1);
-            self.lines[line].push_str(&next);
+            self.join_with_next(line);
+        }
+    }
+
+    /// Appends line `line + 1` to `line`. The joined line keeps the first
+    /// line's link, or inherits the second's if the first had none.
+    fn join_with_next(&mut self, line: usize) {
+        let next = self.lines.remove(line + 1);
+        let next_link = self.links.remove(line + 1);
+        self.lines[line].push_str(&next);
+        if self.links[line].is_none() {
+            self.links[line] = next_link;
         }
     }
 
@@ -222,10 +270,6 @@ impl TextBuffer {
             col: preferred.min(self.line_len(line)),
         };
     }
-
-    fn line_len(&self, line: usize) -> usize {
-        self.lines[line].chars().count()
-    }
 }
 
 /// Byte offset of the `col`-th char in `s` (or `s.len()` past the end).
@@ -241,12 +285,17 @@ mod tests {
         Cursor { line, col }
     }
 
+    fn id(s: &str) -> NodeId {
+        NodeId::from(s)
+    }
+
     #[test]
     fn new_buffer_is_one_empty_line() {
         let buf = TextBuffer::new();
         assert_eq!(buf.text(), "");
         assert_eq!(buf.line_count(), 1);
         assert_eq!(buf.cursor(), at(0, 0));
+        assert_eq!(TextBuffer::from_lines(vec![]).line_count(), 1);
     }
 
     #[test]
@@ -375,5 +424,43 @@ mod tests {
         let mut buf = TextBuffer::from_text("ab\nc");
         buf.set_cursor(at(9, 9));
         assert_eq!(buf.cursor(), at(1, 1));
+    }
+
+    #[test]
+    fn link_stays_with_text_before_a_split() {
+        let mut buf = TextBuffer::from_text("title\nparagraph");
+        buf.set_link(1, Some(id("p")));
+        buf.set_cursor(at(1, 4));
+        buf.apply(EditCommand::Newline);
+        assert_eq!(buf.lines(), ["title", "para", "graph"]);
+        assert_eq!(buf.link(1), Some(&id("p")));
+        assert_eq!(buf.link(2), None);
+    }
+
+    #[test]
+    fn link_moves_down_when_splitting_at_line_start() {
+        let mut buf = TextBuffer::from_text("title\nparagraph");
+        buf.set_link(1, Some(id("p")));
+        buf.set_cursor(at(1, 0));
+        buf.apply(EditCommand::Newline);
+        assert_eq!(buf.lines(), ["title", "", "paragraph"]);
+        assert_eq!(buf.link(1), None);
+        assert_eq!(buf.link(2), Some(&id("p")));
+    }
+
+    #[test]
+    fn joining_keeps_first_link_or_inherits_second() {
+        let mut buf = TextBuffer::from_text("a\nb\nc");
+        buf.set_link(1, Some(id("b")));
+        buf.set_link(2, Some(id("c")));
+        buf.set_cursor(at(2, 0));
+        buf.apply(EditCommand::Backspace);
+        assert_eq!(buf.lines(), ["a", "bc"]);
+        assert_eq!(buf.link(1), Some(&id("b")));
+
+        buf.set_cursor(at(0, 1));
+        buf.apply(EditCommand::Delete);
+        assert_eq!(buf.lines(), ["abc"]);
+        assert_eq!(buf.link(0), Some(&id("b")));
     }
 }
