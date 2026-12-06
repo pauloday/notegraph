@@ -16,13 +16,15 @@ use std::ops::Range;
 
 use notegraph_core::wrap::{column_in_row, locate};
 use notegraph_core::{
-    Cursor, Document, NodeId, Page, Panel, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
+    Cursor, Document, NodeId, Page, Panel, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
 };
 
-use crate::canvas::{rgb, Canvas, Rgb};
+use crate::canvas::{Canvas, Rgb};
+use crate::fonts;
 use crate::text::{FontError, FontFace};
 
-/// Text size in logical pixels.
+/// Text size in logical pixels for tests.
+#[cfg(test)]
 pub const FONT_SIZE: f32 = 16.0;
 
 // Spacing in logical pixels; multiplied by the display scale.
@@ -38,27 +40,26 @@ const LINK_BAR_WIDTH: f32 = 3.0;
 /// Narrowest wrap width, for very small windows.
 const MIN_COLUMNS: usize = 8;
 
-pub(crate) const BACKGROUND: Rgb = rgb(0xff, 0xff, 0xff);
-pub(crate) const TEXT: Rgb = rgb(0x20, 0x20, 0x20);
-pub(crate) const MUTED_TEXT: Rgb = rgb(0x9a, 0x9a, 0x9a);
-const FADED_BLOCK: Rgb = rgb(0xf3, 0xf3, 0xf1);
-pub(crate) const HOVER_BLOCK: Rgb = rgb(0xe6, 0xee, 0xf9);
-pub(crate) const BLOCK_BORDER: Rgb = rgb(0xd0, 0xd0, 0xcc);
-const LINK_BAR: Rgb = rgb(0x4a, 0x7b, 0xd0);
-pub(crate) const SEPARATOR: Rgb = rgb(0xe0, 0xe0, 0xdc);
-const INDEX_BACKGROUND: Rgb = rgb(0xfa, 0xfa, 0xf8);
-
 /// The regular face for text and, if installed, a bold face for titles.
 pub struct Fonts {
+    /// The family both faces belong to.
+    pub family: String,
     pub regular: FontFace,
     pub bold: Option<FontFace>,
 }
 
 impl Fonts {
-    pub fn load(px: f32) -> Result<Self, FontError> {
+    /// Loads `family` (the system's monospace font if empty) at `px`.
+    pub fn load(family: &str, px: f32) -> Result<Self, FontError> {
+        let files = fonts::locate(family).ok_or_else(|| FontError::NotFound(family.into()))?;
+        let regular = FontFace::load(&files.regular, px, files.options)?;
+        let bold = files
+            .bold
+            .and_then(|file| FontFace::load(&file, px, files.options).ok());
         Ok(Self {
-            regular: FontFace::monospace(px)?,
-            bold: FontFace::monospace_bold(px).ok(),
+            family: files.family,
+            regular,
+            bold,
         })
     }
 
@@ -75,7 +76,7 @@ impl Fonts {
 }
 
 /// Font-derived sizes, in physical pixels.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Metrics {
     scale: f32,
     /// Width of one monospace column.
@@ -286,6 +287,7 @@ pub enum Hit {
 /// The state needed to lay out a window.
 pub struct Scene<'a> {
     pub document: &'a Document,
+    pub theme: &'a Theme,
     pub workspace: &'a Workspace,
     pub metrics: &'a Metrics,
     pub width: f32,
@@ -399,7 +401,8 @@ impl Screen {
         cursor_visible: bool,
         hover: &Hit,
     ) {
-        canvas.clear(BACKGROUND);
+        let theme = scene.theme;
+        canvas.clear(theme.background.0);
         let frame = scene.frame();
         for &(panel, rect) in &frame.editors {
             let Some(page) = scene.page_in(panel) else {
@@ -414,9 +417,9 @@ impl Screen {
                 scroll,
                 cursor_visible: focused && cursor_visible,
             };
-            draw_page(canvas, fonts, scene.metrics, page, &layout, &style, hover);
+            draw_page(canvas, fonts, scene, page, &layout, &style, hover);
             if panel == Panel::Right {
-                canvas.fill_rect(rect.x as i32, 0, 1, rect.h as i32, SEPARATOR);
+                canvas.fill_rect(rect.x as i32, 0, 1, rect.h as i32, theme.separator.0);
             }
         }
         if let Some(rect) = frame.index {
@@ -466,12 +469,13 @@ struct PanelStyle {
 fn draw_page(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
-    m: &Metrics,
+    scene: &Scene,
     page: &Page,
     layout: &PageLayout,
     style: &PanelStyle,
     hover: &Hit,
 ) {
+    let (m, theme) = (scene.metrics, scene.theme);
     let rect = style.rect;
     canvas.set_clip(rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
     let origin_y = rect.y + m.px(PADDING) - style.scroll;
@@ -498,7 +502,7 @@ fn draw_page(
                     TITLE_PREFIX,
                     text_x,
                     top,
-                    MUTED_TEXT,
+                    theme.muted_text.0,
                 );
             }
         } else {
@@ -508,9 +512,9 @@ fn draw_page(
                     line: line.line,
                 };
             let background = if hovered {
-                Some(HOVER_BLOCK)
+                Some(theme.hover.0)
             } else if is_clickable(page, line.line) {
-                Some(FADED_BLOCK)
+                Some(theme.finished_paragraph.0)
             } else {
                 None
             };
@@ -524,17 +528,17 @@ fn draw_page(
                 canvas.fill_rect(x, y, w, h, color);
             }
             if line.rows.len() > 1 {
-                canvas.stroke_rect(x, y, w, h, BLOCK_BORDER);
+                canvas.stroke_rect(x, y, w, h, theme.border.0);
             }
             if page.link(line.line).is_some() && !text.is_empty() {
-                canvas.fill_rect(x, y, m.px(LINK_BAR_WIDTH) as i32, h, LINK_BAR);
+                canvas.fill_rect(x, y, m.px(LINK_BAR_WIDTH) as i32, h, theme.link_marker.0);
             }
         }
         let indent = Page::indent(line.line) as f32 * m.advance;
         let (font, color) = if line.line == 0 {
-            (fonts.title(), TEXT)
+            (fonts.title(), theme.text.0)
         } else {
-            (&mut fonts.regular, TEXT)
+            (&mut fonts.regular, theme.text.0)
         };
         for (row, range) in line.rows.iter().enumerate() {
             let row_top = origin_y + line.text_top + row as f32 * m.line_height;
@@ -549,21 +553,33 @@ fn draw_page(
         let x = text_x + (Page::indent(cursor.line) + vcol) as f32 * m.advance;
         let width = m.px(CURSOR_WIDTH).max(1.0) as i32;
         let y = (origin_y + top) as i32;
-        canvas.fill_rect(x.round() as i32, y, width, m.line_height as i32, TEXT);
+        canvas.fill_rect(
+            x.round() as i32,
+            y,
+            width,
+            m.line_height as i32,
+            theme.cursor.0,
+        );
     }
     canvas.reset_clip();
 }
 
 fn draw_index(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, rect: Rect, hover: &Hit) {
-    let m = scene.metrics;
+    let (m, theme) = (scene.metrics, scene.theme);
     canvas.fill_rect(
         rect.x as i32,
         rect.y as i32,
         rect.w as i32,
         rect.h as i32,
-        INDEX_BACKGROUND,
+        theme.index_background.0,
     );
-    canvas.fill_rect(rect.x as i32, rect.y as i32, 1, rect.h as i32, SEPARATOR);
+    canvas.fill_rect(
+        rect.x as i32,
+        rect.y as i32,
+        1,
+        rect.h as i32,
+        theme.separator.0,
+    );
     canvas.set_clip(rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
 
     let pad = m.px(INDEX_ENTRY_PAD);
@@ -582,14 +598,14 @@ fn draw_index(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, rect: Rect,
                 top as i32,
                 w as i32,
                 entry_height as i32,
-                HOVER_BLOCK,
+                theme.hover.0,
             );
         }
         let title = scene.document.page(id).map_or("", Page::title);
         let (label, color) = if title.is_empty() {
-            ("Untitled", MUTED_TEXT)
+            ("Untitled", theme.muted_text.0)
         } else {
-            (title, TEXT)
+            (title, theme.text.0)
         };
         let label = truncate(label, max_chars);
         draw_chars(canvas, &mut fonts.regular, m, &label, x, top + pad, color);
@@ -619,18 +635,17 @@ pub(crate) fn draw_chars(
     top: f32,
     color: Rgb,
 ) {
-    let baseline = (top + m.ascent) as i32;
+    let baseline = (top + m.ascent).round() as i32;
     for (i, ch) in text.chars().enumerate() {
         if let Some(bitmap) = &font.glyph(ch).bitmap {
             let pen = (x + i as f32 * m.advance).round() as i32;
-            canvas.draw_mask(
-                pen + bitmap.left,
-                baseline + bitmap.top,
-                bitmap.width,
-                bitmap.height,
-                &bitmap.coverage,
-                color,
-            );
+            let (x, y) = (pen + bitmap.left, baseline + bitmap.top);
+            let (w, h, mask) = (bitmap.width, bitmap.height, &bitmap.coverage);
+            if bitmap.subpixel {
+                canvas.draw_subpixel_mask(x, y, w, h, mask, color);
+            } else {
+                canvas.draw_mask(x, y, w, h, mask, color);
+            }
         }
     }
 }
@@ -641,7 +656,7 @@ mod tests {
     use notegraph_core::EditCommand;
 
     fn fonts() -> Fonts {
-        Fonts::load(FONT_SIZE).expect("a monospace font must be installed")
+        Fonts::load("", FONT_SIZE).expect("a monospace font must be installed")
     }
 
     fn metrics() -> Metrics {
@@ -724,8 +739,10 @@ mod tests {
 
     fn hit_at(doc: &Document, ws: &Workspace, x: f32, y: f32, edit: bool) -> Hit {
         let m = metrics();
+        let theme = Theme::default();
         let scene = Scene {
             document: doc,
+            theme: &theme,
             workspace: ws,
             metrics: &m,
             width: 800.0,
@@ -824,8 +841,10 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let (w, h) = (900, 400);
+        let theme = Theme::default();
         let scene = Scene {
             document: &doc,
+            theme: &theme,
             workspace: &ws,
             metrics: &m,
             width: w as f32,
@@ -841,11 +860,20 @@ mod tests {
             &Hit::Nothing,
         );
 
-        assert!(pixels.contains(&FADED_BLOCK), "finished paragraph is faded");
-        assert!(pixels.contains(&LINK_BAR), "linked paragraph is marked");
-        assert!(pixels.contains(&TEXT), "text and cursor are drawn");
-        assert!(!pixels.contains(&INDEX_BACKGROUND), "two pages: no index");
-        assert!(pixels.contains(&SEPARATOR), "two pages: two panels");
+        assert!(
+            pixels.contains(&theme.finished_paragraph.0),
+            "finished paragraph is faded"
+        );
+        assert!(
+            pixels.contains(&theme.link_marker.0),
+            "linked paragraph is marked"
+        );
+        assert!(pixels.contains(&theme.cursor.0), "cursor is drawn");
+        assert!(
+            !pixels.contains(&theme.index_background.0),
+            "two pages: no index"
+        );
+        assert!(pixels.contains(&theme.separator.0), "two pages: two panels");
     }
 
     #[test]
@@ -857,8 +885,10 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let (w, h) = (400, 300);
+        let theme = Theme::default();
         let scene = Scene {
             document: &doc,
+            theme: &theme,
             workspace: &ws,
             metrics: &m,
             width: w as f32,

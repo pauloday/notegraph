@@ -8,6 +8,7 @@ mod app;
 mod blink;
 mod canvas;
 mod dialog;
+mod fonts;
 mod keymap;
 mod overlay;
 mod storage;
@@ -20,7 +21,6 @@ use std::process::ExitCode;
 use winit::event_loop::EventLoop;
 
 use app::{App, UserEvent};
-use view::{Fonts, FONT_SIZE};
 
 const USAGE: &str = "usage: notegraph [FILE]
 
@@ -55,9 +55,9 @@ fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     // would overwrite it on the next autosave.
     let file =
         storage::load(&path).map_err(|err| format!("cannot open {}: {err}", path.display()))?;
-    let fonts = Fonts::load(FONT_SIZE)?;
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    event_loop.run_app(&mut App::new(proxy, path, file, fonts))?;
+    let mut app = App::new(proxy, path, file)?;
+    event_loop.run_app(&mut app)?;
     Ok(())
 }

@@ -6,6 +6,7 @@
 /// A color packed as `0x00RRGGBB`, the pixel format softbuffer presents.
 pub type Rgb = u32;
 
+#[cfg(test)]
 pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
@@ -78,6 +79,34 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Like [`Canvas::draw_mask`], but `mask` holds red, green and blue
+    /// coverage for each pixel (subpixel-rendered text).
+    pub fn draw_subpixel_mask(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: usize,
+        h: usize,
+        mask: &[u8],
+        color: Rgb,
+    ) {
+        debug_assert_eq!(mask.len(), w * h * 3);
+        let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w as i32, h as i32) else {
+            return;
+        };
+        for row in y0..y1 {
+            let mask_row = (row as i32 - y) as usize * w;
+            for col in x0..x1 {
+                let i = (mask_row + (col as i32 - x) as usize) * 3;
+                let (r, g, b) = (mask[i], mask[i + 1], mask[i + 2]);
+                if r | g | b != 0 {
+                    let pixel = &mut self.pixels[row * self.width + col];
+                    *pixel = blend_channels(*pixel, color, [r, g, b]);
+                }
+            }
+        }
+    }
+
     /// Draws a one-pixel outline just inside the rectangle.
     pub fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgb) {
         self.fill_rect(x, y, w, 1, color);
@@ -107,6 +136,17 @@ fn blend(dst: Rgb, src: Rgb, alpha: u8) -> Rgb {
         ((s * a + d * (255 - a) + 127) / 255) << shift
     };
     channel(16) | channel(8) | channel(0)
+}
+
+/// Blends each channel of `src` over `dst` with its own coverage.
+fn blend_channels(dst: Rgb, src: Rgb, alpha: [u8; 3]) -> Rgb {
+    let channel = |shift: u32, a: u8| {
+        let a = u32::from(a);
+        let d = (dst >> shift) & 0xff;
+        let s = (src >> shift) & 0xff;
+        ((s * a + d * (255 - a) + 127) / 255) << shift
+    };
+    channel(16, alpha[0]) | channel(8, alpha[1]) | channel(0, alpha[2])
 }
 
 #[cfg(test)]
@@ -187,5 +227,13 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, 2, 1);
         canvas.draw_mask(-1, 0, 2, 2, &[255, 255, 255, 255], BLACK);
         assert_eq!(pixels, [BLACK, WHITE]);
+    }
+
+    #[test]
+    fn subpixel_mask_blends_each_channel_separately() {
+        let mut pixels = vec![WHITE; 2];
+        let mut canvas = Canvas::new(&mut pixels, 2, 1);
+        canvas.draw_subpixel_mask(0, 0, 2, 1, &[255, 0, 0, 255, 255, 255], BLACK);
+        assert_eq!(pixels, [rgb(0, 255, 255), BLACK]);
     }
 }

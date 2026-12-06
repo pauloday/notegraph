@@ -10,7 +10,7 @@
 //! - [`Workspace`]: which pages are in the two editors and the index.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
-//! - [`settings`]: the user settings file.
+//! - [`settings`]: the user settings file and its editor rules.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 
 pub mod buffer;
@@ -29,6 +29,6 @@ pub use document::Document;
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
-pub use settings::Settings;
+pub use settings::{Color, Settings, SettingsText, Theme};
 pub use viewport::{column_at_x, Viewport};
 pub use workspace::{Panel, Workspace};
