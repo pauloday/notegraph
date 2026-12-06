@@ -26,7 +26,7 @@ use crate::text::{FontError, FontFace};
 pub const FONT_SIZE: f32 = 16.0;
 
 // Spacing in logical pixels; multiplied by the display scale.
-const PADDING: f32 = 16.0;
+pub(crate) const PADDING: f32 = 16.0;
 const BLOCK_PAD_X: f32 = 8.0;
 const BLOCK_PAD_Y: f32 = 3.0;
 const BLOCK_GAP: f32 = 4.0;
@@ -38,14 +38,14 @@ const LINK_BAR_WIDTH: f32 = 3.0;
 /// Narrowest wrap width, for very small windows.
 const MIN_COLUMNS: usize = 8;
 
-const BACKGROUND: Rgb = rgb(0xff, 0xff, 0xff);
-const TEXT: Rgb = rgb(0x20, 0x20, 0x20);
-const MUTED_TEXT: Rgb = rgb(0x9a, 0x9a, 0x9a);
+pub(crate) const BACKGROUND: Rgb = rgb(0xff, 0xff, 0xff);
+pub(crate) const TEXT: Rgb = rgb(0x20, 0x20, 0x20);
+pub(crate) const MUTED_TEXT: Rgb = rgb(0x9a, 0x9a, 0x9a);
 const FADED_BLOCK: Rgb = rgb(0xf3, 0xf3, 0xf1);
-const HOVER_BLOCK: Rgb = rgb(0xe6, 0xee, 0xf9);
-const BLOCK_BORDER: Rgb = rgb(0xd0, 0xd0, 0xcc);
+pub(crate) const HOVER_BLOCK: Rgb = rgb(0xe6, 0xee, 0xf9);
+pub(crate) const BLOCK_BORDER: Rgb = rgb(0xd0, 0xd0, 0xcc);
 const LINK_BAR: Rgb = rgb(0x4a, 0x7b, 0xd0);
-const SEPARATOR: Rgb = rgb(0xe0, 0xe0, 0xdc);
+pub(crate) const SEPARATOR: Rgb = rgb(0xe0, 0xe0, 0xdc);
 const INDEX_BACKGROUND: Rgb = rgb(0xfa, 0xfa, 0xf8);
 
 /// The regular face for text and, if installed, a bold face for titles.
@@ -99,8 +99,13 @@ impl Metrics {
         self.line_height
     }
 
+    /// Width of one monospace column.
+    pub fn advance(&self) -> f32 {
+        self.advance
+    }
+
     /// Logical pixels to whole physical pixels.
-    fn px(&self, logical: f32) -> f32 {
+    pub fn px(&self, logical: f32) -> f32 {
         (logical * self.scale).round()
     }
 }
@@ -114,7 +119,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    fn contains(&self, x: f32, y: f32) -> bool {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
@@ -593,7 +598,7 @@ fn draw_index(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, rect: Rect,
 }
 
 /// `text` cut to `max` chars, ending in an ellipsis if shortened.
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
     } else {
@@ -605,7 +610,7 @@ fn truncate(text: &str, max: usize) -> String {
 
 /// Draws `text` on the monospace grid starting at `x`, in the row whose
 /// top is `top`.
-fn draw_chars(
+pub(crate) fn draw_chars(
     canvas: &mut Canvas,
     font: &mut FontFace,
     m: &Metrics,

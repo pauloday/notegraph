@@ -1,0 +1,79 @@
+//! The desktop's file chooser, run as a separate process so it costs no
+//! memory until used: `kdialog` (KDE), else `zenity` (GNOME and others).
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Asks the user for a `.canvas` file to open, starting in `dir`.
+/// `Ok(None)` means the user cancelled. Blocks until the dialog closes.
+pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = dir.display().to_string();
+    let kdialog = Command::new("kdialog")
+        .args([
+            "--title",
+            "Open notes",
+            "--getopenfilename",
+            &dir,
+            "*.canvas|JSON Canvas files (*.canvas)\n*|All files",
+        ])
+        .output();
+    let output = match kdialog {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title=Open notes",
+                &format!("--filename={dir}/"),
+                "--file-filter=JSON Canvas files | *.canvas",
+                "--file-filter=All files | *",
+            ])
+            .output(),
+        other => other,
+    };
+    match output {
+        Ok(output) => Ok(chosen_path(&output)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err("no file dialog found: install kdialog or zenity".into())
+        }
+        Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
+/// The path a dialog printed, or `None` if it was cancelled.
+fn chosen_path(output: &Output) -> Option<PathBuf> {
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let path = text.trim_end_matches(['\n', '\r']);
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    fn output(code: i32, stdout: &str) -> Output {
+        Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reads_the_chosen_path() {
+        assert_eq!(
+            chosen_path(&output(0, "/home/me/notes.canvas\n")),
+            Some(PathBuf::from("/home/me/notes.canvas"))
+        );
+    }
+
+    #[test]
+    fn cancel_or_empty_output_is_none() {
+        assert_eq!(chosen_path(&output(1, "")), None);
+        assert_eq!(chosen_path(&output(0, "\n")), None);
+    }
+}
