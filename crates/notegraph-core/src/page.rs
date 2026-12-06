@@ -30,16 +30,14 @@ impl Page {
         Self::from_parts(id, String::new(), Vec::new())
     }
 
-    /// A page with `title` and `paragraphs`, each with an optional link.
-    pub fn from_parts(
-        id: NodeId,
-        title: String,
-        paragraphs: Vec<(String, Option<NodeId>)>,
-    ) -> Self {
+    /// A page with `title` and `paragraphs`, each with its links.
+    pub fn from_parts(id: NodeId, title: String, paragraphs: Vec<(String, Vec<NodeId>)>) -> Self {
         let (texts, links): (Vec<_>, Vec<_>) = paragraphs.into_iter().unzip();
         let mut buffer = TextBuffer::from_lines(std::iter::once(title).chain(texts).collect());
-        for (i, link) in links.into_iter().enumerate() {
-            buffer.set_link(i + 1, link);
+        for (i, targets) in links.into_iter().enumerate() {
+            for target in targets {
+                buffer.add_link(i + 1, target);
+            }
         }
         Self {
             id,
@@ -89,19 +87,25 @@ impl Page {
     }
 
     /// Paragraph texts with their links, in order (the title excluded).
-    pub fn paragraphs(&self) -> impl Iterator<Item = (&str, Option<&NodeId>)> {
-        (1..self.buffer.line_count()).map(|line| (self.buffer.line(line), self.buffer.link(line)))
+    pub fn paragraphs(&self) -> impl Iterator<Item = (&str, &[NodeId])> {
+        (1..self.buffer.line_count()).map(|line| (self.buffer.line(line), self.buffer.links(line)))
     }
 
-    pub fn link(&self, line: usize) -> Option<&NodeId> {
-        self.buffer.link(line)
+    /// The pages paragraph `line` links to, oldest first.
+    pub fn links(&self, line: usize) -> &[NodeId] {
+        self.buffer.links(line)
     }
 
     /// Links paragraph `line` to `target`. The title (line 0) never links.
-    pub fn set_link(&mut self, line: usize, target: Option<NodeId>) {
-        if line > 0 {
-            self.buffer.set_link(line, target);
+    pub fn add_link(&mut self, line: usize, target: NodeId) {
+        if line > 0 && line < self.buffer.line_count() {
+            self.buffer.add_link(line, target);
         }
+    }
+
+    /// Removes every link to `target`.
+    pub fn remove_links_to(&mut self, target: &NodeId) {
+        self.buffer.remove_links_to(target);
     }
 
     pub fn subjects(&self) -> &[String] {
@@ -150,7 +154,7 @@ impl Page {
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             other => {
                 self.buffer.apply(other);
-                self.buffer.set_link(0, None);
+                self.buffer.clear_links(0);
                 self.preferred_column = None;
             }
         }
@@ -158,7 +162,7 @@ impl Page {
 
     pub fn insert(&mut self, text: &str) {
         self.buffer.insert(text);
-        self.buffer.set_link(0, None);
+        self.buffer.clear_links(0);
         self.preferred_column = None;
     }
 
@@ -205,7 +209,10 @@ mod tests {
         Page::from_parts(
             NodeId::from("p"),
             title.into(),
-            paragraphs.iter().map(|p| (p.to_string(), None)).collect(),
+            paragraphs
+                .iter()
+                .map(|p| (p.to_string(), Vec::new()))
+                .collect(),
         )
     }
 
@@ -234,14 +241,14 @@ mod tests {
     #[test]
     fn title_never_links() {
         let mut page = page("t", &["a"]);
-        page.set_link(0, Some(NodeId::from("x")));
-        assert_eq!(page.link(0), None);
+        page.add_link(0, NodeId::from("x"));
+        assert!(page.links(0).is_empty());
 
-        page.set_link(1, Some(NodeId::from("x")));
+        page.add_link(1, NodeId::from("x"));
         page.set_cursor(at(1, 0));
         page.apply(EditCommand::Backspace, 90);
         assert_eq!(page.title(), "ta");
-        assert_eq!(page.link(0), None);
+        assert!(page.links(0).is_empty());
     }
 
     #[test]

@@ -51,19 +51,16 @@ impl Document {
         id
     }
 
-    /// The page paragraph `line` of page `from` links to, creating an empty
-    /// page and the link if there is none yet (or its target is gone).
+    /// Creates an empty page linked from paragraph `line` of page `from`
+    /// and returns its id. A paragraph can link to any number of pages.
     /// Returns `None` for the title line or an unknown page.
-    pub fn follow_or_create_link(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
+    pub fn create_link(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
         let page = self.page(from)?;
         if line == 0 || line >= page.buffer().line_count() {
             return None;
         }
-        if let Some(target) = page.link(line).filter(|t| self.page(t).is_some()) {
-            return Some(target.clone());
-        }
         let target = self.create_page();
-        self.page_mut(from)?.set_link(line, Some(target.clone()));
+        self.page_mut(from)?.add_link(line, target.clone());
         Some(target)
     }
 
@@ -106,11 +103,7 @@ impl Document {
             return false;
         }
         for page in &mut self.pages {
-            for line in 1..page.buffer().line_count() {
-                if page.link(line) == Some(id) {
-                    page.set_link(line, None);
-                }
-            }
+            page.remove_links_to(id);
         }
         true
     }
@@ -122,7 +115,8 @@ impl Document {
         let mut found = Vec::new();
         for page in &self.pages {
             for line in 1..page.buffer().line_count() {
-                if page.link(line) == Some(target) && !page.buffer().line(line).trim().is_empty() {
+                if page.links(line).contains(target) && !page.buffer().line(line).trim().is_empty()
+                {
                     found.push((page.id().clone(), line));
                 }
             }
@@ -158,7 +152,7 @@ impl Document {
     pub fn backlinks<'a>(&'a self, target: &'a NodeId) -> impl Iterator<Item = &'a Page> {
         self.pages
             .iter()
-            .filter(move |p| p.paragraphs().any(|(_, link)| link == Some(target)))
+            .filter(move |p| p.paragraphs().any(|(_, links)| links.contains(target)))
     }
 }
 
@@ -182,38 +176,27 @@ mod tests {
     }
 
     #[test]
-    fn following_a_paragraph_creates_then_reuses_its_page() {
+    fn linking_a_paragraph_always_creates_a_new_page() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         let page = doc.page_mut(&root).unwrap();
         page.insert("Root\nfirst thought");
 
-        let target = doc.follow_or_create_link(&root, 1).unwrap();
-        assert_eq!(doc.pages().len(), 2);
-        assert_eq!(doc.page(&root).unwrap().link(1), Some(&target));
-        assert_eq!(doc.follow_or_create_link(&root, 1), Some(target.clone()));
-        assert_eq!(doc.pages().len(), 2);
-        assert_eq!(doc.backlinks(&target).count(), 1);
+        let first = doc.create_link(&root, 1).unwrap();
+        let second = doc.create_link(&root, 1).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(doc.pages().len(), 3);
+        assert_eq!(doc.page(&root).unwrap().links(1), [first.clone(), second]);
+        assert_eq!(doc.backlinks(&first).count(), 1);
     }
 
     #[test]
     fn title_and_missing_lines_do_not_link() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
-        assert_eq!(doc.follow_or_create_link(&root, 0), None);
-        assert_eq!(doc.follow_or_create_link(&root, 5), None);
-        assert_eq!(doc.follow_or_create_link(&NodeId::from("nope"), 1), None);
-    }
-
-    #[test]
-    fn dangling_link_is_replaced_with_a_new_page() {
-        let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        let page = doc.page_mut(&root).unwrap();
-        page.insert("Root\nidea");
-        page.set_link(1, Some(NodeId::from("gone")));
-        let target = doc.follow_or_create_link(&root, 1).unwrap();
-        assert_ne!(target, NodeId::from("gone"));
+        assert_eq!(doc.create_link(&root, 0), None);
+        assert_eq!(doc.create_link(&root, 5), None);
+        assert_eq!(doc.create_link(&NodeId::from("nope"), 1), None);
     }
 
     #[test]
@@ -245,12 +228,12 @@ mod tests {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.follow_or_create_link(&root, 1).unwrap();
+        let target = doc.create_link(&root, 1).unwrap();
 
         let page = doc.page_mut(&root).unwrap();
         page.set_cursor(Cursor { line: 1, col: 0 });
         page.apply(EditCommand::Newline, 90);
-        assert_eq!(page.link(2), Some(&target));
+        assert_eq!(page.links(2), [target]);
     }
 
     #[test]
@@ -269,11 +252,11 @@ mod tests {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.follow_or_create_link(&root, 1).unwrap();
+        let target = doc.create_link(&root, 1).unwrap();
         assert_eq!(doc.linking_paragraphs(&target), [(root.clone(), 1)]);
         assert!(doc.delete_page(&target));
         assert!(doc.page(&target).is_none());
-        assert_eq!(doc.page(&root).unwrap().link(1), None);
+        assert!(doc.page(&root).unwrap().links(1).is_empty());
         assert!(!doc.delete_page(&target));
     }
 
@@ -282,7 +265,7 @@ mod tests {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.follow_or_create_link(&root, 1).unwrap();
+        let target = doc.create_link(&root, 1).unwrap();
         let page = doc.page_mut(&root).unwrap();
         page.set_cursor(crate::Cursor { line: 1, col: 4 });
         for _ in 0..4 {
@@ -296,10 +279,10 @@ mod tests {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let empty = doc.follow_or_create_link(&root, 1).unwrap();
+        let empty = doc.create_link(&root, 1).unwrap();
         let saved = doc.without_empty_pages();
         assert!(saved.page(&empty).is_none());
-        assert_eq!(saved.page(&root).unwrap().link(1), None);
+        assert!(saved.page(&root).unwrap().links(1).is_empty());
         assert_eq!(doc.pages().len(), 2, "the original is untouched");
     }
 }

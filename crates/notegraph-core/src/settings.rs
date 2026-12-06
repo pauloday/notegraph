@@ -1,10 +1,12 @@
-//! User settings, stored as a small `name = value` text file that the user
-//! edits directly in the app.
+//! User settings, stored as a small text file that the user edits directly
+//! in the app.
 //!
-//! Each line is a comment (`# ...`), a setting (`name = value`, the value
-//! running to the end of the line) or anything else, which is ignored.
-//! Only the first line for each name counts. While editing, [`SettingsText`]
-//! keeps the `name = ` part of those lines from being deleted.
+//! A line that starts with `$` and a known name is a setting:
+//! `$name = value`, the value running to the end of the line. Every other
+//! line is a comment. Only the first line for each name counts. While
+//! editing, [`SettingsText`] lets only the values change.
+
+use std::ops::Range;
 
 use crate::buffer::{Cursor, EditCommand, Motion, TextBuffer};
 
@@ -13,10 +15,13 @@ pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.0..=96.0;
 
 pub const FONT_SIZE: &str = "font_size";
 pub const FONT: &str = "font";
+pub const LINK_FONT: &str = "link_font";
+pub const LINK_SIZE: &str = "link_size";
+pub const LINK_STYLE: &str = "link_style";
 
 const HEADER: &str = "\
-# notegraph settings. Changes apply as you type and save automatically.
-# Setting names can't be edited; change the values after the \"=\".
+notegraph settings. Changes apply as you type and save automatically.
+Lines starting with $ are settings; only their values can be edited.
 ";
 
 /// A color packed as `0x00RRGGBB`.
@@ -55,17 +60,16 @@ impl Color {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
-    /// Panels, gutters, buttons and the backlink headers.
+    /// Panels, gutters and the backlink headers.
     pub surface: Color,
     /// Text and the cursor.
     pub text: Color,
-    /// Secondary text: context paragraphs, setting names, menu hints.
+    /// Secondary text: context paragraphs, comments, setting names,
+    /// placeholders, separators.
     pub dim: Color,
-    /// Least important text: comments, placeholders, the `# ` prefix.
-    pub faint: Color,
     /// Borders and separators.
     pub line: Color,
-    /// Links, link buttons and the focused section.
+    /// Links and the expanded backlink section.
     pub accent: Color,
     /// Hovered items.
     pub highlight: Color,
@@ -81,8 +85,7 @@ impl Default for Theme {
             background: Color::rgb(0xff, 0xff, 0xff),
             surface: Color::rgb(0xf3, 0xf3, 0xf1),
             text: Color::rgb(0x20, 0x20, 0x20),
-            dim: Color::rgb(0x66, 0x66, 0x66),
-            faint: Color::rgb(0x8c, 0x8c, 0x8c),
+            dim: Color::rgb(0x70, 0x70, 0x70),
             line: Color::rgb(0xd6, 0xd6, 0xd2),
             accent: Color::rgb(0x3d, 0x6f, 0xc4),
             highlight: Color::rgb(0xe6, 0xee, 0xf9),
@@ -105,23 +108,33 @@ macro_rules! color_keys {
 }
 
 /// The color settings, in file order.
-pub const COLORS: &[ColorKey] = color_keys![
-    background, surface, text, dim, faint, line, accent, highlight, selection, important,
-];
+pub const COLORS: &[ColorKey] =
+    color_keys![background, surface, text, dim, line, accent, highlight, selection, important,];
 
 const COLORS_COMMENT: &str = "\
-# Colors, as #rrggbb. surface: panels, gutters and buttons. dim: secondary
-# text. faint: comments and hints. line: borders. accent: links and focus.
-# highlight: hovered items. important: destructive actions.
+Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
+comments. line: borders. accent: links. highlight: hovered items.
+important: destructive actions.
 ";
 
 /// What a known setting holds, which decides how the editor shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Number,
-    /// A font family, picked from a list.
+    /// A number, or empty for a default.
+    OptionalNumber,
+    /// A font family, picked from a list rather than typed.
     Font,
+    /// Text styles: any of bold, italic and underline.
+    Style,
     Color,
+}
+
+impl Kind {
+    /// Whether the value is typed. A font is picked from a list instead.
+    pub fn is_typed(self) -> bool {
+        self != Kind::Font
+    }
 }
 
 /// Every setting name, its kind, and the comment above it in a new file.
@@ -130,14 +143,23 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
         (
             FONT_SIZE,
             Kind::Number,
-            "# Text size in pixels (before display scaling), 6 to 96.\n",
+            "Text size in pixels (before display scaling), 6 to 96.\n",
         ),
         (
             FONT,
             Kind::Font,
-            "# Font family; empty uses the system's monospace font.\n\
-             # Use the button at the end of the line to pick one.\n",
+            "Font family; click the name to pick another. Empty uses the\n\
+             system's monospace font.\n",
         ),
+        (
+            LINK_FONT,
+            Kind::Font,
+            "Links: their font (empty: the text font), size in pixels (empty:\n\
+             the text size) and style: any of bold, italic and underline, or\n\
+             plain.\n",
+        ),
+        (LINK_SIZE, Kind::OptionalNumber, ""),
+        (LINK_STYLE, Kind::Style, ""),
     ];
     let colors = COLORS.iter().enumerate().map(|(i, key)| {
         let comment = if i == 0 { COLORS_COMMENT } else { "" };
@@ -157,6 +179,12 @@ fn default_value(name: &str) -> String {
     match name {
         FONT_SIZE => format!("{}", defaults.font_size),
         FONT => defaults.font,
+        LINK_FONT => defaults.link_font,
+        LINK_SIZE => defaults
+            .link_size
+            .map(|s| s.to_string())
+            .unwrap_or_default(),
+        LINK_STYLE => defaults.link_style.to_string(),
         _ => {
             let mut theme = defaults.theme;
             COLORS
@@ -173,75 +201,93 @@ pub fn default_settings() -> String {
     let mut text = HEADER.to_owned();
     let mut previous = None;
     for (name, kind, comment) in known_keys() {
-        // A blank line between groups of settings.
-        if !comment.is_empty() || previous != Some(kind) {
+        // A blank line before each commented group of settings.
+        if !comment.is_empty() || previous.is_none() {
             text.push('\n');
         }
         text.push_str(comment);
-        text.push_str(&format!("{name} = {}\n", default_value(name)));
+        text.push_str(&setting_line(name, &default_value(name)));
         previous = Some(kind);
     }
     text
 }
 
+fn setting_line(name: &str, value: &str) -> String {
+    format!("${name} = {value}\n")
+}
+
 /// `text` with any settings it lacks appended at their defaults, so the
-/// editor always shows every setting.
+/// editor always shows every setting. A file from an earlier version
+/// (without `$` settings) is rewritten as a new file keeping its values;
+/// settings that no longer exist are dropped.
 pub fn complete(text: &str) -> String {
-    let present: Vec<&str> = text
-        .lines()
-        .filter_map(|l| setting(l).map(|s| s.name))
+    if is_old_format(text) {
+        return upgrade(text);
+    }
+    let out = drop_retired(text);
+    let present: Vec<&str> = classify(out.lines())
+        .iter()
+        .filter_map(|l| match l {
+            Line::Setting(s) => Some(s.name),
+            Line::Comment => None,
+        })
         .collect();
-    let mut out = drop_retired(text);
-    let mut previous = None;
-    let mut colors_explained = out.contains(COLORS_COMMENT);
+    let mut out = out.clone();
+    let mut previous: Option<Kind> = None;
     for (name, kind, comment) in known_keys().filter(|(n, ..)| !present.contains(n)) {
-        // The colors comment goes above the first color added, if the file
-        // does not have it yet.
-        let comment = match kind {
-            Kind::Color if !colors_explained => {
-                colors_explained = true;
-                COLORS_COMMENT
-            }
-            Kind::Color => "",
-            _ => comment,
-        };
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        if !comment.is_empty() || previous != Some(kind) {
+        let comment = if kind == Kind::Color && previous == Some(Kind::Color) {
+            ""
+        } else if kind == Kind::Color {
+            COLORS_COMMENT
+        } else {
+            comment
+        };
+        if !comment.is_empty() || previous.is_none() {
             out.push('\n');
         }
         out.push_str(comment);
-        out.push_str(&format!("{name} = {}\n", default_value(name)));
+        out.push_str(&setting_line(name, &default_value(name)));
         previous = Some(kind);
     }
     out
 }
 
-/// Color names from earlier versions, replaced by the current [`COLORS`].
-const RETIRED: &[&str] = &[
-    "cursor",
-    "muted_text",
-    "finished_paragraph",
-    "hover",
-    "border",
-    "link_marker",
-    "separator",
-    "index_background",
-    "status_background",
-    "status_text",
-    "setting_name",
-    "comment",
-];
+/// A new settings file carrying over the values of an old-style file,
+/// whose settings were `name = value` lines without the `$`.
+/// Whether `text` predates `$` settings (`name = value` lines).
+fn is_old_format(text: &str) -> bool {
+    !text.lines().any(|l| l.starts_with('$'))
+}
 
-/// `text` without the lines of retired settings (and the old colors
-/// comment), so an old file does not keep names that do nothing.
+fn upgrade(old: &str) -> String {
+    let mut text = TextBuffer::from_text(&default_settings());
+    let mut editor = SettingsText {
+        buffer: std::mem::take(&mut text),
+    };
+    for line in old.lines() {
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if known_keys().any(|(n, ..)| n == name) {
+            editor.set_value(name, value.trim());
+        }
+    }
+    editor.text()
+}
+
+/// Settings from earlier versions that no longer exist.
+const RETIRED: &[&str] = &["faint"];
+
+/// `text` without the lines of retired settings.
 fn drop_retired(text: &str) -> String {
     let retired = |line: &str| {
-        line.trim() == "# Colors, as #rrggbb."
-            || line
-                .split_once('=')
-                .is_some_and(|(name, _)| RETIRED.contains(&name.trim()))
+        line.strip_prefix('$')
+            .map(|rest| rest.split(|c: char| c.is_whitespace() || c == '=').next())
+            .is_some_and(|name| name.is_some_and(|n| RETIRED.contains(&n)))
     };
     let kept: Vec<&str> = text.split('\n').filter(|l| !retired(l)).collect();
     kept.join("\n")
@@ -252,10 +298,8 @@ fn drop_retired(text: &str) -> String {
 pub struct SettingLine<'a> {
     pub name: &'static str,
     pub kind: Kind,
-    /// Where the name starts (after any indentation).
-    pub name_start: usize,
     /// Where the value starts: everything before it is the protected
-    /// `name = ` part.
+    /// `$name = ` part.
     pub value_start: usize,
     pub value: &'a str,
 }
@@ -263,29 +307,30 @@ pub struct SettingLine<'a> {
 /// How a line of the settings file reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Line<'a> {
+    /// Anything that is not a setting: text, blank lines, unknown names
+    /// and repeats of a setting given above.
     Comment,
     Setting(SettingLine<'a>),
-    /// Blank, unknown or a repeat of a setting already given above.
-    Other,
 }
 
-/// Parses `line` as `name = value` for a known name.
+/// Parses `line` as `$name = value` (the `=` is optional) for a known
+/// name.
 fn setting(line: &str) -> Option<SettingLine<'_>> {
-    let indent = line.len() - line.trim_start().len();
-    let rest = &line[indent..];
-    let (name, after) = rest.split_once('=')?;
+    let rest = line.strip_prefix('$')?;
+    let name_len = rest
+        .find(|c: char| c.is_whitespace() || c == '=')
+        .unwrap_or(rest.len());
     let (name, kind) = known_keys()
-        .find(|(n, ..)| *n == name.trim_end())
+        .find(|(n, ..)| *n == &rest[..name_len])
         .map(|(n, kind, _)| (n, kind))?;
-    let value = after.trim_start();
-    let value_byte = line.len() - value.len();
-    let chars = |bytes: usize| line[..bytes].chars().count();
+    let after = rest[name_len..].trim_start();
+    let after = after.strip_prefix('=').unwrap_or(after).trim_start();
+    let value_byte = line.len() - after.len();
     Some(SettingLine {
         name,
         kind,
-        name_start: chars(indent),
-        value_start: chars(value_byte),
-        value: value.trim_end(),
+        value_start: line[..value_byte].chars().count(),
+        value: after.trim_end(),
     })
 }
 
@@ -295,19 +340,64 @@ pub fn classify<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<Line<'a>> {
     let mut seen: Vec<&str> = Vec::new();
     lines
         .into_iter()
-        .map(|line| {
-            if line.trim_start().starts_with('#') {
-                return Line::Comment;
+        .map(|line| match setting(line) {
+            Some(s) if !seen.contains(&s.name) => {
+                seen.push(s.name);
+                Line::Setting(s)
             }
-            match setting(line) {
-                Some(s) if !seen.contains(&s.name) => {
-                    seen.push(s.name);
-                    Line::Setting(s)
-                }
-                _ => Line::Other,
-            }
+            _ => Line::Comment,
         })
         .collect()
+}
+
+/// How link text is drawn, on top of the link font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+impl TextStyle {
+    /// Parses words such as `bold italic` (also separated by `,` or `+`);
+    /// `plain` alone is no style. `None` for anything else, including
+    /// half-typed words.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut style = Self::default();
+        let words = text
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '+')
+            .filter(|w| !w.is_empty());
+        let mut any = false;
+        for word in words {
+            any = true;
+            match word.to_ascii_lowercase().as_str() {
+                "bold" => style.bold = true,
+                "italic" => style.italic = true,
+                "underline" => style.underline = true,
+                "plain" => {}
+                _ => return None,
+            }
+        }
+        any.then_some(style)
+    }
+}
+
+impl std::fmt::Display for TextStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let words: Vec<&str> = [
+            (self.bold, "bold"),
+            (self.italic, "italic"),
+            (self.underline, "underline"),
+        ]
+        .into_iter()
+        .filter_map(|(on, word)| on.then_some(word))
+        .collect();
+        if words.is_empty() {
+            f.write_str("plain")
+        } else {
+            f.write_str(&words.join(" "))
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,6 +405,11 @@ pub struct Settings {
     pub font_size: f32,
     /// Font family; empty for the system's monospace font.
     pub font: String,
+    /// Font family for links; empty for the text font.
+    pub link_font: String,
+    /// Link text size; `None` for the text size.
+    pub link_size: Option<f32>,
+    pub link_style: TextStyle,
     pub theme: Theme,
 }
 
@@ -323,6 +418,12 @@ impl Default for Settings {
         Self {
             font_size: 16.0,
             font: String::new(),
+            link_font: String::new(),
+            link_size: None,
+            link_style: TextStyle {
+                italic: true,
+                ..TextStyle::default()
+            },
             theme: Theme::default(),
         }
     }
@@ -339,15 +440,23 @@ impl Settings {
             let value = s.value.trim_matches('"');
             match s.name {
                 FONT_SIZE => {
-                    if let Some(size) = value
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|size| FONT_SIZE_RANGE.contains(size))
-                    {
+                    if let Some(size) = font_size(value) {
                         settings.font_size = size;
                     }
                 }
                 FONT => settings.font = value.to_owned(),
+                LINK_FONT => settings.link_font = value.to_owned(),
+                LINK_SIZE if value.is_empty() => settings.link_size = None,
+                LINK_SIZE => {
+                    if let Some(size) = font_size(value) {
+                        settings.link_size = Some(size);
+                    }
+                }
+                LINK_STYLE => {
+                    if let Some(style) = TextStyle::parse(value) {
+                        settings.link_style = style;
+                    }
+                }
                 name => {
                     let key = COLORS.iter().find(|key| key.name == name);
                     if let (Some(key), Some(color)) = (key, Color::parse(value)) {
@@ -360,9 +469,17 @@ impl Settings {
     }
 }
 
-/// The settings file being edited: a text buffer whose `name = ` parts
-/// cannot be deleted. The cursor never enters them.
-#[derive(Debug, Clone)]
+fn font_size(value: &str) -> Option<f32> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|size| FONT_SIZE_RANGE.contains(size))
+}
+
+/// The settings file being edited: a text buffer in which only the values
+/// of typed settings (its *fields*) can change. The cursor and selection
+/// always stay inside one field.
+#[derive(Debug, Clone, Default)]
 pub struct SettingsText {
     buffer: TextBuffer,
 }
@@ -372,7 +489,12 @@ impl SettingsText {
         let mut this = Self {
             buffer: TextBuffer::from_text(text),
         };
-        this.clamp_cursor();
+        if let Some((line, field)) = this.fields().first().cloned() {
+            this.buffer.set_cursor(Cursor {
+                line,
+                col: field.end,
+            });
+        }
         this
     }
 
@@ -388,82 +510,156 @@ impl SettingsText {
         classify(self.buffer.lines().iter().map(String::as_str))
     }
 
-    /// Length of the protected `name = ` part of `line`, 0 if none.
-    pub fn protected(&self, line: usize) -> usize {
-        match self.lines().get(line) {
-            Some(Line::Setting(s)) => s.value_start,
-            _ => 0,
-        }
-    }
-
-    /// The protected `name = ` parts, as (name, text) pairs.
-    fn names(&self) -> Vec<(&'static str, String)> {
-        let lines = self.buffer.lines();
+    /// The editable value of every typed setting, as (line, columns).
+    pub fn fields(&self) -> Vec<(usize, Range<usize>)> {
         self.lines()
             .iter()
             .enumerate()
             .filter_map(|(i, line)| match line {
-                Line::Setting(s) => Some((s.name, lines[i].chars().take(s.value_start).collect())),
+                Line::Setting(s) if s.kind.is_typed() => {
+                    Some((i, s.value_start..self.buffer.line_len(i)))
+                }
                 _ => None,
             })
             .collect()
     }
 
-    /// Runs `edit`, undoing it if it removed or changed any protected
-    /// `name = ` part. New settings typed by the user are allowed.
-    fn guarded(&mut self, edit: impl FnOnce(&mut TextBuffer)) {
-        let before = self.names();
-        let saved = self.buffer.clone();
-        edit(&mut self.buffer);
-        let after = self.names();
-        if !before.iter().all(|name| after.contains(name)) {
-            self.buffer = saved;
+    /// The editable columns of `line`, if it has any.
+    pub fn field(&self, line: usize) -> Option<Range<usize>> {
+        self.fields()
+            .into_iter()
+            .find_map(|(l, range)| (l == line).then_some(range))
+    }
+
+    /// Where the cursor's field is among [`Self::fields`].
+    fn field_index(&self) -> Option<usize> {
+        let line = self.buffer.cursor().line;
+        self.fields().iter().position(|(l, _)| *l == line)
+    }
+
+    /// Moves to the end of the field `delta` fields away, if there is one.
+    fn jump(&mut self, delta: isize) {
+        let fields = self.fields();
+        let Some(index) = self.field_index() else {
+            return;
+        };
+        let target = index.checked_add_signed(delta).and_then(|i| fields.get(i));
+        if let Some((line, range)) = target {
+            self.buffer.set_cursor(Cursor {
+                line: *line,
+                col: range.end,
+            });
         }
-        self.clamp_cursor();
     }
 
     pub fn apply(&mut self, command: EditCommand) {
         let Cursor { line, col } = self.buffer.cursor();
-        let protected = self.protected(line);
+        let Some(field) = self.field(line) else {
+            return;
+        };
+        let selected = self.buffer.selection().is_some();
+        let edge = |at_end: bool| Cursor {
+            line,
+            col: if at_end { field.end } else { field.start },
+        };
         match command {
-            // Moving left out of a value skips the name, to the line above.
-            EditCommand::Move(Motion::Left) | EditCommand::Select(Motion::Left)
-                if protected > 0 && col <= protected && self.buffer.selection().is_none() =>
-            {
-                let select = matches!(command, EditCommand::Select(_));
-                if line > 0 {
-                    let end = Cursor {
-                        line: line - 1,
-                        col: usize::MAX,
-                    };
-                    self.buffer.move_to(end, select);
-                }
-                self.clamp_cursor();
+            EditCommand::Insert(text) => self.insert(&text),
+            EditCommand::Newline => self.jump(1),
+            EditCommand::Backspace if !selected && col <= field.start => {}
+            EditCommand::Delete if !selected && col >= field.end => {}
+            EditCommand::Backspace | EditCommand::Delete => self.buffer.apply(command),
+            EditCommand::Move(Motion::Up) => self.jump(-1),
+            EditCommand::Move(Motion::Down) => self.jump(1),
+            EditCommand::Move(Motion::Start) => self.jump(isize::MIN / 2),
+            EditCommand::Move(Motion::End) => self.jump(isize::MAX / 2),
+            EditCommand::Move(Motion::Left) if !selected && col <= field.start => self.jump(-1),
+            EditCommand::Move(Motion::Right) if !selected && col >= field.end => self.jump(1),
+            EditCommand::Move(Motion::LineStart) => self.buffer.set_cursor(edge(false)),
+            EditCommand::Move(Motion::LineEnd) => self.buffer.set_cursor(edge(true)),
+            EditCommand::Select(Motion::Up | Motion::Start | Motion::LineStart) => {
+                self.buffer.move_to(edge(false), true)
             }
-            EditCommand::Move(Motion::LineStart) | EditCommand::Select(Motion::LineStart) => {
-                let select = matches!(command, EditCommand::Select(_));
-                let start = Cursor {
-                    line,
-                    col: protected,
-                };
-                self.buffer.move_to(start, select);
+            EditCommand::Select(Motion::Down | Motion::End | Motion::LineEnd) => {
+                self.buffer.move_to(edge(true), true)
             }
-            command => self.guarded(|buffer| buffer.apply(command)),
+            EditCommand::SelectAll => {
+                self.buffer.set_cursor(edge(false));
+                self.buffer.move_to(edge(true), true);
+            }
+            command => {
+                self.buffer.apply(command);
+                self.clamp(&field, line);
+            }
         }
     }
 
+    /// Inserts the first line of `text` into the cursor's field.
     pub fn insert(&mut self, text: &str) {
-        self.guarded(|buffer| buffer.insert(text));
+        if self.field(self.buffer.cursor().line).is_some() {
+            self.buffer.insert(text.lines().next().unwrap_or(""));
+        }
     }
 
-    /// Moves the cursor to `pos`, kept out of protected text.
-    pub fn set_cursor(&mut self, pos: Cursor) {
-        self.buffer.set_cursor(pos);
-        self.clamp_cursor();
+    /// Moves the cursor to `pos` (a click), or extends the selection to it
+    /// (a drag), kept inside a field. Returns false for a position outside
+    /// every field when not extending a selection.
+    pub fn move_to(&mut self, pos: Cursor, select: bool) -> bool {
+        let anchor_line = self.buffer.cursor().line;
+        let line = if select { anchor_line } else { pos.line };
+        let Some(field) = self.field(line) else {
+            return false;
+        };
+        let col = if select && pos.line != line {
+            // Dragging above or below the field reaches its start or end.
+            if pos.line < line {
+                field.start
+            } else {
+                field.end
+            }
+        } else {
+            pos.col.clamp(field.start, field.end)
+        };
+        self.buffer.move_to(Cursor { line, col }, select);
+        true
     }
 
-    /// Replaces the value of setting `name` and puts the cursor after it.
-    /// Returns whether the setting was found.
+    /// Selects the word at `pos` (a double-click), within its field.
+    pub fn select_word(&mut self, pos: Cursor) -> bool {
+        let Some(field) = self.field(pos.line) else {
+            return false;
+        };
+        self.buffer.select_word(pos);
+        self.clamp(&field, pos.line);
+        true
+    }
+
+    /// Keeps the cursor and selection inside `field` of `line`.
+    fn clamp(&mut self, field: &Range<usize>, line: usize) {
+        let inside = |c: Cursor| {
+            let col = match c.line.cmp(&line) {
+                std::cmp::Ordering::Less => field.start,
+                std::cmp::Ordering::Greater => field.end,
+                std::cmp::Ordering::Equal => c.col.clamp(field.start, field.end),
+            };
+            Cursor { line, col }
+        };
+        let cursor = inside(self.buffer.cursor());
+        match self.buffer.selection() {
+            Some((start, end)) => {
+                let anchor = if self.buffer.cursor() == start {
+                    end
+                } else {
+                    start
+                };
+                self.buffer.set_cursor(inside(anchor));
+                self.buffer.move_to(cursor, true);
+            }
+            None => self.buffer.set_cursor(cursor),
+        }
+    }
+
+    /// Replaces the value of setting `name`. Returns whether the setting
+    /// was found.
     pub fn set_value(&mut self, name: &str, value: &str) -> bool {
         let found = self
             .lines()
@@ -476,28 +672,13 @@ impl SettingsText {
         let Some((line, value_start)) = found else {
             return false;
         };
+        let cursor = self.buffer.cursor();
         let mut lines = self.buffer.lines().to_vec();
         let kept: String = lines[line].chars().take(value_start).collect();
         lines[line] = kept + value;
         self.buffer = TextBuffer::from_lines(lines);
-        self.set_cursor(Cursor {
-            line,
-            col: usize::MAX,
-        });
+        self.buffer.set_cursor(cursor);
         true
-    }
-
-    fn clamp_cursor(&mut self) {
-        let cursor = self.buffer.cursor();
-        let protected = self.protected(cursor.line);
-        if cursor.col < protected {
-            let selecting = self.buffer.selection().is_some();
-            let clamped = Cursor {
-                col: protected,
-                ..cursor
-            };
-            self.buffer.move_to(clamped, selecting);
-        }
     }
 }
 
@@ -514,25 +695,47 @@ mod tests {
         let base = Settings {
             font_size: 30.0,
             font: "Hack".into(),
+            link_size: Some(9.0),
             theme: Theme {
                 text: Color(0x123456),
                 ..Theme::default()
             },
+            ..Settings::default()
         };
         let text = default_settings();
         assert_eq!(Settings::parse(&text, &base), Settings::default());
         for (name, ..) in known_keys() {
-            assert!(text.contains(&format!("\n{name} = ")), "{name} missing");
+            assert!(text.contains(&format!("\n${name} = ")), "{name} missing");
         }
+        assert!(text.contains("$link_style = italic\n"));
     }
 
     #[test]
-    fn reads_font_size_and_font() {
-        assert_eq!(parse("font_size = 20").font_size, 20.0);
-        assert_eq!(parse("font_size=13.5").font_size, 13.5);
-        assert_eq!(parse("  font_size = \"22\"").font_size, 22.0);
-        assert_eq!(parse("font = JetBrains Mono  ").font, "JetBrains Mono");
-        assert_eq!(parse("font = ").font, "");
+    fn reads_font_size_and_fonts() {
+        assert_eq!(parse("$font_size = 20").font_size, 20.0);
+        assert_eq!(parse("$font_size=13.5").font_size, 13.5);
+        assert_eq!(parse("$font_size 22").font_size, 22.0);
+        assert_eq!(parse("$font = JetBrains Mono  ").font, "JetBrains Mono");
+        assert_eq!(parse("$font = ").font, "");
+        assert_eq!(parse("$link_font = Hack").link_font, "Hack");
+    }
+
+    #[test]
+    fn lines_without_a_dollar_are_comments() {
+        assert_eq!(parse("font_size = 20").font_size, 16.0);
+        assert_eq!(parse(" $font_size = 20").font_size, 16.0);
+        let lines = classify([
+            "text",
+            "$font_size = 2",
+            "$unknown = 1",
+            "",
+            "$font_size = 3",
+        ]);
+        assert_eq!(lines[0], Line::Comment);
+        assert!(matches!(lines[1], Line::Setting(s) if s.value == "2" && s.value_start == 13));
+        assert_eq!(lines[2], Line::Comment);
+        assert_eq!(lines[3], Line::Comment);
+        assert_eq!(lines[4], Line::Comment, "repeats are comments");
     }
 
     #[test]
@@ -542,12 +745,11 @@ mod tests {
             ..Settings::default()
         };
         for text in [
-            "font_size = ",
-            "font_size = 2",
-            "font_size = 1e9",
-            "font_size = big",
-            "# font_size = 30",
-            "font_size",
+            "$font_size = ",
+            "$font_size = 2",
+            "$font_size = 1e9",
+            "$font_size = big",
+            "$font_size",
             "",
         ] {
             assert_eq!(Settings::parse(text, &base).font_size, 18.0, "{text:?}");
@@ -556,17 +758,17 @@ mod tests {
 
     #[test]
     fn only_the_first_line_for_a_setting_counts() {
-        assert_eq!(parse("font_size = 20\nfont_size = 30").font_size, 20.0);
+        assert_eq!(parse("$font_size = 20\n$font_size = 30").font_size, 20.0);
     }
 
     #[test]
     fn reads_colors() {
-        let theme = parse("background = #000000\ntext = #abc\naccent = 00ff00").theme;
+        let theme = parse("$background = #000000\n$text = #abc\n$accent = 00ff00").theme;
         assert_eq!(theme.background, Color(0));
         assert_eq!(theme.text, Color(0xaabbcc));
         assert_eq!(theme.accent, Color(0x00ff00));
-        assert_eq!(parse("text = #12345").theme.text, Theme::default().text);
-        assert_eq!(parse("text = #zzzzzz").theme.text, Theme::default().text);
+        assert_eq!(parse("$text = #12345").theme.text, Theme::default().text);
+        assert_eq!(parse("$text = #zzzzzz").theme.text, Theme::default().text);
     }
 
     #[test]
@@ -575,117 +777,165 @@ mod tests {
     }
 
     #[test]
-    fn unknown_names_and_comments_are_not_settings() {
-        let lines = classify(["# font_size = 1", "theme = dark", "font_size = 2", "", "x"]);
-        assert_eq!(lines[0], Line::Comment);
-        assert_eq!(lines[1], Line::Other);
-        assert!(matches!(lines[2], Line::Setting(s) if s.value == "2" && s.value_start == 12));
-        assert_eq!(lines[3], Line::Other);
+    fn reads_link_size_and_style() {
+        assert_eq!(parse("$link_size = 12").link_size, Some(12.0));
+        assert_eq!(parse("$link_size = ").link_size, None);
+        let base = Settings {
+            link_size: Some(20.0),
+            ..Settings::default()
+        };
+        assert_eq!(
+            Settings::parse("$link_size = 1", &base).link_size,
+            Some(20.0)
+        );
+        let style = parse("$link_style = Bold, underline").link_style;
+        assert_eq!(
+            style,
+            TextStyle {
+                bold: true,
+                italic: false,
+                underline: true
+            }
+        );
+        assert_eq!(
+            parse("$link_style = plain").link_style,
+            TextStyle::default()
+        );
+        let default = Settings::default().link_style;
+        assert_eq!(parse("$link_style = bol").link_style, default);
+        assert_eq!(parse("$link_style = ").link_style, default);
+        assert_eq!(TextStyle::parse(&style.to_string()), Some(style));
     }
 
     #[test]
     fn complete_appends_missing_settings_only() {
-        let text = complete("# mine\nfont_size = 20");
-        assert!(text.starts_with("# mine\nfont_size = 20\n"));
-        assert_eq!(text.matches("font_size").count(), 1);
-        assert!(text.contains("\nfont = \n"));
-        assert!(text.contains("\nbackground = #ffffff\n"));
+        let text = complete("mine\n$font_size = 20");
+        assert!(text.starts_with("mine\n$font_size = 20\n"));
+        assert_eq!(text.matches("$font_size").count(), 1);
+        assert!(text.contains("\n$font = \n"));
+        assert!(text.contains("\n$background = #ffffff\n"));
+        assert!(text.contains(&format!("{COLORS_COMMENT}$background")));
         assert_eq!(complete(&text), text, "nothing more to add");
         assert_eq!(parse(&text).font_size, 20.0);
     }
 
-    fn at(text: &mut SettingsText, line: usize, col: usize) {
-        text.set_cursor(Cursor { line, col });
+    #[test]
+    fn complete_drops_retired_settings() {
+        let text = complete(&default_settings().replace("$dim", "$faint = #123456\n$dim"));
+        assert!(!text.contains("faint"));
+        assert_eq!(text, default_settings());
     }
 
     #[test]
-    fn cursor_never_enters_a_setting_name() {
-        let mut text = SettingsText::new("# c\nfont_size = 16");
-        at(&mut text, 1, 3);
-        assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 12 });
+    fn old_files_are_upgraded_keeping_their_values() {
+        let old =
+            "# my settings\nfont_size = 20\nfont = Hack\ntext = #a03030\nlink_marker = #123456\n";
+        let text = complete(old);
+        let settings = parse(&text);
+        assert_eq!(settings.font_size, 20.0);
+        assert_eq!(settings.font, "Hack");
+        assert_eq!(settings.theme.text, Color(0xa03030));
+        assert!(!text.contains("link_marker"));
+        assert!(text.starts_with(HEADER));
+        assert_eq!(complete(&text), text);
+    }
+
+    fn at(text: &mut SettingsText, line: usize, col: usize) -> bool {
+        text.move_to(Cursor { line, col }, false)
+    }
+
+    fn cursor(text: &SettingsText) -> Cursor {
+        text.buffer().cursor()
+    }
+
+    const SAMPLE: &str = "comment\n$font_size = 16\n$font = Hack\n$text = #abc";
+
+    #[test]
+    fn only_typed_values_are_fields() {
+        let text = SettingsText::new(SAMPLE);
+        assert_eq!(text.fields(), [(1, 13..15), (3, 8..12)]);
+        assert_eq!(
+            cursor(&text),
+            Cursor { line: 1, col: 15 },
+            "starts in a field"
+        );
+    }
+
+    #[test]
+    fn clicks_land_in_fields_only() {
+        let mut text = SettingsText::new(SAMPLE);
+        assert!(at(&mut text, 3, 0));
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+        assert!(!at(&mut text, 0, 2), "comment");
+        assert!(!at(&mut text, 2, 9), "fonts are picked, not typed");
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+    }
+
+    #[test]
+    fn keys_move_between_fields() {
+        let mut text = SettingsText::new(SAMPLE);
         text.apply(EditCommand::Move(Motion::LineStart));
-        assert_eq!(text.buffer().cursor().col, 12);
+        assert_eq!(cursor(&text).col, 13);
         text.apply(EditCommand::Move(Motion::Left));
-        assert_eq!(text.buffer().cursor(), Cursor { line: 0, col: 3 });
+        assert_eq!(
+            cursor(&text),
+            Cursor { line: 1, col: 13 },
+            "no field before"
+        );
         text.apply(EditCommand::Move(Motion::Down));
-        assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 12 });
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 12 });
+        text.apply(EditCommand::Move(Motion::LineStart));
+        text.apply(EditCommand::Move(Motion::Left));
+        assert_eq!(cursor(&text), Cursor { line: 1, col: 15 });
+        text.apply(EditCommand::Newline);
+        assert_eq!(cursor(&text).line, 3, "Enter goes to the next field");
     }
 
     #[test]
-    fn names_cannot_be_deleted() {
-        let mut text = SettingsText::new("# c\nfont_size = 16\nfont = ");
-        at(&mut text, 1, usize::MAX);
-        for _ in 0..10 {
+    fn edits_stay_inside_the_field() {
+        let mut text = SettingsText::new(SAMPLE);
+        for _ in 0..5 {
             text.apply(EditCommand::Backspace);
         }
-        assert_eq!(text.text(), "# c\nfont_size = \nfont = ");
-        // Delete at the end of a line would pull the next name up.
+        assert_eq!(text.text(), SAMPLE.replace("= 16", "= "));
         text.apply(EditCommand::Delete);
-        assert_eq!(text.text(), "# c\nfont_size = \nfont = ");
-        at(&mut text, 0, usize::MAX);
-        text.apply(EditCommand::Delete);
-        assert_eq!(text.text(), "# c\nfont_size = \nfont = ");
-        text.insert("ommentary");
-        assert_eq!(text.text(), "# commentary\nfont_size = \nfont = ");
+        text.insert("2\n4");
+        assert_eq!(text.text(), SAMPLE.replace("= 16", "= 2"));
+        text.apply(EditCommand::SelectAll);
+        assert_eq!(text.buffer().selected_text().as_deref(), Some("2"));
+        text.insert("30");
+        assert_eq!(parse(&text.text()).font_size, 30.0);
     }
 
     #[test]
-    fn comments_and_repeated_settings_stay_editable() {
-        let mut text = SettingsText::new("font = a\nfont = b");
-        at(&mut text, 1, 0);
-        assert_eq!(text.buffer().cursor().col, 0);
-        text.apply(EditCommand::Delete);
-        assert_eq!(text.text(), "font = a\nont = b");
+    fn selections_stay_inside_one_field() {
+        let mut text = SettingsText::new(SAMPLE);
+        at(&mut text, 3, 9);
+        text.move_to(Cursor { line: 0, col: 0 }, true);
+        assert_eq!(text.buffer().selected_text().as_deref(), Some("#"));
+        text.move_to(Cursor { line: 9, col: 0 }, true);
+        assert_eq!(text.buffer().selected_text().as_deref(), Some("abc"));
+        text.apply(EditCommand::Select(Motion::WordLeft));
+        text.apply(EditCommand::Select(Motion::WordLeft));
+        text.apply(EditCommand::Select(Motion::WordLeft));
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+        text.apply(EditCommand::Backspace);
+        assert_eq!(
+            text.text(),
+            SAMPLE.replace("= #abc", "= abc"),
+            "the anchor stays"
+        );
+        assert!(text.select_word(Cursor { line: 1, col: 2 }));
+        assert_eq!(text.buffer().selection(), None, "names are not selected");
+        assert!(text.select_word(Cursor { line: 1, col: 14 }));
+        assert_eq!(text.buffer().selected_text().as_deref(), Some("16"));
     }
 
     #[test]
     fn set_value_replaces_only_the_value() {
-        let mut text = SettingsText::new("# c\nfont =   old\nfont_size = 3");
+        let mut text = SettingsText::new("c\n$font =   old\n$font_size = 3");
         assert!(text.set_value(FONT, "Hack"));
-        assert_eq!(text.text(), "# c\nfont =   Hack\nfont_size = 3");
-        assert_eq!(text.buffer().cursor(), Cursor { line: 1, col: 13 });
+        assert_eq!(text.text(), "c\n$font =   Hack\n$font_size = 3");
         assert!(!text.set_value("missing", "x"));
-    }
-
-    #[test]
-    fn selections_cannot_delete_names() {
-        let mut text = SettingsText::new("# c\nfont_size = 16\nfont = x");
-        text.apply(EditCommand::SelectAll);
-        text.apply(EditCommand::Backspace);
-        assert_eq!(text.text(), "# c\nfont_size = 16\nfont = x");
-        text.insert("replaced");
-        assert_eq!(text.text(), "# c\nfont_size = 16\nfont = x");
-        // A selection inside a value is fine.
-        at(&mut text, 1, usize::MAX);
-        text.apply(EditCommand::Select(Motion::Left));
-        text.apply(EditCommand::Select(Motion::Left));
-        text.insert("24");
-        assert_eq!(text.text(), "# c\nfont_size = 24\nfont = x");
-        // Shift+Home selects the value only.
-        text.apply(EditCommand::Select(Motion::LineStart));
-        assert_eq!(text.buffer().selected_text().as_deref(), Some("24"));
-    }
-
-    #[test]
-    fn new_settings_can_be_typed_and_removed_again() {
-        let mut text = SettingsText::new("font_size = 16\n");
-        at(&mut text, 1, 0);
-        text.insert("font = a");
-        assert_eq!(text.protected(1), 7);
-        text.apply(EditCommand::Select(Motion::LineStart));
-        text.apply(EditCommand::Backspace);
-        assert_eq!(text.text(), "font_size = 16\nfont = ");
-    }
-
-    #[test]
-    fn complete_drops_retired_colors() {
-        let old = "font_size = 20\n\n# Colors, as #rrggbb.\nbackground = #000000\nlink_marker = #123456\n";
-        let text = complete(old);
-        assert!(!text.contains("link_marker"));
-        assert!(!text.contains("# Colors, as #rrggbb.\n"));
-        assert!(text.contains("background = #000000"));
-        assert!(text.contains("\naccent = "));
-        assert!(text.contains(&format!("{COLORS_COMMENT}surface = ")));
-        assert_eq!(complete(&text), text, "completing twice changes nothing");
     }
 }

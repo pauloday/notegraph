@@ -29,6 +29,6 @@ pub use document::Document;
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
-pub use settings::{Color, Settings, SettingsText, Theme};
+pub use settings::{Color, Settings, SettingsText, TextStyle, Theme};
 pub use viewport::{column_at_x, Viewport};
 pub use workspace::Workspace;

@@ -185,7 +185,7 @@ impl Canvas {
         }
         match self.document.page_mut(&NodeId::from(from)) {
             Some(page) if line < page.buffer().line_count() => {
-                page.set_link(line, Some(to));
+                page.add_link(line, to);
                 true
             }
             _ => false,
@@ -214,7 +214,7 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
         Vec::new()
     } else {
         text.split('\n')
-            .map(|p| (p.strip_suffix('\r').unwrap_or(p).to_owned(), None))
+            .map(|p| (p.strip_suffix('\r').unwrap_or(p).to_owned(), Vec::new()))
             .collect()
     };
     let mut page = Page::from_parts(id, title.to_owned(), paragraphs);
@@ -238,18 +238,23 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
 fn paragraph_edges(document: &Document) -> Vec<Value> {
     let mut edges = Vec::new();
     for page in document.pages() {
-        for (index, (_, link)) in page.paragraphs().enumerate() {
-            let Some(target) = link.filter(|t| document.page(t).is_some()) else {
-                continue;
-            };
-            edges.push(json!({
-                "id": format!("{}-p{index}", page.id()),
-                "fromNode": page.id().as_str(),
-                "fromSide": "right",
-                "toNode": target.as_str(),
-                "toSide": "left",
-                "fromParagraph": index,
-            }));
+        for (index, (_, links)) in page.paragraphs().enumerate() {
+            let targets = links.iter().filter(|t| document.page(t).is_some());
+            for (k, target) in targets.enumerate() {
+                // The first link of a paragraph keeps the id it always had.
+                let id = match k {
+                    0 => format!("{}-p{index}", page.id()),
+                    k => format!("{}-p{index}-{k}", page.id()),
+                };
+                edges.push(json!({
+                    "id": id,
+                    "fromNode": page.id().as_str(),
+                    "fromSide": "right",
+                    "toNode": target.as_str(),
+                    "toSide": "left",
+                    "fromParagraph": index,
+                }));
+            }
         }
     }
     edges
@@ -271,7 +276,7 @@ pub fn layout(document: &Document) -> HashMap<NodeId, Rect> {
     let linked: HashSet<&NodeId> = document
         .pages()
         .iter()
-        .flat_map(|p| p.paragraphs().filter_map(|(_, link)| link))
+        .flat_map(|p| p.paragraphs().flat_map(|(_, links)| links))
         .collect();
     let roots = document.pages().iter().filter(|p| !linked.contains(p.id()));
     // Pages only reachable through a cycle are placed as roots afterwards.
@@ -307,10 +312,11 @@ fn place(
         },
     );
     let mut child_y = y;
-    for (_, link) in page.paragraphs() {
-        let Some(child) = link.and_then(|id| document.page(id)) else {
-            continue;
-        };
+    let children = page
+        .paragraphs()
+        .flat_map(|(_, links)| links)
+        .filter_map(|id| document.page(id));
+    for child in children {
         if !placed.contains_key(child.id()) {
             child_y = place(document, child, depth + 1, child_y, placed);
         }
@@ -336,8 +342,10 @@ mod tests {
         let page = document.page_mut(&root).unwrap();
         page.insert("Root\nfirst thought\nsecond thought");
         page.add_subject("ideas");
-        let child = document.follow_or_create_link(&root, 2).unwrap();
+        let child = document.create_link(&root, 2).unwrap();
         document.page_mut(&child).unwrap().insert("Child");
+        let second = document.create_link(&root, 2).unwrap();
+        document.page_mut(&second).unwrap().insert("Second child");
         let open = vec![child, root];
         Canvas {
             open,
@@ -355,9 +363,13 @@ mod tests {
         assert_eq!(root.title(), "Root");
         let paragraphs: Vec<_> = root.paragraphs().map(|(t, _)| t).collect();
         assert_eq!(paragraphs, ["first thought", "second thought"]);
-        assert_eq!(root.link(1), None);
-        let child = root.link(2).expect("link survives");
-        assert_eq!(loaded.document.page(child).unwrap().title(), "Child");
+        assert!(root.links(1).is_empty());
+        let titles: Vec<_> = root
+            .links(2)
+            .iter()
+            .map(|id| loaded.document.page(id).unwrap().title())
+            .collect();
+        assert_eq!(titles, ["Child", "Second child"], "links survive in order");
         assert_eq!(root.subjects(), ["ideas"]);
     }
 
@@ -432,9 +444,9 @@ mod tests {
         let mut document = Document::new();
         let a = document.pages()[0].id().clone();
         document.page_mut(&a).unwrap().insert("A\nto b");
-        let b = document.follow_or_create_link(&a, 1).unwrap();
+        let b = document.create_link(&a, 1).unwrap();
         document.page_mut(&b).unwrap().insert("B\nback to a");
-        document.page_mut(&b).unwrap().set_link(1, Some(a.clone()));
+        document.page_mut(&b).unwrap().add_link(1, a.clone());
         let lone = document.create_page();
 
         let positions = layout(&document);
@@ -455,12 +467,12 @@ mod tests {
     fn empty_pages_and_links_to_them_are_not_written() {
         let mut canvas = sample();
         let root = canvas.document.pages()[0].id().clone();
-        let empty = canvas.document.follow_or_create_link(&root, 1).unwrap();
+        let empty = canvas.document.create_link(&root, 1).unwrap();
         canvas.open.insert(0, empty.clone());
         let json = canvas.to_json();
         assert!(!json.contains(empty.as_str()));
         let loaded = Canvas::from_json(&json).unwrap();
-        assert_eq!(loaded.document.pages().len(), 2);
-        assert_eq!(loaded.document.page(&root).unwrap().link(1), None);
+        assert_eq!(loaded.document.pages().len(), 3);
+        assert!(loaded.document.page(&root).unwrap().links(1).is_empty());
     }
 }
