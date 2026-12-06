@@ -1,6 +1,6 @@
 //! Which note is open: the primary editor shows the most recently opened
-//! page, and the index lists the others, most recent first. Only opening a
-//! page reorders them.
+//! page. The workspace also remembers which pages were edited most
+//! recently, for the index.
 
 use crate::document::Document;
 use crate::id::NodeId;
@@ -8,14 +8,18 @@ use crate::id::NodeId;
 #[derive(Debug, Clone)]
 pub struct Workspace {
     order: Vec<NodeId>,
+    /// Pages edited, most recently first.
+    edited: Vec<NodeId>,
 }
 
 impl Workspace {
     /// A workspace listing every page of `document`, opened in `order`
-    /// first (unknown ids are skipped), then in document order.
-    pub fn new(document: &Document, order: &[NodeId]) -> Self {
+    /// first (unknown ids are skipped), then in document order, and
+    /// remembering `edited` (most recent first).
+    pub fn new(document: &Document, order: &[NodeId], edited: &[NodeId]) -> Self {
         let mut workspace = Self {
             order: order.to_vec(),
+            edited: edited.to_vec(),
         };
         workspace.sync(document);
         workspace
@@ -28,8 +32,29 @@ impl Workspace {
         self.order.insert(0, page.clone());
     }
 
+    /// Records an edit to `page`.
+    pub fn touch(&mut self, page: &NodeId) {
+        if self.edited.first() != Some(page) {
+            self.edited.retain(|id| id != page);
+            self.edited.insert(0, page.clone());
+        }
+    }
+
+    /// Pages edited, most recently first.
+    pub fn edited(&self) -> &[NodeId] {
+        &self.edited
+    }
+
+    /// Every page: the edited ones, most recent first, then the rest in
+    /// the order they were opened.
+    pub fn recent(&self) -> Vec<NodeId> {
+        let rest = self.order.iter().filter(|id| !self.edited.contains(id));
+        self.edited.iter().chain(rest).cloned().collect()
+    }
+
     /// Drops pages that no longer exist and appends pages never opened.
     pub fn sync(&mut self, document: &Document) {
+        self.edited.retain(|id| document.page(id).is_some());
         self.order.retain(|id| document.page(id).is_some());
         let mut seen: Vec<NodeId> = Vec::with_capacity(self.order.len());
         self.order.retain(|id| {
@@ -53,11 +78,6 @@ impl Workspace {
     pub fn primary(&self) -> Option<&NodeId> {
         self.order.first()
     }
-
-    /// Pages listed in the index, most recently opened first.
-    pub fn index(&self) -> &[NodeId] {
-        self.order.get(1..).unwrap_or(&[])
-    }
 }
 
 #[cfg(test)]
@@ -76,24 +96,24 @@ mod tests {
     #[test]
     fn single_page_is_primary_with_an_empty_index() {
         let (doc, ids) = document_with(1);
-        let ws = Workspace::new(&doc, &[]);
+        let ws = Workspace::new(&doc, &[], &[]);
         assert_eq!(ws.primary(), Some(&ids[0]));
-        assert!(ws.index().is_empty());
+        assert_eq!(ws.recent(), ids);
     }
 
     #[test]
     fn opening_moves_the_previous_primary_to_the_top_of_the_index() {
         let (doc, ids) = document_with(3);
-        let mut ws = Workspace::new(&doc, &[]);
+        let mut ws = Workspace::new(&doc, &[], &[]);
         ws.open(&ids[2]);
         assert_eq!(ws.primary(), Some(&ids[2]));
-        assert_eq!(ws.index(), [ids[0].clone(), ids[1].clone()]);
+        assert_eq!(ws.order(), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
     }
 
     #[test]
     fn deleted_pages_leave_on_sync() {
         let (mut doc, ids) = document_with(3);
-        let mut ws = Workspace::new(&doc, &[]);
+        let mut ws = Workspace::new(&doc, &[], &[]);
         doc.delete_page(&ids[0]);
         ws.sync(&doc);
         assert_eq!(ws.order(), [ids[1].clone(), ids[2].clone()]);
@@ -103,7 +123,24 @@ mod tests {
     fn saved_order_is_restored_and_cleaned() {
         let (doc, ids) = document_with(3);
         let saved = [ids[2].clone(), NodeId::from("gone"), ids[2].clone()];
-        let ws = Workspace::new(&doc, &saved);
+        let ws = Workspace::new(&doc, &saved, &[]);
         assert_eq!(ws.order(), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    }
+
+    #[test]
+    fn recent_lists_edited_pages_first() {
+        let (mut doc, ids) = document_with(3);
+        let mut ws = Workspace::new(&doc, &[], &[ids[1].clone()]);
+        ws.touch(&ids[2]);
+        ws.touch(&ids[1]);
+        ws.touch(&ids[1]);
+        assert_eq!(ws.edited(), [ids[1].clone(), ids[2].clone()]);
+        assert_eq!(
+            ws.recent(),
+            [ids[1].clone(), ids[2].clone(), ids[0].clone()]
+        );
+        doc.delete_page(&ids[2]);
+        ws.sync(&doc);
+        assert_eq!(ws.edited(), [ids[1].clone()]);
     }
 }

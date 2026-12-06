@@ -1,14 +1,19 @@
 //! A plain-text buffer with a single cursor.
 //!
 //! Text is stored as one `String` per line; in notegraph each line is a
-//! paragraph. Every line also carries an optional link to another page,
-//! which travels with the line's text through splits and joins.
+//! paragraph. Every line also has a [`ParagraphKey`] that travels with its
+//! text through splits and joins, so links can name a paragraph without
+//! breaking when lines above it are added or removed.
 //!
 //! Column positions are counted in `char`s (Unicode scalar values), never
 //! bytes, so frontends can map them to screen cells or glyphs without
 //! worrying about UTF-8 boundaries.
 
-use crate::id::NodeId;
+/// Names one paragraph of a buffer for as long as the buffer exists.
+/// When lines are joined, the keys of the removed lines resolve to the
+/// line they were joined into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ParagraphKey(u32);
 
 /// A position in the buffer: zero-based line and `char` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -59,8 +64,12 @@ pub enum EditCommand {
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
     lines: Vec<String>,
-    /// One entry per line: the pages that line links to, oldest first.
-    links: Vec<Vec<NodeId>>,
+    /// One key per line.
+    keys: Vec<ParagraphKey>,
+    /// The next unused key.
+    next_key: u32,
+    /// Keys of lines that were joined into another line: (gone, into).
+    merged: Vec<(ParagraphKey, ParagraphKey)>,
     cursor: Cursor,
     /// Where the selection started; the selection runs from here to the
     /// cursor. `None` (or equal to the cursor) means nothing is selected.
@@ -92,15 +101,18 @@ impl TextBuffer {
         )
     }
 
-    /// A buffer holding `lines` (at least one empty line), without links.
+    /// A buffer holding `lines` (at least one empty line). Line `i` gets
+    /// key `i`.
     pub fn from_lines(mut lines: Vec<String>) -> Self {
         if lines.is_empty() {
             lines.push(String::new());
         }
-        let links = vec![Vec::new(); lines.len()];
+        let count = lines.len() as u32;
         Self {
             lines,
-            links,
+            keys: (0..count).map(ParagraphKey).collect(),
+            next_key: count,
+            merged: Vec::new(),
             cursor: Cursor::default(),
             anchor: None,
             preferred_col: 0,
@@ -129,28 +141,31 @@ impl TextBuffer {
         self.lines[line].chars().count()
     }
 
-    /// The pages `line` links to, oldest first.
-    pub fn links(&self, line: usize) -> &[NodeId] {
-        &self.links[line]
+    /// The key of `line`.
+    pub fn key(&self, line: usize) -> ParagraphKey {
+        self.keys[line]
     }
 
-    /// Adds a link from `line` to `target` (once).
-    pub fn add_link(&mut self, line: usize, target: NodeId) {
-        if !self.links[line].contains(&target) {
-            self.links[line].push(target);
+    /// The line `key` names now: its own line, or the line it was joined
+    /// into. `None` for a key this buffer never had.
+    pub fn line_of(&self, key: ParagraphKey) -> Option<usize> {
+        let mut key = key;
+        // Each join is recorded once, so this follows a finite chain.
+        while let Some(&(_, into)) = self.merged.iter().rev().find(|(gone, _)| *gone == key) {
+            key = into;
         }
+        self.keys.iter().position(|k| *k == key)
     }
 
-    /// Removes every link from `line`.
-    pub fn clear_links(&mut self, line: usize) {
-        self.links[line].clear();
+    fn fresh_key(&mut self) -> ParagraphKey {
+        let key = ParagraphKey(self.next_key);
+        self.next_key += 1;
+        key
     }
 
-    /// Removes the links to `target` from every line.
-    pub fn remove_links_to(&mut self, target: &NodeId) {
-        for links in &mut self.links {
-            links.retain(|t| t != target);
-        }
+    /// Records that the lines with `gone` keys were joined into `into`.
+    fn merge_keys(&mut self, gone: Vec<ParagraphKey>, into: ParagraphKey) {
+        self.merged.extend(gone.into_iter().map(|key| (key, into)));
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -250,8 +265,8 @@ impl TextBuffer {
         true
     }
 
-    /// Deletes the text from `start` to `end` (start first). The joined
-    /// line keeps the links of every line it was made from.
+    /// Deletes the text from `start` to `end` (start first). The keys of
+    /// the removed lines resolve to the joined line.
     fn delete_range(&mut self, start: Cursor, end: Cursor) {
         let tail = char_slice(&self.lines[end.line], end.col, usize::MAX).to_owned();
         let head_end = byte_index(&self.lines[start.line], start.col);
@@ -259,10 +274,8 @@ impl TextBuffer {
         self.lines[start.line].push_str(&tail);
         if end.line > start.line {
             self.lines.drain(start.line + 1..=end.line);
-            let removed: Vec<_> = self.links.drain(start.line + 1..=end.line).collect();
-            for target in removed.into_iter().flatten() {
-                self.add_link(start.line, target);
-            }
+            let removed = self.keys.drain(start.line + 1..=end.line).collect();
+            self.merge_keys(removed, self.keys[start.line]);
         }
         self.anchor = None;
         self.place(start);
@@ -345,20 +358,22 @@ impl TextBuffer {
         }
     }
 
-    /// Splits the current line at the cursor. The line's links stay with
-    /// the text before the cursor, unless the cursor is at column 0, in
-    /// which case the whole paragraph (and its links) moves down.
+    /// Splits the current line at the cursor. The line's key stays with
+    /// the text before the cursor, unless the cursor is at column 0 of a
+    /// paragraph, in which case the whole paragraph (and its key) moves
+    /// down. The title (line 0) always keeps its key.
     pub fn newline(&mut self) {
         let Cursor { line, col } = self.cursor;
         let at = byte_index(&self.lines[line], col);
         let rest = self.lines[line].split_off(at);
-        let links = if col == 0 {
-            std::mem::take(&mut self.links[line])
+        let fresh = self.fresh_key();
+        let key = if col == 0 && line > 0 {
+            std::mem::replace(&mut self.keys[line], fresh)
         } else {
-            Vec::new()
+            fresh
         };
         self.lines.insert(line + 1, rest);
-        self.links.insert(line + 1, links);
+        self.keys.insert(line + 1, key);
         self.set_cursor(Cursor {
             line: line + 1,
             col: 0,
@@ -390,14 +405,13 @@ impl TextBuffer {
         }
     }
 
-    /// Appends line `line + 1` to `line`, which keeps the links of both.
+    /// Appends line `line + 1` to `line`; the next line's key resolves to
+    /// `line` from then on.
     fn join_with_next(&mut self, line: usize) {
         let next = self.lines.remove(line + 1);
-        let next_links = self.links.remove(line + 1);
+        let next_key = self.keys.remove(line + 1);
         self.lines[line].push_str(&next);
-        for target in next_links {
-            self.add_link(line, target);
-        }
+        self.merge_keys(vec![next_key], self.keys[line]);
     }
 
     fn insert_inline(&mut self, text: &str) {
@@ -533,10 +547,6 @@ mod tests {
 
     fn at(line: usize, col: usize) -> Cursor {
         Cursor { line, col }
-    }
-
-    fn id(s: &str) -> NodeId {
-        NodeId::from(s)
     }
 
     #[test]
@@ -677,55 +687,42 @@ mod tests {
     }
 
     #[test]
-    fn link_stays_with_text_before_a_split() {
+    fn keys_stay_with_text_before_a_split() {
         let mut buf = TextBuffer::from_text("title\nparagraph");
-        buf.add_link(1, id("p"));
+        let key = buf.key(1);
         buf.set_cursor(at(1, 4));
         buf.apply(EditCommand::Newline);
         assert_eq!(buf.lines(), ["title", "para", "graph"]);
-        assert_eq!(buf.links(1), [id("p")]);
-        assert!(buf.links(2).is_empty());
+        assert_eq!(buf.line_of(key), Some(1));
+        assert_ne!(buf.key(2), key);
     }
 
     #[test]
-    fn link_moves_down_when_splitting_at_line_start() {
+    fn keys_move_down_when_splitting_at_line_start() {
         let mut buf = TextBuffer::from_text("title\nparagraph");
-        buf.add_link(1, id("p"));
+        let (title, key) = (buf.key(0), buf.key(1));
         buf.set_cursor(at(1, 0));
         buf.apply(EditCommand::Newline);
         assert_eq!(buf.lines(), ["title", "", "paragraph"]);
-        assert!(buf.links(1).is_empty());
-        assert_eq!(buf.links(2), [id("p")]);
+        assert_eq!(buf.line_of(key), Some(2));
+        buf.set_cursor(at(0, 0));
+        buf.apply(EditCommand::Newline);
+        assert_eq!(buf.line_of(title), Some(0), "the title keeps its key");
     }
 
     #[test]
-    fn joining_keeps_the_links_of_both_lines() {
+    fn joined_keys_resolve_to_the_joined_line() {
         let mut buf = TextBuffer::from_text("a\nb\nc");
-        buf.add_link(1, id("b"));
-        buf.add_link(2, id("c"));
-        buf.add_link(2, id("b"));
+        let (b, c) = (buf.key(1), buf.key(2));
         buf.set_cursor(at(2, 0));
         buf.apply(EditCommand::Backspace);
         assert_eq!(buf.lines(), ["a", "bc"]);
-        assert_eq!(buf.links(1), [id("b"), id("c")]);
+        assert_eq!(buf.line_of(c), Some(1));
 
         buf.set_cursor(at(0, 1));
         buf.apply(EditCommand::Delete);
         assert_eq!(buf.lines(), ["abc"]);
-        assert_eq!(buf.links(0), [id("b"), id("c")]);
-    }
-
-    #[test]
-    fn links_can_be_added_once_and_removed() {
-        let mut buf = TextBuffer::from_text("t\np");
-        buf.add_link(1, id("x"));
-        buf.add_link(1, id("y"));
-        buf.add_link(1, id("x"));
-        assert_eq!(buf.links(1), [id("x"), id("y")]);
-        buf.remove_links_to(&id("x"));
-        assert_eq!(buf.links(1), [id("y")]);
-        buf.clear_links(1);
-        assert!(buf.links(1).is_empty());
+        assert_eq!((buf.line_of(b), buf.line_of(c)), (Some(0), Some(0)));
     }
 
     #[test]
@@ -741,7 +738,7 @@ mod tests {
     #[test]
     fn selection_spans_lines_and_deletes_with_backspace() {
         let mut buf = TextBuffer::from_text("ab\ncd\nef");
-        buf.add_link(2, id("e"));
+        let e = buf.key(2);
         buf.set_cursor(at(0, 1));
         buf.apply(EditCommand::Select(Motion::Down));
         buf.apply(EditCommand::Select(Motion::Down));
@@ -749,7 +746,7 @@ mod tests {
         buf.apply(EditCommand::Backspace);
         assert_eq!(buf.text(), "af");
         assert_eq!(buf.cursor(), at(0, 1));
-        assert_eq!(buf.links(0), [id("e")], "joined lines keep a link");
+        assert_eq!(buf.line_of(e), Some(0), "joined lines keep their keys");
     }
 
     #[test]

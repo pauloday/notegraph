@@ -1,8 +1,8 @@
-//! A page: a title followed by paragraphs, plus subjects.
+//! A page: a title followed by paragraphs.
 
 use std::ops::Range;
 
-use crate::buffer::{Cursor, EditCommand, Motion, TextBuffer};
+use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
 use crate::id::NodeId;
 use crate::wrap::{column_in_row, locate, wrap};
 
@@ -14,12 +14,11 @@ pub const TITLE_PREFIX: &str = "# ";
 pub const WRAP_COLUMNS: usize = 90;
 
 /// A page of notes. Line 0 of its buffer is the title; every later line is
-/// a paragraph, which may link to another page.
+/// a paragraph. Links to the title are links to the whole page.
 #[derive(Debug, Clone)]
 pub struct Page {
     id: NodeId,
     buffer: TextBuffer,
-    subjects: Vec<String>,
     /// Screen column kept while moving up and down through wrapped rows.
     preferred_column: Option<usize>,
 }
@@ -30,19 +29,12 @@ impl Page {
         Self::from_parts(id, String::new(), Vec::new())
     }
 
-    /// A page with `title` and `paragraphs`, each with its links.
-    pub fn from_parts(id: NodeId, title: String, paragraphs: Vec<(String, Vec<NodeId>)>) -> Self {
-        let (texts, links): (Vec<_>, Vec<_>) = paragraphs.into_iter().unzip();
-        let mut buffer = TextBuffer::from_lines(std::iter::once(title).chain(texts).collect());
-        for (i, targets) in links.into_iter().enumerate() {
-            for target in targets {
-                buffer.add_link(i + 1, target);
-            }
-        }
+    /// A page with `title` and `paragraphs`.
+    pub fn from_parts(id: NodeId, title: String, paragraphs: Vec<String>) -> Self {
+        let lines = std::iter::once(title).chain(paragraphs).collect();
         Self {
             id,
-            buffer,
-            subjects: Vec::new(),
+            buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
         }
     }
@@ -80,49 +72,30 @@ impl Page {
         self.preferred_column = None;
     }
 
-    /// Whether the page has no text and no subjects: such a page is never
-    /// saved.
+    /// Whether the page has no text: such a page is never saved.
     pub fn is_empty(&self) -> bool {
-        self.subjects.is_empty() && self.buffer.lines().iter().all(|l| l.trim().is_empty())
+        self.buffer.lines().iter().all(|l| l.trim().is_empty())
     }
 
-    /// Paragraph texts with their links, in order (the title excluded).
-    pub fn paragraphs(&self) -> impl Iterator<Item = (&str, &[NodeId])> {
-        (1..self.buffer.line_count()).map(|line| (self.buffer.line(line), self.buffer.links(line)))
+    /// Whether the page is just a title, like a tag: no paragraph has
+    /// text.
+    pub fn is_title_only(&self) -> bool {
+        self.paragraphs().all(|p| p.trim().is_empty())
     }
 
-    /// The pages paragraph `line` links to, oldest first.
-    pub fn links(&self, line: usize) -> &[NodeId] {
-        self.buffer.links(line)
+    /// Paragraph texts in order (the title excluded).
+    pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
+        (1..self.buffer.line_count()).map(|line| self.buffer.line(line))
     }
 
-    /// Links paragraph `line` to `target`. The title (line 0) never links.
-    pub fn add_link(&mut self, line: usize, target: NodeId) {
-        if line > 0 && line < self.buffer.line_count() {
-            self.buffer.add_link(line, target);
-        }
+    /// The key of `line`, which links use to name it.
+    pub fn key(&self, line: usize) -> ParagraphKey {
+        self.buffer.key(line)
     }
 
-    /// Removes every link to `target`.
-    pub fn remove_links_to(&mut self, target: &NodeId) {
-        self.buffer.remove_links_to(target);
-    }
-
-    pub fn subjects(&self) -> &[String] {
-        &self.subjects
-    }
-
-    /// Tags the page with `subject` (trimmed; empty and duplicate subjects
-    /// are ignored).
-    pub fn add_subject(&mut self, subject: &str) {
-        let subject = subject.trim();
-        if !subject.is_empty() && !self.subjects.iter().any(|s| s == subject) {
-            self.subjects.push(subject.to_owned());
-        }
-    }
-
-    pub fn remove_subject(&mut self, subject: &str) {
-        self.subjects.retain(|s| s != subject);
+    /// The line `key` names now (see [`TextBuffer::line_of`]).
+    pub fn line_of(&self, key: ParagraphKey) -> Option<usize> {
+        self.buffer.line_of(key)
     }
 
     /// Columns taken by decoration before the text of `line`: the title
@@ -154,7 +127,6 @@ impl Page {
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             other => {
                 self.buffer.apply(other);
-                self.buffer.clear_links(0);
                 self.preferred_column = None;
             }
         }
@@ -162,7 +134,6 @@ impl Page {
 
     pub fn insert(&mut self, text: &str) {
         self.buffer.insert(text);
-        self.buffer.clear_links(0);
         self.preferred_column = None;
     }
 
@@ -209,10 +180,7 @@ mod tests {
         Page::from_parts(
             NodeId::from("p"),
             title.into(),
-            paragraphs
-                .iter()
-                .map(|p| (p.to_string(), Vec::new()))
-                .collect(),
+            paragraphs.iter().map(|p| p.to_string()).collect(),
         )
     }
 
@@ -224,7 +192,7 @@ mod tests {
     fn first_line_is_the_title() {
         let page = page("Groceries", &["milk", "eggs"]);
         assert_eq!(page.title(), "Groceries");
-        let paragraphs: Vec<_> = page.paragraphs().map(|(t, _)| t).collect();
+        let paragraphs: Vec<_> = page.paragraphs().collect();
         assert_eq!(paragraphs, ["milk", "eggs"]);
     }
 
@@ -236,19 +204,6 @@ mod tests {
         page.insert("body");
         assert_eq!(page.title(), "Title");
         assert_eq!(page.paragraphs().count(), 1);
-    }
-
-    #[test]
-    fn title_never_links() {
-        let mut page = page("t", &["a"]);
-        page.add_link(0, NodeId::from("x"));
-        assert!(page.links(0).is_empty());
-
-        page.add_link(1, NodeId::from("x"));
-        page.set_cursor(at(1, 0));
-        page.apply(EditCommand::Backspace, 90);
-        assert_eq!(page.title(), "ta");
-        assert!(page.links(0).is_empty());
     }
 
     #[test]
@@ -296,18 +251,6 @@ mod tests {
     }
 
     #[test]
-    fn subjects_are_trimmed_and_deduplicated() {
-        let mut page = page("t", &[]);
-        page.add_subject(" rust ");
-        page.add_subject("rust");
-        page.add_subject("  ");
-        page.add_subject("notes");
-        assert_eq!(page.subjects(), ["rust", "notes"]);
-        page.remove_subject("rust");
-        assert_eq!(page.subjects(), ["notes"]);
-    }
-
-    #[test]
     fn shift_down_selects_by_wrapped_row() {
         let mut page = page("t", &["aaa bbb ccc"]);
         page.set_cursor(at(1, 1));
@@ -319,11 +262,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_pages_have_no_text_or_subjects() {
-        let mut page = page("", &["", "  "]);
-        assert!(page.is_empty());
-        page.add_subject("x");
-        assert!(!page.is_empty());
-        assert!(!self::page("t", &[]).is_empty());
+    fn empty_and_title_only_pages() {
+        assert!(page("", &["", "  "]).is_empty());
+        let title = page("t", &[" "]);
+        assert!(!title.is_empty());
+        assert!(title.is_title_only());
+        assert!(!page("t", &["text"]).is_title_only());
     }
 }

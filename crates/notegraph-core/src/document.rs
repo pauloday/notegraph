@@ -1,12 +1,46 @@
-//! The whole note graph: pages, paragraph→page links and subjects.
+//! The whole note graph: pages and the links between their paragraphs.
+//!
+//! A link joins two paragraphs of different pages and has no direction. A
+//! link to a page's title (line 0) is a link to the whole page. Links can
+//! carry a short text label.
 
+use crate::buffer::ParagraphKey;
 use crate::id::NodeId;
 use crate::page::Page;
 
-/// All pages of one file, in creation order.
+/// One end of a link: a paragraph, named by its key so the link follows
+/// it through edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct End {
+    pub page: NodeId,
+    pub key: ParagraphKey,
+}
+
+/// Names a link for as long as the document is loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LinkId(u32);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub id: LinkId,
+    pub ends: [End; 2],
+    pub label: String,
+}
+
+/// A link seen from one paragraph: the paragraph at its other end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub link: LinkId,
+    pub page: NodeId,
+    pub line: usize,
+}
+
+/// All pages of one file, in creation order, and their links.
 #[derive(Debug, Clone)]
 pub struct Document {
     pages: Vec<Page>,
+    links: Vec<Link>,
+    next_link: u32,
 }
 
 impl Default for Document {
@@ -18,17 +52,19 @@ impl Default for Document {
 impl Document {
     /// A document with one empty page, like a fresh notepad.
     pub fn new() -> Self {
-        Self {
-            pages: vec![Page::new(NodeId::generate())],
-        }
+        Self::from_pages(Vec::new())
     }
 
-    /// A document holding `pages`; an empty list gets one empty page.
-    pub fn from_pages(pages: Vec<Page>) -> Self {
+    /// A document holding `pages` and no links; an empty list gets one
+    /// empty page.
+    pub fn from_pages(mut pages: Vec<Page>) -> Self {
         if pages.is_empty() {
-            Self::new()
-        } else {
-            Self { pages }
+            pages.push(Page::new(NodeId::generate()));
+        }
+        Self {
+            pages,
+            links: Vec::new(),
+            next_link: 0,
         }
     }
 
@@ -51,48 +87,130 @@ impl Document {
         id
     }
 
-    /// Creates an empty page linked from paragraph `line` of page `from`
-    /// and returns its id. A paragraph can link to any number of pages.
-    /// Returns `None` for the title line or an unknown page.
-    pub fn create_link(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
-        let page = self.page(from)?;
-        if line == 0 || line >= page.buffer().line_count() {
+    pub fn links(&self) -> &[Link] {
+        &self.links
+    }
+
+    pub fn link(&self, id: LinkId) -> Option<&Link> {
+        self.links.iter().find(|l| l.id == id)
+    }
+
+    /// The line `end` names now, if its page still exists.
+    pub fn line_of(&self, end: &End) -> Option<usize> {
+        self.page(&end.page)?.line_of(end.key)
+    }
+
+    /// The end naming `line` of `page`.
+    fn end_at(&self, page: &NodeId, line: usize) -> Option<End> {
+        let p = self.page(page)?;
+        (line < p.buffer().line_count()).then(|| End {
+            page: page.clone(),
+            key: p.key(line),
+        })
+    }
+
+    fn resolves_to(&self, end: &End, page: &NodeId, line: usize) -> bool {
+        end.page == *page && self.line_of(end) == Some(line)
+    }
+
+    /// The link joining `a` and `b` (page, line pairs), in either order.
+    pub fn link_between(&self, a: (&NodeId, usize), b: (&NodeId, usize)) -> Option<LinkId> {
+        self.links
+            .iter()
+            .find(|l| {
+                let [x, y] = &l.ends;
+                (self.resolves_to(x, a.0, a.1) && self.resolves_to(y, b.0, b.1))
+                    || (self.resolves_to(x, b.0, b.1) && self.resolves_to(y, a.0, a.1))
+            })
+            .map(|l| l.id)
+    }
+
+    /// Links paragraph `a` to paragraph `b` (page, line pairs; line 0 is
+    /// the whole page). Returns the link, or the one already joining them.
+    /// Paragraphs of the same page are not linked.
+    pub fn add_link(
+        &mut self,
+        a: (&NodeId, usize),
+        b: (&NodeId, usize),
+        label: &str,
+    ) -> Option<LinkId> {
+        if a.0 == b.0 {
             return None;
         }
+        if let Some(existing) = self.link_between(a, b) {
+            return Some(existing);
+        }
+        let ends = [self.end_at(a.0, a.1)?, self.end_at(b.0, b.1)?];
+        let id = LinkId(self.next_link);
+        self.next_link += 1;
+        self.links.push(Link {
+            id,
+            ends,
+            label: label.to_owned(),
+        });
+        Some(id)
+    }
+
+    /// Removes link `id`, returning it.
+    pub fn remove_link(&mut self, id: LinkId) -> Option<Link> {
+        let index = self.links.iter().position(|l| l.id == id)?;
+        Some(self.links.remove(index))
+    }
+
+    pub fn set_label(&mut self, id: LinkId, label: &str) {
+        if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
+            link.label = label.to_owned();
+        }
+    }
+
+    /// Creates an empty page linked (as a whole) to paragraph `line` of
+    /// `from`, and returns its id.
+    pub fn create_linked_page(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
+        self.end_at(from, line)?;
         let target = self.create_page();
-        self.page_mut(from)?.add_link(line, target.clone());
+        self.add_link((from, line), (&target, 0), "");
         Some(target)
     }
 
-    /// The page whose title is `subject`, which makes it the subject's page.
-    pub fn subject_page(&self, subject: &str) -> Option<&Page> {
-        let subject = subject.trim();
-        self.pages.iter().find(|p| p.title().trim() == subject)
-    }
-
-    /// The id of `subject`'s page, creating a page titled `subject` if no
-    /// page has that title yet.
-    pub fn subject_page_or_create(&mut self, subject: &str) -> NodeId {
-        if let Some(page) = self.subject_page(subject) {
-            return page.id().clone();
-        }
-        let id = self.create_page();
-        if let Some(page) = self.page_mut(&id) {
-            page.insert(subject.trim());
-        }
-        id
-    }
-
-    /// Every subject used on any page, sorted case-insensitively.
-    pub fn all_subjects(&self) -> Vec<String> {
-        let mut subjects: Vec<String> = self
-            .pages
+    /// Every link at `line` of `page`, seen from there.
+    fn connections_at(&self, page: &NodeId, line: usize) -> Vec<Connection> {
+        self.links
             .iter()
-            .flat_map(|p| p.subjects().iter().cloned())
-            .collect();
-        subjects.sort_by_key(|s| s.to_lowercase());
-        subjects.dedup();
-        subjects
+            .filter_map(|l| {
+                let [x, y] = &l.ends;
+                let other = if self.resolves_to(x, page, line) {
+                    y
+                } else if self.resolves_to(y, page, line) {
+                    x
+                } else {
+                    return None;
+                };
+                Some(Connection {
+                    link: l.id,
+                    page: other.page.clone(),
+                    line: self.line_of(other)?,
+                })
+            })
+            .collect()
+    }
+
+    /// What paragraph `line` of `page` is connected to: links to that
+    /// paragraph and links to the whole page. Title-only pages (tags) come
+    /// first, then other pages; each group lists the paragraph's links
+    /// before the page's.
+    pub fn connections(&self, page: &NodeId, line: usize) -> Vec<Connection> {
+        let mut levels = vec![self.connections_at(page, 0)];
+        if line > 0 {
+            levels.insert(0, self.connections_at(page, line));
+        }
+        let is_tag = |c: &Connection| self.page(&c.page).is_some_and(Page::is_title_only);
+        let mut ordered = Vec::new();
+        for tags in [true, false] {
+            for level in &levels {
+                ordered.extend(level.iter().filter(|c| is_tag(c) == tags).cloned());
+            }
+        }
+        ordered
     }
 
     /// Deletes page `id` and every link to it. Returns whether it existed.
@@ -102,26 +220,8 @@ impl Document {
         if self.pages.len() == before {
             return false;
         }
-        for page in &mut self.pages {
-            page.remove_links_to(id);
-        }
+        self.links.retain(|l| l.ends.iter().all(|e| e.page != *id));
         true
-    }
-
-    /// The paragraphs that link to `target`, as (page, line) pairs in
-    /// document order. Empty paragraphs are left out: there is nothing to
-    /// show for them.
-    pub fn linking_paragraphs(&self, target: &NodeId) -> Vec<(NodeId, usize)> {
-        let mut found = Vec::new();
-        for page in &self.pages {
-            for line in 1..page.buffer().line_count() {
-                if page.links(line).contains(target) && !page.buffer().line(line).trim().is_empty()
-                {
-                    found.push((page.id().clone(), line));
-                }
-            }
-        }
-        found
     }
 
     /// A copy without empty pages (see [`Page::is_empty`]) or links to
@@ -129,30 +229,10 @@ impl Document {
     /// notes are never written.
     pub(crate) fn without_empty_pages(&self) -> Document {
         let mut copy = self.clone();
-        let empty: Vec<NodeId> = self
-            .pages
-            .iter()
-            .filter(|p| p.is_empty())
-            .map(|p| p.id().clone())
-            .collect();
-        for id in &empty {
-            copy.delete_page(id);
+        for page in self.pages.iter().filter(|p| p.is_empty()) {
+            copy.delete_page(page.id());
         }
         copy
-    }
-
-    /// Pages tagged with `subject`.
-    pub fn pages_with_subject<'a>(&'a self, subject: &'a str) -> impl Iterator<Item = &'a Page> {
-        self.pages
-            .iter()
-            .filter(move |p| p.subjects().iter().any(|s| s == subject))
-    }
-
-    /// Pages that link to `target` from one of their paragraphs.
-    pub fn backlinks<'a>(&'a self, target: &'a NodeId) -> impl Iterator<Item = &'a Page> {
-        self.pages
-            .iter()
-            .filter(move |p| p.paragraphs().any(|(_, links)| links.contains(target)))
     }
 }
 
@@ -161,10 +241,14 @@ mod tests {
     use super::*;
     use crate::{Cursor, EditCommand};
 
-    fn titled(doc: &mut Document, title: &str) -> NodeId {
+    fn titled(doc: &mut Document, text: &str) -> NodeId {
         let id = doc.create_page();
-        doc.page_mut(&id).unwrap().insert(title);
+        doc.page_mut(&id).unwrap().insert(text);
         id
+    }
+
+    fn pages(connections: &[Connection]) -> Vec<(&NodeId, usize)> {
+        connections.iter().map(|c| (&c.page, c.line)).collect()
     }
 
     #[test]
@@ -172,117 +256,102 @@ mod tests {
         let doc = Document::new();
         assert_eq!(doc.pages().len(), 1);
         assert_eq!(doc.pages()[0].title(), "");
-        assert_eq!(Document::from_pages(vec![]).pages().len(), 1);
+        assert!(doc.links().is_empty());
     }
 
     #[test]
-    fn linking_a_paragraph_always_creates_a_new_page() {
+    fn links_have_no_direction_and_are_made_once() {
         let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        let page = doc.page_mut(&root).unwrap();
-        page.insert("Root\nfirst thought");
+        let a = titled(&mut doc, "A\none\ntwo");
+        let b = titled(&mut doc, "B\nthree");
+        let link = doc.add_link((&a, 1), (&b, 1), "why").unwrap();
+        assert_eq!(doc.add_link((&b, 1), (&a, 1), ""), Some(link));
+        assert_eq!(doc.link_between((&b, 1), (&a, 1)), Some(link));
+        assert_eq!(doc.links().len(), 1);
+        assert_eq!(doc.link(link).unwrap().label, "why");
+        assert_eq!(doc.add_link((&a, 1), (&a, 2), ""), None, "same page");
+        assert_eq!(doc.add_link((&a, 9), (&b, 1), ""), None, "no such line");
+    }
 
-        let first = doc.create_link(&root, 1).unwrap();
-        let second = doc.create_link(&root, 1).unwrap();
+    #[test]
+    fn a_new_linked_page_is_linked_as_a_whole() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nthought");
+        let first = doc.create_linked_page(&root, 1).unwrap();
+        let second = doc.create_linked_page(&root, 1).unwrap();
         assert_ne!(first, second);
-        assert_eq!(doc.pages().len(), 3);
-        assert_eq!(doc.page(&root).unwrap().links(1), [first.clone(), second]);
-        assert_eq!(doc.backlinks(&first).count(), 1);
+        assert!(doc.link_between((&root, 1), (&first, 0)).is_some());
+        let found = doc.connections(&root, 1);
+        assert_eq!(pages(&found), [(&first, 0), (&second, 0)]);
+        assert_eq!(pages(&doc.connections(&first, 0)), [(&root, 1)]);
     }
 
     #[test]
-    fn title_and_missing_lines_do_not_link() {
+    fn connections_list_tags_first_then_paragraph_before_page() {
         let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        assert_eq!(doc.create_link(&root, 0), None);
-        assert_eq!(doc.create_link(&root, 5), None);
-        assert_eq!(doc.create_link(&NodeId::from("nope"), 1), None);
+        let root = titled(&mut doc, "Root\nidea");
+        let tag = titled(&mut doc, "Tag");
+        let note = titled(&mut doc, "Note\nbody");
+        let page_tag = titled(&mut doc, "Page tag");
+        let page_note = titled(&mut doc, "Page note\nbody");
+        doc.add_link((&root, 0), (&page_note, 0), "");
+        doc.add_link((&root, 1), (&note, 1), "");
+        doc.add_link((&root, 0), (&page_tag, 0), "");
+        doc.add_link((&root, 1), (&tag, 0), "");
+        let found = doc.connections(&root, 1);
+        assert_eq!(
+            pages(&found),
+            [(&tag, 0), (&page_tag, 0), (&note, 1), (&page_note, 0)]
+        );
+        let title = doc.connections(&root, 0);
+        assert_eq!(pages(&title), [(&page_tag, 0), (&page_note, 0)]);
     }
 
     #[test]
-    fn subjects_resolve_to_the_page_with_that_title() {
+    fn links_follow_their_paragraphs_through_edits() {
         let mut doc = Document::new();
-        let a = titled(&mut doc, "Rust");
-        let b = titled(&mut doc, "Notes on borrowing");
-        doc.page_mut(&b).unwrap().add_subject("Rust");
-
-        assert_eq!(doc.subject_page("Rust").map(|p| p.id()), Some(&a));
-        assert_eq!(doc.subject_page("Go").map(|p| p.id()), None);
-        let tagged: Vec<_> = doc.pages_with_subject("Rust").map(|p| p.id()).collect();
-        assert_eq!(tagged, [&b]);
-    }
-
-    #[test]
-    fn subject_page_is_found_or_created_once() {
-        let mut doc = Document::new();
-        let rust = titled(&mut doc, "Rust");
-        assert_eq!(doc.subject_page_or_create("Rust"), rust);
-        let go = doc.subject_page_or_create(" Go ");
-        assert_eq!(doc.page(&go).unwrap().title(), "Go");
-        assert_eq!(doc.subject_page_or_create("Go"), go);
-        assert_eq!(doc.pages().len(), 3);
-    }
-
-    #[test]
-    fn links_survive_editing_around_them() {
-        let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.create_link(&root, 1).unwrap();
+        let root = titled(&mut doc, "Root\nidea");
+        let other = titled(&mut doc, "Other");
+        doc.add_link((&root, 1), (&other, 0), "");
 
         let page = doc.page_mut(&root).unwrap();
         page.set_cursor(Cursor { line: 1, col: 0 });
         page.apply(EditCommand::Newline, 90);
-        assert_eq!(page.links(2), [target]);
+        assert_eq!(pages(&doc.connections(&other, 0)), [(&root, 2)]);
     }
 
     #[test]
-    fn all_subjects_are_sorted_and_unique() {
+    fn removing_and_labelling_links() {
         let mut doc = Document::new();
-        let a = doc.pages()[0].id().clone();
-        let b = doc.create_page();
-        doc.page_mut(&a).unwrap().add_subject("rust");
-        doc.page_mut(&a).unwrap().add_subject("Notes");
-        doc.page_mut(&b).unwrap().add_subject("rust");
-        assert_eq!(doc.all_subjects(), ["Notes", "rust"]);
+        let a = titled(&mut doc, "A");
+        let b = titled(&mut doc, "B");
+        let link = doc.add_link((&a, 0), (&b, 0), "").unwrap();
+        doc.set_label(link, "see also");
+        assert_eq!(doc.link(link).unwrap().label, "see also");
+        assert!(doc.remove_link(link).is_some());
+        assert!(doc.links().is_empty());
+        assert!(doc.remove_link(link).is_none());
     }
 
     #[test]
-    fn deleting_a_page_removes_links_to_it() {
+    fn deleting_a_page_removes_its_links() {
         let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.create_link(&root, 1).unwrap();
-        assert_eq!(doc.linking_paragraphs(&target), [(root.clone(), 1)]);
+        let root = titled(&mut doc, "Root\nidea");
+        let target = doc.create_linked_page(&root, 1).unwrap();
         assert!(doc.delete_page(&target));
         assert!(doc.page(&target).is_none());
-        assert!(doc.page(&root).unwrap().links(1).is_empty());
+        assert!(doc.links().is_empty());
         assert!(!doc.delete_page(&target));
-    }
-
-    #[test]
-    fn empty_paragraphs_are_not_listed_as_links() {
-        let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let target = doc.create_link(&root, 1).unwrap();
-        let page = doc.page_mut(&root).unwrap();
-        page.set_cursor(crate::Cursor { line: 1, col: 4 });
-        for _ in 0..4 {
-            page.apply(EditCommand::Backspace, 90);
-        }
-        assert!(doc.linking_paragraphs(&target).is_empty());
     }
 
     #[test]
     fn copies_for_saving_drop_empty_pages() {
         let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        doc.page_mut(&root).unwrap().insert("Root\nidea");
-        let empty = doc.create_link(&root, 1).unwrap();
+        let root = titled(&mut doc, "Root\nidea");
+        let empty = doc.create_linked_page(&root, 1).unwrap();
         let saved = doc.without_empty_pages();
         assert!(saved.page(&empty).is_none());
-        assert!(saved.page(&root).unwrap().links(1).is_empty());
-        assert_eq!(doc.pages().len(), 2, "the original is untouched");
+        assert!(saved.links().is_empty());
+        assert_eq!(doc.pages().len(), 3, "the original is untouched");
     }
 }

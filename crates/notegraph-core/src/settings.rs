@@ -67,8 +67,8 @@ pub struct Theme {
     /// Secondary text: context paragraphs, comments, setting names,
     /// placeholders, separators.
     pub dim: Color,
-    /// Borders and separators.
-    pub line: Color,
+    /// Borders, scrollbars and the frame of link labels.
+    pub control: Color,
     /// Links and the expanded backlink section.
     pub accent: Color,
     /// Hovered items.
@@ -86,7 +86,7 @@ impl Default for Theme {
             surface: Color::rgb(0xf3, 0xf3, 0xf1),
             text: Color::rgb(0x20, 0x20, 0x20),
             dim: Color::rgb(0x70, 0x70, 0x70),
-            line: Color::rgb(0xd6, 0xd6, 0xd2),
+            control: Color::rgb(0xc6, 0xc1, 0xd6),
             accent: Color::rgb(0x3d, 0x6f, 0xc4),
             highlight: Color::rgb(0xe6, 0xee, 0xf9),
             selection: Color::rgb(0xc4, 0xd7, 0xf5),
@@ -109,9 +109,16 @@ macro_rules! color_keys {
 
 /// The color settings, in file order.
 pub const COLORS: &[ColorKey] =
-    color_keys![background, surface, text, dim, line, accent, highlight, selection, important,];
+    color_keys![background, surface, text, dim, control, accent, highlight, selection, important,];
 
 const COLORS_COMMENT: &str = "\
+Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
+comments. control: borders and scrollbars. accent: links. highlight:
+hovered items. important: destructive actions.
+";
+
+/// The colors comment from before `line` became `control`.
+const OLD_COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
 comments. line: borders. accent: links. highlight: hovered items.
 important: destructive actions.
@@ -125,15 +132,16 @@ pub enum Kind {
     OptionalNumber,
     /// A font family, picked from a list rather than typed.
     Font,
-    /// Text styles: any of bold, italic and underline.
+    /// Text styles: any of bold, italic and underline, chosen in a dialog.
     Style,
     Color,
 }
 
 impl Kind {
-    /// Whether the value is typed. A font is picked from a list instead.
+    /// Whether the value is typed. Fonts are picked from a list and styles
+    /// in a dialog instead.
     pub fn is_typed(self) -> bool {
-        self != Kind::Font
+        !matches!(self, Kind::Font | Kind::Style)
     }
 }
 
@@ -155,8 +163,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
             LINK_FONT,
             Kind::Font,
             "Links: their font (empty: the text font), size in pixels (empty:\n\
-             the text size) and style: any of bold, italic and underline, or\n\
-             plain.\n",
+             the text size) and style; click the font or style to change it.\n",
         ),
         (LINK_SIZE, Kind::OptionalNumber, ""),
         (LINK_STYLE, Kind::Style, ""),
@@ -224,7 +231,7 @@ pub fn complete(text: &str) -> String {
     if is_old_format(text) {
         return upgrade(text);
     }
-    let out = drop_retired(text);
+    let out = drop_retired(&rename_line(text));
     let present: Vec<&str> = classify(out.lines())
         .iter()
         .filter_map(|l| match l {
@@ -281,6 +288,35 @@ fn upgrade(old: &str) -> String {
 
 /// Settings from earlier versions that no longer exist.
 const RETIRED: &[&str] = &["faint"];
+
+/// The default of `line`, which became `control`.
+const OLD_LINE_DEFAULT: &str = "#d6d6d2";
+
+/// `text` with `$line` renamed to `$control` and its comment updated. A
+/// value left at the old default takes the new default.
+fn rename_line(text: &str) -> String {
+    let text = text.replace(OLD_COLORS_COMMENT, COLORS_COMMENT);
+    let renamed: Vec<String> = text
+        .split('\n')
+        .map(|line| match setting_named(line, "line") {
+            Some(value) if value.eq_ignore_ascii_case(OLD_LINE_DEFAULT) => {
+                setting_line("control", &default_value("control"))
+                    .trim_end()
+                    .to_owned()
+            }
+            Some(value) => setting_line("control", value).trim_end().to_owned(),
+            None => line.to_owned(),
+        })
+        .collect();
+    renamed.join("\n")
+}
+
+/// The value of `line` if it sets `name`.
+fn setting_named<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix('$')?.strip_prefix(name)?;
+    let rest = rest.trim_start().strip_prefix('=')?;
+    Some(rest.trim())
+}
 
 /// `text` without the lines of retired settings.
 fn drop_retired(text: &str) -> String {
@@ -817,6 +853,19 @@ mod tests {
         assert!(text.contains(&format!("{COLORS_COMMENT}$background")));
         assert_eq!(complete(&text), text, "nothing more to add");
         assert_eq!(parse(&text).font_size, 20.0);
+    }
+
+    #[test]
+    fn complete_renames_line_to_control() {
+        let old = default_settings()
+            .replace(COLORS_COMMENT, OLD_COLORS_COMMENT)
+            .replace("$control = #c6c1d6", "$line = #d6d6d2");
+        assert_eq!(complete(&old), default_settings());
+        let custom = old.replace("$line = #d6d6d2", "$line = #123456");
+        let text = complete(&custom);
+        assert!(text.contains("\n$control = #123456\n"));
+        assert!(!text.contains("$line"));
+        assert_eq!(text.matches("Colors, as").count(), 1);
     }
 
     #[test]
