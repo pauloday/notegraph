@@ -1,0 +1,136 @@
+//! Minimal CPU drawing onto a `0RGB` `u32` framebuffer.
+//!
+//! This is all the 2D graphics the editor needs (solid rectangles and
+//! anti-aliased glyph masks), so no 2D graphics library is pulled in.
+
+/// A color packed as `0x00RRGGBB`, the pixel format softbuffer presents.
+pub type Rgb = u32;
+
+pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+    (r as u32) << 16 | (g as u32) << 8 | b as u32
+}
+
+/// A mutable view of a framebuffer. All drawing is clipped to its bounds.
+pub struct Canvas<'a> {
+    pixels: &'a mut [u32],
+    width: usize,
+    height: usize,
+}
+
+impl<'a> Canvas<'a> {
+    /// Wraps `pixels`, which must hold exactly `width * height` pixels in
+    /// row-major order.
+    pub fn new(pixels: &'a mut [u32], width: usize, height: usize) -> Self {
+        assert_eq!(pixels.len(), width * height, "framebuffer size mismatch");
+        Self {
+            pixels,
+            width,
+            height,
+        }
+    }
+
+    pub fn clear(&mut self, color: Rgb) {
+        self.pixels.fill(color);
+    }
+
+    /// Fills the rectangle at (`x`, `y`) of size `w`×`h`.
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgb) {
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        for row in y0..y1 {
+            self.pixels[row * self.width + x0..row * self.width + x1].fill(color);
+        }
+    }
+
+    /// Blends `color` onto the canvas through an 8-bit coverage `mask` of
+    /// size `w`×`h` placed at (`x`, `y`).
+    pub fn draw_mask(&mut self, x: i32, y: i32, w: usize, h: usize, mask: &[u8], color: Rgb) {
+        debug_assert_eq!(mask.len(), w * h);
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w as i32, h as i32) else {
+            return;
+        };
+        for row in y0..y1 {
+            let mask_row = (row as i32 - y) as usize * w;
+            for col in x0..x1 {
+                let alpha = mask[mask_row + (col as i32 - x) as usize];
+                if alpha > 0 {
+                    let pixel = &mut self.pixels[row * self.width + col];
+                    *pixel = blend(*pixel, color, alpha);
+                }
+            }
+        }
+    }
+
+    /// The part of a rectangle inside the canvas, as half-open pixel ranges.
+    fn clip(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
+        let x0 = x.clamp(0, self.width as i32) as usize;
+        let y0 = y.clamp(0, self.height as i32) as usize;
+        let x1 = x.saturating_add(w).clamp(0, self.width as i32) as usize;
+        let y1 = y.saturating_add(h).clamp(0, self.height as i32) as usize;
+        (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+    }
+}
+
+/// Linear blend of `src` over `dst` with coverage `alpha` (0–255).
+fn blend(dst: Rgb, src: Rgb, alpha: u8) -> Rgb {
+    let a = u32::from(alpha);
+    let channel = |shift: u32| {
+        let d = (dst >> shift) & 0xff;
+        let s = (src >> shift) & 0xff;
+        ((s * a + d * (255 - a) + 127) / 255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHITE: Rgb = rgb(255, 255, 255);
+    const BLACK: Rgb = rgb(0, 0, 0);
+
+    #[test]
+    fn rgb_packs_channels() {
+        assert_eq!(rgb(0x12, 0x34, 0x56), 0x00123456);
+    }
+
+    #[test]
+    fn fill_rect_is_clipped_to_canvas() {
+        let mut pixels = vec![WHITE; 4 * 3];
+        let mut canvas = Canvas::new(&mut pixels, 4, 3);
+        canvas.fill_rect(-1, 1, 3, 10, BLACK);
+        #[rustfmt::skip]
+        let expected = [
+            WHITE, WHITE, WHITE, WHITE,
+            BLACK, BLACK, WHITE, WHITE,
+            BLACK, BLACK, WHITE, WHITE,
+        ];
+        assert_eq!(pixels, expected);
+    }
+
+    #[test]
+    fn fill_rect_entirely_outside_draws_nothing() {
+        let mut pixels = vec![WHITE; 4];
+        let mut canvas = Canvas::new(&mut pixels, 2, 2);
+        canvas.fill_rect(5, 5, 2, 2, BLACK);
+        canvas.fill_rect(0, 0, 0, 2, BLACK);
+        assert_eq!(pixels, [WHITE; 4]);
+    }
+
+    #[test]
+    fn draw_mask_blends_by_coverage() {
+        let mut pixels = vec![WHITE; 3];
+        let mut canvas = Canvas::new(&mut pixels, 3, 1);
+        canvas.draw_mask(0, 0, 3, 1, &[0, 128, 255], BLACK);
+        assert_eq!(pixels, [WHITE, rgb(127, 127, 127), BLACK]);
+    }
+
+    #[test]
+    fn draw_mask_is_clipped_to_canvas() {
+        let mut pixels = vec![WHITE; 2];
+        let mut canvas = Canvas::new(&mut pixels, 2, 1);
+        canvas.draw_mask(-1, 0, 2, 2, &[255, 255, 255, 255], BLACK);
+        assert_eq!(pixels, [BLACK, WHITE]);
+    }
+}

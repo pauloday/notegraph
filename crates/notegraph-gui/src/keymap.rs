@@ -1,28 +1,33 @@
-//! Translation of FLTK key events into core editing commands.
+//! Translation of winit key events into core editing commands.
 
-use fltk::enums::Key;
 use notegraph_core::EditCommand;
+use winit::keyboard::{Key, NamedKey};
 
 /// The editing command for a key press, if any.
 ///
-/// `text` is the text FLTK produced for the key (already composed for dead
-/// keys / input methods). `modified` is true when Ctrl, Alt or the platform
-/// command key is held: such chords are shortcuts, never text.
-pub fn command_for(key: Key, text: &str, modified: bool) -> Option<EditCommand> {
+/// `text` is the text the key produced (already composed for dead keys).
+/// `modified` is true when Ctrl, Alt or Super is held: such chords are
+/// shortcuts, never text.
+pub fn command_for(key: &Key, text: Option<&str>, modified: bool) -> Option<EditCommand> {
     let command = match key {
-        Key::BackSpace => EditCommand::Backspace,
-        Key::Delete => EditCommand::Delete,
-        Key::Enter | Key::KPEnter => EditCommand::Newline,
-        Key::Left => EditCommand::Left,
-        Key::Right => EditCommand::Right,
-        Key::Up => EditCommand::Up,
-        Key::Down => EditCommand::Down,
-        Key::Home => EditCommand::LineStart,
-        Key::End => EditCommand::LineEnd,
-        _ if modified || !is_printable(text) => return None,
-        _ => EditCommand::Insert(text.to_owned()),
+        Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
+        Key::Named(NamedKey::Delete) => EditCommand::Delete,
+        Key::Named(NamedKey::Enter) => EditCommand::Newline,
+        Key::Named(NamedKey::ArrowLeft) => EditCommand::Left,
+        Key::Named(NamedKey::ArrowRight) => EditCommand::Right,
+        Key::Named(NamedKey::ArrowUp) => EditCommand::Up,
+        Key::Named(NamedKey::ArrowDown) => EditCommand::Down,
+        Key::Named(NamedKey::Home) => EditCommand::LineStart,
+        Key::Named(NamedKey::End) => EditCommand::LineEnd,
+        _ if modified => return None,
+        _ => EditCommand::Insert(text.filter(|t| is_printable(t))?.to_owned()),
     };
     Some(command)
+}
+
+/// Whether `key` is the paste shortcut (Ctrl+V) given the held modifiers.
+pub fn is_paste(key: &Key, ctrl: bool) -> bool {
+    ctrl && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
 }
 
 fn is_printable(text: &str) -> bool {
@@ -33,46 +38,64 @@ fn is_printable(text: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn character(c: &str) -> Key {
+        Key::Character(c.into())
+    }
+
     #[test]
     fn printable_text_is_inserted() {
         assert_eq!(
-            command_for(Key::from_char('a'), "a", false),
+            command_for(&character("a"), Some("a"), false),
             Some(EditCommand::Insert("a".into()))
         );
         assert_eq!(
-            command_for(Key::from_char('e'), "é", false),
+            command_for(&Key::Named(NamedKey::Space), Some(" "), false),
+            Some(EditCommand::Insert(" ".into()))
+        );
+        assert_eq!(
+            command_for(&Key::Dead(Some('´')), Some("é"), false),
             Some(EditCommand::Insert("é".into()))
         );
     }
 
     #[test]
     fn modified_chords_are_not_text() {
-        assert_eq!(command_for(Key::from_char('s'), "s", true), None);
+        assert_eq!(command_for(&character("s"), Some("s"), true), None);
     }
 
     #[test]
-    fn control_characters_and_empty_text_are_ignored() {
-        assert_eq!(command_for(Key::Escape, "\u{1b}", false), None);
-        assert_eq!(command_for(Key::Tab, "\t", false), None);
-        assert_eq!(command_for(Key::ShiftL, "", false), None);
+    fn control_characters_and_missing_text_are_ignored() {
+        let escape = Key::Named(NamedKey::Escape);
+        assert_eq!(command_for(&escape, Some("\u{1b}"), false), None);
+        let tab = Key::Named(NamedKey::Tab);
+        assert_eq!(command_for(&tab, Some("\t"), false), None);
+        let shift = Key::Named(NamedKey::Shift);
+        assert_eq!(command_for(&shift, None, false), None);
     }
 
     #[test]
     fn editing_and_navigation_keys_map_to_commands() {
         let cases = [
-            (Key::BackSpace, EditCommand::Backspace),
-            (Key::Delete, EditCommand::Delete),
-            (Key::Enter, EditCommand::Newline),
-            (Key::KPEnter, EditCommand::Newline),
-            (Key::Left, EditCommand::Left),
-            (Key::Right, EditCommand::Right),
-            (Key::Up, EditCommand::Up),
-            (Key::Down, EditCommand::Down),
-            (Key::Home, EditCommand::LineStart),
-            (Key::End, EditCommand::LineEnd),
+            (NamedKey::Backspace, EditCommand::Backspace),
+            (NamedKey::Delete, EditCommand::Delete),
+            (NamedKey::Enter, EditCommand::Newline),
+            (NamedKey::ArrowLeft, EditCommand::Left),
+            (NamedKey::ArrowRight, EditCommand::Right),
+            (NamedKey::ArrowUp, EditCommand::Up),
+            (NamedKey::ArrowDown, EditCommand::Down),
+            (NamedKey::Home, EditCommand::LineStart),
+            (NamedKey::End, EditCommand::LineEnd),
         ];
         for (key, expected) in cases {
-            assert_eq!(command_for(key, "", false), Some(expected));
+            assert_eq!(command_for(&Key::Named(key), None, false), Some(expected));
         }
+    }
+
+    #[test]
+    fn paste_shortcut() {
+        assert!(is_paste(&character("v"), true));
+        assert!(is_paste(&character("V"), true));
+        assert!(!is_paste(&character("v"), false));
+        assert!(!is_paste(&character("c"), true));
     }
 }
