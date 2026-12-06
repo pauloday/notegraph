@@ -86,6 +86,18 @@ impl Document {
         id
     }
 
+    /// Every subject used on any page, sorted case-insensitively.
+    pub fn all_subjects(&self) -> Vec<String> {
+        let mut subjects: Vec<String> = self
+            .pages
+            .iter()
+            .flat_map(|p| p.subjects().iter().cloned())
+            .collect();
+        subjects.sort_by_key(|s| s.to_lowercase());
+        subjects.dedup();
+        subjects
+    }
+
     /// Pages tagged with `subject`.
     pub fn pages_with_subject<'a>(&'a self, subject: &'a str) -> impl Iterator<Item = &'a Page> {
         self.pages
@@ -190,5 +202,16 @@ mod tests {
         page.set_cursor(Cursor { line: 1, col: 0 });
         page.apply(EditCommand::Newline, 90);
         assert_eq!(page.link(2), Some(&target));
+    }
+
+    #[test]
+    fn all_subjects_are_sorted_and_unique() {
+        let mut doc = Document::new();
+        let a = doc.pages()[0].id().clone();
+        let b = doc.create_page();
+        doc.page_mut(&a).unwrap().add_subject("rust");
+        doc.page_mut(&a).unwrap().add_subject("Notes");
+        doc.page_mut(&b).unwrap().add_subject("rust");
+        assert_eq!(doc.all_subjects(), ["Notes", "rust"]);
     }
 }

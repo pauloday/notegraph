@@ -11,9 +11,11 @@
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
 //! - [`settings`]: the user settings file.
+//! - [`fuzzy`]: fuzzy matching for pick lists.
 
 pub mod buffer;
 pub mod document;
+pub mod fuzzy;
 pub mod id;
 pub mod jsoncanvas;
 pub mod page;
