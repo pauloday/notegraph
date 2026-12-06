@@ -10,12 +10,14 @@
 //! - [`Workspace`]: which pages are in the two editors and the index.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
+//! - [`settings`]: the user settings file.
 
 pub mod buffer;
 pub mod document;
 pub mod id;
 pub mod jsoncanvas;
 pub mod page;
+pub mod settings;
 pub mod viewport;
 pub mod workspace;
 pub mod wrap;
@@ -25,5 +27,6 @@ pub use document::Document;
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
+pub use settings::Settings;
 pub use viewport::{column_at_x, Viewport};
 pub use workspace::{Panel, Workspace};

@@ -73,6 +73,19 @@ impl Document {
         self.pages.iter().find(|p| p.title().trim() == subject)
     }
 
+    /// The id of `subject`'s page, creating a page titled `subject` if no
+    /// page has that title yet.
+    pub fn subject_page_or_create(&mut self, subject: &str) -> NodeId {
+        if let Some(page) = self.subject_page(subject) {
+            return page.id().clone();
+        }
+        let id = self.create_page();
+        if let Some(page) = self.page_mut(&id) {
+            page.insert(subject.trim());
+        }
+        id
+    }
+
     /// Pages tagged with `subject`.
     pub fn pages_with_subject<'a>(&'a self, subject: &'a str) -> impl Iterator<Item = &'a Page> {
         self.pages
@@ -153,6 +166,17 @@ mod tests {
         assert_eq!(doc.subject_page("Go").map(|p| p.id()), None);
         let tagged: Vec<_> = doc.pages_with_subject("Rust").map(|p| p.id()).collect();
         assert_eq!(tagged, [&b]);
+    }
+
+    #[test]
+    fn subject_page_is_found_or_created_once() {
+        let mut doc = Document::new();
+        let rust = titled(&mut doc, "Rust");
+        assert_eq!(doc.subject_page_or_create("Rust"), rust);
+        let go = doc.subject_page_or_create(" Go ");
+        assert_eq!(doc.page(&go).unwrap().title(), "Go");
+        assert_eq!(doc.subject_page_or_create("Go"), go);
+        assert_eq!(doc.pages().len(), 3);
     }
 
     #[test]
