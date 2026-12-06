@@ -10,11 +10,14 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
-/// A mutable view of a framebuffer. All drawing is clipped to its bounds.
+/// A mutable view of a framebuffer. All drawing is clipped to its bounds
+/// and to the current clip rectangle.
 pub struct Canvas<'a> {
     pixels: &'a mut [u32],
     width: usize,
     height: usize,
+    /// Half-open pixel bounds drawing is limited to: (x0, y0, x1, y1).
+    clip: (usize, usize, usize, usize),
 }
 
 impl<'a> Canvas<'a> {
@@ -26,16 +29,29 @@ impl<'a> Canvas<'a> {
             pixels,
             width,
             height,
+            clip: (0, 0, width, height),
         }
     }
 
+    /// Limits drawing to the given rectangle (within the canvas).
+    pub fn set_clip(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.clip = (0, 0, self.width, self.height);
+        self.clip = self.clip_rect(x, y, w, h).unwrap_or((0, 0, 0, 0));
+    }
+
+    /// Removes the clip rectangle.
+    pub fn reset_clip(&mut self) {
+        self.clip = (0, 0, self.width, self.height);
+    }
+
+    /// Fills the whole canvas, ignoring the clip rectangle.
     pub fn clear(&mut self, color: Rgb) {
         self.pixels.fill(color);
     }
 
     /// Fills the rectangle at (`x`, `y`) of size `w`×`h`.
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgb) {
-        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+        let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w, h) else {
             return;
         };
         for row in y0..y1 {
@@ -47,7 +63,7 @@ impl<'a> Canvas<'a> {
     /// size `w`×`h` placed at (`x`, `y`).
     pub fn draw_mask(&mut self, x: i32, y: i32, w: usize, h: usize, mask: &[u8], color: Rgb) {
         debug_assert_eq!(mask.len(), w * h);
-        let Some((x0, y0, x1, y1)) = self.clip(x, y, w as i32, h as i32) else {
+        let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w as i32, h as i32) else {
             return;
         };
         for row in y0..y1 {
@@ -62,12 +78,22 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// The part of a rectangle inside the canvas, as half-open pixel ranges.
-    fn clip(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
-        let x0 = x.clamp(0, self.width as i32) as usize;
-        let y0 = y.clamp(0, self.height as i32) as usize;
-        let x1 = x.saturating_add(w).clamp(0, self.width as i32) as usize;
-        let y1 = y.saturating_add(h).clamp(0, self.height as i32) as usize;
+    /// Draws a one-pixel outline just inside the rectangle.
+    pub fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgb) {
+        self.fill_rect(x, y, w, 1, color);
+        self.fill_rect(x, y + h - 1, w, 1, color);
+        self.fill_rect(x, y, 1, h, color);
+        self.fill_rect(x + w - 1, y, 1, h, color);
+    }
+
+    /// The part of a rectangle inside the clip rectangle, as half-open
+    /// pixel ranges.
+    fn clip_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = x.clamp(cx0 as i32, cx1 as i32) as usize;
+        let y0 = y.clamp(cy0 as i32, cy1 as i32) as usize;
+        let x1 = x.saturating_add(w).clamp(cx0 as i32, cx1 as i32) as usize;
+        let y1 = y.saturating_add(h).clamp(cy0 as i32, cy1 as i32) as usize;
         (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
     }
 }
@@ -124,6 +150,35 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, 3, 1);
         canvas.draw_mask(0, 0, 3, 1, &[0, 128, 255], BLACK);
         assert_eq!(pixels, [WHITE, rgb(127, 127, 127), BLACK]);
+    }
+
+    #[test]
+    fn clip_rectangle_limits_drawing() {
+        let mut pixels = vec![WHITE; 4];
+        let mut canvas = Canvas::new(&mut pixels, 4, 1);
+        canvas.set_clip(1, 0, 2, 1);
+        canvas.fill_rect(0, 0, 4, 1, BLACK);
+        canvas.draw_mask(0, 0, 4, 1, &[255; 4], BLACK);
+        assert_eq!(pixels, [WHITE, BLACK, BLACK, WHITE]);
+    }
+
+    #[test]
+    fn reset_clip_restores_full_canvas() {
+        let mut pixels = vec![WHITE; 2];
+        let mut canvas = Canvas::new(&mut pixels, 2, 1);
+        canvas.set_clip(0, 0, 1, 1);
+        canvas.reset_clip();
+        canvas.fill_rect(0, 0, 2, 1, BLACK);
+        assert_eq!(pixels, [BLACK, BLACK]);
+    }
+
+    #[test]
+    fn stroke_rect_outlines() {
+        let mut pixels = vec![WHITE; 9];
+        let mut canvas = Canvas::new(&mut pixels, 3, 3);
+        canvas.stroke_rect(0, 0, 3, 3, BLACK);
+        assert_eq!(pixels[4], WHITE);
+        assert_eq!(pixels.iter().filter(|&&p| p == BLACK).count(), 8);
     }
 
     #[test]

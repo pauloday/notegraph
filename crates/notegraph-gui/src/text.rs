@@ -54,10 +54,19 @@ pub struct FontFace {
 impl FontFace {
     /// Loads the desktop's default monospace font via fontconfig.
     pub fn monospace(px: f32) -> Result<Self, FontError> {
+        Self::find("monospace", None, px)
+    }
+
+    /// Loads the bold variant of the desktop's monospace font.
+    pub fn monospace_bold(px: f32) -> Result<Self, FontError> {
+        Self::find("monospace", Some("Bold"), px)
+    }
+
+    fn find(family: &str, style: Option<&str>, px: f32) -> Result<Self, FontError> {
         let fontconfig = fontconfig::Fontconfig::new().ok_or(FontError::NoFontconfig)?;
         let found = fontconfig
-            .find("monospace", None)
-            .map_err(|_| FontError::NotFound("monospace".into()))?;
+            .find(family, style)
+            .map_err(|_| FontError::NotFound(family.into()))?;
         let data = std::fs::read(&found.path).map_err(FontError::Read)?;
         let index = found.index.unwrap_or(0).max(0) as u32;
         Self::from_bytes(data, index, px)
@@ -89,11 +98,6 @@ impl FontFace {
     pub fn line_height(&self) -> f32 {
         let scaled = self.font.as_scaled(self.scale);
         scaled.height() + scaled.line_gap()
-    }
-
-    /// Rendered width of `text` in pixels.
-    pub fn width(&mut self, text: &str) -> f32 {
-        text.chars().map(|ch| self.glyph(ch).advance).sum()
     }
 
     /// The rasterized glyph for `ch`, rendering and caching it on first use.
@@ -146,7 +150,7 @@ mod tests {
         let i = face.glyph('i').advance;
         assert!(i > 0.0);
         assert_eq!(face.glyph('W').advance, i);
-        assert_eq!(face.width("iWi"), 3.0 * i);
+        assert_eq!(face.glyph('#').advance, i);
     }
 
     #[test]

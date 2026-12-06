@@ -1,0 +1,103 @@
+//! Where notes live on disk, and saving them safely.
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use notegraph_core::jsoncanvas::CanvasError;
+use notegraph_core::Canvas;
+
+/// `$XDG_DATA_HOME/notegraph/notes.canvas`, falling back to
+/// `~/.local/share/notegraph/notes.canvas`.
+pub fn default_path() -> PathBuf {
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    data_home.join("notegraph").join("notes.canvas")
+}
+
+#[derive(Debug)]
+pub enum LoadError {
+    Io(io::Error),
+    Canvas(CanvasError),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => err.fmt(f),
+            Self::Canvas(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// Reads the canvas at `path`; a missing file is a fresh, empty document.
+pub fn load(path: &Path) -> Result<Canvas, LoadError> {
+    match std::fs::read_to_string(path) {
+        Ok(json) => Canvas::from_json(&json).map_err(LoadError::Canvas),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Canvas::default()),
+        Err(err) => Err(LoadError::Io(err)),
+    }
+}
+
+/// Writes `canvas` to `path` atomically: a crash mid-save leaves the old
+/// file intact.
+pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, canvas.to_json())?;
+    std::fs::rename(&temp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notegraph_core::Document;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn missing_file_loads_as_empty_document() {
+        let dir = temp_dir("missing");
+        let canvas = load(&dir.join("none.canvas")).unwrap();
+        assert_eq!(canvas.document.pages().len(), 1);
+    }
+
+    #[test]
+    fn save_creates_directories_and_round_trips() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("nested/notes.canvas");
+        let mut document = Document::new();
+        let id = document.pages()[0].id().clone();
+        document.page_mut(&id).unwrap().insert("Saved title");
+        save(&path, &Canvas::new(document)).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.document.pages()[0].title(), "Saved title");
+        assert!(!path.with_extension("canvas.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_file_is_an_error_not_an_empty_document() {
+        let dir = temp_dir("invalid");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bad.canvas");
+        std::fs::write(&path, "not json").unwrap();
+        assert!(matches!(load(&path), Err(LoadError::Canvas(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

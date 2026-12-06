@@ -25,9 +25,26 @@ pub fn command_for(key: &Key, text: Option<&str>, modified: bool) -> Option<Edit
     Some(command)
 }
 
-/// Whether `key` is the paste shortcut (Ctrl+V) given the held modifiers.
-pub fn is_paste(key: &Key, ctrl: bool) -> bool {
-    ctrl && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+/// Application shortcuts, as opposed to editing commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Paste,
+    Save,
+}
+
+/// The shortcut for `key` given whether Ctrl is held.
+pub fn shortcut_for(key: &Key, ctrl: bool) -> Option<Shortcut> {
+    let Key::Character(c) = key else {
+        return None;
+    };
+    if !ctrl {
+        return None;
+    }
+    match c.to_ascii_lowercase().as_str() {
+        "v" => Some(Shortcut::Paste),
+        "s" => Some(Shortcut::Save),
+        _ => None,
+    }
 }
 
 fn is_printable(text: &str) -> bool {
@@ -92,10 +109,12 @@ mod tests {
     }
 
     #[test]
-    fn paste_shortcut() {
-        assert!(is_paste(&character("v"), true));
-        assert!(is_paste(&character("V"), true));
-        assert!(!is_paste(&character("v"), false));
-        assert!(!is_paste(&character("c"), true));
+    fn shortcuts_need_ctrl() {
+        assert_eq!(shortcut_for(&character("v"), true), Some(Shortcut::Paste));
+        assert_eq!(shortcut_for(&character("V"), true), Some(Shortcut::Paste));
+        assert_eq!(shortcut_for(&character("s"), true), Some(Shortcut::Save));
+        assert_eq!(shortcut_for(&character("v"), false), None);
+        assert_eq!(shortcut_for(&character("q"), true), None);
+        assert_eq!(shortcut_for(&Key::Named(NamedKey::Enter), true), None);
     }
 }
