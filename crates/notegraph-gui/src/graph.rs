@@ -19,8 +19,8 @@ use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, page_layout, paragraph_link_color, summary_layout,
-    truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, PADDING,
+    border_width, draw_chars, draw_page, heading_size, page_layout, paragraph_link_color,
+    summary_layout, truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -640,7 +640,9 @@ pub fn text_zoom(scene: &Scene) -> f32 {
         .max()
         .unwrap_or(0)
         .max(MIN_NODE_COLUMNS);
-    let needed = longest as f32 * m.advance() + 2.0 * m.px(NODE_PAD);
+    // Titles are drawn at a first-level heading's size.
+    let title = heading_size(1).unwrap_or(1.0);
+    let needed = longest as f32 * m.advance() * title + 2.0 * m.px(NODE_PAD);
     // A hair more, so rounding never takes a column away.
     ((needed + 0.5) / (NODE_WIDTH as f32 * unit)).min(REFLOW_ZOOM)
 }
@@ -721,7 +723,8 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
         .get(line)
         .filter(|l| l.bottom > l.top)
         .unwrap_or(&lines[0]);
-    let y = node.rect.y + m.px(NODE_PAD) + shown.top + m.line_height() / 2.0;
+    let half = shown.metrics(m).line_height() / 2.0;
+    let y = node.rect.y + m.px(NODE_PAD) + shown.top + half;
     // On a pixel centre; see draw_curve.
     y.floor() + 0.5
 }

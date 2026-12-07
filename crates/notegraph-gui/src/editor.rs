@@ -42,6 +42,9 @@ pub struct LineSpec {
     /// Show at most this many wrapped rows, with a `…` after the last
     /// when some are left out. For summaries.
     pub max_rows: Option<usize>,
+    /// The line's text size against the rest, as a heading's is larger;
+    /// `None` for the usual size. Its columns and rows grow with it.
+    pub size: Option<f32>,
 }
 
 /// The first `max` of a line's wrapped `rows`, the last shortened by a
@@ -101,9 +104,16 @@ pub struct LineBox {
     pub cut: (bool, bool),
     pub top: f32,
     pub bottom: f32,
+    /// See [`LineSpec::size`]: 1 for the usual size.
+    pub scale: f32,
 }
 
 impl LineBox {
+    /// The line's own metrics: `m` at its size.
+    pub fn metrics(&self, m: &Metrics) -> Metrics {
+        m.sized(self.scale)
+    }
+
     /// The row holding `col` and the visual column it is drawn at.
     pub fn locate(&self, col: usize) -> (usize, usize) {
         // Columns scrolled out of an unwrapped line clamp to its edges.
@@ -171,7 +181,10 @@ impl TextLayout {
                 unwrapped,
                 hidden,
                 max_rows,
+                size,
             } = spec(line);
+            let scale = size.unwrap_or(1.0);
+            let lm = m.sized(scale);
             if hidden {
                 lines.push(LineBox {
                     line,
@@ -181,10 +194,13 @@ impl TextLayout {
                     cut: (false, false),
                     top: y,
                     bottom: y,
+                    scale,
                 });
                 continue;
             }
-            let width = columns.saturating_sub(inset.columns).max(1);
+            // Larger text fits fewer columns.
+            let fit = (columns as f32 / scale).floor() as usize;
+            let width = fit.saturating_sub(inset.columns).max(1);
             let (rows, cut) = match unwrapped {
                 Some(target) => {
                     let (shown, left, right) = window(buffer.line_len(line), width, target);
@@ -207,7 +223,7 @@ impl TextLayout {
                     }
                 }
             };
-            let bottom = y + rows.len() as f32 * m.line_height();
+            let bottom = y + rows.len() as f32 * lm.line_height();
             lines.push(LineBox {
                 line,
                 rows,
@@ -216,6 +232,7 @@ impl TextLayout {
                 cut,
                 top: y,
                 bottom,
+                scale,
             });
             y = bottom + gap;
         }
@@ -239,17 +256,18 @@ impl TextLayout {
     pub fn cursor_position(&self, cursor: Cursor, m: &Metrics) -> (f32, usize) {
         let line = &self.lines[cursor.line];
         let (row, vcol) = line.locate(cursor.col);
-        (line.top + row as f32 * m.line_height(), vcol)
+        (line.top + row as f32 * line.metrics(m).line_height(), vcol)
     }
 
     /// `scroll` changed as little as possible so the row holding `cursor`
     /// is inside a view `view` pixels high.
     pub fn follow(&self, scroll: f32, cursor: Cursor, view: f32, m: &Metrics) -> f32 {
         let (top, _) = self.cursor_position(cursor, m);
+        let height = self.lines[cursor.line].metrics(m).line_height();
         if top < scroll {
             top
-        } else if top + m.line_height() > scroll + view {
-            top + m.line_height() - view
+        } else if top + height > scroll + view {
+            top + height - view
         } else {
             scroll
         }
@@ -347,10 +365,11 @@ pub struct TextArea<'a> {
 impl TextArea<'_> {
     /// Screen y of the top of `row` of `line`.
     pub fn row_top(&self, line: &LineBox, row: usize, m: &Metrics) -> f32 {
-        self.origin + line.top + row as f32 * m.line_height()
+        self.origin + line.top + row as f32 * line.metrics(m).line_height()
     }
 
-    /// Screen x of visual column `vcol`.
+    /// Screen x of visual column `vcol`, in a line whose metrics are `m`
+    /// ([`LineBox::metrics`]).
     pub fn column_x(&self, vcol: usize, m: &Metrics) -> f32 {
         self.x + vcol as f32 * m.advance()
     }
@@ -359,8 +378,9 @@ impl TextArea<'_> {
     pub fn cursor_at(&self, x: f32, y: f32, m: &Metrics) -> Cursor {
         let content_y = y - self.origin;
         let line = self.layout.line_at(content_y);
-        let row = ((content_y - line.top) / m.line_height()).floor().max(0.0) as usize;
-        let vcol = ((x - self.x) / m.advance()).round().max(0.0) as usize;
+        let lm = line.metrics(m);
+        let row = ((content_y - line.top) / lm.line_height()).floor().max(0.0) as usize;
+        let vcol = ((x - self.x) / lm.advance()).round().max(0.0) as usize;
         Cursor {
             line: line.line,
             col: line.column_at(row, vcol),
@@ -396,10 +416,11 @@ impl TextArea<'_> {
                 self.draw_selection(canvas, m, line, range, text.len(), selection_color);
             }
             let LineStyle { spans } = style(line.line);
+            let lm = &line.metrics(m);
             for (row, cols) in line.rows.iter().enumerate() {
                 let top = self.row_top(line, row, m);
                 for span in &spans {
-                    let font = fonts.face(span.face);
+                    let font = fonts.face_at(span.face, line.scale);
                     let (color, span_cols) = (span.color, &span.cols);
                     let (from, to) = (cols.start.max(span_cols.start), cols.end.min(span_cols.end));
                     // A span crossing the inset is drawn in two pieces.
@@ -416,12 +437,12 @@ impl TextArea<'_> {
                             Some(glyph) => std::iter::repeat_n(glyph, n).collect(),
                             None => text[piece].iter().collect(),
                         };
-                        let x = self.column_x(vcol, m);
-                        draw_chars(canvas, font, m, &chars, x, top, color);
+                        let x = self.column_x(vcol, lm);
+                        draw_chars(canvas, font, lm, &chars, x, top, color);
                         if span.underline {
-                            let y = (top + m.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
+                            let y = (top + lm.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
                             let h = m.px(UNDERLINE_WIDTH).max(1.0) as i32;
-                            let w = (n as f32 * m.advance()).round() as i32;
+                            let w = (n as f32 * lm.advance()).round() as i32;
                             canvas.fill_rect(x.round() as i32, y, w, h, color);
                         }
                     }
@@ -465,9 +486,10 @@ impl TextArea<'_> {
             let Some(span) = span else {
                 continue;
             };
-            let x = self.column_x(vcol, m);
-            let font = fonts.face(Face::Regular);
-            draw_chars(canvas, font, m, &ELLIPSIS.to_string(), x, top, span.color);
+            let lm = &line.metrics(m);
+            let x = self.column_x(vcol, lm);
+            let font = fonts.face_at(Face::Regular, line.scale);
+            draw_chars(canvas, font, lm, &ELLIPSIS.to_string(), x, top, span.color);
         }
     }
 
@@ -490,9 +512,10 @@ impl TextArea<'_> {
                 continue;
             }
             let vcol = |col: usize| col - cols.start + line.shift(row, col);
-            let (x0, x1) = (self.column_x(vcol(from), m), self.column_x(vcol(to), m));
+            let lm = &line.metrics(m);
+            let (x0, x1) = (self.column_x(vcol(from), lm), self.column_x(vcol(to), lm));
             let top = self.row_top(line, row, m);
-            let h = m.line_height() as i32;
+            let h = lm.line_height() as i32;
             canvas.fill_rect(x0 as i32, top as i32, (x1 - x0).ceil() as i32, h, color);
         }
     }
@@ -502,10 +525,11 @@ impl TextArea<'_> {
         let c = self.clip;
         canvas.set_clip(c.x as i32, c.y as i32, c.w as i32, c.h as i32);
         let (top, vcol) = self.layout.cursor_position(buffer.cursor(), m);
-        let x = self.column_x(vcol, m).round() as i32;
+        let lm = &self.layout.lines[buffer.cursor().line].metrics(m);
+        let x = self.column_x(vcol, lm).round() as i32;
         let width = m.px(CURSOR_WIDTH).max(1.0) as i32;
         let y = (self.origin + top) as i32;
-        canvas.fill_rect(x, y, width, m.line_height() as i32, color);
+        canvas.fill_rect(x, y, width, lm.line_height() as i32, color);
         canvas.reset_clip();
     }
 }

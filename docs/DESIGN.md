@@ -388,14 +388,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     followed by a space and `_` inside a word (`snake_case`) are text.
   - Headings `# ` to `#### ` at the start of a paragraph:
 
-    | Level | Style |
-    | --- | --- |
-    | h1 | bold, underlined |
-    | h2 | bold |
-    | h3 | underlined |
-    | h4 | italic |
+    | Level | Style | Size |
+    | --- | --- | --- |
+    | h1 | bold, underlined | 1.5× |
+    | h2 | bold | 1.3× |
+    | h3 | underlined | 1.15× |
+    | h4 | italic | 1× |
 
     Deeper levels are plain text. Emphasis adds to the heading's style.
+    The title is drawn at the h1 size too, so headings stand out when the
+    map is zoomed out. A larger line has its own row height and fewer
+    columns (it wraps sooner); the faces at each size share one copy of
+    the font data (`FontArc`) and are cached per size until the next
+    resize or zoom.
   - List items, after optional leading spaces:
     - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
     - `1. ` and `1) ` numbers.
