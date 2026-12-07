@@ -127,10 +127,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   the paragraphs it concerns (around a scrollbar thumb, where that joins
   the gutter):
   - left side: the main note's selected paragraph (the cursor's, or the
-    expanded link's main end) in `selection`, and every other paragraph
-    with links in dashes of `info` and `border`;
-  - right side: each section's linked paragraph in `selection`, whether
-    collapsed or expanded. A link to a title runs beside the whole note,
+    expanded link's main end) in dashes of `selection` and `border`, and
+    every other paragraph with links in solid `info`;
+  - right side: each section's linked paragraph in dashes of `selection`
+    and `border`, whether collapsed or expanded. A link to a title runs beside the whole note,
     bridging blank lines in it but stopping at its last line of text.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
@@ -179,7 +179,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
   links.
-  - Both ends of the link are marked on the outline in `selection` (see
+  - Both ends of the link are marked on the outline in `selection` dashes (see
     *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
@@ -303,7 +303,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     `dim` (secondary text, comments, setting names, hints), `border`
     (borders, frames, rules and dotted lines; a light grey with a slight
     cream tint, between `surface` and `dim`), `info` (links, link marks,
-    dashes beside linked paragraphs), `selection` (selected text,
+    the edge beside linked paragraphs), `selection` (selected text,
     anything hovered such as a gutter mark, and the outline beside the
     selected and linked paragraphs; it absorbed the former
     `highlight`) and `important` (destructive actions). Everything is drawn in exactly

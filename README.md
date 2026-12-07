@@ -50,7 +50,7 @@ file, created if missing), by default
   box after the title. Click a section to edit it in place: its label
   moves to a bar at the top, and the gutter's border on each side marks
   its end of the link. Paragraphs of the main note that have links get a
-  dashed blue border beside the gutter. Click beside a paragraph on either side to move that end
+  solid blue border beside the gutter. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),

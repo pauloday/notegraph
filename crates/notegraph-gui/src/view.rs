@@ -63,8 +63,8 @@ const CORNER_RADIUS: f32 = 6.0;
 const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dots (and gaps) of the lines above and below a mark.
 const DOT: f32 = 2.0;
-/// Length of the dashes (and gaps) of the outline beside a linked
-/// paragraph.
+/// Length of the dashes (and gaps) of the outline beside a selected or
+/// linked-to paragraph.
 const DASH: f32 = 4.0;
 /// Width of the gutter, in columns: room for its `+link` button.
 const GUTTER_COLUMNS: usize = 5;
@@ -472,9 +472,10 @@ fn line_spans(
 /// How a stretch of the gutter's outline is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
-    /// The selected main paragraph, or a section's linked one.
+    /// The selected main paragraph, or a section's linked one: dashes of
+    /// selection and border.
     Selected,
-    /// A main paragraph with links: dashes of info and border.
+    /// A main paragraph with links: solid info.
     Linked,
 }
 
@@ -1752,8 +1753,8 @@ impl Screen {
                 .filter(|s| y >= s.top && y < s.bottom)
                 .min_by_key(|s| s.kind != EdgeKind::Selected);
             match found.map(|s| s.kind) {
-                Some(EdgeKind::Selected) => theme.selection.0,
-                Some(EdgeKind::Linked) if (y / dash) as i32 % 2 == 0 => theme.info.0,
+                Some(EdgeKind::Selected) if (y / dash) as i32 % 2 == 0 => theme.selection.0,
+                Some(EdgeKind::Linked) => theme.info.0,
                 _ => theme.border.0,
             }
         };
@@ -2589,7 +2590,7 @@ mod tests {
     }
 
     #[test]
-    fn main_paragraphs_with_links_get_a_dashed_edge() {
+    fn linked_paragraphs_get_a_solid_edge_and_the_selected_one_a_dashed_one() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -2607,18 +2608,18 @@ mod tests {
         let bands = screen.bands(&scene, Pane::Primary);
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
-        // Dashes of info and border down the gutter's left edge.
+        // Down the gutter's left edge: solid info beside the linked
+        // paragraph, dashes of selection and border beside the selected.
         let x = layout.gutter.x as usize;
-        let column: Vec<u32> = (spans[0].top as usize..spans[0].bottom as usize)
-            .map(|y| pixels[y * scene.width as usize + x])
-            .collect();
-        assert!(column.contains(&theme.info.0));
-        assert!(column.contains(&theme.border.0));
-        let selected = spans[1].top as usize + 1;
-        assert_eq!(
-            pixels[selected * scene.width as usize + x],
-            theme.selection.0
-        );
+        let column = |span: &EdgeSpan| -> Vec<u32> {
+            (span.top as usize..span.bottom as usize)
+                .map(|y| pixels[y * scene.width as usize + x])
+                .collect()
+        };
+        assert!(column(&spans[0]).iter().all(|&p| p == theme.info.0));
+        let selected = column(&spans[1]);
+        assert!(selected.contains(&theme.selection.0));
+        assert!(selected.contains(&theme.border.0));
     }
 
     #[test]
@@ -2715,19 +2716,20 @@ mod tests {
         let spans = screen.main_edge_spans(&scene, &layout);
         assert_eq!(spans.len(), 1);
         assert!(spans[0].top >= first.top && spans[0].bottom <= first.bottom);
+        // Tall enough to hold a dash wherever the pattern starts.
         let at = |x: f32, y: f32| Rect {
             x,
             y,
             w: 1.0,
-            h: 1.0,
+            h: 2.0 * DASH,
         };
-        let y = spans[0].top + 2.0;
+        let y = spans[0].top;
         assert!(
             any_in(&pixels, w, at(gutter.x, y), theme.selection.0),
             "main side"
         );
         let top = screen.section_edge_spans(&scene, &layout)[0].top;
-        let right = at(gutter.right() - 1.0, top + 2.0);
+        let right = at(gutter.right() - 1.0, top);
         assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
 
         // Hovering a side marks its three columns, bounded by dotted lines.
@@ -2948,11 +2950,12 @@ mod tests {
         let span = screen.main_edge_spans(&scene, &layout)[0];
         let y = (span.top + span.bottom) / 2.0;
         assert!(thumb.y < y && y < thumb.bottom(), "the thumb is beside it");
+        // Tall enough to hold a dash wherever the pattern starts.
         let at = |x: f32| Rect {
             x,
-            y,
+            y: y - DASH,
             w: 1.0,
-            h: 1.0,
+            h: 2.0 * DASH,
         };
         let w = scene.width;
         assert!(
