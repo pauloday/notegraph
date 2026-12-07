@@ -790,6 +790,16 @@ impl App {
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
             Hit::TogglePin => self.toggle_pin(now),
+            Hit::Edit(index) => {
+                if let Some(shown) = self.screen.section(&self.scene(), index) {
+                    self.open_page(&shown.page, now);
+                }
+            }
+            Hit::EditExpanded => {
+                if let Some(page) = self.expanded.as_ref().map(|e| e.page.clone()) {
+                    self.open_page(&page, now);
+                }
+            }
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Nothing => self.after_input(now),
