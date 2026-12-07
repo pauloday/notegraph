@@ -92,6 +92,8 @@ const MIN_COLUMNS: usize = 8;
 const NOT_LINKED: &str = "not linked";
 /// The links that pin a section open, and close a pinned one.
 const PIN: &str = "pin";
+/// The canvas view button's label.
+const GRAPH: &str = "#";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
 const PIN_COLUMNS: usize = PIN.len() + 1;
@@ -314,7 +316,7 @@ impl Rect {
     }
 
     /// The part of `self` inside `other`.
-    fn intersect(&self, other: &Rect) -> Rect {
+    pub(crate) fn intersect(&self, other: &Rect) -> Rect {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
         Rect {
             x,
@@ -751,6 +753,8 @@ pub enum Hit {
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
+    /// The `#` button at the top of the gutter: opens the canvas view.
+    Graph,
     Nothing,
 }
 
@@ -1627,6 +1631,9 @@ impl Screen {
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
         let layout = scene.layout();
         let m = scene.metrics;
+        if graph_button(scene).is_some_and(|b| b.contains(x, y)) {
+            return Hit::Graph;
+        }
         // The section's bar sits over the list's, so it is found first.
         for panel in [Panel::Main, Panel::Section, Panel::Right] {
             if let Some(bar) = self.scrollbar(scene, panel) {
@@ -1778,6 +1785,9 @@ impl Screen {
         }
         let marks = self.marks(scene, hover);
         self.draw_gutter(canvas, fonts, scene, &layout, &marks);
+        if let Some(button) = graph_button(scene) {
+            draw_graph_button(canvas, fonts, scene, button, *hover == Hit::Graph);
+        }
         if let Some(top) = layout.top {
             pins.extend(draw_top_bar(canvas, fonts, scene, top, hover));
         }
@@ -2166,7 +2176,7 @@ impl Screen {
 
 /// Draws a page as editable text: title (after a dim `# `), paragraphs,
 /// selection and cursor. With `current`, every other paragraph is dim.
-fn draw_page(
+pub(crate) fn draw_page(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
     scene: &Scene,
@@ -2208,6 +2218,45 @@ fn draw_page(
     if cursor {
         area.draw_cursor(canvas, m, buffer, theme.text.0);
     }
+}
+
+/// The `#` button opening the canvas view: the top of the gutter, down to
+/// the bottom of the title's first row, while the main note has focus and
+/// nothing is expanded.
+pub fn graph_button(scene: &Scene) -> Option<Rect> {
+    if scene.expanded.is_some() || scene.focus != Focus::Pane(Pane::Primary) {
+        return None;
+    }
+    let gutter = scene.layout().gutter;
+    let m = scene.metrics;
+    Some(Rect {
+        h: (m.px(PADDING) + m.line_height).round(),
+        ..gutter
+    })
+}
+
+/// The `#` button: the title face's `#` in info on the surface (on the
+/// selection color while hovered), level with the title.
+pub(crate) fn draw_graph_button(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    scene: &Scene,
+    button: Rect,
+    hovered: bool,
+) {
+    let (m, theme) = (scene.metrics, scene.theme);
+    let fill = if hovered {
+        theme.selection.0
+    } else {
+        theme.surface.0
+    };
+    button.fill(canvas, fill);
+    let text_w = m.advance;
+    let x = (button.x + (button.w - text_w) / 2.0).round();
+    let y = button.y + m.px(PADDING);
+    button.clip(canvas);
+    draw_chars(canvas, fonts.title(), m, GRAPH, x, y, theme.info.0);
+    canvas.reset_clip();
 }
 
 /// Where a header's title starts, from the header's left edge: past the
@@ -2500,6 +2549,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::GraphView;
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2578,6 +2628,74 @@ mod tests {
             (rect.x as usize..rect.right() as usize)
                 .any(|x| pixels[y * width as usize + x] == color)
         })
+    }
+
+    #[test]
+    fn the_graph_button_tops_the_gutter_while_the_main_note_has_focus() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let button = graph_button(&scene).expect("shown");
+        let gutter = scene.layout().gutter;
+        assert_eq!(
+            (button.x, button.w, button.y),
+            (gutter.x, gutter.w, gutter.y)
+        );
+        let (x, y) = (button.x + button.w / 2.0, button.y + 2.0);
+        assert_eq!(screen.hit(&scene, x, y), Hit::Graph);
+
+        let section = Scene {
+            focus: Focus::Pane(Pane::Section),
+            ..scene
+        };
+        assert_eq!(graph_button(&section), None, "the main note lacks focus");
+        let open = expanded(&doc, &child);
+        let with_expanded = Scene {
+            expanded: Some(&open),
+            ..scene
+        };
+        assert_eq!(graph_button(&with_expanded), None);
+    }
+
+    #[test]
+    fn the_canvas_view_draws_every_note_where_the_layout_puts_it() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        assert_eq!(nodes.len(), 2);
+        let (main, linked) = (&nodes[0], &nodes[1]);
+        assert_eq!((&main.page, &linked.page), (&root, &child));
+        // Centred on the main note, its linked one to its right.
+        let centre = main.rect.x + main.rect.w / 2.0;
+        assert!((centre - scene.width / 2.0).abs() < 1.0);
+        assert!(linked.rect.x > main.rect.right());
+        assert_eq!(linked.rect.y, main.rect.y, "level with it");
+
+        view.pan(-30.0, 10.0);
+        let moved = view.nodes(&scene);
+        assert_eq!(moved[0].rect.x, main.rect.x - 30.0);
+        assert_eq!(moved[0].rect.y, main.rect.y + 10.0);
+
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        let frame = moved[0].rect;
+        let edge = Rect { w: 2.0, ..frame };
+        assert!(
+            any_in(&pixels, scene.width, edge, theme.selection.0),
+            "main framed"
+        );
+        assert!(
+            any_in(&pixels, scene.width, frame, theme.text.0),
+            "its text"
+        );
     }
 
     #[test]
@@ -2664,7 +2782,15 @@ mod tests {
         for x in [gutter.x + 2.0, gutter.right() - 2.0] {
             assert_eq!(screen.hit(&scene, x, first), band(1));
         }
-        assert_eq!(screen.hit(&scene, gutter.x + 2.0, PADDING + 5.0), band(0));
+        // Beside the title, the `#` button covers the band.
+        let title = screen.hit(&scene, gutter.x + 2.0, PADDING + 5.0);
+        assert_eq!(title, Hit::Graph);
+        let section = Scene {
+            focus: Focus::Pane(Pane::Section),
+            ..scene
+        };
+        let title = screen.hit(&section, gutter.x + 2.0, PADDING + 5.0);
+        assert_eq!(title, band(0), "without the button");
         let empty = first + 20.0 + PARAGRAPH_GAP;
         assert_eq!(
             screen.hit(&scene, gutter.x + 2.0, empty),
@@ -3646,7 +3772,14 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
+        // Below the `#` button, which is info too.
+        let button = graph_button(&scene).unwrap();
         let gutter = scene.layout().gutter;
+        let gutter = Rect {
+            y: button.bottom(),
+            h: gutter.h - button.h,
+            ..gutter
+        };
         let mut info_in_gutter = |hover: &Hit| {
             let pixels = render(&scene, &mut fonts, &mut Screen::default(), hover);
             any_in(&pixels, scene.width, gutter, theme.info.0)

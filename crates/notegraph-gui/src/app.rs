@@ -31,6 +31,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 use crate::blink::Blink;
 use crate::canvas::Canvas;
 use crate::dialog;
+use crate::graph::GraphView;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
@@ -38,7 +39,8 @@ use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
 use crate::view::{
-    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen,
+    draw_graph_button, graph_button, BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics,
+    Pane, Panel, Scene, Screen,
 };
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
@@ -101,6 +103,8 @@ enum Mode {
         purpose: Purpose,
     },
     Settings(Box<SettingsEditor>),
+    /// The canvas view, instead of the panels.
+    Graph(GraphView),
 }
 
 /// What a key press does in a [`Picker`].
@@ -125,6 +129,8 @@ enum Target {
     Scrollbar(Panel, f32),
     /// Moves the settings scrollbar's thumb, held this far below its top.
     SettingsBar(f32),
+    /// Pans the canvas view; the pointer was last here.
+    Pan(f32, f32),
 }
 
 pub struct App {
@@ -346,7 +352,13 @@ impl App {
             Err(err) => return fail(err),
         };
         let mut canvas = Canvas::new(&mut buffer, w as usize, h as usize);
-        if !matches!(self.mode, Mode::Settings(_)) {
+        if let Mode::Graph(view) = &self.mode {
+            view.draw(&mut canvas, fonts, &scene);
+            if let Some(button) = graph_button(&scene) {
+                let hovered = self.hover == Hit::Graph;
+                draw_graph_button(&mut canvas, fonts, &scene, button, hovered);
+            }
+        } else if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
             self.screen
@@ -368,6 +380,7 @@ impl App {
                 picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
             }
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
+            Mode::Graph(_) => {}
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 dialog.draw(&mut canvas, fonts, m, theme, (w, h))
             }
@@ -640,6 +653,14 @@ impl App {
             Some(Target::Label(link)) => self.drag_label(link),
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
+            Some(Target::Pan(x0, y0)) => {
+                let (x, y) = self.pointer_xy();
+                if let Mode::Graph(view) = &mut self.mode {
+                    view.pan(x - x0, y - y0);
+                    self.drag = Some(Target::Pan(x, y));
+                    self.request_redraw();
+                }
+            }
             None => {}
         }
     }
@@ -713,6 +734,10 @@ impl App {
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
             Hit::TogglePin => self.toggle_pin(now),
+            Hit::Graph => {
+                self.mode = Mode::Graph(GraphView::new(&self.scene()));
+                self.hover = Hit::Nothing;
+            }
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Nothing => self.after_input(now),
@@ -823,6 +848,15 @@ impl App {
                 CursorIcon::Default
             }
             Mode::Settings(_) => self.settings_hover(x, y),
+            Mode::Graph(_) => {
+                let on = graph_button(&self.scene()).is_some_and(|b| b.contains(x, y));
+                self.hover = if on { Hit::Graph } else { Hit::Nothing };
+                if on {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Grab
+                }
+            }
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
@@ -844,12 +878,24 @@ impl App {
     }
 
     fn scroll(&mut self, delta: MouseScrollDelta) {
-        let dy = match delta {
-            MouseScrollDelta::LineDelta(_, lines) => {
-                -lines * WHEEL_LINES * self.metrics.line_height()
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(columns, lines) => {
+                let line = WHEEL_LINES * self.metrics.line_height();
+                (-columns * line, -lines * line)
             }
-            MouseScrollDelta::PixelDelta(pos) => -pos.y as f32,
+            MouseScrollDelta::PixelDelta(pos) => (-pos.x as f32, -pos.y as f32),
         };
+        if let Mode::Graph(view) = &mut self.mode {
+            // Shift turns the wheel sideways.
+            let (dx, dy) = if self.modifiers.shift_key() {
+                (dx + dy, 0.0)
+            } else {
+                (dx, dy)
+            };
+            view.pan(-dx, -dy);
+            self.request_redraw();
+            return;
+        }
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
@@ -863,7 +909,10 @@ impl App {
                     return;
                 }
             },
-            Mode::Menu { .. } | Mode::ConfirmDelete { .. } | Mode::ConfirmUnlink { .. } => return,
+            Mode::Menu { .. }
+            | Mode::ConfirmDelete { .. }
+            | Mode::ConfirmUnlink { .. }
+            | Mode::Graph(_) => return,
         };
         if let Some(picker) = picker {
             let rows = (dy / self.metrics.line_height()).round() as i32;
@@ -921,6 +970,13 @@ impl App {
                 }
             }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
+            Mode::Graph(view) => {
+                // The `#` button leaves; anywhere else starts panning.
+                if !graph_button(&self.scene()).is_some_and(|b| b.contains(x, y)) {
+                    self.mode = Mode::Graph(view);
+                    self.drag = Some(Target::Pan(x, y));
+                }
+            }
         }
         self.blink.restart(now);
         self.update_hover();
@@ -973,6 +1029,11 @@ impl App {
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
             Mode::Settings(editor) => self.settings_key(editor, event),
+            Mode::Graph(view) => {
+                if !escape {
+                    self.mode = Mode::Graph(view);
+                }
+            }
         }
         self.blink.restart(now);
         self.update_hover();

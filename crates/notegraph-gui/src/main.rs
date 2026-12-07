@@ -10,6 +10,7 @@ mod canvas;
 mod dialog;
 mod editor;
 mod fonts;
+mod graph;
 mod keymap;
 mod link;
 mod outline;
