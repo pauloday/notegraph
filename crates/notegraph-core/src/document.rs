@@ -98,6 +98,13 @@ impl Document {
         self.links.iter().find(|l| l.id == id)
     }
 
+    /// The links with an end at `line` of `page`, in the order made.
+    pub fn links_at<'a>(&'a self, page: &'a NodeId, line: usize) -> impl Iterator<Item = &'a Link> {
+        self.links
+            .iter()
+            .filter(move |l| l.ends.iter().any(|e| self.resolves_to(e, page, line)))
+    }
+
     /// The line `end` names now, if its page still exists.
     pub fn line_of(&self, end: &End) -> Option<usize> {
         self.page(&end.page)?.line_of(end.key)
@@ -351,6 +358,22 @@ mod tests {
         assert_eq!(doc.link(link).unwrap().label, "why");
         assert_eq!(doc.add_link((&a, 1), (&a, 2), ""), None, "same page");
         assert_eq!(doc.add_link((&a, 9), (&b, 1), ""), None, "no such line");
+    }
+
+    #[test]
+    fn links_at_a_paragraph_are_those_with_an_end_there() {
+        let mut doc = Document::new();
+        let a = titled(&mut doc, "A\none\ntwo");
+        let b = titled(&mut doc, "B\nfour");
+        let c = titled(&mut doc, "C");
+        let d = titled(&mut doc, "D");
+        let first = doc.add_link((&a, 1), (&b, 1), "").unwrap();
+        let second = doc.add_link((&c, 0), (&a, 1), "").unwrap();
+        doc.add_link((&a, 2), (&d, 0), "").unwrap();
+        let at = |page: &NodeId, line| doc.links_at(page, line).map(|l| l.id).collect::<Vec<_>>();
+        assert_eq!(at(&a, 1), [first, second]);
+        assert_eq!(at(&b, 1), [first]);
+        assert_eq!(at(&a, 0), [], "a paragraph's links are not the title's");
     }
 
     #[test]

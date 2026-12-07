@@ -19,8 +19,8 @@ use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, page_layout, summary_layout, truncate, Fonts, Metrics,
-    Rect, Scene, DASH, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
+    border_width, draw_chars, draw_page, page_layout, paragraph_link_color, summary_layout,
+    truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -362,25 +362,19 @@ impl GraphView {
         Some(node.page)
     }
 
-    /// Pans so the place `cursor` in `page`'s note is at the screen
-    /// point `at`, as far as the notes stay in frame.
-    pub fn align(&mut self, scene: &Scene, page: &NodeId, cursor: Cursor, at: (f32, f32)) {
+    /// Pans so paragraph `line` of `page` is centred on `at`: the note's
+    /// middle across, the paragraph's middle down.
+    pub fn align(&mut self, scene: &Scene, page: &NodeId, line: usize, at: (f32, f32)) {
         let m = &self.text_metrics(scene);
         let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == *page) else {
             return;
         };
-        let line = cursor.line.min(node.text.lines.len() - 1);
-        let (top, vcol) = node.text.cursor_position(Cursor { line, ..cursor }, m);
         let pad = m.px(NODE_PAD);
-        let x = node.rect.x + pad + vcol as f32 * m.advance();
-        let y = node.rect.y + pad + top + m.line_height() / 2.0;
+        let paragraph = node.text.lines.iter().find(|l| l.line == line);
+        let middle = paragraph.map_or(node.rect.h / 2.0, |l| pad + (l.top + l.bottom) / 2.0);
+        let x = node.rect.x + node.rect.w / 2.0;
+        let y = node.rect.y + middle;
         self.pan(scene, at.0 - x, at.1 - y);
-    }
-
-    /// Back to full size, centred on `page`.
-    pub fn bring(&mut self, scene: &Scene, page: &NodeId) {
-        self.zoom = 1.0;
-        self.centre_on(scene, page);
     }
 
     /// The columns a note's text wraps at, for editing it.
@@ -460,10 +454,13 @@ impl GraphView {
 
     /// Paints the canvas over the whole window: the stippled surface, the
     /// links, the notes over them, then the links' labels. The note being
-    /// edited and its links are in the selection color, the main note and
-    /// its links info, and others dim; a label's text takes its link's
-    /// color. A paragraph with a link has dotted info lines above and
-    /// below it, and the frame beside it is info. Zoomed out, a note's
+    /// edited has a frame dashed in the selection color and its links are in
+    /// it; the main note's links are info, and others dim. A note's frame
+    /// is its color, else the border's. A label's text takes its link's
+    /// color. A paragraph with a link has dashed lines in the link's color
+    /// (else info) above and below it, and the frame beside it is dashed
+    /// in that color between the note's. Frames and links are twice the
+    /// border's thickness. Zoomed out, a note's
     /// paragraphs are striped, every other one
     /// in the selection color.
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
@@ -518,10 +515,10 @@ impl GraphView {
             }
         };
         for edge in &edges {
-            draw_curve(canvas, edge, border_width(m), edge_color(edge), &window);
+            draw_curve(canvas, edge, frame_width(m), edge_color(edge), &window);
         }
-        let primary = scene.primary().map(|p| p.id().clone());
-        let (bw, pad) = (border_width(m), tm.px(NODE_PAD));
+        let (bw, pad) = (frame_width(m), tm.px(NODE_PAD));
+        let dash = m.px(DASH).max(1.0);
         for node in &nodes {
             let rect = node.rect;
             let visible = rect.intersect(&window);
@@ -533,16 +530,12 @@ impl GraphView {
             };
             let edited = editing.note == Some(&node.page);
             let colored = page.color().and_then(|c| theme.canvas_color(c));
-            let frame = if edited {
-                theme.selection.0
-            } else if let Some(color) = colored {
-                color.0
-            } else if Some(&node.page) == primary.as_ref() {
-                theme.info.0
-            } else {
-                theme.border.0
-            };
+            let frame = colored.map_or(theme.border.0, |c| c.0);
             rect.fill(canvas, frame);
+            if edited {
+                let r = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                canvas.dashed_rect(r, bw as i32, dash as i32, theme.selection.0, frame);
+            }
             let inner = Rect {
                 x: rect.x + bw,
                 y: rect.y + bw,
@@ -561,9 +554,8 @@ impl GraphView {
             }
             let cursor = edited && editing.cursor;
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
-            let dash = m.px(DASH).max(1.0);
             let marks = (&rect, &inner);
-            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), theme.info.0);
+            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
         }
         let labelled = edges
             .iter()
@@ -695,9 +687,11 @@ fn draw_stripes(canvas: &mut Canvas, page: &Page, area: &TextArea, band: &Rect, 
     canvas.reset_clip();
 }
 
-/// Marks each paragraph of `page` with a link, as laid out in `area`:
-/// dotted lines in `color` across `inside` above and below it, and the
-/// note's `frame` (its edges `thickness` wide) solid in `color` beside it.
+/// Marks each paragraph of `page` with a link, as laid out in `area`, in
+/// its link's color (info if it has none): dashed lines across `inside`
+/// above and below it, and the note's `frame` (its edges `thickness`
+/// wide) beside it in dashes of that color between the note's own,
+/// `note`.
 fn draw_link_marks(
     canvas: &mut Canvas,
     scene: &Scene,
@@ -705,29 +699,31 @@ fn draw_link_marks(
     area: &TextArea,
     (frame, inside): (&Rect, &Rect),
     (thickness, dash): (f32, f32),
-    color: Rgb,
+    note: Rgb,
 ) {
     let linked = scene.document.linked_lines(page.id());
     let (x0, x1) = (inside.x as i32, inside.right() as i32);
-    let t = thickness as i32;
-    for (_, top, bottom) in paragraph_bands(area)
+    let (t, dash) = (thickness as i32, dash as i32);
+    for (line, top, bottom) in paragraph_bands(area)
         .into_iter()
         .filter(|(line, _, _)| linked.contains(line))
     {
+        let color = paragraph_link_color(scene, page.id(), line).unwrap_or(scene.theme.info.0);
         area.clip.clip(canvas);
-        canvas.dashed_hline(x0, x1, top as i32 - t / 2, t, dash as i32, color);
-        canvas.dashed_hline(x0, x1, bottom as i32 - t / 2, t, dash as i32, color);
+        canvas.dashed_hline(x0, x1, top as i32 - t / 2, t, dash, color);
+        canvas.dashed_hline(x0, x1, bottom as i32 - t / 2, t, dash, color);
         canvas.reset_clip();
-        for x in [frame.x, frame.right() - thickness] {
-            Rect {
-                x,
-                y: top,
-                w: thickness,
-                h: bottom - top,
-            }
-            .fill(canvas, color);
+        let (y0, y1) = (top as i32, bottom as i32);
+        for x in [frame.x as i32, (frame.right() - thickness) as i32] {
+            canvas.fill_rect(x, y0, t, y1 - y0, note);
+            canvas.dashed_vline(x, y0, y1, t, dash, color);
         }
     }
+}
+
+/// Thickness of the graph's frames and links: twice the borders'.
+fn frame_width(m: &Metrics) -> f32 {
+    2.0 * border_width(m)
 }
 
 /// Columns of text in a note frame `w` pixels wide.

@@ -568,10 +568,11 @@ type Row = (usize, f32, f32);
 /// How a stretch of the gutter's outline is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
-    /// The selected main paragraph, or a section's linked one: dashes of
-    /// selection and border.
+    /// The focused main paragraph, or a hovered mark: dashes of selection
+    /// and the note's edge.
     Selected,
-    /// Another main paragraph with links: solid info.
+    /// A paragraph with links, in the main note or a section: dashes of
+    /// its link's color (info if it has none) and the note's edge.
     Linked,
     /// A colored note's stretch of the edge: solid in its color.
     Note,
@@ -587,13 +588,21 @@ fn draw_vim_mode(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, gutter: 
     let x = (gutter.x + (gutter.w - m.advance) / 2.0).round();
     let y = (gutter.bottom() - m.line_height() - m.px(PADDING)).round();
     gutter.clip(canvas);
-    draw_chars(canvas, fonts.title(), m, &text, x, y, scene.theme.info.0);
+    draw_chars(canvas, fonts.title(), m, &text, x, y, scene.theme.dim.0);
     canvas.reset_clip();
 }
 
 /// `page`'s canvas color, if it has one.
 fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
     scene.theme.canvas_color(page.color()?).map(|c| c.0)
+}
+
+/// The canvas color of the first colored link at `line` of `page`.
+pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) -> Option<Rgb> {
+    scene
+        .document
+        .links_at(page, line)
+        .find_map(|l| link_color(scene, Some(l.id)))
 }
 
 /// `link`'s canvas color, if it has one.
@@ -1461,7 +1470,9 @@ impl Screen {
         let spans_of = |line: usize| text_spans(Some(page), &rows, line, visible);
         for line in scene.document.linked_lines(page.id()) {
             if line != selected {
-                spans.extend(spans_of(line).into_iter().map(EdgeSpan::linked));
+                let color = paragraph_link_color(scene, page.id(), line);
+                let found = spans_of(line).into_iter();
+                spans.extend(found.map(|s| EdgeSpan::linked(s).colored(color)));
             }
         }
         spans.extend(spans_of(selected).into_iter().map(EdgeSpan::selected));
@@ -1491,7 +1502,7 @@ impl Screen {
             spans.extend(
                 text_spans(page, &rows, expanded.line, visible)
                     .into_iter()
-                    .map(|s| EdgeSpan::selected(s).colored(link)),
+                    .map(|s| EdgeSpan::linked(s).colored(link)),
             );
             return spans;
         }
@@ -1516,11 +1527,7 @@ impl Screen {
             }
             let link = link_color(scene, section.shown.link);
             let found = text_spans(Some(page), &rows, section.shown.line, visible);
-            spans.extend(
-                found
-                    .into_iter()
-                    .map(|s| EdgeSpan::selected(s).colored(link)),
-            );
+            spans.extend(found.into_iter().map(|s| EdgeSpan::linked(s).colored(link)));
         }
         spans
     }
@@ -2004,7 +2011,7 @@ impl Screen {
             let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| (s.kind, s.color)) {
                 Some((EdgeKind::Selected, color)) if on => color.unwrap_or(theme.selection.0),
-                Some((EdgeKind::Linked, color)) => color.unwrap_or(theme.info.0),
+                Some((EdgeKind::Linked, color)) if on => color.unwrap_or(theme.info.0),
                 _ => note,
             }
         };
@@ -2983,11 +2990,12 @@ mod tests {
             node.rect.y + pad + (l.top + l.bottom) / 2.0
         };
         // Its right side: the left is out of the window.
+        // Tall enough to hold a dash wherever the pattern starts.
         let frame_at = |y: f32| Rect {
             x: node.rect.right() - 1.0,
             y,
             w: 1.0,
-            h: 1.0,
+            h: 2.0 * DASH,
         };
         // Paragraph 1 holds the link; the last is plain.
         let last = node.text.lines.len() - 1;
@@ -3017,7 +3025,7 @@ mod tests {
     }
 
     #[test]
-    fn aligning_puts_a_place_in_a_note_under_the_pointer() {
+    fn aligning_centres_a_paragraph_on_the_pointer() {
         let (doc, root, child) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -3025,25 +3033,17 @@ mod tests {
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
-        let cursor = Cursor { line: 1, col: 2 };
-        view.align(&scene, &child, cursor, (300.0, 200.0));
+        view.align(&scene, &child, 1, (300.0, 200.0));
         let node = view.nodes(&scene).into_iter().find(|n| n.page == child);
         let node = node.unwrap();
-        let (top, vcol) = node.text.cursor_position(cursor, &m);
-        let x = node.rect.x + m.px(12.0) + vcol as f32 * m.advance();
-        let y = node.rect.y + m.px(12.0) + top + m.line_height() / 2.0;
+        let body = &node.text.lines[1];
+        let x = node.rect.x + node.rect.w / 2.0;
+        let y = node.rect.y + m.px(12.0) + (body.top + body.bottom) / 2.0;
         assert!(
             (x - 300.0).abs() <= 1.0 && (y - 200.0).abs() <= 1.0,
             "{x} {y}"
         );
         assert_eq!(view.note_at(&scene, 300.0, 200.0), Some(child.clone()));
-        // Bringing a note back is full size, centred.
-        view.zoom_at(&scene, 0.3, (0.0, 0.0));
-        view.bring(&scene, &child);
-        assert_eq!(view.zoom, 1.0);
-        let rect = view.nodes(&scene).into_iter().find(|n| n.page == child);
-        let rect = rect.unwrap().rect;
-        assert!((rect.x + rect.w / 2.0 - 500.0).abs() <= 1.0);
     }
 
     #[test]
@@ -3100,7 +3100,7 @@ mod tests {
     }
 
     #[test]
-    fn the_note_typed_into_in_the_map_is_framed_in_the_selection_color() {
+    fn the_note_typed_into_in_the_map_is_framed_in_selection_dashes() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -3121,8 +3121,23 @@ mod tests {
             &editing,
         );
         let frame = view.nodes(&scene)[1].rect;
-        let edge = Rect { w: 1.0, ..frame };
+        // Dashes of selection between the note's own color, the border's,
+        // twice as thick as the border.
+        let bw = border_width(&m);
+        let edge = Rect {
+            x: frame.x + 2.0 * bw - 1.0,
+            w: 1.0,
+            ..frame
+        };
         assert!(any_in(&pixels, scene.width, edge, theme.selection.0));
+        assert!(any_in(&pixels, scene.width, edge, theme.border.0));
+        let within = Rect {
+            x: frame.x + 2.0 * bw,
+            y: frame.y + 2.0 * bw,
+            w: 1.0,
+            h: frame.h - 4.0 * bw,
+        };
+        assert!(!any_in(&pixels, scene.width, within, theme.selection.0));
         // And so is its link to the main note.
         let main = view.nodes(&scene)[0].rect;
         let gap = Rect {
@@ -3409,7 +3424,7 @@ mod tests {
         assert_eq!(screen.sections(&scene, &layout).len(), 1);
         let kinds = |spans: Vec<EdgeSpan>| spans.iter().map(|s| s.kind).collect::<Vec<_>>();
         let section = screen.section_edge_spans(&scene, &layout);
-        assert_eq!(kinds(section), [EdgeKind::Selected]);
+        assert_eq!(kinds(section), [EdgeKind::Linked]);
         let main = screen.main_edge_spans(&scene, &layout);
         assert_eq!(kinds(main), [EdgeKind::Selected]);
     }
@@ -3444,7 +3459,7 @@ mod tests {
         assert_eq!(
             section,
             [
-                (EdgeKind::Selected, Some(theme.canvas[0].0)),
+                (EdgeKind::Linked, Some(theme.canvas[0].0)),
                 (EdgeKind::Note, Some(theme.canvas[4].0))
             ],
             "the section's edge in its note's color, its linked text dashed in the link's"
@@ -3453,7 +3468,7 @@ mod tests {
         let best = ranked.iter().min_by_key(|s| s.rank()).unwrap();
         assert_eq!(
             best.kind,
-            EdgeKind::Selected,
+            EdgeKind::Linked,
             "dashes show over the note's edge"
         );
     }
@@ -3655,7 +3670,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_paragraphs_get_a_solid_edge_and_the_selected_one_a_dashed_one() {
+    fn linked_paragraphs_dash_the_link_color_and_the_selected_one_selection() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -3673,15 +3688,19 @@ mod tests {
         let bands = screen.bands(&scene, Pane::Primary);
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
-        // Down the gutter's left edge: solid info beside the linked
-        // paragraph, dashes of selection and border beside the selected.
+        // Down the gutter's left edge: dashes of info (the uncolored
+        // link) and border beside the linked paragraph, of selection and
+        // border beside the selected.
         let x = layout.gutter.x as usize;
         let column = |span: &EdgeSpan| -> Vec<u32> {
             (span.top as usize..span.bottom as usize)
                 .map(|y| pixels[y * scene.width as usize + x])
                 .collect()
         };
-        assert!(column(&spans[0]).iter().all(|&p| p == theme.info.0));
+        let linked = column(&spans[0]);
+        assert!(linked.contains(&theme.info.0));
+        assert!(linked.contains(&theme.border.0));
+        assert!(!linked.contains(&theme.selection.0));
         let selected = column(&spans[1]);
         assert!(selected.contains(&theme.selection.0));
         assert!(selected.contains(&theme.border.0));
@@ -3795,7 +3814,7 @@ mod tests {
         );
         let top = screen.section_edge_spans(&scene, &layout)[0].top;
         let right = at(gutter.right() - 1.0, top);
-        assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
+        assert!(any_in(&pixels, w, right, theme.info.0), "section side");
 
         // Hovering a side marks its half, bounded by dashed lines.
         let hover = Hit::Band {
@@ -4174,13 +4193,13 @@ mod tests {
             "the header joins it"
         );
         // Below it, beside the section's linked text, the edge is in
-        // selection dashes.
+        // the link's (uncolored: info) dashes.
         let below = header.bottom() + 5.0;
         let beside = Rect {
             h: 2.0 * DASH,
             ..right(below)
         };
-        assert!(any_in(&pixels, w, beside, theme.selection.0));
+        assert!(any_in(&pixels, w, beside, theme.info.0));
         // The header is bordered above and below.
         let rule = Rect {
             h: bw,

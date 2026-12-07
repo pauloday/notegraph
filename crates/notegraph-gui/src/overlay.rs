@@ -7,7 +7,7 @@ use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 use crate::canvas::Canvas;
 use crate::editor::{LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
-use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
+use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect, DASH, PADDING};
 
 // Logical pixels.
 const MENU_MIN_WIDTH: f32 = 200.0;
@@ -399,8 +399,9 @@ impl Menu {
             tops.push(top);
             let height = entry_height(entry, m);
             if let Entry::Separator = entry {
-                let mid = (top + height / 2.0) as i32;
-                canvas.fill_rect(x + 1, mid, w - 2, 1, theme.border.0);
+                let (bw, dash) = (border_width(m) as i32, m.px(DASH).max(1.0) as i32);
+                let mid = (top + height / 2.0) as i32 - bw / 2;
+                canvas.dashed_hline(x, x + w, mid, bw, dash, theme.border.0);
             }
             top += height;
         }
@@ -1403,6 +1404,33 @@ mod tests {
         assert_eq!(labels(&picker), ["Liberation Mono"]);
         let unknown = fonts_picker().with_value("Nope");
         assert_eq!(unknown.text(), "");
+    }
+
+    #[test]
+    fn menu_separators_are_dashed_border_lines_as_thick_as_the_border() {
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 2.0);
+        let theme = Theme::default();
+        let (w, h) = (800, 900);
+        let mut pixels = vec![0; w * h];
+        let menu = Menu::new(&spec(), 10.0, 10.0, w as f32, h as f32, &m);
+        menu.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &m, &theme);
+        let index = menu
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Separator))
+            .unwrap();
+        let mid = entry_y(&menu, index, &m) as usize;
+        let bw = border_width(&m) as usize;
+        let r = menu.rect;
+        let row = |y: usize| &pixels[y * w + r.x as usize + bw..y * w + (r.right() as usize - bw)];
+        // The line's rows: border dashes with background between them.
+        let lined: Vec<usize> = (mid - 4 * bw..mid + 4 * bw)
+            .filter(|&y| row(y).contains(&theme.border.0))
+            .collect();
+        assert_eq!(lined.len(), bw, "as thick as the border");
+        let line = row(lined[0]);
+        assert!(line.contains(&theme.background.0), "dashed");
     }
 
     #[test]

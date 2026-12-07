@@ -225,6 +225,37 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// A vertical dashed line `w` pixels thick from `y0` up to `y1` at
+    /// `x`, its dashes placed by the window's rows like
+    /// [`Canvas::dashed_hline`]'s.
+    pub fn dashed_vline(&mut self, x: i32, y0: i32, y1: i32, w: i32, dash: i32, color: Rgb) {
+        let dash = dash.max(1);
+        let mut y = y0.div_euclid(2 * dash) * 2 * dash;
+        while y < y1 {
+            let start = y.max(y0);
+            self.fill_rect(x, start, w, (y + dash).min(y1) - start, color);
+            y += 2 * dash;
+        }
+    }
+
+    /// An outline `t` pixels thick just inside the rectangle, in dashes
+    /// of `on` and gaps of `off`.
+    pub fn dashed_rect(
+        &mut self,
+        (x, y, w, h): (i32, i32, i32, i32),
+        t: i32,
+        dash: i32,
+        on: Rgb,
+        off: Rgb,
+    ) {
+        let t = t.max(1);
+        self.stroke_rect(x, y, w, h, t, off);
+        self.dashed_hline(x, x + w, y, t, dash, on);
+        self.dashed_hline(x, x + w, y + h - t, t, dash, on);
+        self.dashed_vline(x, y, y + h, t, dash, on);
+        self.dashed_vline(x + w - t, y, y + h, t, dash, on);
+    }
+
     /// The part of a rectangle inside the clip rectangle, as half-open
     /// pixel ranges.
     fn clip_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
@@ -405,6 +436,22 @@ mod tests {
 
     const WHITE: Rgb = rgb(255, 255, 255);
     const BLACK: Rgb = rgb(0, 0, 0);
+
+    #[test]
+    fn dashed_rects_alternate_their_colors_round_the_edge() {
+        let mut pixels = vec![0; 8 * 8];
+        let mut canvas = Canvas::new(&mut pixels, 8, 8);
+        canvas.dashed_rect((0, 0, 8, 8), 1, 2, WHITE, BLACK);
+        // Along the top, short of the corner the right side's dash takes.
+        let top: Vec<_> = pixels[..7].to_vec();
+        assert_eq!(top, [WHITE, WHITE, BLACK, BLACK, WHITE, WHITE, BLACK]);
+        // Down the sides; the bottom row is the bottom edge's.
+        let left: Vec<_> = (0..7).map(|y| pixels[y * 8]).collect();
+        assert_eq!(left, top);
+        let right: Vec<_> = (0..7).map(|y| pixels[y * 8 + 7]).collect();
+        assert_eq!(right, top);
+        assert_eq!(pixels[3 * 8 + 3], 0, "the inside is left alone");
+    }
 
     #[test]
     fn texels_fill_squares_from_the_origin_within_the_clip() {
