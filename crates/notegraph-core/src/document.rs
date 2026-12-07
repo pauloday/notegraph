@@ -25,6 +25,9 @@ pub struct Link {
     pub id: LinkId,
     pub ends: [End; 2],
     pub label: String,
+    /// The link's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    pub color: Option<String>,
 }
 
 /// A link seen from one paragraph: the paragraph at its other end.
@@ -183,7 +186,12 @@ impl Document {
         let ends = [self.end_at(a.0, a_line)?, self.end_at(b.0, b_line)?];
         let id = LinkId(self.next_link);
         self.next_link += 1;
-        self.links.push(Link { id, ends, label });
+        self.links.push(Link {
+            id,
+            ends,
+            label,
+            color: None,
+        });
         Some(id)
     }
 
@@ -205,6 +213,13 @@ impl Document {
     pub fn set_label(&mut self, id: LinkId, label: &str) {
         if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
             link.label = label.to_owned();
+        }
+    }
+
+    /// Gives link `id` `color` (see [`Link::color`]), or none.
+    pub fn set_link_color(&mut self, id: LinkId, color: Option<String>) {
+        if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
+            link.color = color;
         }
     }
 

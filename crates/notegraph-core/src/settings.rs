@@ -110,6 +110,20 @@ pub struct Theme {
     pub selection: Color,
     /// Destructive actions, such as deleting a note.
     pub important: Color,
+    /// The colors notes and links can be given, for a canvas file's
+    /// presets `"1"` to `"6"`.
+    pub canvas: [Color; 6],
+}
+
+impl Theme {
+    /// The color a note or link given `color` (a canvas preset `"1"` to
+    /// `"6"`, or `#rrggbb`) is drawn in; `None` for anything else.
+    pub fn canvas_color(&self, color: &str) -> Option<Color> {
+        match color.trim().parse::<usize>() {
+            Ok(n @ 1..=6) => Some(self.canvas[n - 1]),
+            _ => Color::parse(color).filter(|_| color.trim().starts_with('#')),
+        }
+    }
 }
 
 impl Default for Theme {
@@ -123,6 +137,14 @@ impl Default for Theme {
             info: Color::rgb(0x3d, 0x6f, 0xc4),
             selection: Color::rgb(0xd5, 0xe2, 0xf7),
             important: Color::rgb(0xc0, 0x39, 0x2b),
+            canvas: [
+                Color::rgb(0xe0, 0x3e, 0x3e),
+                Color::rgb(0xd9, 0x73, 0x0d),
+                Color::rgb(0xc2, 0x9b, 0x00),
+                Color::rgb(0x2e, 0x9d, 0x4f),
+                Color::rgb(0x0f, 0x9b, 0xa8),
+                Color::rgb(0x82, 0x50, 0xdf),
+            ],
         }
     }
 }
@@ -260,7 +282,7 @@ fn default_value(name: &str) -> String {
                 .iter()
                 .find(|key| key.name == name)
                 .map(|key| (key.field)(&mut theme).hex())
-                .or_else(|| canvas.map(|i| defaults.canvas_colors[i].hex()))
+                .or_else(|| canvas.map(|i| defaults.theme.canvas[i].hex()))
                 .unwrap_or_default()
         }
     }
@@ -655,9 +677,6 @@ pub struct Settings {
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
     pub theme: Theme,
-    /// The colors notes and links can be given, for a canvas file's
-    /// presets `"1"` to `"6"`.
-    pub canvas_colors: [Color; 6],
 }
 
 impl Default for Settings {
@@ -674,14 +693,6 @@ impl Default for Settings {
             dim_others: true,
             border_width: 2.0,
             theme: Theme::default(),
-            canvas_colors: [
-                Color::rgb(0xe0, 0x3e, 0x3e),
-                Color::rgb(0xd9, 0x73, 0x0d),
-                Color::rgb(0xc2, 0x9b, 0x00),
-                Color::rgb(0x2e, 0x9d, 0x4f),
-                Color::rgb(0x0f, 0x9b, 0xa8),
-                Color::rgb(0x82, 0x50, 0xdf),
-            ],
         }
     }
 }
@@ -739,7 +750,7 @@ impl Settings {
                     let canvas = CANVAS_COLORS.iter().position(|n| *n == name);
                     match (key, canvas, Color::parse(value)) {
                         (Some(key), _, Some(color)) => *(key.field)(&mut settings.theme) = color,
-                        (_, Some(i), Some(color)) => settings.canvas_colors[i] = color,
+                        (_, Some(i), Some(color)) => settings.theme.canvas[i] = color,
                         _ => {}
                     }
                 }
@@ -1411,7 +1422,13 @@ mod tests {
         assert_eq!(cells[0].value, "#ffffff");
         assert_eq!(cells[0].end, "background: #ffffff".len());
         assert_eq!(cells[1].end, colors.len());
-        assert_eq!(parse("color_3: #010203").canvas_colors[2], Color(0x010203));
+        assert_eq!(parse("color_3: #010203").theme.canvas[2], Color(0x010203));
+        let theme = Theme::default();
+        assert_eq!(theme.canvas_color("1"), Some(theme.canvas[0]));
+        assert_eq!(theme.canvas_color("6"), Some(theme.canvas[5]));
+        assert_eq!(theme.canvas_color("#102030"), Some(Color(0x102030)));
+        assert_eq!(theme.canvas_color("7"), None);
+        assert_eq!(theme.canvas_color("123"), None, "not a preset nor #hex");
     }
 
     #[test]

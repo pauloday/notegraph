@@ -573,6 +573,19 @@ enum EdgeKind {
     Selected,
     /// Another main paragraph with links: solid info.
     Linked,
+    /// A colored note's stretch of the edge: solid in its color.
+    Note,
+}
+
+/// `page`'s canvas color, if it has one.
+fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
+    scene.theme.canvas_color(page.color()?).map(|c| c.0)
+}
+
+/// `link`'s canvas color, if it has one.
+fn link_color(scene: &Scene, link: Option<LinkId>) -> Option<Rgb> {
+    let color = scene.document.link(link?)?.color.as_deref()?;
+    scene.theme.canvas_color(color).map(|c| c.0)
 }
 
 /// A coloured stretch of the gutter's outline, from `top` to `bottom`.
@@ -581,6 +594,9 @@ struct EdgeSpan {
     top: f32,
     bottom: f32,
     kind: EdgeKind,
+    /// The color its dashes or line take instead of the kind's own: a
+    /// link's or note's canvas color.
+    color: Option<Rgb>,
 }
 
 impl EdgeSpan {
@@ -589,6 +605,7 @@ impl EdgeSpan {
             top,
             bottom,
             kind: EdgeKind::Selected,
+            color: None,
         }
     }
 
@@ -597,7 +614,33 @@ impl EdgeSpan {
             top,
             bottom,
             kind: EdgeKind::Linked,
+            color: None,
         }
+    }
+
+    /// A stretch of a note colored `color`.
+    fn note((top, bottom): (f32, f32), color: Rgb) -> Self {
+        Self {
+            top,
+            bottom,
+            kind: EdgeKind::Note,
+            color: Some(color),
+        }
+    }
+
+    fn colored(self, color: Option<Rgb>) -> Self {
+        Self { color, ..self }
+    }
+
+    /// Which span shows where spans meet: a hover mark, then a linked
+    /// paragraph, then a linked one in a link's color, then a note.
+    fn rank(&self) -> (u8, bool) {
+        let kind = match self.kind {
+            EdgeKind::Selected => 0,
+            EdgeKind::Linked => 1,
+            EdgeKind::Note => 2,
+        };
+        (kind, self.color.is_some())
     }
 }
 
@@ -1391,9 +1434,12 @@ impl Screen {
             return Vec::new();
         };
         let selected = scene.current_line();
+        let mut spans: Vec<EdgeSpan> = note_color(scene, page)
+            .map(|color| EdgeSpan::note((layout.main.y, layout.main.bottom()), color))
+            .into_iter()
+            .collect();
         // A link to the title is to the whole note: its span covers it.
         let spans_of = |line: usize| text_spans(Some(page), &rows, line, visible);
-        let mut spans = Vec::new();
         for line in scene.document.linked_lines(page.id()) {
             if line != selected {
                 spans.extend(spans_of(line).into_iter().map(EdgeSpan::linked));
@@ -1416,10 +1462,19 @@ impl Screen {
                 return Vec::new();
             };
             let page = scene.page_in(Pane::Section);
-            return text_spans(page, &rows, expanded.line, visible)
+            let link = link_color(scene, scene.expanded_link());
+            let note = page.and_then(|p| note_color(scene, p));
+            let mut spans: Vec<EdgeSpan> = note
+                .zip(self.frame(scene, Pane::Section))
+                .map(|(color, frame)| EdgeSpan::note((frame.clip.y, frame.clip.bottom()), color))
                 .into_iter()
-                .map(EdgeSpan::selected)
                 .collect();
+            spans.extend(
+                text_spans(page, &rows, expanded.line, visible)
+                    .into_iter()
+                    .map(|s| EdgeSpan::selected(s).colored(link)),
+            );
+            return spans;
         }
         let Some(panel) = layout.right else {
             return Vec::new();
@@ -1436,8 +1491,17 @@ impl Screen {
                 .map(|l| (l.line, origin + l.top, origin + l.bottom))
                 .collect();
             let visible = section.body.intersect(&panel);
+            if let Some(color) = note_color(scene, page) {
+                let rect = section.rect.intersect(&panel);
+                spans.push(EdgeSpan::note((rect.y, rect.bottom()), color));
+            }
+            let link = link_color(scene, section.shown.link);
             let found = text_spans(Some(page), &rows, section.shown.line, visible);
-            spans.extend(found.into_iter().map(EdgeSpan::selected));
+            spans.extend(
+                found
+                    .into_iter()
+                    .map(|s| EdgeSpan::selected(s).colored(link)),
+            );
         }
         spans
     }
@@ -1910,16 +1974,18 @@ impl Screen {
             } else {
                 return theme.border.0;
             };
-            // The selected paragraph wins where spans meet.
-            let found = spans
-                .iter()
-                .filter(|s| y >= s.top && y < s.bottom)
-                .min_by_key(|s| s.kind != EdgeKind::Selected);
+            let here = || spans.iter().filter(|s| y >= s.top && y < s.bottom);
+            let found = here().min_by_key(|s| s.rank());
+            // Between dashes, the note's own edge shows.
+            let note = here()
+                .find(|s| s.kind == EdgeKind::Note)
+                .and_then(|s| s.color)
+                .unwrap_or(theme.border.0);
             let on = (y / dash) as i32 % 2 == 0;
-            match found.map(|s| s.kind) {
-                Some(EdgeKind::Selected) if on => theme.selection.0,
-                Some(EdgeKind::Linked) => theme.info.0,
-                _ => theme.border.0,
+            match found.map(|s| (s.kind, s.color)) {
+                Some((EdgeKind::Selected, color)) if on => color.unwrap_or(theme.selection.0),
+                Some((EdgeKind::Linked, color)) => color.unwrap_or(theme.info.0),
+                _ => note,
             }
         };
         canvas.reset_clip();
@@ -3047,6 +3113,52 @@ mod tests {
     }
 
     #[test]
+    fn colored_notes_and_links_are_drawn_in_their_colors_in_the_map() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+        let link = doc.connections(&root, 1)[0].link;
+        doc.set_link_color(link, Some("#123456".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
+        let nodes = view.nodes(&scene);
+        let (main, other) = (nodes[0].rect, nodes[1].rect);
+        // The top edge: linked paragraphs keep their info marks at the sides.
+        let edge = |r: Rect| Rect { h: 1.0, ..r };
+        assert!(any_in(&pixels, scene.width, edge(main), theme.canvas[1].0));
+        assert!(
+            !any_in(&pixels, scene.width, edge(main), theme.info.0),
+            "color over info"
+        );
+        assert!(
+            any_in(&pixels, scene.width, edge(other), theme.border.0),
+            "uncolored"
+        );
+        let gap = Rect {
+            x: main.right() + 1.0,
+            y: main.y,
+            w: other.x - main.right() - 2.0,
+            h: main.h,
+        };
+        assert!(
+            any_in(&pixels, scene.width, gap, 0x123456),
+            "link in its own color"
+        );
+        let _ = child;
+    }
+
+    #[test]
     fn zooming_fonts_resizes_them_in_place_and_back() {
         let mut fonts = fonts();
         fonts.set_size(16.0, 14.0);
@@ -3278,6 +3390,50 @@ mod tests {
         assert_eq!(kinds(section), [EdgeKind::Selected]);
         let main = screen.main_edge_spans(&scene, &layout);
         assert_eq!(kinds(main), [EdgeKind::Selected]);
+    }
+
+    #[test]
+    fn note_colors_edge_the_gutter_and_link_colors_dash_the_sections() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+        doc.page_mut(&child).unwrap().set_color(Some("5".into()));
+        let link = doc.connections(&root, 1)[0].link;
+        doc.set_link_color(link, Some("1".into()));
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        let parts = |spans: Vec<EdgeSpan>| {
+            let mut parts: Vec<_> = spans.iter().map(|s| (s.kind, s.color)).collect();
+            parts.sort_by_key(|&(kind, _)| kind as u8);
+            parts
+        };
+        let main = parts(screen.main_edge_spans(&scene, &layout));
+        assert_eq!(
+            main,
+            [
+                (EdgeKind::Selected, None),
+                (EdgeKind::Note, Some(theme.canvas[1].0))
+            ],
+            "the main note's edge in its color; its selected paragraph as ever"
+        );
+        let section = parts(screen.section_edge_spans(&scene, &layout));
+        assert_eq!(
+            section,
+            [
+                (EdgeKind::Selected, Some(theme.canvas[0].0)),
+                (EdgeKind::Note, Some(theme.canvas[4].0))
+            ],
+            "the section's edge in its note's color, its linked text dashed in the link's"
+        );
+        let ranked = screen.section_edge_spans(&scene, &layout);
+        let best = ranked.iter().min_by_key(|s| s.rank()).unwrap();
+        assert_eq!(
+            best.kind,
+            EdgeKind::Selected,
+            "dashes show over the note's edge"
+        );
     }
 
     #[test]

@@ -66,6 +66,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     holds the link's label. Edges also carry `fromSide: right`,
     `toSide: left` so other viewers draw them sensibly, and have ids
     `{from}-p{line}-{to}-p{line}` (line 0 is the title);
+  - the standard `color` field of nodes and edges is a note's or link's
+    color, read and written;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
     most-recently-opened and most-recently-edited order.
   Other nodes, edges and fields from other apps are preserved on save. Text
@@ -256,7 +258,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   app refuses to start.
 - **Right-click menu** holds every command for now: Cut, Copy (the
   selection), Paste, Delete "title"…, New note (an empty page, opened in
-  the main panel), Index, Open…, Settings.
+  the main panel), Index, Open…, Settings. Above Delete, a row
+  "Note: none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
+  preset, or none; the current one is framed or bracketed), and a "Link:"
+  row the link of the section (or label) under the pointer, or the
+  expanded one. A note's color is the edge of the outline beside it:
+  the main panel's side of the gutter, and each section's side (the
+  expanded note's while one is). A link's color takes the place of the
+  selection in the dashes beside its section's linked paragraph; a
+  hovered gutter mark still dashes in the selection. Colors are saved as
+  JSON Canvas `color` fields on nodes and edges (`"1"` to `"6"`, or a
+  `#rrggbb` color from another app, drawn as given).
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
@@ -472,8 +484,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     pointer, which leaves the canvas with that note open in the main
     panel; "Index", a picker whose choice is centred in the view; then
     "New note" (made, centred and typed into), "Open…" (the file opens
-    in the canvas view) and "Settings". Closing any returns to the
-    canvas.
+    in the canvas view) and "Settings", with the color rows of the
+    editor's menu for the note or label under the pointer. Closing any
+    returns to the canvas. A colored note is framed in its color, and a
+    colored link's curve and label are drawn in it, except that the note
+    being typed into and its links stay in the selection color.
   - *Editing.* While nothing has reflowed, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and is framed in

@@ -487,9 +487,15 @@ impl GraphView {
                 edge.label = buffer.text();
             }
         }
+        let link_color = |e: &Edge| {
+            let color = scene.document.link(e.link)?.color.as_deref()?;
+            theme.canvas_color(color)
+        };
         let edge_color = |e: &Edge| {
             if editing.note.is_some_and(|n| e.touches(n)) {
                 theme.selection.0
+            } else if let Some(color) = link_color(e) {
+                color.0
             } else if e.primary {
                 theme.info.0
             } else {
@@ -511,8 +517,11 @@ impl GraphView {
                 continue;
             };
             let edited = editing.note == Some(&node.page);
+            let colored = page.color().and_then(|c| theme.canvas_color(c));
             let frame = if edited {
                 theme.selection.0
+            } else if let Some(color) = colored {
+                color.0
             } else if Some(&node.page) == primary.as_ref() {
                 theme.info.0
             } else {
