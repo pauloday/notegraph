@@ -2913,6 +2913,36 @@ mod tests {
     }
 
     #[test]
+    fn aligning_puts_a_place_in_a_note_under_the_pointer() {
+        let (doc, root, child) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let cursor = Cursor { line: 1, col: 2 };
+        view.align(&scene, &child, cursor, (300.0, 200.0));
+        let node = view.nodes(&scene).into_iter().find(|n| n.page == child);
+        let node = node.unwrap();
+        let (top, vcol) = node.text.cursor_position(cursor, &m);
+        let x = node.rect.x + m.px(12.0) + vcol as f32 * m.advance();
+        let y = node.rect.y + m.px(12.0) + top + m.line_height() / 2.0;
+        assert!(
+            (x - 300.0).abs() <= 1.0 && (y - 200.0).abs() <= 1.0,
+            "{x} {y}"
+        );
+        assert_eq!(view.note_at(&scene, 300.0, 200.0), Some(child.clone()));
+        // Bringing a note back is full size, centred.
+        view.zoom_at(&scene, 0.3, (0.0, 0.0));
+        view.bring(&scene, &child);
+        assert_eq!(view.zoom, 1.0);
+        let rect = view.nodes(&scene).into_iter().find(|n| n.page == child);
+        let rect = rect.unwrap().rect;
+        assert!((rect.x + rect.w / 2.0 - 500.0).abs() <= 1.0);
+    }
+
+    #[test]
     fn summaries_shorten_gradually_as_the_view_zooms_out() {
         let long = "word ".repeat(200);
         let (doc, root, _) = linked_document(&[long.as_str()]);

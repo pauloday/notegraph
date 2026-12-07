@@ -356,6 +356,21 @@ impl GraphView {
         Some(node.page)
     }
 
+    /// Pans so the place `cursor` in `page`'s note is at the screen
+    /// point `at`, as far as the notes stay in frame.
+    pub fn align(&mut self, scene: &Scene, page: &NodeId, cursor: Cursor, at: (f32, f32)) {
+        let m = &self.text_metrics(scene);
+        let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == *page) else {
+            return;
+        };
+        let line = cursor.line.min(node.text.lines.len() - 1);
+        let (top, vcol) = node.text.cursor_position(Cursor { line, ..cursor }, m);
+        let pad = m.px(NODE_PAD);
+        let x = node.rect.x + pad + vcol as f32 * m.advance();
+        let y = node.rect.y + pad + top + m.line_height() / 2.0;
+        self.pan(scene, at.0 - x, at.1 - y);
+    }
+
     /// Back to full size, centred on `page`.
     pub fn bring(&mut self, scene: &Scene, page: &NodeId) {
         self.zoom = 1.0;

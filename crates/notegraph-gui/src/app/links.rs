@@ -21,7 +21,7 @@ const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
 impl App {
     /// The paragraph under the pointer (`hit`), as (page, line): what the
     /// menu acts on. The primary cursor's paragraph if there is none.
-    fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
+    pub(super) fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
         let scene = self.scene();
         let primary = scene.primary()?.id().clone();
         match hit {

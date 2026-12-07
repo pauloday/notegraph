@@ -52,7 +52,9 @@ file, created if missing), by default
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
   to pan; the wheel zooms out to titles and first lines, then smaller
-  text; Esc returns.
+  text; click into a note to type; Esc returns. Middle-press a note in
+  the editor to jump there (keep holding to pan); double-click a note to
+  bring it to the main panel.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to

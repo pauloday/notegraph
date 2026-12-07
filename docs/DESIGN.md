@@ -122,6 +122,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
+- Mouse gestures: a double-click on a note in the right panel opens it
+  in the main panel (in the canvas view, on a note not being typed
+  into, it brings that note to full size in the middle). A middle-button
+  press on a note in the editors switches to the canvas view at full
+  size, typing into that note with the text under the pointer kept
+  under it, and pans while the button is held.
 - Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, in every editor (notes,
   link labels, settings, pickers). Each editor keeps its own history in
   the core `TextBuffer`: typing undoes a word (with its trailing spaces)
