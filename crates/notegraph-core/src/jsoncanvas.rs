@@ -29,7 +29,8 @@ use crate::page::Page;
 use crate::settings::Values;
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
-const NODE_WIDTH: i64 = 400;
+/// Width of every node the layout places, in canvas units.
+pub const NODE_WIDTH: i64 = 400;
 const COLUMN_GAP: i64 = 200;
 const ROW_GAP: i64 = 60;
 const NODE_BASE_HEIGHT: i64 = 60;
@@ -319,11 +320,17 @@ pub struct Rect {
 /// it. Each page not reached from an earlier one starts a new tree below
 /// the previous one.
 pub fn layout(document: &Document) -> HashMap<NodeId, Rect> {
+    layout_with(document, node_height)
+}
+
+/// [`layout`] with node heights given by `height`, for views that show
+/// notes at a size of their own.
+pub fn layout_with(document: &Document, height: impl Fn(&Page) -> i64) -> HashMap<NodeId, Rect> {
     let mut placed = HashMap::new();
     let mut next_y = 0;
     for page in document.pages() {
         if !placed.contains_key(page.id()) {
-            next_y = place(document, page, 0, next_y, &mut placed);
+            next_y = place(document, page, 0, next_y, &height, &mut placed);
         }
     }
     placed
@@ -351,9 +358,10 @@ fn place(
     page: &Page,
     depth: i64,
     y: i64,
+    height_of: &dyn Fn(&Page) -> i64,
     placed: &mut HashMap<NodeId, Rect>,
 ) -> i64 {
-    let height = node_height(page);
+    let height = height_of(page);
     placed.insert(
         page.id().clone(),
         Rect {
@@ -366,7 +374,7 @@ fn place(
     let mut child_y = y;
     for child in neighbours(document, page.id()) {
         if !placed.contains_key(child.id()) {
-            child_y = place(document, child, depth + 1, child_y, placed);
+            child_y = place(document, child, depth + 1, child_y, height_of, placed);
         }
     }
     (y + height + ROW_GAP).max(child_y)
@@ -539,6 +547,17 @@ mod tests {
         assert_eq!(positions[root].x, 0);
         assert_eq!(positions[child].x, NODE_WIDTH + COLUMN_GAP);
         assert_eq!(positions[child].y, positions[root].y);
+    }
+
+    #[test]
+    fn layout_with_uses_the_given_heights() {
+        let canvas = sample();
+        let positions = layout_with(&canvas.document, |_| 10);
+        let pages = canvas.document.pages();
+        let (root, child, second) = (pages[0].id(), pages[1].id(), pages[2].id());
+        assert_eq!(positions[root].height, 10);
+        assert_eq!(positions[child].y, 0);
+        assert_eq!(positions[second].y, 10 + ROW_GAP);
     }
 
     #[test]
