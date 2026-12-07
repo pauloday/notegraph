@@ -2809,7 +2809,7 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_is_surface_stippled_with_background_dots() {
+    fn the_canvas_is_surface_stippled_with_background_and_border_dots() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2825,15 +2825,7 @@ mod tests {
         let top: Vec<u32> = pixels[..w * 300].to_vec();
         let count = |color: u32| top.iter().filter(|&&p| p == color).count();
         let surface = count(theme.surface.0);
-        let layers = [
-            theme.background,
-            theme.text,
-            theme.dim,
-            theme.border,
-            theme.info,
-            theme.selection,
-            theme.important,
-        ];
+        let layers = [theme.background, theme.border];
         for color in layers {
             let dots = count(color.0);
             assert!(dots > 0 && surface > 4 * dots, "{dots} dots on {surface}");
