@@ -36,6 +36,12 @@ pub enum MenuAction {
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
+    /// Add a table row below the cursor's.
+    AddRow,
+    DeleteRow,
+    /// Add a table column after the cursor's.
+    AddColumn,
+    DeleteColumn,
 }
 
 /// "Delete “title”…", naming the note it deletes.
@@ -75,6 +81,9 @@ pub struct MenuSpec {
     /// The title of the page the menu was opened on, offered for
     /// deletion; `None` if there is no such page.
     pub delete: Option<String>,
+    /// The table cell the menu was opened on, as (column, column count):
+    /// offers adding and deleting rows and columns.
+    pub table: Option<(usize, usize)>,
 }
 
 /// The right-click menu: every application command.
@@ -95,18 +104,29 @@ impl Menu {
             action,
             enabled,
         };
-        let entries = vec![
+        let mut entries = vec![
             item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
             item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
+        ];
+        if let Some((_, columns)) = spec.table {
+            entries.extend([
+                item("Add row", "Enter", MenuAction::AddRow, true),
+                item("Delete row", "", MenuAction::DeleteRow, true),
+                item("Add column", "|", MenuAction::AddColumn, true),
+                item("Delete column", "", MenuAction::DeleteColumn, columns > 1),
+                Entry::Separator,
+            ]);
+        }
+        entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             item("New note", "", MenuAction::NewNote, true),
             item("Index…", "", MenuAction::Index, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
-        ];
+        ]);
 
         let widest = entries
             .iter()
@@ -815,6 +835,7 @@ mod tests {
             can_copy: true,
             can_paste: true,
             delete: Some("Notes".into()),
+            table: None,
         }
     }
 
@@ -847,6 +868,31 @@ mod tests {
                 MenuAction::Settings,
             ]
         );
+    }
+
+    #[test]
+    fn a_menu_opened_in_a_table_edits_it() {
+        let m = metrics();
+        let actions = |table| {
+            let spec = MenuSpec { table, ..spec() };
+            let menu = Menu::new(&spec, 10.0, 10.0, 800.0, 600.0, &m);
+            (0..menu.entries.len())
+                .filter_map(|i| menu.action(i))
+                .collect::<Vec<_>>()
+        };
+        let table = actions(Some((0, 2)));
+        assert_eq!(
+            table[3..7],
+            [
+                MenuAction::AddRow,
+                MenuAction::DeleteRow,
+                MenuAction::AddColumn,
+                MenuAction::DeleteColumn,
+            ]
+        );
+        let one_column = actions(Some((0, 1)));
+        assert!(!one_column.contains(&MenuAction::DeleteColumn), "keeps one");
+        assert!(!actions(None).contains(&MenuAction::AddRow));
     }
 
     #[test]

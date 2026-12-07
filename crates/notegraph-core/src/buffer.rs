@@ -58,6 +58,104 @@ pub enum EditCommand {
     /// Moves the cursor, extending the selection from where it started.
     Select(Motion),
     SelectAll,
+    /// Tab: to the next table cell, adding a row past the last. Plain
+    /// text ignores it.
+    NextCell,
+    /// Shift+Tab: to the previous table cell. Plain text ignores it.
+    PreviousCell,
+    /// Reverts the last edit.
+    Undo,
+    /// Reapplies the last undone edit.
+    Redo,
+}
+
+/// Undo steps kept per buffer.
+const MAX_UNDO_STEPS: usize = 200;
+/// Bytes of text kept in one buffer's undo and redo stacks together,
+/// beyond which the oldest steps are dropped.
+const MAX_UNDO_BYTES: usize = 512 * 1024;
+
+/// The kinds of edit that merge into one undo step when repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// Typing a word.
+    Word,
+    /// Typing spaces after a word: they join the word's step.
+    Space,
+    Backspace,
+    Delete,
+}
+
+impl Group {
+    /// Whether an edit of this kind joins a step of kind `last`.
+    fn continues(self, last: Option<Group>) -> bool {
+        match (self, last) {
+            (Group::Space, Some(Group::Word | Group::Space)) => true,
+            (_, Some(last)) => self == last,
+            (_, None) => false,
+        }
+    }
+
+    /// The group typing `text` belongs to; `None` for pastes and other
+    /// multi-character inserts, which are steps of their own.
+    fn typing(text: &str) -> Option<Group> {
+        let mut chars = text.chars();
+        let c = chars.next()?;
+        if chars.next().is_some() || c == '\n' {
+            None
+        } else if c.is_whitespace() {
+            Some(Group::Space)
+        } else {
+            Some(Group::Word)
+        }
+    }
+}
+
+/// The buffer's text and cursor at one point in its history.
+#[derive(Debug, Clone)]
+struct Snapshot {
+    lines: Vec<String>,
+    keys: Vec<ParagraphKey>,
+    cursor: Cursor,
+    anchor: Option<Cursor>,
+}
+
+impl Snapshot {
+    fn bytes(&self) -> usize {
+        self.lines.iter().map(String::len).sum()
+    }
+}
+
+/// Undo and redo stacks.
+#[derive(Debug, Clone, Default)]
+struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// The kind of the last edit, while further edits may join its step.
+    group: Option<Group>,
+    /// Set while an edit runs, so the edits it is made of are not
+    /// recorded on their own.
+    nested: bool,
+}
+
+impl History {
+    fn bytes(&self) -> usize {
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .map(Snapshot::bytes)
+            .sum()
+    }
+
+    /// Drops the oldest undo steps beyond the limits.
+    fn trim(&mut self) {
+        let excess = self.undo.len().saturating_sub(MAX_UNDO_STEPS);
+        self.undo.drain(..excess);
+        let mut bytes = self.bytes();
+        while bytes > MAX_UNDO_BYTES && !self.undo.is_empty() {
+            bytes -= self.undo.remove(0).bytes();
+        }
+    }
 }
 
 /// Editable text with a cursor and an optional selection.
@@ -77,6 +175,7 @@ pub struct TextBuffer {
     /// Column the cursor tries to return to when moving vertically through
     /// shorter lines, like every desktop text editor does.
     preferred_col: usize,
+    history: History,
 }
 
 impl Default for TextBuffer {
@@ -116,6 +215,7 @@ impl TextBuffer {
             cursor: Cursor::default(),
             anchor: None,
             preferred_col: 0,
+            history: History::default(),
         }
     }
 
@@ -150,11 +250,14 @@ impl TextBuffer {
     /// into. `None` for a key this buffer never had.
     pub fn line_of(&self, key: ParagraphKey) -> Option<usize> {
         let mut key = key;
-        // Each join is recorded once, so this follows a finite chain.
-        while let Some(&(_, into)) = self.merged.iter().rev().find(|(gone, _)| *gone == key) {
-            key = into;
+        // Each join is recorded once, so this follows a finite chain. A
+        // key that is back after an undo resolves to its own line.
+        loop {
+            if let Some(line) = self.keys.iter().position(|k| *k == key) {
+                return Some(line);
+            }
+            key = self.merged.iter().rev().find(|(gone, _)| *gone == key)?.1;
         }
-        self.keys.iter().position(|k| *k == key)
     }
 
     fn fresh_key(&mut self) -> ParagraphKey {
@@ -181,6 +284,7 @@ impl TextBuffer {
     /// Moves the cursor to `pos` (clamped). With `select`, the selection is
     /// extended to it; otherwise it is dropped.
     pub fn move_to(&mut self, pos: Cursor, select: bool) {
+        self.history.group = None;
         if select {
             self.anchor.get_or_insert(self.cursor);
         } else {
@@ -225,6 +329,7 @@ impl TextBuffer {
 
     /// Selects everything.
     pub fn select_all(&mut self) {
+        self.history.group = None;
         self.anchor = Some(Cursor::default());
         let last = self.lines.len() - 1;
         self.place(Cursor {
@@ -258,10 +363,127 @@ impl TextBuffer {
 
     /// Deletes the selection, if any. Returns whether anything was deleted.
     pub fn delete_selection(&mut self) -> bool {
+        if self.selection().is_none() {
+            return false;
+        }
+        self.edit(None, |b| {
+            b.remove_selection();
+        });
+        true
+    }
+
+    /// Deletes the selection, if any, without recording an undo step.
+    fn remove_selection(&mut self) -> bool {
         let Some((start, end)) = self.selection() else {
             return false;
         };
         self.delete_range(start, end);
+        true
+    }
+
+    /// Runs `change`, recording the text before it as an undo step unless
+    /// it continues the last step's `group`. Changes that leave the text
+    /// as it was record nothing.
+    fn edit(&mut self, group: Option<Group>, change: impl FnOnce(&mut Self)) {
+        if self.history.nested {
+            change(self);
+            return;
+        }
+        let joins = group.is_some_and(|g| g.continues(self.history.group));
+        let before = (!joins).then(|| self.snapshot());
+        self.history.nested = true;
+        change(self);
+        self.history.nested = false;
+        if let Some(before) = before {
+            if before.lines == self.lines && before.keys == self.keys {
+                return;
+            }
+            self.history.undo.push(before);
+        }
+        self.history.redo.clear();
+        self.history.group = group;
+        self.history.trim();
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            lines: self.lines.clone(),
+            keys: self.keys.clone(),
+            cursor: self.cursor,
+            anchor: self.anchor,
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.lines = snapshot.lines;
+        self.keys = snapshot.keys;
+        self.anchor = snapshot.anchor;
+        self.place(snapshot.cursor);
+        self.history.group = None;
+    }
+
+    /// Runs `change` as one undo step, whatever edits it is made of.
+    pub fn step(&mut self, change: impl FnOnce(&mut Self)) {
+        self.edit(None, change);
+    }
+
+    /// Replaces the text of `line`, keeping its key, and drops the
+    /// selection. The cursor is kept, within the new text.
+    pub fn set_line(&mut self, line: usize, text: String) {
+        self.edit(None, |b| {
+            b.lines[line] = text;
+            b.anchor = None;
+            b.place(b.cursor);
+        });
+    }
+
+    /// Inserts a line with `text` and a new key before line `at`.
+    pub fn insert_line(&mut self, at: usize, text: String) {
+        self.edit(None, |b| {
+            let key = b.fresh_key();
+            b.lines.insert(at, text);
+            b.keys.insert(at, key);
+            b.anchor = None;
+            b.place(b.cursor);
+        });
+    }
+
+    /// Removes `line`, unless it is the only one; its key resolves to the
+    /// line before it (or after, for the first line) from then on.
+    pub fn remove_line(&mut self, line: usize) {
+        if self.lines.len() < 2 {
+            return;
+        }
+        self.edit(None, |b| {
+            b.lines.remove(line);
+            let gone = b.keys.remove(line);
+            let into = b.keys[line.saturating_sub(1)];
+            b.merge_keys(vec![gone], into);
+            b.anchor = None;
+            b.place(b.cursor);
+        });
+    }
+
+    /// Reverts the last edit, putting the cursor where it was before it.
+    /// Returns whether there was one.
+    pub fn undo(&mut self) -> bool {
+        let Some(snapshot) = self.history.undo.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.history.redo.push(current);
+        self.restore(snapshot);
+        true
+    }
+
+    /// Reapplies the last undone edit. Returns whether there was one.
+    pub fn redo(&mut self) -> bool {
+        let Some(snapshot) = self.history.redo.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.history.undo.push(current);
+        self.restore(snapshot);
         true
     }
 
@@ -284,23 +506,46 @@ impl TextBuffer {
     /// Applies one editing command. `Up`/`Down` move by whole lines; use
     /// [`crate::Page::apply`] to move by wrapped rows.
     pub fn apply(&mut self, command: EditCommand) {
+        self.apply_and(command, |_| {});
+    }
+
+    /// Applies `command` like [`Self::apply`]; if it edits the text, runs
+    /// `then` afterwards as part of the same undo step.
+    pub fn apply_and(&mut self, command: EditCommand, then: impl FnOnce(&mut Self)) {
         match command {
-            EditCommand::Insert(text) => self.insert(&text),
-            EditCommand::Newline => {
-                self.delete_selection();
-                self.newline();
-            }
+            EditCommand::Insert(text) => self.insert_and(&text, then),
+            EditCommand::Newline => self.edit(None, |b| {
+                b.remove_selection();
+                b.split_line();
+                then(b);
+            }),
             EditCommand::Backspace => {
-                if !self.delete_selection() {
-                    self.backspace();
-                }
+                let group = self.selection().is_none().then_some(Group::Backspace);
+                self.edit(group, |b| {
+                    if !b.remove_selection() {
+                        b.delete_back();
+                    }
+                    then(b);
+                });
             }
             EditCommand::Delete => {
-                if !self.delete_selection() {
-                    self.delete();
-                }
+                let group = self.selection().is_none().then_some(Group::Delete);
+                self.edit(group, |b| {
+                    if !b.remove_selection() {
+                        b.delete_forward();
+                    }
+                    then(b);
+                });
+            }
+            EditCommand::NextCell | EditCommand::PreviousCell => {}
+            EditCommand::Undo => {
+                self.undo();
+            }
+            EditCommand::Redo => {
+                self.redo();
             }
             EditCommand::Move(motion) => {
+                self.history.group = None;
                 // With a selection, Left and Right go to its edges.
                 match (self.selection(), motion) {
                     (Some((start, _)), Motion::Left) => self.set_cursor(start),
@@ -312,6 +557,7 @@ impl TextBuffer {
                 }
             }
             EditCommand::Select(motion) => {
+                self.history.group = None;
                 self.anchor.get_or_insert(self.cursor);
                 self.motion(motion);
             }
@@ -347,15 +593,25 @@ impl TextBuffer {
     /// Inserts `text` at the cursor, replacing the selection. Embedded
     /// newlines split lines.
     pub fn insert(&mut self, text: &str) {
-        self.delete_selection();
-        let mut pieces = text.split('\n');
-        if let Some(first) = pieces.next() {
-            self.insert_inline(first.strip_suffix('\r').unwrap_or(first));
-        }
-        for piece in pieces {
-            self.newline();
-            self.insert_inline(piece.strip_suffix('\r').unwrap_or(piece));
-        }
+        self.insert_and(text, |_| {});
+    }
+
+    /// Inserts `text` like [`Self::insert`], then runs `then` as part of
+    /// the same undo step.
+    pub fn insert_and(&mut self, text: &str, then: impl FnOnce(&mut Self)) {
+        let group = Group::typing(text).filter(|_| self.selection().is_none());
+        self.edit(group, |b| {
+            b.remove_selection();
+            let mut pieces = text.split('\n');
+            if let Some(first) = pieces.next() {
+                b.insert_inline(first.strip_suffix('\r').unwrap_or(first));
+            }
+            for piece in pieces {
+                b.split_line();
+                b.insert_inline(piece.strip_suffix('\r').unwrap_or(piece));
+            }
+            then(b);
+        });
     }
 
     /// Splits the current line at the cursor. The line's key stays with
@@ -363,6 +619,10 @@ impl TextBuffer {
     /// paragraph, in which case the whole paragraph (and its key) moves
     /// down. The title (line 0) always keeps its key.
     pub fn newline(&mut self) {
+        self.edit(None, Self::split_line);
+    }
+
+    fn split_line(&mut self) {
         let Cursor { line, col } = self.cursor;
         let at = byte_index(&self.lines[line], col);
         let rest = self.lines[line].split_off(at);
@@ -374,7 +634,8 @@ impl TextBuffer {
         };
         self.lines.insert(line + 1, rest);
         self.keys.insert(line + 1, key);
-        self.set_cursor(Cursor {
+        self.anchor = None;
+        self.place(Cursor {
             line: line + 1,
             col: 0,
         });
@@ -382,13 +643,18 @@ impl TextBuffer {
 
     /// Deletes the character before the cursor, joining lines at column 0.
     pub fn backspace(&mut self) {
+        self.edit(Some(Group::Backspace), Self::delete_back);
+    }
+
+    fn delete_back(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col > 0 {
             self.delete_range(Cursor { line, col: col - 1 }, self.cursor);
         } else if line > 0 {
             let join_col = self.line_len(line - 1);
             self.join_with_next(line - 1);
-            self.set_cursor(Cursor {
+            self.anchor = None;
+            self.place(Cursor {
                 line: line - 1,
                 col: join_col,
             });
@@ -397,6 +663,10 @@ impl TextBuffer {
 
     /// Deletes the character after the cursor, joining lines at line end.
     pub fn delete(&mut self) {
+        self.edit(Some(Group::Delete), Self::delete_forward);
+    }
+
+    fn delete_forward(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col < self.line_len(line) {
             self.delete_range(self.cursor, Cursor { line, col: col + 1 });
@@ -808,5 +1078,174 @@ mod tests {
         assert_eq!(buf.selected_text().as_deref(), Some("héllo"));
         buf.select_word(at(0, 9));
         assert_eq!(buf.selected_text().as_deref(), Some(","));
+    }
+
+    fn typed(text: &str) -> TextBuffer {
+        let mut buf = TextBuffer::new();
+        for c in text.chars() {
+            match c {
+                '\n' => buf.apply(EditCommand::Newline),
+                c => buf.apply(EditCommand::Insert(c.to_string())),
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn undo_removes_typing_a_word_at_a_time() {
+        let mut buf = typed("hello big world");
+        buf.apply(EditCommand::Undo);
+        assert_eq!(buf.text(), "hello big ");
+        buf.apply(EditCommand::Undo);
+        assert_eq!(buf.text(), "hello ");
+        buf.apply(EditCommand::Undo);
+        assert_eq!(buf.text(), "");
+        assert!(!buf.undo(), "nothing is left to undo");
+    }
+
+    #[test]
+    fn redo_reapplies_undone_edits_until_a_new_edit() {
+        let mut buf = typed("one two");
+        buf.undo();
+        buf.undo();
+        buf.apply(EditCommand::Redo);
+        assert_eq!(buf.text(), "one ");
+        assert_eq!(buf.cursor(), at(0, 4));
+        buf.redo();
+        assert_eq!(buf.text(), "one two");
+        assert!(!buf.redo());
+        buf.undo();
+        buf.insert("x");
+        assert!(!buf.redo(), "a new edit drops the redo steps");
+        assert_eq!(buf.text(), "one x");
+    }
+
+    #[test]
+    fn moving_the_cursor_starts_a_new_step() {
+        let mut buf = typed("ab");
+        buf.apply(EditCommand::Move(Motion::Left));
+        buf.insert("c");
+        buf.undo();
+        assert_eq!(buf.text(), "ab");
+        assert_eq!(buf.cursor(), at(0, 1), "the cursor goes back too");
+    }
+
+    #[test]
+    fn runs_of_backspace_undo_together() {
+        let mut buf = typed("abc def");
+        buf.apply(EditCommand::Move(Motion::End));
+        for _ in 0..3 {
+            buf.apply(EditCommand::Backspace);
+        }
+        buf.apply(EditCommand::Move(Motion::Start));
+        buf.apply(EditCommand::Delete);
+        assert_eq!(buf.text(), "bc ");
+        buf.undo();
+        assert_eq!(buf.text(), "abc ");
+        buf.undo();
+        assert_eq!(buf.text(), "abc def");
+    }
+
+    #[test]
+    fn edits_that_change_nothing_are_not_steps() {
+        let mut buf = TextBuffer::from_text("x");
+        buf.apply(EditCommand::Backspace);
+        buf.apply(EditCommand::Move(Motion::End));
+        buf.apply(EditCommand::Delete);
+        assert!(!buf.undo());
+    }
+
+    #[test]
+    fn a_paste_and_a_selection_edit_are_single_steps() {
+        let mut buf = typed("ab");
+        buf.insert("one\ntwo");
+        buf.apply(EditCommand::SelectAll);
+        buf.insert("z");
+        buf.insert("y");
+        buf.undo();
+        assert_eq!(buf.text(), "z");
+        buf.undo();
+        assert_eq!(buf.text(), "abone\ntwo");
+        assert_eq!(buf.selection(), Some((at(0, 0), at(1, 3))));
+        buf.undo();
+        assert_eq!(buf.text(), "ab");
+    }
+
+    #[test]
+    fn keys_come_back_with_an_undone_join() {
+        let mut buf = TextBuffer::from_text("a\nb\nc");
+        let b = buf.key(1);
+        buf.set_cursor(at(2, 0));
+        buf.apply(EditCommand::Backspace);
+        buf.set_cursor(at(1, 0));
+        buf.apply(EditCommand::Backspace);
+        assert_eq!(buf.line_of(b), Some(0));
+        buf.undo();
+        buf.undo();
+        assert_eq!(buf.text(), "a\nb\nc");
+        assert_eq!(buf.line_of(b), Some(1), "the key names its own line again");
+        buf.redo();
+        assert_eq!(buf.line_of(b), Some(1));
+        buf.redo();
+        assert_eq!(buf.line_of(b), Some(0));
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut buf = TextBuffer::new();
+        for _ in 0..MAX_UNDO_STEPS + 10 {
+            buf.insert("ab");
+        }
+        let mut steps = 0;
+        while buf.undo() {
+            steps += 1;
+        }
+        assert_eq!(steps, MAX_UNDO_STEPS);
+
+        let mut big = TextBuffer::new();
+        let chunk = "x".repeat(MAX_UNDO_BYTES / 4);
+        for _ in 0..8 {
+            big.insert(&chunk);
+        }
+        assert!(big.history.bytes() <= MAX_UNDO_BYTES);
+    }
+
+    #[test]
+    fn a_step_and_an_edit_with_a_follow_up_undo_at_once() {
+        let mut buf = TextBuffer::from_text("a\nb");
+        buf.step(|b| {
+            b.set_line(1, "B".into());
+            b.insert_line(2, "c".into());
+        });
+        assert_eq!(buf.text(), "a\nB\nc");
+        buf.apply_and(EditCommand::Insert("x".into()), |b| {
+            b.set_line(0, "z".into())
+        });
+        assert_eq!(buf.text(), "z\nB\nc");
+        buf.undo();
+        assert_eq!(buf.text(), "a\nB\nc");
+        buf.undo();
+        assert_eq!(buf.text(), "a\nb");
+    }
+
+    #[test]
+    fn lines_keep_or_get_keys() {
+        let mut buf = TextBuffer::from_text("a\nb\nc");
+        let (b, c) = (buf.key(1), buf.key(2));
+        buf.set_line(1, "bee".into());
+        assert_eq!(buf.key(1), b);
+        buf.insert_line(1, "new".into());
+        assert_eq!(buf.line_of(b), Some(2));
+        assert!(![b, c].contains(&buf.key(1)));
+        buf.remove_line(2);
+        assert_eq!(buf.text(), "a\nnew\nc");
+        assert_eq!(
+            buf.line_of(b),
+            Some(1),
+            "a removed line's key goes to the line before"
+        );
+        let mut one = TextBuffer::from_text("only");
+        one.remove_line(0);
+        assert_eq!(one.text(), "only");
     }
 }

@@ -48,7 +48,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
-  in columns), `jsoncanvas` (file format and node layout).
+  in columns, with a hanging indent), `markdown` (a paragraph's block kind
+  and styled runs), `jsoncanvas` (file format and node layout).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -121,6 +122,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
+- Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, in every editor (notes,
+  link labels, settings, pickers). Each editor keeps its own history in
+  the core `TextBuffer`: typing undoes a word (with its trailing spaces)
+  at a time, a run of Backspace or Delete undoes at once, and any cursor
+  movement starts a new step. Paragraph keys are restored with the text,
+  so links follow undone and redone edits. History is capped at 200 steps
+  and 512 KiB of text per editor. Linking, unlinking and deleting notes
+  are not undone.
 - **The gutter** between the panels is one column wide (room for its
   `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
@@ -131,8 +140,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     expanded link's main end) in dashes of `selection` and `border`, and
     every other paragraph with links in solid `info`;
   - right side: each section's linked paragraph in dashes of `selection`
-    and `border`, whether collapsed or expanded. A link to a title runs beside the whole note,
-    bridging blank lines in it but stopping at its last line of text.
+    and `border`, whether collapsed or expanded.
+
+  On either side, a link to a title runs beside the whole note, bridging
+  blank lines in it but stopping at its last line of text.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
@@ -168,8 +179,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
 - **Labels.** A section's label box follows its title in the header. It
-  is `surface` with no frame, and its text is in the info face, size and
-  color; while empty it shows a `+label` hint the same way. It starts 20
+  is `surface` with no frame, and its text is in the info face and size,
+  in the text color. While empty and not being edited it shows a `+label`
+  hint in the info face, size and color. It starts 20
   info columns wide and one line tall, grows to 40 (or half the header,
   but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
@@ -183,8 +195,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
   links.
-  - Both ends of the link are marked on the outline in `selection` dashes (see
-    *The gutter*). Nothing in the gutter is highlighted until hovered.
+  - Both ends of the link are marked on the outline in `selection` dashes
+    (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
@@ -317,8 +329,69 @@ prompt, verbatim). This document summarizes the design derived from it.
     across roles where contrast allows; `dim` replaced the former `faint`.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
-- Markdown live preview in the editor. Images and math (fractions,
-  exponents) are out of scope for v1 but the architecture must allow them.
+- **Markdown live preview** in every note editor (the main panel, the
+  expanded section and the collapsed sections' context), per paragraph.
+  The text stays raw: syntax characters keep their place and are drawn
+  in `dim`, so cursor movement, selection and wrapping are unchanged and a
+  TUI can do the same. The title is not markdown.
+  - Emphasis: `**bold**` / `__bold__`, `*italic*` / `_italic_`,
+    `***both***`, nested freely (`**a *b* c**`). Unmatched delimiters, ones
+    followed by a space and `_` inside a word (`snake_case`) are text.
+  - Headings `# ` to `#### ` at the start of a paragraph:
+
+    | Level | Style |
+    | --- | --- |
+    | h1 | bold, underlined |
+    | h2 | bold |
+    | h3 | underlined |
+    | h4 | italic |
+
+    Deeper levels are plain text. Emphasis adds to the heading's style.
+  - List items, after optional leading spaces:
+    - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
+    - `1. ` and `1) ` numbers.
+
+    Wrapped rows of a heading or list item hang under its text.
+  - Italic and bold italic use the family's own faces (else its upright
+    ones, slanted). They are loaded the first time a note draws them,
+    about 0.5 MB with both, so notes without emphasis never pay for them.
+  - The parser is the core's `markdown` module; the GUI only maps its
+    runs to faces, colors and underlines.
+  - Images and math (fractions, exponents) are out of scope for v1, but
+    the architecture must allow them.
+- **Tables.** A run of paragraphs starting with `|` is a markdown pipe
+  table, one paragraph per row, so rows can be linked like any paragraph.
+  Typing as much as possible is automated, org-mode style (the core's
+  `table` module and `Page`):
+  - The stored text is kept aligned: after every edit in a row the whole
+    table is re-padded so its pipes line up, and every row gets the same
+    cells. The cursor stays in its cell, and a space just typed at the end
+    of a cell is kept while the cursor is there. Realigning is part of the
+    edit's undo step.
+  - `|` starts a row; typing `|name|qty` gives `| name | qty |`, and a `|`
+    typed in a row adds a column. Tab and Shift+Tab move to the next and
+    previous cell (to the end of its text); Tab past the last cell adds a
+    row, with the `|---|` separator first if the table is only a header.
+    Enter adds a row below; Enter on an empty last row ends the table, the
+    row becoming an empty paragraph. Enter before the first pipe splits
+    as usual.
+  - Backspace and Delete never delete pipes or padding, nor join rows.
+    Backspace at the start of a cell moves to the end of the previous one,
+    and at the start of a row to the end of the row above, deleting the
+    row if it is empty; an empty header goes with its separator, leaving
+    an empty paragraph. So holding Backspace from the end of a table
+    deletes all of it. Delete at the end of a cell's text moves to the
+    start of the next, and does nothing at the end of a row. Up and Down
+    step over the separator.
+  - Right-clicking a cell moves the cursor there (unless text is selected)
+    and the menu offers Add row, Delete row, Add column and Delete column
+    (not for the last column).
+  - Drawn with dim rules over the text: `│` for pipes, `├──┼──┤` for the
+    separator; the header row (the one above a separator) is bold, and
+    cells take inline emphasis. Rows stack with no paragraph gap between
+    them and never wrap: what does not fit is cut with a `…`, and while
+    the cursor is in the table it scrolls sideways as one to keep the
+    cursor in view.
 
 ## Text rendering
 

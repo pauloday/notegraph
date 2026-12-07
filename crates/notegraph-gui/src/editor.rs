@@ -5,10 +5,11 @@
 
 use std::ops::Range;
 
-use notegraph_core::wrap::{column_in_row, locate, wrap};
+use notegraph_core::wrap::{column_in_row, locate, wrap_hanging};
 use notegraph_core::{Cursor, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
+use crate::link::{UNDERLINE_OFFSET, UNDERLINE_WIDTH};
 use crate::view::{draw_chars, Fonts, Metrics, Rect};
 
 /// Cursor width in logical pixels.
@@ -27,8 +28,36 @@ pub struct Inset {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LineSpec {
     pub inset: Inset,
+    /// Columns wrapped rows after the first are indented by, besides the
+    /// inset: a list item's text hangs under its marker.
+    pub hang: usize,
     /// Space below the line, in physical pixels.
     pub gap: f32,
+    /// Lay the line out on one row, not wrapped: what fits is shown,
+    /// scrolled sideways so this column is in view, with a `…` where the
+    /// line is cut. For table rows.
+    pub unwrapped: Option<usize>,
+}
+
+/// Drawn where an unwrapped line is cut off.
+pub const ELLIPSIS: char = '\u{2026}';
+
+/// The chars of an unwrapped line `len` chars long shown in `width`
+/// columns, keeping column `target` in view, and whether it is cut at the
+/// left and at the right. A cut takes a column for its `…`.
+pub fn window(len: usize, width: usize, target: usize) -> (Range<usize>, bool, bool) {
+    // The cursor can sit after the last char, so that needs a column too.
+    if len < width {
+        return (0..len, false, false);
+    }
+    let width = width.max(4);
+    let target = target.min(len);
+    if target + 2 <= width {
+        return (0..width - 1, false, true);
+    }
+    let start = (target + 3 - width).min(len + 2 - width);
+    let end = (start + width - 2).min(len);
+    (start..end, true, end < len)
 }
 
 /// One line of the buffer, wrapped, in content coordinates (y = 0 is the
@@ -38,6 +67,10 @@ pub struct LineBox {
     pub line: usize,
     pub rows: Vec<Range<usize>>,
     pub inset: Inset,
+    /// See [`LineSpec::hang`].
+    pub hang: usize,
+    /// Whether an unwrapped line is cut off at its left and right.
+    pub cut: (bool, bool),
     pub top: f32,
     pub bottom: f32,
 }
@@ -45,13 +78,19 @@ pub struct LineBox {
 impl LineBox {
     /// The row holding `col` and the visual column it is drawn at.
     pub fn locate(&self, col: usize) -> (usize, usize) {
+        // Columns scrolled out of an unwrapped line clamp to its edges.
+        let first = self.rows[0].start;
+        let last = self.rows[self.rows.len() - 1].end;
+        let col = col.clamp(first, last.max(first));
         let (row, in_row) = locate(&self.rows, col);
         (row, in_row + self.shift(row, col))
     }
 
     /// Inset columns before `col` in `row`.
     fn shift(&self, row: usize, col: usize) -> usize {
-        if row > 0 || col >= self.inset.at {
+        if row > 0 {
+            self.inset.columns + self.hang
+        } else if col >= self.inset.at {
             self.inset.columns
         } else {
             0
@@ -66,7 +105,9 @@ impl LineBox {
         } else {
             0
         };
-        let text_col = if vcol < gap_start {
+        let text_col = if row > 0 {
+            vcol.saturating_sub(self.inset.columns + self.hang)
+        } else if vcol < gap_start {
             vcol
         } else if vcol < gap_start + self.inset.columns {
             gap_start
@@ -95,14 +136,34 @@ impl TextLayout {
         let mut lines = Vec::with_capacity(buffer.line_count());
         let mut y = 0.0;
         for line in 0..buffer.line_count() {
-            let LineSpec { inset, gap } = spec(line);
+            let LineSpec {
+                mut inset,
+                hang,
+                gap,
+                unwrapped,
+            } = spec(line);
             let width = columns.saturating_sub(inset.columns).max(1);
-            let rows = wrap(buffer.line(line), width);
+            let (rows, cut) = match unwrapped {
+                Some(target) => {
+                    let (shown, left, right) = window(buffer.line_len(line), width, target);
+                    if left {
+                        // The `…` takes the first column.
+                        inset = Inset {
+                            at: shown.start,
+                            columns: inset.columns + 1,
+                        };
+                    }
+                    (vec![shown], (left, right))
+                }
+                None => (wrap_hanging(buffer.line(line), width, hang), (false, false)),
+            };
             let bottom = y + rows.len() as f32 * m.line_height();
             lines.push(LineBox {
                 line,
                 rows,
                 inset,
+                hang,
+                cut,
                 top: y,
                 bottom,
             });
@@ -157,8 +218,22 @@ pub enum Face {
     Regular,
     /// The bold face, as titles use.
     Bold,
+    Italic,
+    BoldItalic,
     /// The info face, as links, labels and hints use.
     Info,
+}
+
+impl Face {
+    /// The text face for bold and/or italic text.
+    pub fn text(bold: bool, italic: bool) -> Face {
+        match (bold, italic) {
+            (false, false) => Face::Regular,
+            (true, false) => Face::Bold,
+            (false, true) => Face::Italic,
+            (true, true) => Face::BoldItalic,
+        }
+    }
 }
 
 /// A run of a line's chars (`cols`) drawn in one color and face.
@@ -167,6 +242,23 @@ pub struct Span {
     pub cols: Range<usize>,
     pub color: Rgb,
     pub face: Face,
+    pub underline: bool,
+    /// Drawn in place of each of the span's chars: a list's `-` shows as
+    /// a bullet.
+    pub glyph: Option<char>,
+}
+
+impl Span {
+    /// Columns `cols` in `color` and `face`, not underlined.
+    pub fn new(cols: Range<usize>, color: Rgb, face: Face) -> Self {
+        Self {
+            cols,
+            color,
+            face,
+            underline: false,
+            glyph: None,
+        }
+    }
 }
 
 /// How a line's text is drawn: which chars get which color and face.
@@ -185,11 +277,7 @@ impl LineStyle {
     /// The whole line in one color and face.
     pub fn whole(color: Rgb, face: Face) -> Self {
         Self {
-            spans: vec![Span {
-                cols: 0..usize::MAX,
-                color,
-                face,
-            }],
+            spans: vec![Span::new(0..usize::MAX, color, face)],
         }
     }
 }
@@ -259,14 +347,10 @@ impl TextArea<'_> {
             let LineStyle { spans } = style(line.line);
             for (row, cols) in line.rows.iter().enumerate() {
                 let top = self.row_top(line, row, m);
-                for Span {
-                    cols: span,
-                    color,
-                    face,
-                } in &spans
-                {
-                    let font = fonts.face(*face);
-                    let (from, to) = (cols.start.max(span.start), cols.end.min(span.end));
+                for span in &spans {
+                    let font = fonts.face(span.face);
+                    let (color, span_cols) = (span.color, &span.cols);
+                    let (from, to) = (cols.start.max(span_cols.start), cols.end.min(span_cols.end));
                     // A span crossing the inset is drawn in two pieces.
                     let at = line.inset.at;
                     let (first, second) = if row == 0 && from < at && at < to {
@@ -276,14 +360,61 @@ impl TextArea<'_> {
                     };
                     for piece in [first, second].into_iter().filter(|p| p.start < p.end) {
                         let vcol = piece.start - cols.start + line.shift(row, piece.start);
-                        let chars: String = text[piece].iter().collect();
+                        let n = piece.len();
+                        let chars: String = match span.glyph {
+                            Some(glyph) => std::iter::repeat_n(glyph, n).collect(),
+                            None => text[piece].iter().collect(),
+                        };
                         let x = self.column_x(vcol, m);
-                        draw_chars(canvas, font, m, &chars, x, top, *color);
+                        draw_chars(canvas, font, m, &chars, x, top, color);
+                        if span.underline {
+                            let y = (top + m.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
+                            let h = m.px(UNDERLINE_WIDTH).max(1.0) as i32;
+                            let w = (n as f32 * m.advance()).round() as i32;
+                            canvas.fill_rect(x.round() as i32, y, w, h, color);
+                        }
                     }
                 }
             }
+            self.draw_cuts(canvas, fonts, m, line, &spans);
         }
         canvas.reset_clip();
+    }
+
+    /// A `…` where an unwrapped line is cut, in the color of the char it
+    /// hides (or of the line's glyphs, for an uncoloured char).
+    fn draw_cuts(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        line: &LineBox,
+        spans: &[Span],
+    ) {
+        let shown = &line.rows[0];
+        let (left, right) = line.cut;
+        let ends = [
+            (
+                left,
+                shown.start.saturating_sub(1),
+                line.inset.columns.saturating_sub(1),
+            ),
+            (right, shown.end, line.inset.columns + shown.len()),
+        ];
+        let top = self.row_top(line, 0, m);
+        for (_, hidden, vcol) in ends.into_iter().filter(|e| e.0) {
+            // Padding is in no span: it takes the rules' color.
+            let span = spans
+                .iter()
+                .find(|s| s.cols.contains(&hidden))
+                .or_else(|| spans.iter().find(|s| s.glyph.is_some()));
+            let Some(span) = span else {
+                continue;
+            };
+            let x = self.column_x(vcol, m);
+            let font = fonts.face(Face::Regular);
+            draw_chars(canvas, font, m, &ELLIPSIS.to_string(), x, top, span.color);
+        }
     }
 
     /// Highlights columns `range` of `line` (a selected line break shows
@@ -350,7 +481,9 @@ mod tests {
         let m = test_metrics();
         TextLayout::new(&buffer, columns, &m, |line| LineSpec {
             inset: if line == 0 { inset } else { Inset::default() },
+            hang: 0,
             gap: 5.0,
+            unwrapped: None,
         })
     }
 
@@ -391,6 +524,22 @@ mod tests {
     }
 
     #[test]
+    fn hanging_rows_line_up_under_the_text() {
+        let buffer = TextBuffer::from_text("- one two three");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 10, &m, |_| LineSpec {
+            hang: 2,
+            ..LineSpec::default()
+        });
+        let line = &layout.lines[0];
+        assert_eq!(line.rows, [0..10, 10..15], "- one two / three");
+        assert_eq!(line.locate(10), (1, 2), "under the text");
+        assert_eq!(line.locate(2), (0, 2));
+        assert_eq!(line.column_at(1, 2), 10);
+        assert_eq!(line.column_at(1, 0), 10, "a click in the hang");
+    }
+
+    #[test]
     fn clicks_map_to_text_positions() {
         let layout = layout("first\nsecond line", 40, Inset::default());
         let m = test_metrics();
@@ -427,5 +576,33 @@ mod tests {
         assert_eq!(selected_columns(sel, 1, 3), Some(0..4));
         assert_eq!(selected_columns(sel, 2, 3), Some(0..1));
         assert_eq!(selected_columns(sel, 3, 3), None);
+    }
+
+    #[test]
+    fn a_window_keeps_the_target_in_view_and_cuts_the_rest() {
+        assert_eq!(window(5, 10, 5), (0..5, false, false), "fits");
+        assert_eq!(window(20, 10, 3), (0..9, false, true));
+        assert_eq!(window(20, 10, 15), (8..16, true, true));
+        assert_eq!(window(20, 10, 20), (12..20, true, false), "at the end");
+    }
+
+    #[test]
+    fn an_unwrapped_line_scrolls_to_its_target() {
+        let buffer = TextBuffer::from_text("0123456789abcdefghij");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 10, &m, |_| LineSpec {
+            unwrapped: Some(15),
+            ..LineSpec::default()
+        });
+        let line = &layout.lines[0];
+        assert_eq!(
+            (line.rows.clone(), line.cut),
+            (vec![8..16; 1], (true, true))
+        );
+        // The cursor at 15 is drawn 1 + 7 columns in, past the `…`.
+        assert_eq!(line.locate(15), (0, 8));
+        assert_eq!(line.column_at(0, 0), 8, "the ellipsis");
+        assert_eq!(line.column_at(0, 3), 10);
+        assert_eq!(line.locate(2), (0, 1), "scrolled out: the edge");
     }
 }

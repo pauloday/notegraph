@@ -39,7 +39,16 @@ file, created if missing), by default
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
-  select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
+  select, Ctrl+A/C/X/V, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes,
+  Ctrl+S saves immediately.
+- Paragraphs are previewed as markdown while you type: `**bold**`,
+  `*italic*`, headings `#` to `####`, `-`/`*`/`+` bullets and `1.`
+  numbered items. The syntax characters stay visible, dimmed.
+- Tables: start a paragraph with `|` and type cells separated by `|`.
+  The text stays aligned as you type; Tab and Shift+Tab move between cells
+  (Tab past the end adds a row), Enter adds a row and Enter on an empty
+  last row leaves the table. Right-click a cell to add or delete rows and
+  columns.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to

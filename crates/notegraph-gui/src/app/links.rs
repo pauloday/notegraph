@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, TextBuffer};
+use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::window::CursorIcon;
 
@@ -49,8 +49,9 @@ impl App {
         let (x, y) = self.pointer_xy();
         let hit = self.screen.hit(&self.scene(), x, y);
         self.leave_label();
-        if let Hit::Text { pane, .. } = hit {
+        if let Hit::Text { pane, cursor } = hit {
             self.focus = Focus::Pane(pane);
+            self.place_in_table(cursor);
         }
         let page = self.paragraph_at(&hit).map(|(page, _)| page);
         let document = &self.file.document;
@@ -61,6 +62,10 @@ impl App {
                 .as_ref()
                 .and_then(|id| document.page(id))
                 .map(|p| p.title().to_owned()),
+            table: self
+                .focused_page()
+                .and_then(|id| document.page(&id))
+                .and_then(|p| p.table_cell()),
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
@@ -100,8 +105,38 @@ impl App {
             }
             MenuAction::Open => self.choose_file(),
             MenuAction::Settings => self.open_settings(now),
+            MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
+            MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),
+            MenuAction::AddColumn => self.edit_table(Page::add_table_column, now),
+            MenuAction::DeleteColumn => self.edit_table(Page::delete_table_column, now),
         }
         self.request_redraw();
+    }
+
+    /// A right-click in a table moves the cursor to the cell clicked, so
+    /// the menu's table items act on it, unless it would drop a selection.
+    fn place_in_table(&mut self, cursor: Cursor) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        if let Some(page) = self.file.document.page_mut(&id) {
+            if page.buffer().selection().is_none() && page.is_table_row(cursor.line) {
+                page.set_cursor(cursor);
+            }
+        }
+    }
+
+    /// Applies a table edit to the focused page.
+    fn edit_table(&mut self, change: fn(&mut Page), now: Instant) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        if let Some(page) = self.file.document.page_mut(&id) {
+            change(page);
+            self.workspace.touch(&id);
+            self.settle();
+            self.changed(now);
+        }
     }
 
     /// A picker of every note but `except`, most recently edited first;

@@ -219,7 +219,10 @@ impl SettingsEditor {
                 },
                 _ => Inset::default(),
             };
-            LineSpec { inset, gap: 0.0 }
+            LineSpec {
+                inset,
+                ..LineSpec::default()
+            }
         })
     }
 
@@ -282,17 +285,10 @@ impl SettingsEditor {
                 Line::Comment => LineStyle::plain(theme.dim.0),
                 Line::Setting(s) => {
                     // The name in bold.
-                    let mut spans = vec![Span {
-                        cols: 0..s.value_start,
-                        color: theme.dim.0,
-                        face: Face::Bold,
-                    }];
+                    let mut spans = vec![Span::new(0..s.value_start, theme.dim.0, Face::Bold)];
                     if s.kind.is_typed() {
-                        spans.push(Span {
-                            cols: s.value_start..usize::MAX,
-                            color: theme.text.0,
-                            face: Face::Regular,
-                        });
+                        let value = s.value_start..usize::MAX;
+                        spans.push(Span::new(value, theme.text.0, Face::Regular));
                     }
                     LineStyle { spans }
                 }

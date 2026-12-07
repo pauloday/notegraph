@@ -25,13 +25,15 @@
 
 use std::collections::HashMap;
 
+use notegraph_core::markdown::{self, Block, Style};
+use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
     Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
 };
 
 use crate::canvas::{Canvas, Rgb};
-use crate::editor::{Face, Inset, LineSpec, LineStyle, TextArea, TextLayout};
+use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
 use crate::fonts;
 use crate::link::{draw_link, LinkFont};
 use crate::outline::Outline;
@@ -46,6 +48,14 @@ pub(crate) const PADDING: f32 = 16.0;
 const SECTION_PAD: f32 = 8.0;
 const PARAGRAPH_GAP: f32 = 9.0;
 const TITLE_GAP: f32 = 10.0;
+/// Drawn for a bulleted list item's `-`, `*` or `+`.
+const BULLET: char = '•';
+/// Table rules, drawn over the pipes and dashes of its text.
+const RULE_V: char = '│';
+const RULE_H: char = '─';
+const RULE_CROSS: char = '┼';
+const RULE_LEFT: char = '├';
+const RULE_RIGHT: char = '┤';
 /// Shown in an empty label box.
 const LABEL_HINT: &str = "+label";
 /// Space between a label box's edge and its text.
@@ -94,6 +104,14 @@ pub struct Fonts {
     pub regular: FontFace,
     pub bold: Option<FontFace>,
     pub info: LinkFont,
+    /// The family's files, for the faces loaded on first use.
+    files: fonts::FamilyFiles,
+    /// The text size, for the faces loaded on first use.
+    px: f32,
+    /// Italic and bold italic text (markdown emphasis), loaded when first
+    /// drawn: most notes never need them.
+    italic: Option<FontFace>,
+    bold_italic: Option<FontFace>,
 }
 
 impl Fonts {
@@ -104,25 +122,32 @@ impl Fonts {
         let regular = FontFace::load(&files.regular, px, files.options)?;
         let bold = files
             .bold
-            .and_then(|file| FontFace::load(&file, px, files.options).ok());
+            .as_ref()
+            .and_then(|file| FontFace::load(file, px, files.options).ok());
         let italic = TextStyle {
             italic: true,
             ..TextStyle::default()
         };
         let link = LinkFont::load(&files.family, px, italic)?;
         Ok(Self {
-            family: files.family,
+            family: files.family.clone(),
             regular,
             bold,
             info: link,
+            files,
+            px,
+            italic: None,
+            bold_italic: None,
         })
     }
 
     /// Sets the text size and the link size.
     pub fn set_size(&mut self, px: f32, info_px: f32) {
         self.regular.set_size(px);
-        if let Some(bold) = &mut self.bold {
-            bold.set_size(px);
+        self.px = px;
+        let faces = [&mut self.bold, &mut self.italic, &mut self.bold_italic];
+        for face in faces.into_iter().flatten() {
+            face.set_size(px);
         }
         self.info.set_size(info_px);
     }
@@ -132,6 +157,21 @@ impl Fonts {
         match face {
             Face::Regular => &mut self.regular,
             Face::Bold => self.title(),
+            Face::Italic | Face::BoldItalic => {
+                let bold = face == Face::BoldItalic;
+                let slot = if bold {
+                    &mut self.bold_italic
+                } else {
+                    &mut self.italic
+                };
+                if slot.is_none() {
+                    *slot = slanted_face(&self.files, bold, self.px);
+                }
+                match slot {
+                    Some(face) => face,
+                    None => &mut self.regular,
+                }
+            }
             Face::Info => self.info.face_mut(),
         }
     }
@@ -139,6 +179,14 @@ impl Fonts {
     pub fn title(&mut self) -> &mut FontFace {
         self.bold.as_mut().unwrap_or(&mut self.regular)
     }
+}
+
+/// The italic (`bold`: bold italic) face of `files` at `px`: the family's
+/// own, else its upright face slanted. `None` if it cannot be read.
+fn slanted_face(files: &fonts::FamilyFiles, bold: bool, px: f32) -> Option<FontFace> {
+    let (file, real) = files.face(bold, true);
+    let face = FontFace::load(file, px, files.options).ok()?;
+    Some(if real { face } else { face.slanted() })
 }
 
 /// Font-derived sizes, in physical pixels.
@@ -474,28 +522,13 @@ fn text_spans(
 /// A layout line on screen: its paragraph, top and bottom.
 type Row = (usize, f32, f32);
 
-/// The stretch of `rows` that is paragraph `line` (the title, for 0),
-/// cut to `visible`; none when it is off screen.
-fn line_spans(
-    rows: &[(usize, f32, f32)],
-    line: usize,
-    visible: Rect,
-) -> impl Iterator<Item = (f32, f32)> {
-    let mut own = rows.iter().filter(|r| r.0 == line);
-    let span = own.next().map(|&(_, top, bottom)| {
-        let bottom = own.fold(bottom, |b, r| b.max(r.2));
-        (top.max(visible.y), bottom.min(visible.bottom()))
-    });
-    span.filter(|(top, bottom)| bottom > top).into_iter()
-}
-
 /// How a stretch of the gutter's outline is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
     /// The selected main paragraph, or a section's linked one: dashes of
     /// selection and border.
     Selected,
-    /// A main paragraph with links: solid info.
+    /// Another main paragraph with links: solid info.
     Linked,
 }
 
@@ -596,14 +629,37 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 }
 
 /// A page laid out for editing: the title after room for its `# `, then
-/// the paragraphs with gaps between them.
+/// the paragraphs with gaps between them, a heading's or list item's
+/// wrapped rows hanging under its text. A table's rows are stacked with
+/// no gaps and never wrap; one too wide is scrolled sideways to keep the
+/// cursor in view while it is in the table.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-    TextLayout::new(page.buffer(), columns, m, |line| LineSpec {
-        inset: Inset {
-            at: 0,
-            columns: Page::indent(line),
-        },
-        gap: m.px(if line == 0 { TITLE_GAP } else { PARAGRAPH_GAP }),
+    let cursor = page.cursor();
+    let cursor_table = page.table_at(cursor.line);
+    TextLayout::new(page.buffer(), columns, m, |line| {
+        let table = page.table_at(line);
+        let unwrapped = table.as_ref().map(|t| match &cursor_table {
+            Some(c) if c == t => cursor.col,
+            _ => 0,
+        });
+        let gap = match line {
+            0 => TITLE_GAP,
+            _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
+            _ => PARAGRAPH_GAP,
+        };
+        LineSpec {
+            inset: Inset {
+                at: 0,
+                columns: Page::indent(line),
+            },
+            hang: match line {
+                0 => 0,
+                _ if unwrapped.is_some() => 0,
+                _ => markdown::parse(page.buffer().line(line)).hang,
+            },
+            gap: m.px(gap),
+            unwrapped,
+        }
     })
 }
 
@@ -1268,19 +1324,21 @@ impl Screen {
             return Vec::new();
         };
         let selected = scene.current_line();
+        // A link to the title is to the whole note: its span covers it.
+        let spans_of = |line: usize| text_spans(Some(page), &rows, line, visible);
         let mut spans = Vec::new();
         for line in scene.document.linked_lines(page.id()) {
             if line != selected {
-                spans.extend(line_spans(&rows, line, visible).map(EdgeSpan::linked));
+                spans.extend(spans_of(line).into_iter().map(EdgeSpan::linked));
             }
         }
-        spans.extend(line_spans(&rows, selected, visible).map(EdgeSpan::selected));
+        spans.extend(spans_of(selected).into_iter().map(EdgeSpan::selected));
         spans
     }
 
     /// The coloured stretches of the outline's right edge of the gutter:
     /// the linked paragraph of each section, collapsed or expanded, in
-    /// the selection color.
+    /// selection dashes.
     fn section_edge_spans(&self, scene: &Scene, layout: &Layout) -> Vec<EdgeSpan> {
         if let Some(expanded) = scene.expanded {
             // An expanded note whose link was removed is linked to nothing.
@@ -1782,8 +1840,9 @@ impl Screen {
                 .iter()
                 .filter(|s| y >= s.top && y < s.bottom)
                 .min_by_key(|s| s.kind != EdgeKind::Selected);
+            let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| s.kind) {
-                Some(EdgeKind::Selected) if (y / dash) as i32 % 2 == 0 => theme.selection.0,
+                Some(EdgeKind::Selected) if on => theme.selection.0,
                 Some(EdgeKind::Linked) => theme.info.0,
                 _ => theme.border.0,
             }
@@ -2022,8 +2081,11 @@ impl Screen {
                 clip: area.clip.intersect(&visible),
                 ..area
             };
+            // The hint is info, and gone once the box has focus; typed
+            // text is the text color.
             let color = theme.info.0;
-            if label.buffer.text().is_empty() {
+            let focused = scene.focus == Focus::Label(label.link);
+            if label.buffer.text().is_empty() && !focused {
                 // Just after where the cursor goes, so it stays visible.
                 let x = area.x + m.px(3.0);
                 draw_chars(
@@ -2042,9 +2104,9 @@ impl Screen {
                 &grid,
                 &label.buffer,
                 theme.selection.0,
-                |_| LineStyle::whole(color, Face::Info),
+                |_| LineStyle::whole(theme.text.0, Face::Info),
             );
-            if scene.focus == Focus::Label(label.link) && cursor_visible {
+            if focused && cursor_visible {
                 area.draw_cursor(canvas, &grid, &label.buffer, theme.text.0);
             }
             canvas.reset_clip();
@@ -2138,8 +2200,10 @@ fn draw_page(
             Some(current) if current != line => theme.dim.0,
             _ => theme.text.0,
         };
-        let face = if line == 0 { Face::Bold } else { Face::Regular };
-        LineStyle::whole(color, face)
+        match line {
+            0 => LineStyle::whole(color, Face::Bold),
+            _ => paragraph_style(page, line, color, theme.dim.0),
+        }
     });
     if cursor {
         area.draw_cursor(canvas, m, buffer, theme.text.0);
@@ -2217,8 +2281,101 @@ fn draw_context(
             l if l == linked_line || linked_line == 0 => theme.text.0,
             _ => theme.dim.0,
         };
-        LineStyle::plain(color)
+        paragraph_style(page, line, color, theme.dim.0)
     });
+}
+
+/// How paragraph `line` of `page` is drawn: as a table row or with its
+/// markdown.
+fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb) -> LineStyle {
+    let text = page.buffer().line(line);
+    if !page.is_table_row(line) {
+        return markdown_style(text, color, dim);
+    }
+    let next = page.buffer().lines().get(line + 1);
+    let header = next.is_some_and(|n| table::is_separator(n));
+    table_style(text, header, color, dim)
+}
+
+/// How table row `text` is drawn: pipes as dim rules, a separator row as
+/// a dim rule across, and cell text with its emphasis, bold in the
+/// `header` row.
+fn table_style(text: &str, header: bool, color: Rgb, dim: Rgb) -> LineStyle {
+    let rule = |cols: std::ops::Range<usize>, glyph| Span {
+        glyph: Some(glyph),
+        ..Span::new(cols, dim, Face::Regular)
+    };
+    let pipes = table::pipes(text);
+    let mut spans = Vec::new();
+    if table::is_separator(text) {
+        let last = pipes.len().saturating_sub(1);
+        for (i, &p) in pipes.iter().enumerate() {
+            let glyph = match i {
+                0 => RULE_LEFT,
+                i if i == last => RULE_RIGHT,
+                _ => RULE_CROSS,
+            };
+            spans.push(rule(p..p + 1, glyph));
+            let to = pipes.get(i + 1).copied().unwrap_or(text.chars().count());
+            spans.push(rule(p + 1..to, RULE_H));
+        }
+    } else {
+        spans.extend(pipes.iter().map(|&p| rule(p..p + 1, RULE_V)));
+        let base = Style {
+            bold: header,
+            ..Style::default()
+        };
+        for cell in table::cells(text) {
+            for run in markdown::inline_runs(text, cell.text, base) {
+                let face = Face::text(run.style.bold, run.style.italic);
+                spans.push(match run.syntax {
+                    true => Span::new(run.cols, dim, Face::Regular),
+                    false => Span {
+                        underline: run.style.underline,
+                        ..Span::new(run.cols, color, face)
+                    },
+                });
+            }
+        }
+    }
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
+}
+
+/// How paragraph `text` is drawn with its markdown: text in `color` with
+/// its emphasis and heading style, syntax characters in `dim` (a bullet's
+/// `-`, `*` or `+` as a `•`).
+fn markdown_style(text: &str, color: Rgb, dim: Rgb) -> LineStyle {
+    let paragraph = markdown::parse(text);
+    let bullet = match paragraph.block {
+        Block::Bullet { bullet } => Some(bullet),
+        _ => None,
+    };
+    let mut spans = Vec::with_capacity(paragraph.runs.len() + 2);
+    for run in paragraph.runs {
+        if run.syntax {
+            let mut syntax = |cols| spans.push(Span::new(cols, dim, Face::Regular));
+            match bullet.filter(|b| run.cols.contains(b)) {
+                Some(b) => {
+                    syntax(run.cols.start..b);
+                    spans.push(Span {
+                        glyph: Some(BULLET),
+                        ..Span::new(b..b + 1, dim, Face::Regular)
+                    });
+                    spans.push(Span::new(b + 1..run.cols.end, dim, Face::Regular));
+                }
+                None => syntax(run.cols),
+            }
+        } else {
+            let style = run.style;
+            spans.push(Span {
+                underline: style.underline,
+                ..Span::new(run.cols, color, Face::text(style.bold, style.italic))
+            });
+        }
+    }
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
 }
 
 /// The bar across the top while a section is expanded: surface, with a
@@ -2640,6 +2797,53 @@ mod tests {
     }
 
     #[test]
+    fn markdown_draws_syntax_dim_and_text_styled() {
+        let (text, dim) = (1, 2);
+        let spans = |line: &str| markdown_style(line, text, dim).spans;
+        let heading = spans("# Title *x*");
+        assert_eq!(heading[0], Span::new(0..2, dim, Face::Regular), "marker");
+        assert_eq!(heading[1].face, Face::Bold);
+        assert!(heading[1].underline, "h1 is underlined");
+        assert_eq!(heading[3].face, Face::BoldItalic, "emphasis adds to it");
+        let bullet = spans("  - item");
+        assert_eq!(
+            bullet.iter().map(|s| s.cols.clone()).collect::<Vec<_>>(),
+            [0..2, 2..3, 3..4, 4..8]
+        );
+        assert_eq!((bullet[1].glyph, bullet[1].color), (Some(BULLET), dim));
+        assert_eq!((bullet[3].face, bullet[3].color), (Face::Regular, text));
+        let plain = spans("a **b**");
+        assert_eq!(plain.len(), 4);
+        assert_eq!(plain[2].face, Face::Bold);
+        assert!(plain.iter().all(|s| !s.underline && s.glyph.is_none()));
+    }
+
+    #[test]
+    fn italic_faces_load_on_first_use() {
+        let mut fonts = fonts();
+        assert!(fonts.italic.is_none() && fonts.bold_italic.is_none());
+        let width = fonts.face(Face::Italic).glyph('M').advance;
+        assert!(fonts.italic.is_some());
+        assert!(fonts.bold_italic.is_none(), "only what is drawn");
+        assert_eq!(width, fonts.regular.glyph('M').advance, "monospace");
+        fonts.face(Face::BoldItalic);
+        assert!(fonts.bold_italic.is_some());
+    }
+
+    #[test]
+    fn list_items_hang_in_a_page() {
+        let mut doc = Document::new();
+        let id = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&id).unwrap();
+        page.insert("Title\n- word word word word word\nplain words words words");
+        let m = test_metrics();
+        let layout = page_layout(doc.page(&id).unwrap(), 12, &m);
+        assert_eq!(layout.lines[1].hang, 2, "under the item's text");
+        assert_eq!(layout.lines[2].hang, 0);
+        assert_eq!(layout.lines[0].hang, 0, "the title is not markdown");
+    }
+
+    #[test]
     fn an_empty_label_shows_a_hint_on_the_surface() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
@@ -2655,6 +2859,101 @@ mod tests {
         assert!(any_in(&pixels, w, rect, theme.info.0), "+label");
         assert!(!any_in(&pixels, w, rect, theme.border.0), "no frame");
         assert!(!any_in(&pixels, w, rect, theme.background.0));
+
+        // Focused, the box is left for the cursor.
+        let scene = Scene {
+            focus: Focus::Label(labels[0].link),
+            ..scene
+        };
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
+    }
+
+    #[test]
+    fn a_link_to_the_title_marks_the_whole_note() {
+        let (mut doc, root, child) = linked_document(&["first", "second"]);
+        doc.add_link((&root, 0), (&child, 1), "");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        let spans = screen.main_edge_spans(&scene, &layout);
+        let title = spans.iter().find(|s| s.kind == EdgeKind::Linked).unwrap();
+        let bands = screen.bands(&scene, Pane::Primary);
+        let last = bands.iter().find(|b| b.line == 2).unwrap();
+        assert!(
+            title.bottom >= last.bottom - 1.0,
+            "down to the last paragraph"
+        );
+    }
+
+    #[test]
+    fn tables_draw_rules_over_their_pipes_and_a_bold_header() {
+        let (text, dim): (Rgb, Rgb) = (1, 2);
+        let header = table_style("| a *b* |", true, text, dim).spans;
+        let glyphs: Vec<_> = header.iter().filter_map(|s| s.glyph).collect();
+        assert_eq!(glyphs, [RULE_V, RULE_V]);
+        let a = header.iter().find(|s| s.cols.contains(&2)).unwrap();
+        assert_eq!((a.face, a.color), (Face::Bold, text));
+        let b = header.iter().find(|s| s.cols.contains(&5)).unwrap();
+        assert_eq!(b.face, Face::BoldItalic);
+
+        let rule = table_style("|---|---|", false, text, dim).spans;
+        let glyphs: Vec<_> = rule.iter().map(|s| (s.cols.clone(), s.glyph)).collect();
+        assert_eq!(
+            glyphs,
+            [
+                (0..1, Some(RULE_LEFT)),
+                (1..4, Some(RULE_H)),
+                (4..5, Some(RULE_CROSS)),
+                (5..8, Some(RULE_H)),
+                (8..9, Some(RULE_RIGHT)),
+            ]
+        );
+        assert!(rule.iter().all(|s| s.color == dim));
+    }
+
+    #[test]
+    fn table_rows_stack_without_gaps_and_scroll_to_the_cursor() {
+        let mut doc = Document::new();
+        let id = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&id).unwrap();
+        let wide = format!("| {} |", "x".repeat(40));
+        page.insert(&format!("T\nbefore\n{wide}\n{wide}\nafter"));
+        page.set_cursor(Cursor { line: 3, col: 40 });
+        let m = test_metrics();
+        let layout = page_layout(doc.page(&id).unwrap(), 20, &m);
+        let [_, before, row1, row2, after] = &layout.lines[..] else {
+            unreachable!()
+        };
+        assert!(row1.top > before.bottom, "a gap before the table");
+        assert_eq!(row2.top, row1.bottom, "none between its rows");
+        assert!(after.top > row2.bottom);
+        assert_eq!(row1.rows.len(), 1, "not wrapped");
+        assert!(row1.cut.0 && row1.cut.1);
+        assert_eq!(row1.locate(40).1, 18, "the cursor in view");
+        assert_eq!(row2.rows, row1.rows, "the table scrolls as one");
+    }
+
+    #[test]
+    fn a_typed_label_is_in_the_text_color() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.set_label(link, "label");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let rect = screen.labels(&scene, &scene.layout())[0].rect;
+        let w = scene.width;
+        assert!(any_in(&pixels, w, rect, theme.text.0), "the label");
+        assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
     }
 
     #[test]
@@ -3158,10 +3457,14 @@ mod tests {
             !any_in(&pixels, w, right(mid), theme.border.0),
             "the header joins it"
         );
-        // Below it, beside the section's linked text, the edge is in the
-        // selection color.
+        // Below it, beside the section's linked text, the edge is in
+        // selection dashes.
         let below = header.bottom() + 5.0;
-        assert!(any_in(&pixels, w, right(below), theme.selection.0));
+        let beside = Rect {
+            h: 2.0 * DASH,
+            ..right(below)
+        };
+        assert!(any_in(&pixels, w, beside, theme.selection.0));
         // The header is bordered above and below.
         let rule = Rect {
             h: bw,
