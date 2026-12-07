@@ -51,6 +51,9 @@ const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 const STATUS_DURATION: Duration = Duration::from_secs(4);
 /// Lines scrolled per mouse-wheel notch.
 const WHEEL_LINES: f32 = 3.0;
+
+/// How much one wheel notch zooms the canvas view.
+const ZOOM_STEP: f32 = 1.15;
 /// Longest gap between the clicks of a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How much of a panel a click on its scrollbar track scrolls.
@@ -925,14 +928,13 @@ impl App {
             }
             MouseScrollDelta::PixelDelta(pos) => (-pos.x as f32, -pos.y as f32),
         };
-        if let Mode::Graph(view) = &mut self.mode {
-            // Shift turns the wheel sideways.
-            let (dx, dy) = if self.modifiers.shift_key() {
-                (dx + dy, 0.0)
-            } else {
-                (dx, dy)
-            };
-            view.pan(-dx, -dy);
+        if let Mode::Graph(view) = &self.mode {
+            // The wheel zooms about the pointer: up is in.
+            let notch = WHEEL_LINES * self.metrics.line_height();
+            let factor = ZOOM_STEP.powf(-(dx + dy) / notch);
+            let mut view = *view;
+            view.zoom_at(&self.scene(), factor, self.pointer_xy());
+            self.mode = Mode::Graph(view);
             self.request_redraw();
             return;
         }
