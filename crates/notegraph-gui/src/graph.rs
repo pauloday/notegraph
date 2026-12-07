@@ -31,7 +31,7 @@ const MIN_NODE_COLUMNS: usize = 12;
 const MIN_FONT_SIZE: f32 = 4.0;
 
 /// Side of the square cell each stipple dot sits in, in logical pixels.
-const STIPPLE_CELL: f32 = 12.0;
+const STIPPLE_CELL: f32 = 6.0;
 
 /// Side of a stipple dot, in logical pixels.
 const STIPPLE_DOT: f32 = 1.5;
@@ -478,23 +478,15 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     }
 }
 
-/// Dots of every theme color but the surface scattered over the window,
+/// Dots of the background and border colors scattered over the window,
 /// a layer per color: in each, about every other cell of a grid fixed to
 /// the canvas holds a dot, somewhere in it, the same each time.
 fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
     let m = scene.metrics;
-    let cell = m.px(STIPPLE_CELL).max(4.0);
+    let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0);
     let t = scene.theme;
-    let colors = [
-        t.background,
-        t.text,
-        t.dim,
-        t.border,
-        t.info,
-        t.selection,
-        t.important,
-    ];
+    let colors = [t.background, t.border];
     let first = |o: f32| (-o / cell).floor() as i64;
     let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
     let spread = cell - dot;

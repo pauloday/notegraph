@@ -403,9 +403,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 - **Canvas view (experimental).** "Map", first in the right-click menu
   (sharing its row with "Index…", a bar between them), replaces the
-  window with the canvas: the surface color stippled with dots of every
-  other theme color, a layer per color at the same density (a fixed
-  random pattern that pans with the canvas). Notes keep the arrangement
+  window with the canvas: the surface color densely stippled with dots
+  of `background` and of `border`, a layer each at the same density (a
+  fixed random pattern that pans with the canvas). Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
   canvas unit to a logical pixel at full size. It opens at full size,
