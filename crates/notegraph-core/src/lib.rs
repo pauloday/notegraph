@@ -15,6 +15,7 @@
 //! - [`markdown`]: the headings, list items and emphasis a paragraph is
 //!   drawn with.
 //! - [`settings`]: the user settings, their text view and its editor rules.
+//! - [`table`]: markdown pipe tables, kept aligned as they are edited.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 
 pub mod buffer;
@@ -25,6 +26,7 @@ pub mod jsoncanvas;
 pub mod markdown;
 pub mod page;
 pub mod settings;
+pub mod table;
 pub mod viewport;
 pub mod workspace;
 pub mod wrap;

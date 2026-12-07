@@ -58,6 +58,11 @@ pub enum EditCommand {
     /// Moves the cursor, extending the selection from where it started.
     Select(Motion),
     SelectAll,
+    /// Tab: to the next table cell, adding a row past the last. Plain
+    /// text ignores it.
+    NextCell,
+    /// Shift+Tab: to the previous table cell. Plain text ignores it.
+    PreviousCell,
     /// Reverts the last edit.
     Undo,
     /// Reapplies the last undone edit.
@@ -128,6 +133,9 @@ struct History {
     redo: Vec<Snapshot>,
     /// The kind of the last edit, while further edits may join its step.
     group: Option<Group>,
+    /// Set while an edit runs, so the edits it is made of are not
+    /// recorded on their own.
+    nested: bool,
 }
 
 impl History {
@@ -377,9 +385,15 @@ impl TextBuffer {
     /// it continues the last step's `group`. Changes that leave the text
     /// as it was record nothing.
     fn edit(&mut self, group: Option<Group>, change: impl FnOnce(&mut Self)) {
+        if self.history.nested {
+            change(self);
+            return;
+        }
         let joins = group.is_some_and(|g| g.continues(self.history.group));
         let before = (!joins).then(|| self.snapshot());
+        self.history.nested = true;
         change(self);
+        self.history.nested = false;
         if let Some(before) = before {
             if before.lines == self.lines && before.keys == self.keys {
                 return;
@@ -406,6 +420,48 @@ impl TextBuffer {
         self.anchor = snapshot.anchor;
         self.place(snapshot.cursor);
         self.history.group = None;
+    }
+
+    /// Runs `change` as one undo step, whatever edits it is made of.
+    pub fn step(&mut self, change: impl FnOnce(&mut Self)) {
+        self.edit(None, change);
+    }
+
+    /// Replaces the text of `line`, keeping its key, and drops the
+    /// selection. The cursor is kept, within the new text.
+    pub fn set_line(&mut self, line: usize, text: String) {
+        self.edit(None, |b| {
+            b.lines[line] = text;
+            b.anchor = None;
+            b.place(b.cursor);
+        });
+    }
+
+    /// Inserts a line with `text` and a new key before line `at`.
+    pub fn insert_line(&mut self, at: usize, text: String) {
+        self.edit(None, |b| {
+            let key = b.fresh_key();
+            b.lines.insert(at, text);
+            b.keys.insert(at, key);
+            b.anchor = None;
+            b.place(b.cursor);
+        });
+    }
+
+    /// Removes `line`, unless it is the only one; its key resolves to the
+    /// line before it (or after, for the first line) from then on.
+    pub fn remove_line(&mut self, line: usize) {
+        if self.lines.len() < 2 {
+            return;
+        }
+        self.edit(None, |b| {
+            b.lines.remove(line);
+            let gone = b.keys.remove(line);
+            let into = b.keys[line.saturating_sub(1)];
+            b.merge_keys(vec![gone], into);
+            b.anchor = None;
+            b.place(b.cursor);
+        });
     }
 
     /// Reverts the last edit, putting the cursor where it was before it.
@@ -450,11 +506,18 @@ impl TextBuffer {
     /// Applies one editing command. `Up`/`Down` move by whole lines; use
     /// [`crate::Page::apply`] to move by wrapped rows.
     pub fn apply(&mut self, command: EditCommand) {
+        self.apply_and(command, |_| {});
+    }
+
+    /// Applies `command` like [`Self::apply`]; if it edits the text, runs
+    /// `then` afterwards as part of the same undo step.
+    pub fn apply_and(&mut self, command: EditCommand, then: impl FnOnce(&mut Self)) {
         match command {
-            EditCommand::Insert(text) => self.insert(&text),
+            EditCommand::Insert(text) => self.insert_and(&text, then),
             EditCommand::Newline => self.edit(None, |b| {
                 b.remove_selection();
                 b.split_line();
+                then(b);
             }),
             EditCommand::Backspace => {
                 let group = self.selection().is_none().then_some(Group::Backspace);
@@ -462,6 +525,7 @@ impl TextBuffer {
                     if !b.remove_selection() {
                         b.delete_back();
                     }
+                    then(b);
                 });
             }
             EditCommand::Delete => {
@@ -470,8 +534,10 @@ impl TextBuffer {
                     if !b.remove_selection() {
                         b.delete_forward();
                     }
+                    then(b);
                 });
             }
+            EditCommand::NextCell | EditCommand::PreviousCell => {}
             EditCommand::Undo => {
                 self.undo();
             }
@@ -527,6 +593,12 @@ impl TextBuffer {
     /// Inserts `text` at the cursor, replacing the selection. Embedded
     /// newlines split lines.
     pub fn insert(&mut self, text: &str) {
+        self.insert_and(text, |_| {});
+    }
+
+    /// Inserts `text` like [`Self::insert`], then runs `then` as part of
+    /// the same undo step.
+    pub fn insert_and(&mut self, text: &str, then: impl FnOnce(&mut Self)) {
         let group = Group::typing(text).filter(|_| self.selection().is_none());
         self.edit(group, |b| {
             b.remove_selection();
@@ -538,6 +610,7 @@ impl TextBuffer {
                 b.split_line();
                 b.insert_inline(piece.strip_suffix('\r').unwrap_or(piece));
             }
+            then(b);
         });
     }
 
@@ -1135,5 +1208,38 @@ mod tests {
             big.insert(&chunk);
         }
         assert!(big.history.bytes() <= MAX_UNDO_BYTES);
+    }
+
+    #[test]
+    fn a_step_and_an_edit_with_a_follow_up_undo_at_once() {
+        let mut buf = TextBuffer::from_text("a\nb");
+        buf.step(|b| {
+            b.set_line(1, "B".into());
+            b.insert_line(2, "c".into());
+        });
+        assert_eq!(buf.text(), "a\nB\nc");
+        buf.apply_and(EditCommand::Insert("x".into()), |b| b.set_line(0, "z".into()));
+        assert_eq!(buf.text(), "z\nB\nc");
+        buf.undo();
+        assert_eq!(buf.text(), "a\nB\nc");
+        buf.undo();
+        assert_eq!(buf.text(), "a\nb");
+    }
+
+    #[test]
+    fn lines_keep_or_get_keys() {
+        let mut buf = TextBuffer::from_text("a\nb\nc");
+        let (b, c) = (buf.key(1), buf.key(2));
+        buf.set_line(1, "bee".into());
+        assert_eq!(buf.key(1), b);
+        buf.insert_line(1, "new".into());
+        assert_eq!(buf.line_of(b), Some(2));
+        assert!(![b, c].contains(&buf.key(1)));
+        buf.remove_line(2);
+        assert_eq!(buf.text(), "a\nnew\nc");
+        assert_eq!(buf.line_of(b), Some(1), "a removed line's key goes to the line before");
+        let mut one = TextBuffer::from_text("only");
+        one.remove_line(0);
+        assert_eq!(one.text(), "only");
     }
 }

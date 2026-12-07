@@ -17,7 +17,7 @@ pub struct Mods {
 /// `text` is the text the key produced (already composed for dead keys).
 /// Shift turns movement into selection; Ctrl moves by words, or to the
 /// start or end of the page with Home and End. Ctrl+Z undoes; Ctrl+Y and
-/// Ctrl+Shift+Z redo.
+/// Ctrl+Shift+Z redo. Tab and Shift+Tab move between table cells.
 pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditCommand> {
     let motion = match key {
         Key::Named(NamedKey::ArrowLeft) if mods.ctrl => Some(Motion::WordLeft),
@@ -43,6 +43,9 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
         Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
+        Key::Named(NamedKey::Tab) if mods.ctrl || mods.other => return None,
+        Key::Named(NamedKey::Tab) if mods.shift => EditCommand::PreviousCell,
+        Key::Named(NamedKey::Tab) => EditCommand::NextCell,
         Key::Character(c) if mods.ctrl && !mods.other => {
             return match c.to_ascii_lowercase().as_str() {
                 "z" if mods.shift => Some(EditCommand::Redo),
@@ -142,8 +145,6 @@ mod tests {
     fn control_characters_and_missing_text_are_ignored() {
         let escape = Key::Named(NamedKey::Escape);
         assert_eq!(command_for(&escape, Some("\u{1b}"), NONE), None);
-        let tab = Key::Named(NamedKey::Tab);
-        assert_eq!(command_for(&tab, Some("\t"), NONE), None);
         let shift = Key::Named(NamedKey::Shift);
         assert_eq!(command_for(&shift, None, NONE), None);
     }
@@ -225,5 +226,13 @@ mod tests {
             ..CTRL
         };
         assert_eq!(command_for(&character("z"), None, alt), None);
+    }
+
+    #[test]
+    fn tab_moves_between_table_cells() {
+        let tab = Key::Named(NamedKey::Tab);
+        assert_eq!(command_for(&tab, Some("\t"), NONE), Some(EditCommand::NextCell));
+        assert_eq!(command_for(&tab, None, SHIFT), Some(EditCommand::PreviousCell));
+        assert_eq!(command_for(&tab, None, CTRL), None);
     }
 }
