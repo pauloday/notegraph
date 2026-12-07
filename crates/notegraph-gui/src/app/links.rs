@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::window::CursorIcon;
@@ -112,10 +113,6 @@ impl App {
             _ => None,
         };
         let colors = self.color_choices(page.as_ref(), link);
-        let title = page
-            .as_ref()
-            .and_then(|id| self.file.document.page(id))
-            .map(|p| p.title().to_owned());
         let (width, height) = self.window_size();
         let menu = if page.is_none() && link.is_none() {
             // On the background: the recent notes, like the index.
@@ -131,15 +128,7 @@ impl App {
                 .collect();
             Menu::map_background(&notes, x, y, width, height, &self.metrics)
         } else {
-            Menu::map(
-                title.as_deref(),
-                &colors,
-                x,
-                y,
-                width,
-                height,
-                &self.metrics,
-            )
+            Menu::map(&colors, x, y, width, height, &self.metrics)
         };
         self.map = Some(view);
         self.mode = Mode::Menu { menu, page, link };
@@ -201,12 +190,19 @@ impl App {
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
-            MenuAction::Edit => {
-                if let Some(page) = page {
-                    self.map = None;
-                    self.map_note = None;
-                    self.open_page(&page, now);
-                }
+            MenuAction::Background => {
+                let current = self.settings.wallpaper.name();
+                let items = Wallpaper::NAMES
+                    .iter()
+                    .map(|n| PickItem::plain(*n))
+                    .collect();
+                let picker = Picker::new("Background:", items, false, "No such background")
+                    .with_value(current);
+                self.mode = Mode::PickNote {
+                    picker: Box::new(picker),
+                    purpose: Purpose::Wallpaper,
+                };
+                self.blink.restart(now);
             }
             MenuAction::Index if self.map.is_some() => {
                 let picker = self.note_picker("Find:", None, false);
@@ -325,6 +321,8 @@ impl App {
     /// A note was chosen in a note picker: a listed one, or a new title.
     pub(super) fn note_chosen(&mut self, purpose: Purpose, choice: Choice, now: Instant) {
         match (purpose, choice) {
+            (Purpose::Wallpaper, Choice::Item(name)) => self.set_wallpaper(&name),
+            (Purpose::Wallpaper, Choice::New(_)) => {}
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -340,6 +338,7 @@ impl App {
                             self.map = Some(view);
                         }
                     }
+                    Purpose::Wallpaper => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),

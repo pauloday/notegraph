@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::settings::Values;
+use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
@@ -104,6 +104,8 @@ enum Purpose {
     Link((NodeId, usize)),
     /// Centre the chosen note in the canvas view.
     Centre,
+    /// Make the chosen wallpaper the map's background.
+    Wallpaper,
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -1488,8 +1490,20 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         dim_others: parts.settings.dim_others,
         vim: parts.vim,
-        wallpaper: parts.settings.wallpaper,
+        wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode),
+    }
+}
+
+/// The background hovered or selected in its picker, previewed on the
+/// map behind it.
+fn previewed_wallpaper(mode: &Mode) -> Option<Wallpaper> {
+    match mode {
+        Mode::PickNote {
+            picker,
+            purpose: Purpose::Wallpaper,
+        } => Wallpaper::parse(&picker.previewed()?),
+        _ => None,
     }
 }
 

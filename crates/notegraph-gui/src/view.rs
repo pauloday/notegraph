@@ -93,9 +93,11 @@ const NOT_LINKED: &str = "not linked";
 const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
-const PIN_COLUMNS: usize = EDIT.len() + 1 + PIN.len() + 1;
+const PIN_COLUMNS: usize = EDIT.len() + LINK_GAP.len() + PIN.len() + 1;
 /// The link beside pin that opens a section's note in the main panel.
 const EDIT: &str = "edit";
+/// The space between the edit and pin links.
+const LINK_GAP: &str = "   ";
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -2233,7 +2235,7 @@ impl Screen {
                 let header = section.header;
                 let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(PIN);
                 let top = header.y + (header.h - m.line_height) / 2.0;
-                let edit_x = x - fonts.info.width(" ") - fonts.info.width(EDIT);
+                let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
                 for (text, x, hit) in [(PIN, x, Hit::Pin(i)), (EDIT, edit_x, Hit::Edit(i))] {
                     let hovered = *hover == hit;
                     let color = theme.info.0;
@@ -2608,7 +2610,7 @@ fn draw_top_bar(
     let text = if pinned { UNPIN } else { PIN };
     let x = top.right() - m.px(PADDING) - fonts.info.width(text);
     let y = top.y + (top.h - m.line_height) / 2.0;
-    let edit_x = x - fonts.info.width(" ") - fonts.info.width(EDIT);
+    let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
     top.clip(canvas);
     let mut links = Vec::new();
     for (text, x, hit) in [(text, x, Hit::TogglePin), (EDIT, edit_x, Hit::EditExpanded)] {
@@ -4081,6 +4083,10 @@ mod tests {
         let (hit, edit) = screen.pins[1].clone();
         assert_eq!(hit, Hit::Edit(0));
         assert!(edit.right() < rect.x, "edit before pin");
+        let gap = rect.x - edit.right();
+        let space = fonts.info.width(" ");
+        // Three spaces, less the slop around each link's clickable area.
+        assert!(gap >= 2.0 * space, "three spaces apart: {gap}");
         let (x, y) = (edit.x + 1.0, edit.y + edit.h / 2.0);
         assert_eq!(screen.hit(&scene, x, y), Hit::Edit(0));
 

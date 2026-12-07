@@ -24,7 +24,7 @@ const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
 const ARC_TILE: i64 = 14;
 /// Side of the starfield's cells, each with at most one bright star.
-const STAR_CELL: i64 = 23;
+const STAR_CELL: i64 = 30;
 
 /// The tones a texture is drawn in, as indices into [`colors`]: the
 /// background, surface and border colors, then the text, dim, info and
@@ -330,13 +330,13 @@ fn arcs(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Starfield: a sky of the text color strewn with faint stars in the dim
-/// color, thicker along a winding band like the Milky Way, and in most
-/// cells one brighter star in the background color, of five sizes from a
+/// color, thicker along a winding band like the Milky Way, and in about
+/// half the cells one brighter star in the background color, of five sizes from a
 /// single texel to a disc with a glow and long spikes, the bigger rarer.
 fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
     let (cx, cy) = (x.div_euclid(STAR_CELL), y.div_euclid(STAR_CELL));
     let h = hash(cx ^ 0x5f, cy);
-    if unit(h) < 0.75 {
+    if unit(h) < 0.45 {
         let star = (
             cx * STAR_CELL + 5 + (unit(h >> 16) * (STAR_CELL - 10) as f32) as i64,
             cy * STAR_CELL + 5 + (unit(h >> 32) * (STAR_CELL - 10) as f32) as i64,
@@ -347,7 +347,7 @@ fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
         }
     }
     let band = value_noise(x as f32 / 70.0, y as f32 / 70.0, 7);
-    let density = 0.006 + 0.03 * ((band - 0.45) / 0.3).clamp(0.0, 1.0);
+    let density = 0.002 + 0.012 * ((band - 0.45) / 0.3).clamp(0.0, 1.0);
     let speck = unit(hash(x ^ 0x3c3c, y));
     if speck < density * 0.12 {
         t.light

@@ -89,8 +89,8 @@ file, created if missing), by default
   `dim_others` and `vim` (click a value to switch it), `wallpaper` (the
   map's background, in the spirit of old tiled desktops: `starfield`
   (the default), `weave`, `stone`, `bubbles`, `arcs`, `granite`,
-  `static` or the old `stipple`; click it for
-  the next), `border_width`, eight
+  `static` or the old `stipple`; click it to pick one, or use
+  "Background…" in the map's right-click menu), `border_width`, eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
   settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to

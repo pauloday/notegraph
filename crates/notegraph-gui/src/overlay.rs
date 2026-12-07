@@ -30,8 +30,6 @@ pub enum MenuAction {
     Paste,
     /// Show every note on the 2D canvas.
     Map,
-    /// Leave the canvas view to edit the note the menu was opened on.
-    Edit,
     /// Make an empty note and open it.
     NewNote,
     /// Pick a note to open, most recently edited first.
@@ -55,6 +53,8 @@ pub enum MenuAction {
     LinkColor(Option<u8>),
     /// Centre the map on a note.
     Centre(NodeId),
+    /// Pick the map's background from a list.
+    Background,
 }
 
 /// Notes listed in the map background's menu, most recently edited
@@ -237,8 +237,8 @@ impl Menu {
             Entry::Separator,
             item("New note", "", MenuAction::NewNote, true),
             item("Open…", "", MenuAction::Open, true),
-            item("Settings", "", MenuAction::Settings, true),
             item("Help", "", MenuAction::Help, true),
+            item("Settings", "", MenuAction::Settings, true),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -271,11 +271,10 @@ impl Menu {
         }
     }
 
-    /// The canvas view's menu, opened on the note titled `title` (`None`
-    /// off the notes): edit it, find a note, start one, open a file or
-    /// change the settings.
+    /// The canvas view's menu on a note or label: find a note, recolor
+    /// the one under the pointer, start one, open a file, pick the
+    /// background or change the settings.
     pub fn map(
-        title: Option<&str>,
         colors: &ColorChoices,
         x: f32,
         y: f32,
@@ -292,22 +291,7 @@ impl Menu {
                 swatch: None,
             }])
         };
-        let edit = match title.map(str::trim) {
-            Some("") => "Edit untitled note".to_owned(),
-            Some(title) => format!("Edit \u{201c}{}\u{201d}", truncate(title, 24)),
-            None => "Edit note".to_owned(),
-        };
-        let mut entries = vec![
-            Entry::Items(vec![Item {
-                label: edit,
-                hint: "",
-                action: MenuAction::Edit,
-                enabled: title.is_some(),
-                swatch: None,
-            }]),
-            item("Index", MenuAction::Index),
-            Entry::Separator,
-        ];
+        let mut entries = vec![item("Index", MenuAction::Index), Entry::Separator];
         let colors = colors.rows();
         if !colors.is_empty() {
             entries.extend(colors);
@@ -316,8 +300,9 @@ impl Menu {
         entries.extend([
             item("New note", MenuAction::NewNote),
             item("Open…", MenuAction::Open),
-            item("Settings", MenuAction::Settings),
+            item("Background…", MenuAction::Background),
             item("Help", MenuAction::Help),
+            item("Settings", MenuAction::Settings),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -363,8 +348,9 @@ impl Menu {
             item("Index".into(), MenuAction::Index),
             item("New note".into(), MenuAction::NewNote),
             item("Open…".into(), MenuAction::Open),
-            item("Settings".into(), MenuAction::Settings),
+            item("Background…".into(), MenuAction::Background),
             item("Help".into(), MenuAction::Help),
+            item("Settings".into(), MenuAction::Settings),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -797,6 +783,13 @@ impl Picker {
         })
     }
 
+    /// The value shown as if chosen: the hovered entry's, else the
+    /// selected one's.
+    pub fn previewed(&self) -> Option<String> {
+        let index = self.hover.or(self.selected)?;
+        self.value_at(index)
+    }
+
     /// The value of the list entry at `index` (a position in the list).
     pub fn value_at(&self, index: usize) -> Option<String> {
         self.matches
@@ -1167,6 +1160,17 @@ mod tests {
     }
 
     #[test]
+    fn a_picker_previews_the_hovered_entry_else_the_selected_one() {
+        let items = ["a", "b", "c"].map(PickItem::plain).to_vec();
+        let mut picker = Picker::new("Pick:", items, false, "None").with_value("b");
+        assert_eq!(picker.previewed().as_deref(), Some("b"));
+        picker.set_hover(Some(2));
+        assert_eq!(picker.previewed().as_deref(), Some("c"));
+        picker.set_hover(None);
+        assert_eq!(picker.previewed().as_deref(), Some("b"));
+    }
+
+    #[test]
     fn menu_lists_every_command() {
         let m = metrics();
         let menu = Menu::new(&spec(), 10.0, 10.0, 800.0, 600.0, &m);
@@ -1184,8 +1188,8 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::NewNote,
                 MenuAction::Open,
-                MenuAction::Settings,
                 MenuAction::Help,
+                MenuAction::Settings,
             ]
         );
     }
@@ -1254,35 +1258,29 @@ mod tests {
     }
 
     #[test]
-    fn the_map_menu_edits_the_note_under_it_and_offers_the_file_commands() {
+    fn the_map_menu_offers_the_file_commands_with_settings_last() {
         let m = metrics();
         let actions = |menu: &Menu| -> Vec<_> {
             (0..menu.commands().count())
                 .filter_map(|i| menu.action(i))
                 .collect()
         };
-        let on_note = Menu::map(
-            Some("Rust"),
-            &ColorChoices::default(),
-            0.0,
-            0.0,
-            800.0,
-            600.0,
-            &m,
+        let menu = Menu::map(&ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(
+            actions(&menu),
+            [
+                MenuAction::Index,
+                MenuAction::NewNote,
+                MenuAction::Open,
+                MenuAction::Background,
+                MenuAction::Help,
+                MenuAction::Settings,
+            ]
         );
-        let rest = [
-            MenuAction::Index,
-            MenuAction::NewNote,
-            MenuAction::Open,
-            MenuAction::Settings,
-            MenuAction::Help,
-        ];
-        assert_eq!(actions(&on_note)[0], MenuAction::Edit);
-        assert_eq!(actions(&on_note)[1..], rest);
-        let (_, edit, _) = on_note.commands().next().unwrap();
-        assert_eq!(edit.label, "Edit \u{201c}Rust\u{201d}");
-        let off = Menu::map(None, &ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
-        assert_eq!(actions(&off), rest, "nothing to edit");
+        let background = Menu::map_background(&[], 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(actions(&background), actions(&menu));
+        let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
     }
 
     #[test]
@@ -1296,7 +1294,7 @@ mod tests {
         let actions: Vec<_> = (0..menu.commands().count())
             .filter_map(|i| menu.action(i))
             .collect();
-        assert_eq!(actions.len(), MAP_MENU_NOTES + 5);
+        assert_eq!(actions.len(), MAP_MENU_NOTES + 6);
         assert_eq!(actions[0], MenuAction::Centre(notes[0].0.clone()));
         assert_eq!(actions[MAP_MENU_NOTES], MenuAction::Index);
         let (_, first, _) = menu.commands().next().unwrap();
