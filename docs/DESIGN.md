@@ -119,7 +119,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
   `border` too, as thick as `border_width`; label boxes are not (see
-  *Labels*). Every dashed line in the app shares one pattern: 4-pixel
+  *Labels*). Separators in menus and dialogs are dashed `border` lines
+  as thick as `border_width`. Every dashed line in the app shares one pattern: 4-pixel
   dashes and gaps, aligned to the window so lines that meet line up.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
@@ -128,11 +129,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - Mouse gestures: a double-click on a note in the right panel opens it
-  in the main panel (in the canvas view, on a note not being typed
-  into, it brings that note to full size in the middle). A middle-button
-  press on a note in the editors switches to the canvas view at full
-  size, typing into that note with the text under the pointer kept
-  under it, and pans while the button is held.
+  in the main panel (in the canvas view it opens the note in the editor;
+  see below). A middle-button press on a note in the editors switches to
+  the canvas view at full size, typing into that note, with the
+  paragraph under the pointer centred on the pointer, and pans while the
+  button is held.
 - Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, in every editor (notes,
   link labels, settings, pickers). Each editor keeps its own history in
   the core `TextBuffer`: typing undoes a word (with its trailing spaces)
@@ -148,10 +149,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   the paragraphs it concerns (around a scrollbar thumb, where that joins
   the gutter):
   - left side: the main note's selected paragraph (the cursor's, or the
-    expanded link's main end) in dashes of `selection` and `border`, and
-    every other paragraph with links in solid `info`;
-  - right side: each section's linked paragraph in dashes of `selection`
-    and `border`, whether collapsed or expanded.
+    expanded link's main end) in dashes of `selection` and the note's
+    color (`border` if it has none), and every other paragraph with links
+    in dashes of its link's color (`info` if it has none) and the note's;
+  - right side: each section's linked paragraph in dashes of its link's
+    color (`info` if none) and the section note's, whether collapsed or
+    expanded.
 
   On either side, a link to a title runs beside the whole note, bridging
   blank lines in it but stopping at its last line of text.
@@ -207,7 +210,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
   links.
-  - Both ends of the link are marked on the outline in `selection` dashes
+  - Both ends of the link are marked on the outline in dashes
     (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
@@ -265,9 +268,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   row the link of the section (or label) under the pointer, or the
   expanded one. A note's color is the edge of the outline beside it:
   the main panel's side of the gutter, and each section's side (the
-  expanded note's while one is). A link's color takes the place of the
-  selection in the dashes beside its section's linked paragraph; a
-  hovered gutter mark still dashes in the selection. Colors are saved as
+  expanded note's while one is). A link's color takes the place of
+  `info` in the dashes beside its linked paragraphs; the selected
+  paragraph and a hovered gutter mark still dash in the selection. Colors are saved as
   JSON Canvas `color` fields on nodes and edges (`"1"` to `"6"`, or a
   `#rrggbb` color from another app, drawn as given).
   The page and paragraph are the ones under the pointer (main panel or a
@@ -480,10 +483,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   through `layout_with` so each note is as tall as what it shows), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
-  main note (the exit note), framed in `info`; the others are framed
-  in `border`. At full size every note is drawn as the editor draws it
+  main note (the exit note). Notes are framed in their color, else
+  `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
   (markdown and tables included).
-  - *Zoom.* The wheel zooms about the pointer; dragging the background
+  - *Zoom.* The wheel zooms about the pointer (over the note typed
+    into, it scrolls the canvas up and down instead); dragging the background
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
@@ -505,8 +509,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
-    A paragraph with a link has dashed `info` lines across the note
-    above and below it, and the frame beside it is solid `info`.
+    A paragraph with a link has dashed lines in its link's color
+    (`info` if none) across the note above and below it, and the frame
+    beside it is dashed in that color between the note's.
     Links of the main note are `info`, those of the note being typed
     into `selection`, the rest `dim`. They are drawn under the notes; a
     label sits over the middle of its curve in a box framed in the
@@ -518,22 +523,23 @@ prompt, verbatim). This document summarizes the design derived from it.
     in the canvas view) and "Settings", with the color rows of the
     editor's menu for the note or label under the pointer. Closing any
     returns to the canvas. A colored note is framed in its color, and a
-    colored link's curve and label are drawn in it, except that the note
-    being typed into and its links stay in the selection color.
+    colored link's curve and label are drawn in it, except that the links
+    of the note being typed into stay in the selection color.
   - *Editing.* While nothing has reflowed, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
-    becomes the main note, the one Esc returns to, and is framed in
-    `selection` meanwhile. Dragging selects, Shift+click extends, and
-    a double-click in the note typed into selects a word. The wheel
-    moves the canvas like a page while typing, instead of zooming.
-  - *Double-click* on any other note, at any zoom, brings it to full
-    size in the middle of the view to type into. Esc stops typing; zooming out
-    far enough to reflow stops it too.
+    becomes the main note, the one Esc returns to, and its frame is
+    dashed in `selection` between its own color meanwhile. Dragging
+    selects and Shift+click extends. The wheel over that note scrolls
+    the canvas like a page; over the background it still zooms.
+  - *Double-click* on a note, at any zoom, leaves the canvas with that
+    note open in the editor, the cursor where it was clicked (or kept,
+    when reflowed). Esc stops typing; zooming out far enough to reflow
+    stops it too.
   - Esc goes back.
 - **Vim keys** (setting `vim`, on by default) apply to the main panel and
   the expanded section; labels, pickers, the settings view and notes typed
   into on the map keep plain keys. The mode's letter (N, I or V) sits at
-  the foot of the gutter. The keys are turned into actions by the core
+  the foot of the gutter, in `dim`. The keys are turned into actions by the core
   `vim` module (`Vim::key`), which the app carries out with its own
   editing commands, clipboard and Escape:
   - normal mode: `h j k l`, `w b e`, `0 ^ $`, `gg G`, with a count

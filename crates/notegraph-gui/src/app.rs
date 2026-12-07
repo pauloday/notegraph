@@ -153,10 +153,9 @@ pub struct App {
     map: Option<GraphView>,
     /// The note being typed into in the canvas view.
     map_note: Option<NodeId>,
-    /// When the last left click on a note in the canvas view was, the
-    /// note, and whether it was not being typed into before, to detect
-    /// double-clicks.
-    map_last_click: Option<(Instant, NodeId, bool)>,
+    /// When the last left click on a note in the canvas view was, and
+    /// the note, to detect double-clicks.
+    map_last_click: Option<(Instant, NodeId)>,
     /// When the last left click on a note in the right panel was, and
     /// the note, to detect double-clicks that open it.
     note_last_click: Option<(Instant, NodeId)>,
@@ -897,7 +896,7 @@ impl App {
             p.move_to(cursor, false);
         }
         let mut view = GraphView::new(&self.scene());
-        view.align(&self.scene(), &page, cursor, (x, y));
+        view.align(&self.scene(), &page, line, (x, y));
         self.mode = Mode::Graph(view);
         self.map_note = Some(page);
         self.drag = Some(Target::Pan(x, y));
@@ -1014,30 +1013,30 @@ impl App {
         let first = self
             .map_last_click
             .take()
-            .filter(|(at, id, _)| now - *at < DOUBLE_CLICK && clicked.as_ref() == Some(id));
-        if let Some((_, id, fresh)) = first {
-            // A double-click on a note not being typed into brings it to
-            // the middle at full size to type into; in the note typed
-            // into, it selects a word.
-            if fresh || view.reflowed() {
-                self.leave_label();
-                self.open_page(&id, now);
-                let mut view = *view;
-                view.bring(&self.scene(), &id);
-                self.mode = Mode::Graph(view);
-                self.map_note = Some(id);
-            } else if let MapHit::Note(id, cursor) = hit {
-                if let Some(page) = self.file.document.page_mut(&id) {
-                    page.select_word(cursor);
+            .filter(|(at, id)| now - *at < DOUBLE_CLICK && clicked.as_ref() == Some(id));
+        if let Some((_, id)) = first {
+            // A double-click on a note edits it in the editor, the cursor
+            // where it was clicked.
+            self.leave_label();
+            self.map = None;
+            self.map_note = None;
+            self.mode = Mode::Normal;
+            self.open_page(&id, now);
+            if let (MapHit::Note(hit_id, cursor), Some(page)) =
+                (&hit, self.file.document.page_mut(&id))
+            {
+                if *hit_id == id {
+                    page.set_cursor(*cursor);
                 }
             }
+            self.focus = Focus::Pane(Pane::Primary);
             self.drag = None;
+            self.set_cursor_icon(CursorIcon::Text);
             self.after_input(now);
             return;
         }
         if let Some(id) = clicked {
-            let fresh = self.map_note.as_ref() != Some(&id);
-            self.map_last_click = Some((now, id, fresh));
+            self.map_last_click = Some((now, id));
         }
         match hit {
             MapHit::Note(id, cursor) => {
@@ -1187,14 +1186,18 @@ impl App {
         };
         if let Mode::Graph(view) = &self.mode {
             let mut view = *view;
-            if self.map_note.is_some() || self.label.is_some() {
-                // While typing, the wheel moves the canvas like a page.
+            let (x, y) = self.pointer_xy();
+            let over_note = self.map_note.is_some()
+                && view.note_at(&self.scene(), x, y).as_ref() == self.map_note.as_ref();
+            if over_note {
+                // Over the note being typed into, the wheel moves the canvas
+                // like a page.
                 view.pan(&self.scene(), -dx, -dy);
                 self.mode = Mode::Graph(view);
                 self.request_redraw();
                 return;
             }
-            // Otherwise it zooms about the pointer: up is in.
+            // Elsewhere it zooms about the pointer: up is in.
             let notch = WHEEL_LINES * self.metrics.line_height();
             let factor = ZOOM_STEP.powf(-(dx + dy) / notch);
             view.zoom_at(&self.scene(), factor, self.pointer_xy());

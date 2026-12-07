@@ -15,7 +15,7 @@ use crate::link::draw_link;
 use crate::overlay::{Confirm, Picker};
 use crate::view::{
     border_width, draw_chars, draw_scrollbar, truncate, BarPart, Fonts, Metrics, Rect, Scrollbar,
-    PADDING, SCROLLBAR,
+    DASH, PADDING, SCROLLBAR,
 };
 
 /// Space around the style dialog's contents, in logical pixels.
@@ -441,7 +441,8 @@ impl SettingsEditor {
         let title = truncate(title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
-        canvas.fill_rect(0, rule_y, width as i32, 1, theme.border.0);
+        let (bw, dash) = (border_width(m) as i32, m.px(DASH).max(1.0) as i32);
+        canvas.dashed_hline(0, width as i32, rule_y, bw, dash, theme.border.0);
     }
 }
 
