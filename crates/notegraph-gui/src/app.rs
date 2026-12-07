@@ -657,8 +657,10 @@ impl App {
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::Pan(x0, y0)) => {
                 let (x, y) = self.pointer_xy();
-                if let Mode::Graph(view) = &mut self.mode {
-                    view.pan(x - x0, y - y0);
+                if let Mode::Graph(view) = &self.mode {
+                    let mut view = *view;
+                    view.pan(&self.scene(), x - x0, y - y0);
+                    self.mode = Mode::Graph(view);
                     self.drag = Some(Target::Pan(x, y));
                     self.request_redraw();
                 }
