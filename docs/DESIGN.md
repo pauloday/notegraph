@@ -580,12 +580,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   - Esc goes back.
 - **Vim keys** (setting `vim`, on by default) apply to the main panel and
   the expanded section; labels, pickers, the settings view and notes typed
-  into on the map keep plain keys. The mode's letter (N, I or V) sits at
-  the top of the gutter, in `dim`; the gutter there is not a paragraph's
-  band, and the topmost band it covers (usually the title's) is reached
-  for a row just below it instead, where its `+` is drawn. Outside insert
-  mode the cursor is a block, a frame around the character cell, instead
-  of a bar. The keys are turned into actions by the core
+  into on the map keep plain keys. The cursor shows the mode: in normal
+  mode a block of `text` over its character cell with the character in
+  `background`, in insert mode a bar, in visual mode a block of
+  `selection` with the character in `text`. Each blinks like the bar.
+  There is no other mode indicator. The keys are turned into actions by the core
   `vim` module (`Vim::key`), which the app carries out with its own
   editing commands, clipboard and Escape:
   - normal mode: `h j k l`, `w b e`, `0 ^ $`, `gg G`, with a count
