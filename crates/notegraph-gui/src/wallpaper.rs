@@ -1,6 +1,6 @@
 //! The map's background textures, after the tiled desktop wallpapers of
-//! old: each a simple pattern (grain, weave, cobbles, bubbles, arcs,
-//! stars, speckles, snow) with enough randomness from a hash of where it
+//! old: each a simple pattern (weave, cobbles, bubbles, arcs, stars,
+//! speckles, snow) with enough randomness from a hash of where it
 //! is that it never visibly repeats. They are drawn on a grid of texels
 //! (a logical pixel each, so chunky on dense displays) fixed to the
 //! canvas, only in the theme's own colors (never the six canvas colors):
@@ -13,8 +13,6 @@ use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
 
-/// Side of a sandstone cloud, in texels.
-const SANDSTONE_SCALE: f32 = 23.0;
 /// Side of a weave square, in texels.
 const WEAVE_CELL: i64 = 15;
 /// Width of a woven strand, gap included, in texels.
@@ -22,9 +20,9 @@ const WEAVE_STRAND: i64 = 5;
 /// Spacing of the cobbles, in texels.
 const STONE_SPACING: f32 = 26.0;
 /// Spacing of the bubbles, in texels.
-const BUBBLE_SPACING: f32 = 13.0;
+const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
-const ARC_TILE: i64 = 8;
+const ARC_TILE: i64 = 14;
 /// Side of the starfield's cells, each with at most one bright star.
 const STAR_CELL: i64 = 23;
 
@@ -138,7 +136,6 @@ pub fn draw(
     origin: (f32, f32),
 ) {
     let shade: Shade = match wallpaper {
-        Wallpaper::Sandstone => sandstone,
         Wallpaper::Weave => weave,
         Wallpaper::Stone => stone,
         Wallpaper::Bubbles => bubbles,
@@ -160,27 +157,6 @@ pub fn draw(
     let rows = (last(height, origin.1) - y + 1) as usize;
     cache.cover(wallpaper, shade, (x, y), (columns, rows));
     canvas.fill_texels(texel, origin, |tx, ty| colors[cache.get(tx, ty) as usize]);
-}
-
-/// Cloudy grain: smooth noise at three sizes, dithered into the three
-/// tones, mostly the surface, with a sprinkle of single grains.
-fn sandstone(x: i64, y: i64, t: &Tones) -> u8 {
-    let (fx, fy) = (x as f32, y as f32);
-    let noise = 0.6 * value_noise(fx / SANDSTONE_SCALE, fy / SANDSTONE_SCALE, 1)
-        + 0.3 * value_noise(fx / 9.0, fy / 9.0, 2)
-        + 0.1 * value_noise(fx / 3.0, fy / 3.0, 3);
-    let grain = unit(hash(x, y ^ 0x5a5a));
-    let level = noise + (grain - 0.5) * 0.06;
-    // Past each threshold the dither fills in, to half for the dark tone
-    // and three quarters for the light one: no solid blotches.
-    let threshold = bayer(x, y);
-    if grain < 0.004 || threshold < ((0.34 - level) / 0.12).min(0.5) {
-        t.dark
-    } else if threshold < ((level - 0.66) / 0.12).min(0.75) {
-        t.light
-    } else {
-        t.base
-    }
 }
 
 /// Basket weave: squares of three strands, across and down in turn,
@@ -266,7 +242,7 @@ fn stone(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Bubbles: most of the small grid squares hold one, of a random size,
+/// Bubbles: about half the grid squares hold one, of a random size,
 /// ringed in the border color with a light rim and highlight up and left.
 fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
@@ -275,10 +251,10 @@ fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
     for j in gy - 1..=gy + 1 {
         for i in gx - 1..=gx + 1 {
             let h = hash(i ^ 0x2b, j);
-            if unit(h) > 0.7 {
+            if unit(h) > 0.55 {
                 continue;
             }
-            let r = 2.0 + 4.0 * unit(h >> 16).powi(2);
+            let r = 3.0 + 10.0 * unit(h >> 16).powi(3);
             let c = (
                 (i as f32 + 0.5) * s + (unit(h >> 32) - 0.5) * (s - 2.0 * r),
                 (j as f32 + 0.5) * s + (unit(h >> 44) - 0.5) * (s - 2.0 * r),
@@ -293,7 +269,7 @@ fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
             if (d - r).abs() < 0.7 {
                 return if toward > 0.35 { t.light } else { t.dark };
             }
-            let spot = (r * 0.2).max(0.6);
+            let spot = (r * 0.18).max(0.8);
             let (sx, sy) = (dx + 0.45 * r, dy + 0.45 * r);
             if sx * sx + sy * sy < spot * spot {
                 return t.light;
@@ -332,24 +308,20 @@ fn arcs(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Starfield: a sky of the text color strewn with faint stars in the dim
-/// color, thicker along a winding band like the Milky Way, and in some
-/// cells one bright star in the background color, the brightest with a
-/// dim glow round it.
+/// color, thicker along a winding band like the Milky Way, and in most
+/// cells one brighter star in the background color, of five sizes from a
+/// single texel to a disc with a glow and long spikes, the bigger rarer.
 fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
     let (cx, cy) = (x.div_euclid(STAR_CELL), y.div_euclid(STAR_CELL));
     let h = hash(cx ^ 0x5f, cy);
-    if unit(h) < 0.6 {
+    if unit(h) < 0.75 {
         let star = (
-            cx * STAR_CELL + 2 + (unit(h >> 16) * (STAR_CELL - 4) as f32) as i64,
-            cy * STAR_CELL + 2 + (unit(h >> 32) * (STAR_CELL - 4) as f32) as i64,
+            cx * STAR_CELL + 5 + (unit(h >> 16) * (STAR_CELL - 10) as f32) as i64,
+            cy * STAR_CELL + 5 + (unit(h >> 32) * (STAR_CELL - 10) as f32) as i64,
         );
-        let (dx, dy) = ((x - star.0).abs(), (y - star.1).abs());
-        let big = unit(h >> 48) < 0.25;
-        match (dx, dy) {
-            (0, 0) => return t.light,
-            (0, 1) | (1, 0) if big => return t.light,
-            (0, 2) | (2, 0) | (1, 1) if big => return t.faint,
-            _ => {}
+        let size = star_size(unit(h >> 48));
+        if let Some(tone) = star_texel(size, x - star.0, y - star.1, t) {
+            return tone;
         }
     }
     let band = value_noise(x as f32 / 70.0, y as f32 / 70.0, 7);
@@ -361,6 +333,42 @@ fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
         t.faint
     } else {
         t.ink
+    }
+}
+
+/// A bright star's size, 0 to 4, from a random `pick`: most are small.
+fn star_size(pick: f32) -> u8 {
+    match pick {
+        p if p < 0.4 => 0,
+        p if p < 0.68 => 1,
+        p if p < 0.86 => 2,
+        p if p < 0.96 => 3,
+        _ => 4,
+    }
+}
+
+/// The tone of the texel (`dx`, `dy`) from the centre of a star of
+/// `size`, or `None` past it: a single texel; one with a dim glow; a
+/// cross with a glow; a diamond with short spikes; a disc with a glow
+/// and long spikes.
+fn star_texel(size: u8, dx: i64, dy: i64, t: &Tones) -> Option<u8> {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    let (manhattan, axis) = (ax + ay, ax == 0 || ay == 0);
+    let (core, glow, spike) = match size {
+        0 => (0, 0, 0),
+        1 => (0, 1, 0),
+        2 => (1, 2, 2),
+        3 => (2, 3, 4),
+        _ => (2, 4, 6),
+    };
+    if manhattan <= core && (axis || size >= 3) {
+        Some(t.light)
+    } else if (manhattan <= glow && ax.max(ay) <= glow - 1 + i64::from(axis))
+        || (axis && manhattan <= spike)
+    {
+        Some(t.faint)
+    } else {
+        None
     }
 }
 
@@ -455,8 +463,7 @@ mod tests {
 
     #[test]
     fn every_texture_is_mostly_surface_with_both_other_tones() {
-        let textures: [(&str, Shade); 7] = [
-            ("sandstone", sandstone),
+        let textures: [(&str, Shade); 6] = [
             ("weave", weave),
             ("stone", stone),
             ("bubbles", bubbles),
@@ -495,6 +502,22 @@ mod tests {
             "{light} bright, {faint} faint"
         );
         assert_eq!(base + dark, 0.0);
+    }
+
+    #[test]
+    fn stars_come_in_five_sizes_each_bigger_than_the_last() {
+        let texels = |size: u8| {
+            (-8..=8)
+                .flat_map(|y| (-8..=8).map(move |x| (x, y)))
+                .filter(|&(x, y)| star_texel(size, x, y, &TONES).is_some())
+                .count()
+        };
+        let counts: Vec<_> = (0..5).map(texels).collect();
+        assert_eq!(counts[0], 1);
+        assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
+        let sizes: std::collections::BTreeSet<u8> =
+            (0..100).map(|i| star_size(i as f32 / 100.0)).collect();
+        assert_eq!(sizes.len(), 5);
     }
 
     #[test]

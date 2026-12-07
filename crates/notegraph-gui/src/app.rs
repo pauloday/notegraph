@@ -1035,7 +1035,7 @@ impl App {
             self.after_input(now);
             return;
         }
-        if let Some(id) = clicked {
+        if let Some(id) = clicked.clone() {
             self.map_last_click = Some((now, id));
         }
         match hit {
@@ -1066,7 +1066,15 @@ impl App {
                 self.focus = Focus::Label(link);
             }
             MapHit::Nothing => {
+                // Zoomed out, a click on a note selects it, and dragging
+                // pans either way.
                 self.map_note = None;
+                if let Some(id) = clicked.filter(|_| view.reflowed()) {
+                    if self.workspace.primary() != Some(&id) {
+                        self.open_page(&id, now);
+                    }
+                    self.map_note = Some(id);
+                }
                 self.leave_label();
                 self.drag = Some(Target::Pan(x, y));
             }
@@ -1202,8 +1210,8 @@ impl App {
             let factor = ZOOM_STEP.powf(-(dx + dy) / notch);
             view.zoom_at(&self.scene(), factor, self.pointer_xy());
             if view.reflowed() {
-                // Text no longer all shown is not typed into.
-                self.map_note = None;
+                // Labels are hidden; the note stays selected, though its
+                // text, no longer all shown, is not typed into.
                 self.leave_label();
             }
             self.mode = Mode::Graph(view);
@@ -1384,7 +1392,7 @@ impl App {
                 } else if let Some(id) = self.map_note.clone() {
                     if escape {
                         self.map_note = None;
-                    } else {
+                    } else if !view.reflowed() {
                         self.map_key(&id, view.columns(&self.scene()), event, now);
                     }
                 } else if escape {

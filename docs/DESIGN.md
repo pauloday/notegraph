@@ -349,8 +349,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `wallpaper` (`stipple`, `sandstone`, `weave`, `stone`, `bubbles`,
-    `arcs`, `starfield`, `granite` or `static`, default `sandstone`): the map's background (see **Canvas
+  - `wallpaper` (`stipple`, `weave`, `stone`, `bubbles`, `arcs`,
+    `starfield`, `granite` or `static`, default `starfield`): the map's background (see **Canvas
     view**). Like true/false settings it is not typed: a click on its line
     picks the next.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
@@ -445,7 +445,7 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Canvas view (experimental).** "Map", first in the right-click menu
   (sharing its row with "Index", a bar between them), replaces the
   window with the canvas, drawn on the wallpaper the `wallpaper`
-  setting picks (default `sandstone`). The textures are in the spirit of
+  setting picks (default `starfield`). The textures are in the spirit of
   old tiled desktop wallpapers: a pattern, randomized by a hash of where
   it is, so it never visibly repeats. They are fixed to the canvas, so
   they pan with it, and don't scale with zoom. Except stipple, each is
@@ -453,21 +453,21 @@ prompt, verbatim). This document summarizes the design derived from it.
   in the theme's own colors (never the canvas colors): mostly `surface`,
   `background` and `border`, with 4×4 ordered dithering for the tones
   between:
-  - `sandstone`: smooth noise at three sizes, dithered: pale clouds and
-    grain, at most half-dithered so there are no solid blotches.
   - `weave`: a basket weave of three-strand squares, across and down in
     turn, each strand lit on one edge, shaded where it passes under, and
     mottled by its own random amount.
   - `stone`: cobbles, the cells of one random point per grid square
     (Voronoi), grooved, with rims lit up and left and half shaded down
     and right; some stones a dithered shade lighter or darker.
-  - `bubbles`: most squares of a 13-texel grid hold a small bubble of
-    random size (radius 2–6), ringed with a lit rim and a highlight.
-  - `arcs`: Truchet tiles 8 texels square, two quarter circles each,
+  - `bubbles`: about half the squares of a 30-texel grid hold a bubble
+    of random size, ringed with a lit rim and a highlight.
+  - `arcs`: Truchet tiles 14 texels square, two quarter circles each,
     turned at random so they join into winding grooves with a lit edge.
   - `starfield`: a sky of `text` with faint `dim` stars, thicker along
-    a winding band of smooth noise, and in some 23-texel cells one bright
-    star of `background`, the brightest a cross with a `dim` glow.
+    a winding band of smooth noise, and in three in four 23-texel cells
+    one bright star of `background`, of five sizes, the bigger rarer: a
+    texel, one with a `dim` glow, a cross with a glow, a diamond with
+    short spikes, a disc with a glow and long spikes.
   - `granite`: dense grains, fine noise mixed with smooth noise at two
     sizes, in `border` and `background` crystals, with flecks of
     `selection` in about one texel in 250.
@@ -508,8 +508,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     rows of each paragraph cut with a `…`, leaving empty paragraphs out.
     Just past 60% a paragraph keeps up to six rows, and fewer the
     further out, down to one where the text shrinks again, so notes
-    shorten gradually. Paragraphs are striped meanwhile, every other one
-    filled in `selection` (a table is one stripe). Once a note is as
+    shorten gradually. Once a note is as
     narrow as 12 columns, or as the longest word of any title after its
     `# `, the text shrinks with the canvas again, down to 4 logical
     pixels, which caps the zoom out; full size caps the zoom in. Smaller
@@ -522,10 +521,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     A paragraph with a link has dashed lines in its link's color
     (`info` if none) across the note above and below it, and the frame
     beside it is dashed in that color between the note's.
-    Links of the main note are `info`, those of the note being typed
-    into `selection`, the rest `dim`. They are drawn under the notes; a
-    label sits over the middle of its curve in a box framed in the
-    link's color, in the info face and the link's color.
+    Links of the main note are `info`, the rest `dim`; those of the
+    selected note (the one typed into) are dashed in `selection` between
+    that color, and so are their label boxes' frames. They are drawn
+    under the notes; a label sits over the middle of its curve in a box
+    framed in the link's color, padded by 8 logical pixels, in the info
+    face and `text`.
   - *Menu.* Right-click shows "Edit “title”" for the note under the
     pointer, which leaves the canvas with that note open in the main
     panel; "Index", a picker whose choice is centred in the view; then
@@ -533,8 +534,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     in the canvas view) and "Settings", with the color rows of the
     editor's menu for the note or label under the pointer. Closing any
     returns to the canvas. A colored note is framed in its color, and a
-    colored link's curve and label are drawn in it, except that the links
-    of the note being typed into stay in the selection color.
+    colored link's curve and label box are drawn in it.
   - *Editing.* While nothing has reflowed, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
@@ -543,8 +543,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     the canvas like a page; over the background it still zooms.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
-    when reflowed). Esc stops typing; zooming out far enough to reflow
-    stops it too.
+    when reflowed). Esc stops typing. Zoomed out far enough to reflow,
+    the selected note stays selected but is not typed into, and a click
+    on a note selects it (a drag from it still pans).
   - Esc goes back.
 - **Vim keys** (setting `vim`, on by default) apply to the main panel and
   the expanded section; labels, pickers, the settings view and notes typed

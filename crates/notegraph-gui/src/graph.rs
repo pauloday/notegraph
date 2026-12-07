@@ -20,9 +20,12 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_page, page_layout, paragraph_link_color, summary_layout,
-    truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
+    truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
+
+/// Space between a label's frame and its text, in logical pixels.
+const MAP_LABEL_PAD: f32 = 8.0;
 
 /// Width of a note at full size, in logical pixels: wider than the file
 /// saves, so more of each paragraph fits.
@@ -333,7 +336,7 @@ impl GraphView {
         for edge in labelled {
             let r = label_rect(edge, m);
             if r.contains(x, y) {
-                let col = ((x - r.x - m.px(LABEL_PAD)) / grid.advance())
+                let col = ((x - r.x - m.px(MAP_LABEL_PAD)) / grid.advance())
                     .round()
                     .max(0.0);
                 let col = (col as usize).min(edge.label.chars().count());
@@ -503,10 +506,9 @@ impl GraphView {
             let color = scene.document.link(e.link)?.color.as_deref()?;
             theme.canvas_color(color)
         };
+        let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
         let edge_color = |e: &Edge| {
-            if editing.note.is_some_and(|n| e.touches(n)) {
-                theme.selection.0
-            } else if let Some(color) = link_color(e) {
+            if let Some(color) = link_color(e) {
                 color.0
             } else if e.primary {
                 theme.info.0
@@ -514,11 +516,17 @@ impl GraphView {
                 theme.dim.0
             }
         };
-        for edge in &edges {
-            draw_curve(canvas, edge, frame_width(m), edge_color(edge), &window);
-        }
         let (bw, pad) = (frame_width(m), tm.px(NODE_PAD));
         let dash = m.px(DASH).max(1.0);
+        // A selected note's links are dashed in the selection between
+        // their own color, like its frame.
+        let stroke = |e: &Edge| Stroke {
+            color: edge_color(e),
+            dashes: selected(e).then_some((theme.selection.0, dash)),
+        };
+        for edge in &edges {
+            draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
+        }
         for node in &nodes {
             let rect = node.rect;
             let visible = rect.intersect(&window);
@@ -549,10 +557,7 @@ impl GraphView {
                 origin: rect.y + pad,
                 clip: inner.intersect(&window),
             };
-            if self.reflowed() {
-                draw_stripes(canvas, page, &area, &inner, theme.selection.0);
-            }
-            let cursor = edited && editing.cursor;
+            let cursor = edited && editing.cursor && !self.reflowed();
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
@@ -565,7 +570,12 @@ impl GraphView {
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
-            r.fill(canvas, edge_color(edge));
+            let Stroke { color, dashes } = stroke(edge);
+            r.fill(canvas, color);
+            if let Some((on, dash)) = dashes {
+                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+                canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
+            }
             let inner = Rect {
                 x: r.x + bw,
                 y: r.y + bw,
@@ -575,7 +585,7 @@ impl GraphView {
             inner.fill(canvas, theme.background.0);
             let grid = tm.info_grid();
             let text = truncate(&edge.label, LABEL_MAX_COLUMNS);
-            let (x, y) = (r.x + tm.px(LABEL_PAD), r.y + tm.px(LABEL_PAD));
+            let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
             draw_chars(
                 canvas,
                 fonts.face(Face::Info),
@@ -583,7 +593,7 @@ impl GraphView {
                 &text,
                 x,
                 y,
-                edge_color(edge),
+                theme.text.0,
             );
             if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
                 if editing.cursor {
@@ -659,34 +669,6 @@ fn paragraph_bands(area: &TextArea) -> Vec<(usize, f32, f32)> {
         .collect()
 }
 
-/// Every other shown paragraph of `page`, as laid out in `area`, filled
-/// in `color` across `band` (a note's inside), from the middle of the gap
-/// above it to the middle of the gap below; the first stays clear. A
-/// table's rows are one band.
-fn draw_stripes(canvas: &mut Canvas, page: &Page, area: &TextArea, band: &Rect, color: Rgb) {
-    area.clip.clip(canvas);
-    let mut striped = true;
-    let mut previous: Option<usize> = None;
-    for (line, top, bottom) in paragraph_bands(area) {
-        let one_table =
-            previous.is_some_and(|above| page.table_at(above).is_some_and(|t| t.contains(&line)));
-        previous = Some(line);
-        if !one_table {
-            striped = !striped;
-        }
-        if striped {
-            Rect {
-                x: band.x,
-                y: top,
-                w: band.w,
-                h: bottom - top,
-            }
-            .fill(canvas, color);
-        }
-    }
-    canvas.reset_clip();
-}
-
 /// Marks each paragraph of `page` with a link, as laid out in `area`, in
 /// its link's color (info if it has none): dashed lines across `inside`
 /// above and below it, and the note's `frame` (its edges `thickness`
@@ -749,7 +731,7 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
 pub fn label_rect(edge: &Edge, m: &Metrics) -> Rect {
     let grid = m.info_grid();
     let chars = edge.label.chars().count().clamp(1, LABEL_MAX_COLUMNS);
-    let pad = m.px(LABEL_PAD);
+    let pad = m.px(MAP_LABEL_PAD);
     let (w, h) = (
         chars as f32 * grid.advance() + 2.0 * pad,
         grid.line_height() + 2.0 * pad,
@@ -763,8 +745,16 @@ pub fn label_rect(edge: &Edge, m: &Metrics) -> Rect {
     }
 }
 
+/// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes
+/// of their color (each the given length along the curve) between it.
+#[derive(Debug, Clone, Copy)]
+struct Stroke {
+    color: Rgb,
+    dashes: Option<(Rgb, f32)>,
+}
+
 /// Draws `edge` as a line `width` thick, if any of it is in `window`.
-fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: &Rect) {
+fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, window: &Rect) {
     let xs = edge.points.map(|p| p.0);
     let ys = edge.points.map(|p| p.1);
     let (x0, x1) = (
@@ -796,8 +786,16 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     // pixel centres keep a straight run from jittering a pixel either way.
     let size = width as i32;
     let back = (size - 1) / 2;
+    let mut along = 0.0;
+    let mut last = edge.at(0.0);
     for i in 0..=steps {
         let (x, y) = edge.at(i as f32 / steps as f32);
+        along += (x - last.0).hypot(y - last.1);
+        last = (x, y);
+        let color = match stroke.dashes {
+            Some((on, dash)) if ((along / dash) as u32).is_multiple_of(2) => on,
+            _ => stroke.color,
+        };
         let (x, y) = (x.floor() as i32 - back, y.floor() as i32 - back);
         canvas.fill_rect(x, y, size, size, color);
     }
