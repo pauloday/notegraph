@@ -49,6 +49,8 @@ pub enum MenuAction {
     /// Give the note the menu was opened on a canvas preset color, `1` to
     /// `6`, or none.
     NoteColor(Option<u8>),
+    /// Show the help page.
+    Help,
     /// The same for the link the menu was opened on.
     LinkColor(Option<u8>),
 }
@@ -228,6 +230,7 @@ impl Menu {
             item("New note", "", MenuAction::NewNote, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
+            item("Help", "", MenuAction::Help, true),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -306,6 +309,7 @@ impl Menu {
             item("New note", MenuAction::NewNote),
             item("Open…", MenuAction::Open),
             item("Settings", MenuAction::Settings),
+            item("Help", MenuAction::Help),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -1120,6 +1124,7 @@ mod tests {
                 MenuAction::NewNote,
                 MenuAction::Open,
                 MenuAction::Settings,
+                MenuAction::Help,
             ]
         );
     }
@@ -1209,6 +1214,7 @@ mod tests {
             MenuAction::NewNote,
             MenuAction::Open,
             MenuAction::Settings,
+            MenuAction::Help,
         ];
         assert_eq!(actions(&on_note)[0], MenuAction::Edit);
         assert_eq!(actions(&on_note)[1..], rest);

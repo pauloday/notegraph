@@ -49,7 +49,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   (pages and undirected, labelled paragraph links), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
-  and styled runs), `jsoncanvas` (file format and node layout).
+  and styled runs), `jsoncanvas` (file format and node layout), `vim`
+  (modal keys to editing actions, and the search patterns).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -343,6 +344,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     section's instead, and the main note is not dimmed. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
+  - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
+    the main note and sections with vim keys; see **Vim keys** below.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
@@ -499,6 +502,32 @@ prompt, verbatim). This document summarizes the design derived from it.
     size in the middle of the view to type into. Esc stops typing; zooming out
     far enough to reflow stops it too.
   - Esc goes back.
+- **Vim keys** (setting `vim`, on by default) apply to the main panel and
+  the expanded section; labels, pickers, the settings view and notes typed
+  into on the map keep plain keys. The mode's letter (N, I or V) sits at
+  the foot of the gutter. The keys are turned into actions by the core
+  `vim` module (`Vim::key`), which the app carries out with its own
+  editing commands, clipboard and Escape:
+  - normal mode: `h j k l`, `w b e`, `0 ^ $`, `gg G`, with a count
+    (`3w`); `i a I A o O` insert; `x X D C s`; `p P` put (after `yy` or
+    `dd`, as a paragraph of its own below or above); `u` and Ctrl+R; `d`,
+    `c`, `y` with a motion, or doubled for whole paragraphs; Esc is the
+    app's Escape (collapse a section, drop an empty note). Other keys and
+    Ctrl chords (Ctrl+C, Ctrl+S, the arrows) work as without vim.
+  - visual mode (`v`): motions extend the selection; `y d x c s p` act on
+    it.
+  - `/` and `?` search forward and back from the cursor, wrapping; `n`
+    and `N` repeat. The pattern, shown in the status box while typed, is a
+    small regex with no library: `.` any character, `*` repeats the one
+    before, `^` and `$` anchor to the paragraph, `\` escapes; it ignores
+    case unless it has a capital.
+  - Ctrl+H, Ctrl+L, Ctrl+J and Ctrl+K work with vim on or off: to the main
+    panel; to the right panel (expanding its first section); to the next
+    and previous section while one is expanded, else to the main note's
+    next and previous linked paragraph.
+- **Help** (last in both right-click menus) shows the mouse and key
+  bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
+  and any other key or a click closes it.
 
 ## Text rendering
 

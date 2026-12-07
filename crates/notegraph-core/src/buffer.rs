@@ -33,6 +33,8 @@ pub enum Motion {
     WordLeft,
     /// To the end of the next word.
     WordRight,
+    /// To the start of the next word (vim's `w`).
+    NextWord,
     LineStart,
     LineEnd,
     /// To the start of the buffer.
@@ -574,6 +576,7 @@ impl TextBuffer {
             Motion::Down => self.move_vertical(1),
             Motion::WordLeft => self.place(self.word_left()),
             Motion::WordRight => self.place(self.word_right()),
+            Motion::NextWord => self.place(self.next_word()),
             Motion::LineStart => self.place(Cursor {
                 col: 0,
                 ..self.cursor
@@ -769,6 +772,28 @@ impl TextBuffer {
             i += 1;
         }
         Cursor { line, col: i }
+    }
+
+    /// The start of the next word: past the rest of this one and the gap
+    /// after it, onto the next line if this one has no more words.
+    fn next_word(&self) -> Cursor {
+        let Cursor { mut line, col } = self.cursor;
+        let chars: Vec<char> = self.lines[line].chars().collect();
+        let mut i = col;
+        while i < chars.len() && is_word(chars[i]) {
+            i += 1;
+        }
+        loop {
+            let chars: Vec<char> = self.lines[line].chars().collect();
+            while i < chars.len() && !is_word(chars[i]) {
+                i += 1;
+            }
+            if i < chars.len() || line + 1 >= self.lines.len() {
+                return Cursor { line, col: i };
+            }
+            line += 1;
+            i = 0;
+        }
     }
 
     fn move_vertical(&mut self, delta: isize) {
@@ -1003,6 +1028,17 @@ mod tests {
         buf.apply(EditCommand::Insert("goodbye".into()));
         assert_eq!(buf.text(), "goodbye world");
         assert_eq!(buf.selection(), None);
+    }
+
+    #[test]
+    fn next_word_goes_to_the_start_of_the_next_word_across_lines() {
+        let mut buf = TextBuffer::from_text("one, two\n  three");
+        buf.apply(EditCommand::Move(Motion::NextWord));
+        assert_eq!(buf.cursor(), at(0, 5));
+        buf.apply(EditCommand::Move(Motion::NextWord));
+        assert_eq!(buf.cursor(), at(1, 2), "past the line end and indent");
+        buf.apply(EditCommand::Move(Motion::NextWord));
+        assert_eq!(buf.cursor(), at(1, 7), "the end of the last word");
     }
 
     #[test]
