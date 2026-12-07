@@ -7,7 +7,7 @@
 //!   scrollbar on the right. It scrolls until its text is gone, so a note
 //!   can be read from the top of the window;
 //! - the **gutter**, five columns wide. Hovering it beside a main
-//!   paragraph shows a `+link` button, which adds a link to it. The info
+//!   paragraph shows a `+` button, which adds a link to it. The info
 //!   line at its right edge runs beside each section's linked text.
 //!   Marked paragraphs get dotted lines above and below them across their
 //!   editor;
