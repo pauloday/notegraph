@@ -11,7 +11,9 @@ use winit::window::CursorIcon;
 use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
-use crate::overlay::{Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+use crate::overlay::{
+    Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker, MAP_MENU_NOTES,
+};
 
 use crate::view::{Expanded, Focus, Hit, Pane, Side};
 
@@ -115,15 +117,30 @@ impl App {
             .and_then(|id| self.file.document.page(id))
             .map(|p| p.title().to_owned());
         let (width, height) = self.window_size();
-        let menu = Menu::map(
-            title.as_deref(),
-            &colors,
-            x,
-            y,
-            width,
-            height,
-            &self.metrics,
-        );
+        let menu = if page.is_none() && link.is_none() {
+            // On the background: the recent notes, like the index.
+            let notes: Vec<_> = self
+                .workspace
+                .recent()
+                .into_iter()
+                .take(MAP_MENU_NOTES)
+                .filter_map(|id| {
+                    let title = self.file.document.page(&id)?.title().to_owned();
+                    Some((id, title))
+                })
+                .collect();
+            Menu::map_background(&notes, x, y, width, height, &self.metrics)
+        } else {
+            Menu::map(
+                title.as_deref(),
+                &colors,
+                x,
+                y,
+                width,
+                height,
+                &self.metrics,
+            )
+        };
         self.map = Some(view);
         self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
@@ -172,6 +189,13 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
+            MenuAction::Centre(page) => {
+                let scene = self.scene();
+                if let Some(mut view) = self.map {
+                    view.centre_on(&scene, &page);
+                    self.map = Some(view);
+                }
+            }
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
             MenuAction::Cut => self.copy_selection(true, now),

@@ -2,7 +2,7 @@
 //! the searchable picker, the settings editor and the status message.
 
 use notegraph_core::fuzzy;
-use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
+use notegraph_core::{EditCommand, Motion, NodeId, TextBuffer, Theme};
 
 use crate::canvas::Canvas;
 use crate::editor::{LineStyle, TextArea, TextLayout};
@@ -53,7 +53,15 @@ pub enum MenuAction {
     Help,
     /// The same for the link the menu was opened on.
     LinkColor(Option<u8>),
+    /// Centre the map on a note.
+    Centre(NodeId),
 }
+
+/// Notes listed in the map background's menu, most recently edited
+/// first; the rest are in the index.
+pub const MAP_MENU_NOTES: usize = 10;
+/// Characters of a note's title shown in that list.
+const MAP_MENU_TITLE: usize = 30;
 
 /// "Delete “title”…", naming the note it deletes.
 fn delete_item(title: Option<&str>) -> Entry {
@@ -314,6 +322,53 @@ impl Menu {
         Self::place(entries, x, y, width, height, m)
     }
 
+    /// The canvas background's menu: the most recently edited `notes`
+    /// (id and title), like the index, to centre the map on, then
+    /// "Index" for the rest and the file commands.
+    pub fn map_background(
+        notes: &[(NodeId, String)],
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        m: &Metrics,
+    ) -> Self {
+        let item = |label: String, action| {
+            Entry::Items(vec![Item {
+                label,
+                hint: "",
+                action,
+                enabled: true,
+                swatch: None,
+            }])
+        };
+        let mut entries: Vec<Entry> = notes
+            .iter()
+            .take(MAP_MENU_NOTES)
+            .map(|(id, title)| {
+                let title = match title.trim() {
+                    "" => "Untitled",
+                    title => title,
+                };
+                item(
+                    truncate(title, MAP_MENU_TITLE),
+                    MenuAction::Centre(id.clone()),
+                )
+            })
+            .collect();
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        entries.extend([
+            item("Index".into(), MenuAction::Index),
+            item("New note".into(), MenuAction::NewNote),
+            item("Open…".into(), MenuAction::Open),
+            item("Settings".into(), MenuAction::Settings),
+            item("Help".into(), MenuAction::Help),
+        ]);
+        Self::place(entries, x, y, width, height, m)
+    }
+
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.rect.contains(x, y)
     }
@@ -377,6 +432,11 @@ impl Menu {
         let changed = self.hover != hover;
         self.hover = hover;
         changed
+    }
+
+    /// The action of the item under the pointer, if it is enabled.
+    pub fn hovered(&self) -> Option<MenuAction> {
+        self.action(self.hover?)
     }
 
     pub fn action(&self, item: usize) -> Option<MenuAction> {
@@ -1223,6 +1283,27 @@ mod tests {
         assert_eq!(edit.label, "Edit \u{201c}Rust\u{201d}");
         let off = Menu::map(None, &ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
         assert_eq!(actions(&off), rest, "nothing to edit");
+    }
+
+    #[test]
+    fn the_map_backgrounds_menu_lists_recent_notes_to_centre_on() {
+        let m = metrics();
+        let notes: Vec<(NodeId, String)> = (0..14)
+            .map(|i| (NodeId::generate(), format!("Note {i}")))
+            .chain([(NodeId::generate(), "  ".into())])
+            .collect();
+        let menu = Menu::map_background(&notes, 0.0, 0.0, 800.0, 900.0, &m);
+        let actions: Vec<_> = (0..menu.commands().count())
+            .filter_map(|i| menu.action(i))
+            .collect();
+        assert_eq!(actions.len(), MAP_MENU_NOTES + 5);
+        assert_eq!(actions[0], MenuAction::Centre(notes[0].0.clone()));
+        assert_eq!(actions[MAP_MENU_NOTES], MenuAction::Index);
+        let (_, first, _) = menu.commands().next().unwrap();
+        assert_eq!(first.label, "Note 0");
+        let few = Menu::map_background(&notes[14..], 0.0, 0.0, 800.0, 600.0, &m);
+        let (_, blank, _) = few.commands().next().unwrap();
+        assert_eq!(blank.label, "Untitled");
     }
 
     #[test]

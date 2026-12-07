@@ -503,7 +503,7 @@ impl GraphView {
             }
         }
         let link_color = |e: &Edge| {
-            let color = scene.document.link(e.link)?.color.as_deref()?;
+            let color = scene.link_color(e.link)?;
             theme.canvas_color(color)
         };
         let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
@@ -537,7 +537,7 @@ impl GraphView {
                 continue;
             };
             let edited = editing.note == Some(&node.page);
-            let colored = page.color().and_then(|c| theme.canvas_color(c));
+            let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
             rect.fill(canvas, frame);
             if edited {

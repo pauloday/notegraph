@@ -272,7 +272,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   `info` in the dashes beside its linked paragraphs; the selected
   paragraph and a hovered gutter mark still dash in the selection. Colors are saved as
   JSON Canvas `color` fields on nodes and edges (`"1"` to `"6"`, or a
-  `#rrggbb` color from another app, drawn as given).
+  `#rrggbb` color from another app, drawn as given). Hovering a swatch
+  previews it: the note or link is drawn in it while the menu is open
+  (`Scene::recolor`), and keeps its own unless the swatch is clicked.
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
@@ -538,7 +540,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     under the notes; a label sits over the middle of its curve in a box
     framed in the link's color, padded by 8 logical pixels, in the info
     face and `text`.
-  - *Menu.* Right-click shows "Edit “title”" for the note under the
+  - *Menu.* Right-click on the background lists the ten most recently
+    edited notes, like the index (a click centres the view on one), then
+    "Index" for the rest, "New note", "Open…", "Settings" and "Help".
+    Right-click on a note or label shows "Edit “title”" for the note under the
     pointer, which leaves the canvas with that note open in the main
     panel; "Index", a picker whose choice is centred in the view; then
     "New note" (made, centred and typed into), "Open…" (the file opens
