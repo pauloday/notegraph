@@ -123,7 +123,7 @@ impl Menu {
         let mut entries = vec![
             Entry::Items(vec![
                 command("Map", "", MenuAction::Map, true),
-                command("Index…", "", MenuAction::Index, true),
+                command("Index", "", MenuAction::Index, true),
             ]),
             Entry::Separator,
             item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
@@ -194,7 +194,7 @@ impl Menu {
                 enabled: title.is_some(),
             }]),
             Entry::Items(vec![Item {
-                label: "Index…".to_owned(),
+                label: "Index".to_owned(),
                 hint: "",
                 action: MenuAction::Index,
                 enabled: true,
@@ -1051,7 +1051,7 @@ mod tests {
         let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
         let map = menu.item_at(at_col(1.0), y, &m);
         assert_eq!(map.and_then(|i| menu.action(i)), Some(MenuAction::Map));
-        // "Map | Index…": Index starts at column 6.
+        // "Map | Index": Index starts at column 6.
         let index = menu.item_at(at_col(7.0), y, &m);
         assert_eq!(index.and_then(|i| menu.action(i)), Some(MenuAction::Index));
         let near_bar = menu.item_at(at_col(4.0), y, &m);
