@@ -367,7 +367,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
     - `1. ` and `1) ` numbers.
 
-    Wrapped rows of a heading or list item hang under its text.
+    Wrapped rows of a heading or list item hang under its text. Enter
+    after a list item's marker starts the next item with the same marker
+    and indent (the next number); Enter on an empty item removes its
+    marker, ending the list.
   - Italic and bold italic use the family's own faces (else its upright
     ones, slanted). They are loaded the first time a note draws them,
     about 0.5 MB with both, so notes without emphasis never pay for them.

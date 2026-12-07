@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
 use crate::id::NodeId;
+use crate::markdown;
 use crate::table::{self, Spot};
 use crate::wrap::{column_in_row, locate, wrap};
 
@@ -135,6 +136,7 @@ impl Page {
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
                 self.table_newline()
             }
+            EditCommand::Newline if self.list_newline() => {}
             EditCommand::Backspace if self.backspace_in_table() => {}
             EditCommand::Delete if self.delete_in_table() => {}
             other => {
@@ -280,6 +282,37 @@ impl Page {
 
     /// Enter in a table row: adds a row below. On an empty last row, ends
     /// the table instead: the row becomes an empty paragraph.
+    /// Enter in a list item, after its marker: an empty item ends the
+    /// list, leaving an empty paragraph; otherwise the next paragraph
+    /// starts a new item with the same marker (the next number, for a
+    /// numbered item). Returns whether it did either.
+    fn list_newline(&mut self) -> bool {
+        let Cursor { line, col } = self.cursor();
+        if line == 0 || self.buffer.selection().is_some() {
+            return false;
+        }
+        let text = self.buffer.line(line);
+        let Some(marker) = next_list_marker(text) else {
+            return false;
+        };
+        let length = markdown::parse(text).hang;
+        if col < length {
+            return false;
+        }
+        let empty = text.chars().skip(length).all(char::is_whitespace);
+        self.buffer.step(|b| {
+            if empty {
+                b.set_line(line, String::new());
+                b.set_cursor(Cursor { line, col: 0 });
+            } else {
+                b.newline();
+                b.insert(&marker);
+            }
+        });
+        self.preferred_column = None;
+        true
+    }
+
     fn table_newline(&mut self) {
         self.buffer.step(|b| {
             let line = b.cursor().line;
@@ -517,6 +550,28 @@ fn add_row(buffer: &mut TextBuffer, line: usize) {
     buffer.insert_line(at, table::EMPTY_ROW.to_owned());
     buffer.set_cursor(Cursor { line: at, col: 1 });
     realign(buffer);
+}
+
+/// The marker the list item after one in `text` starts with, with its
+/// indent and the space after it: the same bullet, or the next number.
+/// `None` if `text` is not a list item.
+fn next_list_marker(text: &str) -> Option<String> {
+    let paragraph = markdown::parse(text);
+    let marker: String = text.chars().take(paragraph.hang).collect();
+    match paragraph.block {
+        markdown::Block::Bullet { .. } => Some(marker),
+        markdown::Block::Numbered => {
+            let indent = marker.len() - marker.trim_start().len();
+            let digits: String = marker[indent..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            let number: u64 = digits.parse().ok()?;
+            let rest = &marker[indent + digits.len()..];
+            Some(format!("{}{}{rest}", &marker[..indent], number + 1))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -769,5 +824,36 @@ mod tests {
         p.set_cursor(at(1, 7));
         p.apply(EditCommand::Delete, 90);
         assert_eq!(lines(&p), ["| a   |", "| b   |"]);
+    }
+
+    #[test]
+    fn enter_in_a_list_item_continues_the_list() {
+        let mut p = page("T", &["- milk", "  9. eggs", "* "]);
+        p.set_cursor(at(1, 6));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(2), "- ");
+        assert_eq!(p.cursor(), at(2, 2));
+        p.insert("bread");
+        p.set_cursor(at(3, 9));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(4), "  10. ");
+        assert_eq!(p.cursor(), at(4, 6));
+        // One undo takes the new item away whole.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.buffer().line_count(), 5);
+        assert_eq!(p.buffer().line(3), "  9. eggs");
+    }
+
+    #[test]
+    fn enter_on_an_empty_list_item_ends_the_list() {
+        let mut p = page("T", &["- milk", "- "]);
+        p.set_cursor(at(2, 2));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().lines(), ["T", "- milk", ""]);
+        assert_eq!(p.cursor(), at(2, 0));
+        // Before the marker, and outside lists, Enter splits as usual.
+        p.set_cursor(at(1, 0));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().lines(), ["T", "", "- milk", ""]);
     }
 }
