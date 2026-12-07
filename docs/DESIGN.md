@@ -591,7 +591,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     next and previous linked paragraph.
 - **Help** (above Settings, last in every right-click menu) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
-  and any other key or a click closes it.
+  and any other key or a click closes it. The text is an item to a line,
+  wrapped to fit (further rows hang two columns under their item). The
+  same text, all `dim` with bold headings, fills the right panel under
+  "Notes linked to this paragraph appear here." while the main
+  paragraph has no links.
 
 ## Text rendering
 

@@ -2197,12 +2197,24 @@ impl Screen {
             panel.clip(canvas);
             let pad = m.px(PADDING);
             let max = ((panel.w - 2.0 * pad) / m.advance).max(1.0) as usize;
-            let lines = ["Notes linked to this", "paragraph appear here."];
-            for (i, text) in lines.iter().enumerate() {
+            // The hint, then a blank row and the help, all dim with
+            // bold headings.
+            let hint = ["Notes linked to this", "paragraph appear here.", ""];
+            let hint = hint.iter().map(|text| (false, text.to_string()));
+            let rows = hint.chain(crate::help::wrapped(max));
+            for (i, (heading, text)) in rows.enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height;
-                let text = truncate(text, max);
+                if top > panel.bottom() {
+                    break;
+                }
+                let text = truncate(&text, max);
                 let x = panel.x + pad;
-                draw_chars(canvas, &mut fonts.regular, m, &text, x, top, theme.dim.0);
+                let font = if heading {
+                    fonts.title()
+                } else {
+                    &mut fonts.regular
+                };
+                draw_chars(canvas, font, m, &text, x, top, theme.dim.0);
             }
             canvas.reset_clip();
             return pins;
