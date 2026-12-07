@@ -39,6 +39,32 @@ pub struct LineSpec {
     pub unwrapped: Option<usize>,
     /// Take no space and show nothing: a line left out of a summary.
     pub hidden: bool,
+    /// Show at most this many wrapped rows, with a `…` after the last
+    /// when some are left out. For summaries.
+    pub max_rows: Option<usize>,
+}
+
+/// The first `max` of a line's wrapped `rows`, the last shortened by a
+/// char if it fills its `width` (less `hang` after the first row), so a
+/// `…` fits after it.
+fn cut_rows(
+    mut rows: Vec<Range<usize>>,
+    max: usize,
+    width: usize,
+    hang: usize,
+) -> Vec<Range<usize>> {
+    rows.truncate(max);
+    let room = if max > 1 {
+        width.saturating_sub(hang)
+    } else {
+        width
+    };
+    if let Some(last) = rows.last_mut() {
+        if last.len() >= room && last.end > last.start {
+            last.end -= 1;
+        }
+    }
+    rows
 }
 
 /// Drawn where an unwrapped line is cut off.
@@ -144,6 +170,7 @@ impl TextLayout {
                 gap,
                 unwrapped,
                 hidden,
+                max_rows,
             } = spec(line);
             if hidden {
                 lines.push(LineBox {
@@ -170,7 +197,15 @@ impl TextLayout {
                     }
                     (vec![shown], (left, right))
                 }
-                None => (wrap_hanging(buffer.line(line), width, hang), (false, false)),
+                None => {
+                    let rows = wrap_hanging(buffer.line(line), width, hang);
+                    match max_rows {
+                        Some(max) if rows.len() > max.max(1) => {
+                            (cut_rows(rows, max.max(1), width, hang), (false, true))
+                        }
+                        _ => (rows, (false, false)),
+                    }
+                }
             };
             let bottom = y + rows.len() as f32 * m.line_height();
             lines.push(LineBox {
@@ -409,16 +444,19 @@ impl TextArea<'_> {
     ) {
         let shown = &line.rows[0];
         let (left, right) = line.cut;
+        let end = line.rows[line.rows.len() - 1].end;
+        let (last_row, end_vcol) = line.locate(end);
         let ends = [
             (
                 left,
                 shown.start.saturating_sub(1),
                 line.inset.columns.saturating_sub(1),
+                0,
             ),
-            (right, shown.end, line.inset.columns + shown.len()),
+            (right, end, end_vcol, last_row),
         ];
-        let top = self.row_top(line, 0, m);
-        for (_, hidden, vcol) in ends.into_iter().filter(|e| e.0) {
+        for (_, hidden, vcol, row) in ends.into_iter().filter(|e| e.0) {
+            let top = self.row_top(line, row, m);
             // Padding is in no span: it takes the rules' color.
             let span = spans
                 .iter()
@@ -633,5 +671,27 @@ mod tests {
         assert_eq!(line.column_at(0, 0), 8, "the ellipsis");
         assert_eq!(line.column_at(0, 3), 10);
         assert_eq!(line.locate(2), (0, 1), "scrolled out: the edge");
+    }
+
+    #[test]
+    fn max_rows_cuts_a_wrapped_line_with_room_for_its_ellipsis() {
+        let buffer = TextBuffer::from_text("aaaa bbbb cccc dddd");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 5, &m, |_| LineSpec {
+            max_rows: Some(2),
+            ..LineSpec::default()
+        });
+        let line = &layout.lines[0];
+        // "bbbb " fills its row, so it gives up a char for the `…`.
+        assert_eq!(line.rows, vec![0..5, 5..9]);
+        assert_eq!(line.cut, (false, true));
+        assert_eq!(layout.height, 2.0 * m.line_height());
+        // A line that fits is left whole.
+        let layout = TextLayout::new(&buffer, 5, &m, |_| LineSpec {
+            max_rows: Some(4),
+            ..LineSpec::default()
+        });
+        assert_eq!(layout.lines[0].cut, (false, false));
+        assert_eq!(layout.lines[0].rows.len(), 4);
     }
 }

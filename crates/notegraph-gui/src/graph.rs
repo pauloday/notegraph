@@ -41,6 +41,10 @@ const MIN_VISIBLE_PX: f32 = 60.0;
 /// their text; zoomed out further, they show a summary.
 const REFLOW_ZOOM: f32 = 0.6;
 
+/// The most rows of a paragraph a summary shows, just zoomed out past
+/// [`REFLOW_ZOOM`]; fewer further out.
+const SUMMARY_MAX_ROWS: usize = 6;
+
 /// The smallest text the canvas view zooms out to, in logical pixels.
 const MIN_FONT_SIZE: f32 = 4.0;
 
@@ -233,7 +237,7 @@ impl GraphView {
             .document
             .pages()
             .iter()
-            .map(|page| (page.id(), self.content(page, columns, m)))
+            .map(|page| (page.id(), self.content(scene, page, columns, m)))
             .collect();
         let heights: HashMap<&NodeId, f32> = texts
             .iter()
@@ -351,11 +355,23 @@ impl GraphView {
         text_columns(self.node_width(scene), m.px(NODE_PAD), m)
     }
 
+    /// How many rows of each paragraph a summary shows: from
+    /// [`SUMMARY_MAX_ROWS`] just past [`REFLOW_ZOOM`] down to one at
+    /// [`text_zoom`] and beyond, so notes shorten gradually.
+    pub fn summary_rows(&self, scene: &Scene) -> usize {
+        let low = text_zoom(scene);
+        if low >= REFLOW_ZOOM {
+            return 1;
+        }
+        let share = ((self.zoom - low) / (REFLOW_ZOOM - low)).clamp(0.0, 1.0);
+        1 + (share * (SUMMARY_MAX_ROWS - 1) as f32).round() as usize
+    }
+
     /// What a note shows at this zoom: all of it until reflowed, then a
     /// summary.
-    fn content(&self, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
+    fn content(&self, scene: &Scene, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
         if self.reflowed() {
-            summary_layout(page, columns, m)
+            summary_layout(page, columns, self.summary_rows(scene), m)
         } else {
             page_layout(page, columns, m)
         }
@@ -412,7 +428,10 @@ impl GraphView {
     /// links, the notes over them, then the links' labels. The note being
     /// edited and its links are in the selection color, the main note and
     /// its links info, and others dim; a label's text takes its link's
-    /// color. Zoomed out, dotted lines part a note's paragraphs.
+    /// color. A paragraph with a link has dotted info lines above and
+    /// below it, and the frame beside it is info. Zoomed out, a note's
+    /// paragraphs are striped, every other one
+    /// in the selection color.
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
         let theme = scene.theme;
         let tm = self.text_metrics(scene);
@@ -485,12 +504,14 @@ impl GraphView {
                 origin: rect.y + pad,
                 clip: inner.intersect(&window),
             };
+            if self.reflowed() {
+                draw_stripes(canvas, page, &area, &inner, theme.selection.0);
+            }
             let cursor = edited && editing.cursor;
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
-            if self.reflowed() {
-                let width = rect.w - 2.0 * pad;
-                draw_separators(canvas, page, &area, width, &tm, bw, theme.border.0);
-            }
+            let dot = tm.px(DOT).max(bw);
+            let marks = (&rect, &inner);
+            draw_link_marks(canvas, scene, page, &area, marks, (bw, dot), theme.info.0);
         }
         let labelled = edges
             .iter()
@@ -570,39 +591,91 @@ pub fn text_zoom(scene: &Scene) -> f32 {
     ((needed + 0.5) / (NODE_WIDTH as f32 * unit)).min(REFLOW_ZOOM)
 }
 
-/// Dotted lines `width` long across the gaps between `page`'s shown
-/// paragraphs, as laid out in `area`; a table's rows are not parted.
-fn draw_separators(
-    canvas: &mut Canvas,
-    page: &Page,
-    area: &TextArea,
-    width: f32,
-    m: &Metrics,
-    thickness: f32,
-    color: Rgb,
-) {
+/// Each shown paragraph of a note laid out in `area` (its title left
+/// out): its line and the screen heights of the middles of the gaps above
+/// and below it (the text's end, for the last).
+fn paragraph_bands(area: &TextArea) -> Vec<(usize, f32, f32)> {
     let shown: Vec<_> = area
         .layout
         .lines
         .iter()
-        .skip(1)
         .filter(|l| l.bottom > l.top)
         .collect();
-    let dot = m.px(DOT).max(thickness) as i32;
+    (1..shown.len())
+        .map(|i| {
+            let line = shown[i];
+            let top = (shown[i - 1].bottom + line.top) / 2.0;
+            let bottom = match shown.get(i + 1) {
+                Some(below) => (line.bottom + below.top) / 2.0,
+                None => area.layout.height,
+            };
+            let screen = |y: f32| (area.origin + y).round();
+            (line.line, screen(top), screen(bottom))
+        })
+        .collect()
+}
+
+/// Every other shown paragraph of `page`, as laid out in `area`, filled
+/// in `color` across `band` (a note's inside), from the middle of the gap
+/// above it to the middle of the gap below; the first stays clear. A
+/// table's rows are one band.
+fn draw_stripes(canvas: &mut Canvas, page: &Page, area: &TextArea, band: &Rect, color: Rgb) {
     area.clip.clip(canvas);
-    for pair in shown.windows(2) {
-        let (above, below) = (pair[0], pair[1]);
-        let one_table = page
-            .table_at(above.line)
-            .is_some_and(|t| t.contains(&below.line));
-        if one_table {
-            continue;
+    let mut striped = true;
+    let mut previous: Option<usize> = None;
+    for (line, top, bottom) in paragraph_bands(area) {
+        let one_table =
+            previous.is_some_and(|above| page.table_at(above).is_some_and(|t| t.contains(&line)));
+        previous = Some(line);
+        if !one_table {
+            striped = !striped;
         }
-        let y = area.origin + ((above.bottom + below.top - thickness) / 2.0).round();
-        let (x0, x1) = (area.x as i32, (area.x + width) as i32);
-        canvas.dotted_hline(x0, x1, y as i32, thickness as i32, dot, color);
+        if striped {
+            Rect {
+                x: band.x,
+                y: top,
+                w: band.w,
+                h: bottom - top,
+            }
+            .fill(canvas, color);
+        }
     }
     canvas.reset_clip();
+}
+
+/// Marks each paragraph of `page` with a link, as laid out in `area`:
+/// dotted lines in `color` across `inside` above and below it, and the
+/// note's `frame` (its edges `thickness` wide) solid in `color` beside it.
+fn draw_link_marks(
+    canvas: &mut Canvas,
+    scene: &Scene,
+    page: &Page,
+    area: &TextArea,
+    (frame, inside): (&Rect, &Rect),
+    (thickness, dot): (f32, f32),
+    color: Rgb,
+) {
+    let linked = scene.document.linked_lines(page.id());
+    let (x0, x1) = (inside.x as i32, inside.right() as i32);
+    let t = thickness as i32;
+    for (_, top, bottom) in paragraph_bands(area)
+        .into_iter()
+        .filter(|(line, _, _)| linked.contains(line))
+    {
+        area.clip.clip(canvas);
+        canvas.dotted_hline(x0, x1, top as i32 - t / 2, t, dot as i32, color);
+        canvas.dotted_hline(x0, x1, bottom as i32 - t / 2, t, dot as i32, color);
+        canvas.reset_clip();
+        for x in [frame.x, frame.right() - thickness] {
+            Rect {
+                x,
+                y: top,
+                w: thickness,
+                h: bottom - top,
+            }
+            .fill(canvas, color);
+        }
+    }
 }
 
 /// Columns of text in a note frame `w` pixels wide.

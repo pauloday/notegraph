@@ -678,17 +678,20 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 /// no gaps and never wrap; one too wide is scrolled sideways to keep the
 /// cursor in view while it is in the table.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-    note_layout(page, columns, m, false)
+    note_layout(page, columns, m, None)
 }
 
 /// A page laid out as a summary, as the zoomed-out canvas view shows it:
-/// the whole title, then the first row of each paragraph, cut with a `…`
-/// where it does not fit. Empty paragraphs are left out.
-pub fn summary_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-    note_layout(page, columns, m, true)
+/// the whole title, then the first `rows` rows of each paragraph, cut
+/// with a `…` where more do not fit. Empty paragraphs are left out.
+pub fn summary_layout(page: &Page, columns: usize, rows: usize, m: &Metrics) -> TextLayout {
+    note_layout(page, columns, m, Some(rows))
 }
 
-fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: bool) -> TextLayout {
+/// `page` laid out to edit, or as a summary showing at most `summary`
+/// rows of each paragraph.
+fn note_layout(page: &Page, columns: usize, m: &Metrics, rows: Option<usize>) -> TextLayout {
+    let summary = rows.is_some();
     let cursor = page.cursor();
     let cursor_table = page.table_at(cursor.line);
     TextLayout::new(page.buffer(), columns, m, |line| {
@@ -696,7 +699,6 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: bool) -> TextL
         let unwrapped = match &table {
             Some(t) if !summary && cursor_table.as_ref() == Some(t) => Some(cursor.col),
             Some(_) => Some(0),
-            None if summary && line > 0 => Some(0),
             None => None,
         };
         let gap = match line {
@@ -717,6 +719,7 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: bool) -> TextL
             gap: m.px(gap),
             unwrapped,
             hidden: summary && line > 0 && page.buffer().line(line).trim().is_empty(),
+            max_rows: rows.filter(|_| line > 0),
         }
     })
 }
@@ -2811,7 +2814,7 @@ mod tests {
     }
 
     #[test]
-    fn zoomed_out_notes_part_their_paragraphs_with_dotted_lines() {
+    fn zoomed_out_notes_stripe_every_other_paragraph() {
         let (doc, root, _) = linked_document(&["first", "second", "third"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2819,6 +2822,7 @@ mod tests {
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
+        // Whether paragraphs 1 and 2 of the main note have a stripe.
         let draw = |view: &GraphView, fonts: &mut Fonts| {
             let (w, h) = (scene.width as usize, scene.height as usize);
             let mut pixels = vec![0; w * h];
@@ -2830,20 +2834,105 @@ mod tests {
             );
             let main = view.nodes(&scene).remove(0);
             let pad = view.text_metrics(&scene).px(12.0);
-            let (one, two) = (&main.text.lines[1], &main.text.lines[2]);
-            let gap = Rect {
-                x: main.rect.x + pad + 2.0,
-                y: main.rect.y + pad + one.bottom,
-                w: main.rect.w - 2.0 * pad - 4.0,
-                h: two.top - one.bottom,
+            let striped = |line: usize| {
+                let l = &main.text.lines[line];
+                let row = Rect {
+                    x: main.rect.x + 2.0,
+                    y: main.rect.y + pad + l.top,
+                    w: main.rect.w - 4.0,
+                    h: l.bottom - l.top,
+                };
+                any_in(&pixels, scene.width, row, theme.selection.0)
             };
-            any_in(&pixels, scene.width, gap, theme.border.0)
+            (striped(1), striped(2))
         };
-        assert!(!draw(&view, &mut fonts), "not at full size");
+        assert_eq!(draw(&view, &mut fonts), (false, false), "full size");
         view.zoom_at(&scene, 0.7, (0.0, 0.0));
-        assert!(!draw(&view, &mut fonts), "nor while only the text shrinks");
+        assert_eq!(draw(&view, &mut fonts), (false, false), "text shrinks");
         view.zoom_at(&scene, 0.8, (0.0, 0.0));
-        assert!(draw(&view, &mut fonts), "once reflowed");
+        assert_eq!(draw(&view, &mut fonts), (false, true), "reflowed");
+    }
+
+    #[test]
+    fn linked_paragraphs_are_marked_in_info_in_the_map() {
+        let (doc, root, child) = linked_document(&["first", "second"]);
+        // The child is the main note, so the root's frame is plain.
+        let ws = workspace(&doc, &child);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
+        let node = view.nodes(&scene).into_iter().find(|n| n.page == root);
+        let node = node.unwrap();
+        let pad = m.px(12.0);
+        let middle = |line: usize| {
+            let l = &node.text.lines[line];
+            node.rect.y + pad + (l.top + l.bottom) / 2.0
+        };
+        // Its right side: the left is out of the window.
+        let frame_at = |y: f32| Rect {
+            x: node.rect.right() - 1.0,
+            y,
+            w: 1.0,
+            h: 1.0,
+        };
+        // Paragraph 1 holds the link; the last is plain.
+        let last = node.text.lines.len() - 1;
+        assert!(any_in(
+            &pixels,
+            scene.width,
+            frame_at(middle(1)),
+            theme.info.0
+        ));
+        assert!(!any_in(
+            &pixels,
+            scene.width,
+            frame_at(middle(last)),
+            theme.info.0
+        ));
+        let one = &node.text.lines[1];
+        let above = Rect {
+            x: node.rect.right() - 40.0,
+            y: node.rect.y + pad + node.text.lines[0].bottom,
+            w: 38.0,
+            h: one.top - node.text.lines[0].bottom,
+        };
+        assert!(
+            any_in(&pixels, scene.width, above, theme.info.0),
+            "dots above"
+        );
+    }
+
+    #[test]
+    fn summaries_shorten_gradually_as_the_view_zooms_out() {
+        let long = "word ".repeat(200);
+        let (doc, root, _) = linked_document(&[long.as_str()]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let rows = |view: &GraphView| view.nodes(&scene)[0].text.lines[1].rows.len();
+        let full = rows(&view);
+        let mut seen = vec![];
+        while view.zoom > min_zoom(&scene) {
+            view.zoom_at(&scene, 0.95, (0.0, 0.0));
+            seen.push(rows(&view));
+        }
+        assert!(full > 6);
+        assert!(seen.windows(2).all(|w| w[1] <= w[0]), "{seen:?}");
+        assert!(seen.contains(&6) && seen.contains(&3), "{seen:?}");
+        assert_eq!(seen.last(), Some(&1));
     }
 
     #[test]
