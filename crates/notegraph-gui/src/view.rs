@@ -2666,16 +2666,26 @@ mod tests {
         let frame = moved[0].rect;
         let edge = Rect { w: 2.0, ..frame };
         // Panning stops with a tenth of a note, across and down, still
-        // in the window: here the main note at the bottom right corner.
+        // in the window, and no less than 60 pixels: here the main note
+        // at the bottom right corner.
+        let shown = |size: f32| (size * 0.1).max(60.0).min(size);
         let mut far = view;
         far.pan(&scene, 5000.0, 5000.0);
         let main = far.nodes(&scene).remove(0).rect;
-        assert!((main.x - (1000.0 - main.w * 0.1)).abs() <= 1.0, "{main:?}");
-        assert!((main.y - (600.0 - main.h * 0.1)).abs() <= 1.0, "{main:?}");
+        assert!((main.x - (1000.0 - shown(main.w))).abs() <= 1.0, "{main:?}");
+        assert!((main.y - (600.0 - shown(main.h))).abs() <= 1.0, "{main:?}");
         // And the linked note, rightmost, at the left.
         far.pan(&scene, -10000.0, 0.0);
         let linked = far.nodes(&scene).remove(1).rect;
-        assert!((linked.right() - linked.w * 0.1).abs() <= 1.0, "{linked:?}");
+        assert!(
+            (linked.right() - shown(linked.w)).abs() <= 1.0,
+            "{linked:?}"
+        );
+        // Centring on a note brings it back.
+        far.centre_on(&scene, &child);
+        let linked = far.nodes(&scene).remove(1).rect;
+        let centre = linked.x + linked.w / 2.0;
+        assert!((centre - 500.0).abs() <= 1.0, "{linked:?}");
         assert!(
             any_in(&pixels, scene.width, edge, theme.selection.0),
             "main framed"
@@ -2836,7 +2846,7 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_is_surface_stippled_with_background_border_and_selection_dots() {
+    fn the_canvas_is_surface_stippled_with_five_theme_colors() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2855,7 +2865,13 @@ mod tests {
             .collect();
         let count = |color: u32| top.iter().filter(|&&p| p == color).count();
         let surface = count(theme.surface.0);
-        let layers = [theme.background, theme.border, theme.selection];
+        let layers = [
+            theme.background,
+            theme.border,
+            theme.selection,
+            theme.info,
+            theme.important,
+        ];
         for color in layers {
             let dots = count(color.0);
             assert!(dots > 0 && surface > 4 * dots, "{dots} dots on {surface}");
