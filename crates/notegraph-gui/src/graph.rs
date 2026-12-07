@@ -150,6 +150,8 @@ pub struct GraphView {
     pub origin: (f32, f32),
     /// Canvas scale: 1 is full size, showing whole notes.
     pub zoom: f32,
+    /// Picks the background's pattern, new each time the map opens.
+    pub seed: u64,
 }
 
 impl GraphView {
@@ -158,6 +160,7 @@ impl GraphView {
         let mut view = Self {
             origin: (0.0, 0.0),
             zoom: 1.0,
+            seed: fresh_seed(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -168,6 +171,13 @@ impl GraphView {
             }
         }
         view
+    }
+
+    /// The background's pattern is offset by this many cells, so each
+    /// seed shows another stretch of it.
+    fn pattern_shift(&self) -> (i64, i64) {
+        let spread = |bits: u64| (bits & 0xff_ffff) as i64 - 0x80_0000;
+        (spread(self.seed), spread(self.seed >> 32))
     }
 
     /// Pans so `page`'s note is in the middle of the window; its top stays
@@ -478,13 +488,20 @@ impl GraphView {
         let m = scene.metrics;
         canvas.clear(theme.surface.0);
         match scene.wallpaper {
-            Wallpaper::Stipple => draw_stipple(canvas, scene, self.origin),
+            Wallpaper::Stipple => draw_stipple(canvas, scene, self.origin, self.pattern_shift()),
             wallpaper => {
                 let texel = m.px(1.0).round().max(1.0) as i32;
                 let mut fresh = wallpaper::Cache::default();
                 let mut kept = editing.wallpaper.map(RefCell::borrow_mut);
                 let cache = kept.as_deref_mut().unwrap_or(&mut fresh);
-                wallpaper::draw(canvas, cache, wallpaper, scene.theme, texel, self.origin);
+                wallpaper::draw(
+                    canvas,
+                    cache,
+                    wallpaper,
+                    scene.theme,
+                    texel,
+                    (self.origin, self.pattern_shift()),
+                );
             }
         }
         let window = Rect {
@@ -811,7 +828,7 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
 /// over the last, and sparsest to densest: the boldest dots are few and
 /// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
 /// an L or four in a square.
-fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
+fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32), shift: (i64, i64)) {
     let m = scene.metrics;
     let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
@@ -843,7 +860,7 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
         let seed = layer as i64 * 0x1_0000_0000;
         for j in first(origin.1)..=last(origin.1, scene.height) {
             for i in first(origin.0)..=last(origin.0, scene.width) {
-                let h = hash(i + seed, j);
+                let h = hash(i + shift.0 + seed, j + shift.1);
                 if h & 0xffff >= threshold {
                     continue;
                 }
@@ -894,6 +911,17 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
             }
         }
     }
+}
+
+/// A seed that differs from one call to the next: the clock's
+/// nanoseconds and a counter, mixed.
+fn fresh_seed() -> u64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static COUNT: AtomicI64 = AtomicI64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i64);
+    hash(nanos, COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// What a stipple layer draws.
@@ -969,6 +997,18 @@ fn luminance(rgb: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_opening_of_the_map_shows_another_stretch_of_background() {
+        let view = |seed| GraphView {
+            origin: (0.0, 0.0),
+            zoom: 1.0,
+            seed,
+        };
+        assert_ne!(fresh_seed(), fresh_seed());
+        assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
+        assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
+    }
 
     #[test]
     fn the_boldest_stipple_layer_is_sparsest_and_the_faintest_densest() {

@@ -32,7 +32,7 @@ Vim keys (vim: true in Settings; the gutter's foot shows N, I or V):
   v + motion, then y d c: select, copy, delete or change.
   /text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.
 Map:
-  Drag to pan, wheel to zoom; click text to type into a note; right-click the background for recent notes and backgrounds.";
+  Drag to pan, wheel to zoom; click text to type into a note; right-click for +Note, the index and backgrounds; a new note is selected, Enter types into it.";
 
 /// The help text's rows wrapped at `columns`, each with whether it is a
 /// heading. A wrapped line's further rows hang under its text.

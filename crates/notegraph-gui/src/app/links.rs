@@ -12,9 +12,7 @@ use winit::window::CursorIcon;
 use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
-use crate::overlay::{
-    Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker, MAP_MENU_NOTES,
-};
+use crate::overlay::{Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
 
 use crate::view::{Expanded, Focus, Hit, Pane, Side};
 
@@ -96,8 +94,8 @@ impl App {
     }
 
     /// Opens the right-click menu at the pointer.
-    /// The canvas view's menu: edit the note under the pointer, or find
-    /// a note to centre.
+    /// The canvas view's menu, recoloring the note or label under the
+    /// pointer.
     pub(super) fn open_map_menu(&mut self) {
         let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
@@ -114,22 +112,7 @@ impl App {
         };
         let colors = self.color_choices(page.as_ref(), link);
         let (width, height) = self.window_size();
-        let menu = if page.is_none() && link.is_none() {
-            // On the background: the recent notes, like the index.
-            let notes: Vec<_> = self
-                .workspace
-                .recent()
-                .into_iter()
-                .take(MAP_MENU_NOTES)
-                .filter_map(|id| {
-                    let title = self.file.document.page(&id)?.title().to_owned();
-                    Some((id, title))
-                })
-                .collect();
-            Menu::map_background(&notes, x, y, width, height, &self.metrics)
-        } else {
-            Menu::map(&colors, x, y, width, height, &self.metrics)
-        };
+        let menu = Menu::map(&colors, x, y, width, height, &self.metrics);
         self.map = Some(view);
         self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
@@ -178,13 +161,6 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
-            MenuAction::Centre(page) => {
-                let scene = self.scene();
-                if let Some(mut view) = self.map {
-                    view.centre_on(&scene, &page);
-                    self.map = Some(view);
-                }
-            }
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
             MenuAction::Cut => self.copy_selection(true, now),
@@ -196,7 +172,7 @@ impl App {
                     .iter()
                     .map(|n| PickItem::plain(*n))
                     .collect();
-                let picker = Picker::new("Background:", items, false, "No such background")
+                let picker = Picker::new("choose a background", items, false, "No such background")
                     .with_value(current);
                 self.mode = Mode::PickNote {
                     picker: Box::new(picker),
@@ -205,7 +181,8 @@ impl App {
                 self.blink.restart(now);
             }
             MenuAction::Index if self.map.is_some() => {
-                let picker = self.note_picker("Find:", None, false);
+                let picker =
+                    self.note_picker("type a title to find a note on the map", None, false);
                 self.mode = Mode::PickNote {
                     picker: Box::new(picker),
                     purpose: Purpose::Centre,
@@ -217,21 +194,26 @@ impl App {
                 self.set_cursor_icon(CursorIcon::Grab);
             }
             MenuAction::NewNote => {
-                // A new note is for typing into.
-                self.vim.insert();
+                // Taken first: opening the page goes back to the map.
+                let map = self.map.take();
                 let page = self.file.document.create_page();
                 self.open_page(&page, now);
-                if let Some(mut view) = self.map.take() {
-                    // In the canvas view: centred, to type into.
+                if let Some(mut view) = map {
+                    // In the canvas view: centred and selected, typed
+                    // into once clicked or on Enter.
                     view.centre_on(&self.scene(), &page);
                     self.mode = Mode::Graph(view);
                     self.map_note = Some(page);
-                    self.blink.restart(now);
+                    self.map_selected = true;
+                } else {
+                    // In the editor, a new note is for typing into.
+                    self.vim.insert();
                 }
             }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
-                let picker = self.note_picker("Open:", primary.as_ref(), false);
+                let picker =
+                    self.note_picker("type a title to open a note", primary.as_ref(), false);
                 self.mode = Mode::PickNote {
                     picker: Box::new(picker),
                     purpose: Purpose::Open,
@@ -281,7 +263,7 @@ impl App {
 
     /// A picker of every note but `except`, most recently edited first;
     /// with `free_text`, Enter may also take a new title.
-    fn note_picker(&self, label: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
+    fn note_picker(&self, hint: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
         let items = self
             .workspace
             .recent()
@@ -297,7 +279,7 @@ impl App {
                 })
             })
             .collect();
-        Picker::new(label, items, free_text, "No matching notes")
+        Picker::new(hint, items, free_text, "No matching notes")
     }
 
     /// A click on the gutter beside main paragraph `line`: asks which note
@@ -307,8 +289,7 @@ impl App {
             return;
         };
         let picker = self
-            .note_picker("", Some(&primary), true)
-            .with_placeholder(ADD_LINK_HINT)
+            .note_picker(ADD_LINK_HINT, Some(&primary), true)
             .with_new_text("Enter makes a new note");
         self.mode = Mode::PickNote {
             picker: Box::new(picker),

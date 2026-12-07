@@ -1819,8 +1819,18 @@ impl Screen {
         }
     }
 
+    /// The height of the right panel's contents: its sections, or the
+    /// hint and help shown without any.
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
-        self.sections(scene, layout).iter().map(|s| s.rect.h).sum()
+        let sections = self.sections(scene, layout);
+        match (sections.is_empty(), layout.right) {
+            (true, Some(right)) => {
+                let m = scene.metrics;
+                let rows = empty_panel_rows(empty_panel_columns(right, m)).len();
+                rows as f32 * m.line_height + 2.0 * m.px(PADDING)
+            }
+            _ => sections.iter().map(|s| s.rect.h).sum(),
+        }
     }
 
     /// Scrolls `panel` to `scroll`, clamped.
@@ -2256,25 +2266,32 @@ impl Screen {
         if sections.is_empty() {
             panel.clip(canvas);
             let pad = m.px(PADDING);
-            let max = ((panel.w - 2.0 * pad) / m.advance).max(1.0) as usize;
-            // The hint, then a blank row and the help, all dim with
-            // bold headings.
-            let hint = ["Notes linked to this", "paragraph appear here.", ""];
-            let hint = hint.iter().map(|text| (false, text.to_string()));
-            let rows = hint.chain(crate::help::wrapped(max));
-            for (i, (heading, text)) in rows.enumerate() {
-                let top = panel.y + pad + i as f32 * m.line_height;
+            let max = empty_panel_columns(panel, m);
+            // All dim and italic, with bold headings, scrolled with the
+            // panel.
+            for (i, (heading, text)) in empty_panel_rows(max).into_iter().enumerate() {
+                let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
+                if top + m.line_height < panel.y {
+                    continue;
+                }
                 if top > panel.bottom() {
                     break;
                 }
-                let text = truncate(&text, max);
-                let x = panel.x + pad;
-                let font = if heading {
-                    fonts.title()
+                let face = if heading {
+                    Face::BoldItalic
                 } else {
-                    &mut fonts.regular
+                    Face::Italic
                 };
-                draw_chars(canvas, font, m, &text, x, top, theme.dim.0);
+                let x = panel.x + pad;
+                draw_chars(
+                    canvas,
+                    fonts.face(face),
+                    m,
+                    &truncate(&text, max),
+                    x,
+                    top,
+                    theme.dim.0,
+                );
             }
             canvas.reset_clip();
             return pins;
@@ -2725,6 +2742,21 @@ pub(crate) fn draw_scrollbar(
 }
 
 /// `text` cut to `max` chars, ending in an ellipsis if shortened.
+/// Columns of text across the right panel `panel` while it has no
+/// sections.
+fn empty_panel_columns(panel: Rect, m: &Metrics) -> usize {
+    ((panel.w - 2.0 * m.px(PADDING)) / m.advance).max(1.0) as usize
+}
+
+/// What the right panel shows without sections, wrapped at `columns`:
+/// a hint, a blank row, then the help, each row with whether it is a
+/// heading.
+fn empty_panel_rows(columns: usize) -> Vec<(bool, String)> {
+    let hint = ["Notes linked to this", "paragraph appear here.", ""];
+    let hint = hint.iter().map(|text| (false, text.to_string()));
+    hint.chain(crate::help::wrapped(columns)).collect()
+}
+
 pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
@@ -4592,6 +4624,27 @@ mod tests {
         // A short page still scrolls away; then its bar shows.
         screen.set_scroll(&scene, Panel::Main, 10.0);
         assert!(screen.scrollbar(&scene, Panel::Main).is_some());
+    }
+
+    #[test]
+    fn the_help_in_an_empty_right_panel_scrolls() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\nfirst");
+        // Another note, not linked: a right panel with no sections.
+        doc.create_page();
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let rows = empty_panel_rows(empty_panel_columns(scene.layout().right.unwrap(), &m));
+        assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
+        assert!(rows.len() as f32 * m.line_height > scene.height);
+        let bar = screen
+            .scrollbar(&scene, Panel::Right)
+            .expect("too tall to fit");
+        screen.set_scroll(&scene, Panel::Right, 1e6);
+        assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
     }
 
     #[test]

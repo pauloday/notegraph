@@ -1,5 +1,5 @@
 //! The map's background textures, after the tiled desktop wallpapers of
-//! old: each a simple pattern (weave, cobbles, bubbles, arcs, stars,
+//! old: each a simple pattern (weave, bubbles, arcs, stars,
 //! speckles, snow) with enough randomness from a hash of where it
 //! is that it never visibly repeats. They are drawn on a grid of texels
 //! (a logical pixel each, so chunky on dense displays) fixed to the
@@ -17,8 +17,6 @@ use crate::canvas::Canvas;
 const WEAVE_CELL: i64 = 15;
 /// Width of a woven strand, gap included, in texels.
 const WEAVE_STRAND: i64 = 5;
-/// Spacing of the cobbles, in texels.
-const STONE_SPACING: f32 = 64.0;
 /// Spacing of the bubbles, in texels.
 const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
@@ -71,6 +69,8 @@ type Shade = fn(i64, i64, &Tones) -> u8;
 #[derive(Debug, Clone, Default)]
 pub struct Cache {
     wallpaper: Option<Wallpaper>,
+    /// How far the pattern is offset, in texels.
+    shift: (i64, i64),
     /// The first texel column and row held, and how many of each.
     x: i64,
     y: i64,
@@ -94,12 +94,12 @@ impl Cache {
     /// (`x`, `y`), keeping what it already holds of them.
     fn cover(
         &mut self,
-        wallpaper: Wallpaper,
+        (wallpaper, shift): (Wallpaper, (i64, i64)),
         shade: Shade,
         (x, y): (i64, i64),
         (columns, rows): (usize, usize),
     ) {
-        let same = self.wallpaper == Some(wallpaper);
+        let same = self.wallpaper == Some(wallpaper) && self.shift == shift;
         if same && (x, y, columns, rows) == (self.x, self.y, self.columns, self.rows) {
             return;
         }
@@ -109,12 +109,13 @@ impl Cache {
                 tones.push(if same && self.holds(tx, ty) {
                     self.get(tx, ty)
                 } else {
-                    shade(tx, ty, &TONES)
+                    shade(tx + shift.0, ty + shift.1, &TONES)
                 });
             }
         }
         *self = Self {
             wallpaper: Some(wallpaper),
+            shift,
             x,
             y,
             columns,
@@ -125,19 +126,18 @@ impl Cache {
 }
 
 /// Paints the canvas in `wallpaper` (other than stipple, which the graph
-/// draws itself), in texels of `texel` pixels laid from `origin`, through
-/// `cache`.
+/// draws itself), in texels of `texel` pixels laid from `origin`, the
+/// pattern offset by `shift` texels, through `cache`.
 pub fn draw(
     canvas: &mut Canvas,
     cache: &mut Cache,
     wallpaper: Wallpaper,
     theme: &Theme,
     texel: i32,
-    origin: (f32, f32),
+    (origin, shift): ((f32, f32), (i64, i64)),
 ) {
     let shade: Shade = match wallpaper {
         Wallpaper::Weave => weave,
-        Wallpaper::Stone => stone,
         Wallpaper::Bubbles => bubbles,
         Wallpaper::Arcs => arcs,
         Wallpaper::Starfield => starfield,
@@ -155,7 +155,7 @@ pub fn draw(
     let (x, y) = (first(origin.0), first(origin.1));
     let columns = (last(width, origin.0) - x + 1) as usize;
     let rows = (last(height, origin.1) - y + 1) as usize;
-    cache.cover(wallpaper, shade, (x, y), (columns, rows));
+    cache.cover((wallpaper, shift), shade, (x, y), (columns, rows));
     canvas.fill_texels(texel, origin, |tx, ty| colors[cache.get(tx, ty) as usize]);
 }
 
@@ -188,79 +188,6 @@ fn weave(x: i64, y: i64, t: &Tones) -> u8 {
         t.dark
     } else {
         t.base
-    }
-}
-
-/// Flagstones: the cells (a Voronoi pattern) of points scattered
-/// anywhere in their grid square, a second one in some squares, so the
-/// stones are irregular polygons rather than boxes, most cracked in two
-/// along a line through their point into triangles and wedges; each edge a groove lit on the side facing up and left, and
-/// some stones a shade lighter or darker.
-fn stone(x: i64, y: i64, t: &Tones) -> u8 {
-    let p = (x as f32 + 0.5, y as f32 + 0.5);
-    let s = STONE_SPACING;
-    let (gx, gy) = ((p.0 / s).floor() as i64, (p.1 / s).floor() as i64);
-    let mut nearest = (f32::MAX, (0.0, 0.0), 0u64);
-    let mut second = (f32::MAX, (0.0, 0.0));
-    // Points can sit anywhere in their square, so the nearest two may be
-    // two squares away.
-    for j in gy - 2..=gy + 2 {
-        for i in gx - 2..=gx + 2 {
-            let first = hash(i, j);
-            let extra = hash(i ^ 0x33, j);
-            let points = if unit(extra) < 0.25 { 2 } else { 1 };
-            for h in [first, extra].into_iter().take(points) {
-                let point = ((i as f32 + unit(h)) * s, (j as f32 + unit(h >> 20)) * s);
-                let d = (p.0 - point.0).powi(2) + (p.1 - point.1).powi(2);
-                if d < nearest.0 {
-                    second = (nearest.0, nearest.1);
-                    nearest = (d, point, h);
-                } else if d < second.0 {
-                    second = (d, point);
-                }
-            }
-        }
-    }
-    let (f1, f2) = (nearest.1, second.1);
-    let between = ((f2.0 - f1.0).powi(2) + (f2.1 - f1.1).powi(2))
-        .sqrt()
-        .max(1e-3);
-    // Distance to the edge between the two nearest stones, and the way
-    // to the stone across it.
-    let mut edge = (second.0 - nearest.0) / (2.0 * between);
-    let mut across = (f2.0 - f1.0, f2.1 - f1.1);
-    let mut piece = nearest.2;
-    // Most stones are cracked in two along a line through their point,
-    // which makes triangles and wedges of them.
-    if (nearest.2 >> 50) & 3 != 0 {
-        let angle = unit(nearest.2 >> 24) * std::f32::consts::PI;
-        let normal = (angle.cos(), angle.sin());
-        let side = (p.0 - f1.0) * normal.0 + (p.1 - f1.1) * normal.1;
-        if side > 0.0 {
-            piece = piece.rotate_left(7);
-        }
-        if side.abs() < edge {
-            edge = side.abs();
-            across = (-side.signum() * normal.0, -side.signum() * normal.1);
-        }
-    }
-    if edge < 0.7 {
-        return t.dark;
-    }
-    if edge < 1.7 {
-        // The stone's rim: lit where it faces up and left, half shaded
-        // where it faces away.
-        let facing_up_left = across.0 + across.1 < 0.0;
-        return match facing_up_left {
-            true => t.light,
-            false if bayer(x, y) < 0.5 => t.dark,
-            false => t.base,
-        };
-    }
-    match (piece >> 40) & 7 {
-        0 | 1 if bayer(x, y) < 0.19 => t.light,
-        2 if bayer(x, y) < 0.07 => t.dark,
-        _ => t.base,
     }
 }
 
@@ -485,9 +412,8 @@ mod tests {
 
     #[test]
     fn every_texture_is_mostly_surface_with_both_other_tones() {
-        let textures: [(&str, Shade); 6] = [
+        let textures: [(&str, Shade); 5] = [
             ("weave", weave),
-            ("stone", stone),
             ("bubbles", bubbles),
             ("arcs", arcs),
             ("granite", granite),
@@ -551,7 +477,6 @@ mod tests {
         };
         assert!(differs(weave, WEAVE_CELL * 2), "strands are mottled apart");
         assert!(differs(arcs, ARC_TILE));
-        assert!(differs(stone, STONE_SPACING as i64));
         assert!(differs(bubbles, BUBBLE_SPACING as i64));
         assert!(differs(starfield, STAR_CELL));
     }
@@ -569,7 +494,14 @@ mod tests {
             let mut canvas = Canvas::new(&mut pixels, w, h);
             canvas.clear(theme.surface.0);
             let mut cache = Cache::default();
-            draw(&mut canvas, &mut cache, wallpaper, &theme, 2, (-37.0, 11.0));
+            draw(
+                &mut canvas,
+                &mut cache,
+                wallpaper,
+                &theme,
+                2,
+                ((-37.0, 11.0), (5, -9)),
+            );
             let stray = pixels.iter().find(|p| !allowed.contains(p));
             assert_eq!(stray, None, "{}", wallpaper.name());
         }
@@ -581,26 +513,33 @@ mod tests {
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         fn counted(x: i64, y: i64, t: &Tones) -> u8 {
             CALLS.fetch_add(1, Ordering::Relaxed);
-            stone(x, y, t)
+            bubbles(x, y, t)
         }
         let mut cache = Cache::default();
-        cache.cover(Wallpaper::Stone, counted, (0, 0), (10, 10));
+        cache.cover((Wallpaper::Bubbles, (0, 0)), counted, (0, 0), (10, 10));
         assert_eq!(CALLS.swap(0, Ordering::Relaxed), 100);
         let before = cache.get(5, 5);
-        cache.cover(Wallpaper::Stone, counted, (2, 1), (10, 10));
+        cache.cover((Wallpaper::Bubbles, (0, 0)), counted, (2, 1), (10, 10));
         assert_eq!(
             CALLS.swap(0, Ordering::Relaxed),
             100 - 8 * 9,
             "only the new strip"
         );
         assert_eq!(cache.get(5, 5), before);
-        assert_eq!(cache.get(11, 10), stone(11, 10, &TONES));
-        cache.cover(Wallpaper::Arcs, counted, (2, 1), (10, 10));
+        assert_eq!(cache.get(11, 10), bubbles(11, 10, &TONES));
+        cache.cover((Wallpaper::Arcs, (0, 0)), counted, (2, 1), (10, 10));
         assert_eq!(
             CALLS.swap(0, Ordering::Relaxed),
             100,
             "another texture starts over"
         );
+        cache.cover((Wallpaper::Arcs, (40, 7)), counted, (2, 1), (10, 10));
+        assert_eq!(
+            CALLS.swap(0, Ordering::Relaxed),
+            100,
+            "so does another stretch of it"
+        );
+        assert_eq!(cache.get(2, 1), bubbles(42, 8, &TONES));
     }
 
     #[test]
@@ -612,7 +551,14 @@ mod tests {
         let colors = colors(&theme);
         for origin in [(0.0, 0.0), (-13.0, 7.0), (5.0, -21.0)] {
             let mut canvas = Canvas::new(&mut pixels, w, h);
-            draw(&mut canvas, &mut cache, Wallpaper::Arcs, &theme, 3, origin);
+            draw(
+                &mut canvas,
+                &mut cache,
+                Wallpaper::Arcs,
+                &theme,
+                3,
+                (origin, (0, 0)),
+            );
             for (py, px) in [(0, 0), (29, 39), (12, 17)] {
                 let tx = (px as i64 - origin.0 as i64).div_euclid(3);
                 let ty = (py as i64 - origin.1 as i64).div_euclid(3);

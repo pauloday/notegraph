@@ -239,9 +239,11 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
 - **Add link** (the gutter `+`) keeps the paragraph marked, then asks
-  for a page in a picker (most recently edited first). The field has no
-  prompt; while empty it shows a dim hint in the info face, "Enter: new note, titled
-  as typed · Tab completes". Enter on text matching no page (or on an
+  for a page in a picker (most recently edited first). Like every
+  picker, the field has no colon prompt; while empty it shows a dim
+  italic reminder, here "Enter: new note, titled as typed · Tab
+  completes" (elsewhere e.g. "type a title to open a note", "choose a
+  background"). Enter on text matching no page (or on an
   empty field) creates a new page with that title, linked as a whole to
   the paragraph, and opens it. Otherwise the paragraph is linked to the
   whole chosen page (or keeps its link if it already has one into it),
@@ -260,9 +262,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
-- **Right-click menu** holds every command for now: Cut, Copy (the
-  selection), Paste, Delete "title"…, New note (an empty page, opened in
-  the main panel), Index, Open…, Help, Settings (Settings is last in
+- **Right-click menu** holds every command for now: a top row
+  "+Note | Map | Index" (+Note makes an empty page, opened in the main
+  panel), Cut, Copy (the selection), Paste, Delete "title"…, Open…,
+  Help, Settings (Settings is last in
   every right-click menu). Above Delete, a row
   "Note: none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
   preset, or none; the current one is framed or bracketed), and a "Link:"
@@ -352,7 +355,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `wallpaper` (`stipple`, `weave`, `stone`, `bubbles`, `arcs`,
+  - `wallpaper` (`stipple`, `weave`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`): the map's background (see **Canvas
     view**). It is not typed: a click on its value opens a list of the
     backgrounds to pick from, as the map's "Background…" does.
@@ -458,13 +461,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     the cursor is in the table it scrolls sideways as one to keep the
     cursor in view.
 
-- **Canvas view (experimental).** "Map", first in the right-click menu
-  (sharing its row with "Index", a bar between them), replaces the
+- **Canvas view (experimental).** "Map", in the right-click menu's top
+  row (between "+Note" and "Index", bars between them), replaces the
   window with the canvas, drawn on the wallpaper the `wallpaper`
   setting picks (default `starfield`). The textures are in the spirit of
   old tiled desktop wallpapers: a pattern, randomized by a hash of where
-  it is, so it never visibly repeats. They are fixed to the canvas, so
-  they pan with it, and don't scale with zoom. Except stipple, each is
+  it is, so it never visibly repeats. Each time the map opens it gets a
+  new seed (from the clock), which offsets the pattern by up to 2^23
+  cells either way, so the background is different every time. They are
+  fixed to the canvas, so they pan with it, and don't scale with zoom. Except stipple, each is
   drawn in texels of one logical pixel (chunky on dense displays), only
   in the theme's own colors (never the canvas colors): mostly `surface`,
   `background` and `border`, with 4×4 ordered dithering for the tones
@@ -472,12 +477,6 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `weave`: a basket weave of three-strand squares, across and down in
     turn, each strand lit on one edge, shaded where it passes under, and
     mottled by its own random amount.
-  - `stone`: flagstones, the cells (Voronoi) of points anywhere in
-    their 64-texel grid square (two in a quarter of them), most cracked
-    in two along a random line through their point, so they are
-    triangles, wedges and irregular polygons rather than boxes; grooved,
-    with rims lit up and left and half shaded down and right; some
-    pieces a dithered shade lighter or darker.
   - `bubbles`: about half the squares of a 30-texel grid hold a bubble
     of random size, ringed with a lit rim and a highlight.
   - `arcs`: Truchet tiles 14 texels square, two quarter circles each,
@@ -546,14 +545,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     under the notes; a label sits over the middle of its curve in a box
     framed in the link's color, padded by 8 logical pixels, in the info
     face and `text`.
-  - *Menu.* Right-click on the background lists the ten most recently
-    edited notes, like the index (a click centres the view on one), then
-    "Index" for the rest, "New note", "Open…", "Background…", "Help" and
-    "Settings". Right-click on a note or label shows "Index", a picker
-    whose choice is centred in the view; the color rows of the editor's
-    menu for the note or label under the pointer; then "New note" (made,
-    centred and typed into), "Open…" (the file opens in the canvas view),
-    "Background…", "Help" and "Settings". "Background…" lists the
+  - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
+    note, centred and selected (dashed) but not typed into until a click
+    on it or Enter (Esc unselects it); Index is a picker whose choice
+    is centred in the view. Then, on a note or label, the color rows of
+    the editor's menu for it; then "Open…" (the file opens in the canvas
+    view), "Background…", "Help" and "Settings". "Background…" lists the
     wallpapers; the hovered or selected one is shown behind the list
     until one is chosen (it becomes the file's `wallpaper`) or the list
     closes. Closing any
@@ -598,9 +595,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
   and any other key or a click closes it. The text is an item to a line,
   wrapped to fit (further rows hang two columns under their item). The
-  same text, all `dim` with bold headings, fills the right panel under
-  "Notes linked to this paragraph appear here." while the main
-  paragraph has no links.
+  same text, all `dim` and italic with bold headings, fills the right
+  panel under "Notes linked to this paragraph appear here." (also
+  italic) while the main paragraph has no links, and scrolls with the
+  panel's scrollbar when it does not fit.
 
 ## Text rendering
 
