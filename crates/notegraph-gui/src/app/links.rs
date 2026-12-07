@@ -132,6 +132,13 @@ impl App {
             MenuAction::NewNote => {
                 let page = self.file.document.create_page();
                 self.open_page(&page, now);
+                if let Some(mut view) = self.map.take() {
+                    // In the canvas view: centred, to type into.
+                    view.centre_on(&self.scene(), &page);
+                    self.mode = Mode::Graph(view);
+                    self.map_note = Some(page);
+                    self.blink.restart(now);
+                }
             }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();

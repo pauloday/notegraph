@@ -135,6 +135,8 @@ enum Target {
     SettingsBar(f32),
     /// Pans the canvas view; the pointer was last here.
     Pan(f32, f32),
+    /// Selects text in the note typed into in the canvas view.
+    MapNote,
 }
 
 pub struct App {
@@ -143,6 +145,10 @@ pub struct App {
     map: Option<GraphView>,
     /// The note being typed into in the canvas view.
     map_note: Option<NodeId>,
+    /// When the last left click on a note in the canvas view was, the
+    /// note, and whether it was not being typed into before, to detect
+    /// double-clicks.
+    map_last_click: Option<(Instant, NodeId, bool)>,
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
@@ -228,6 +234,7 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            map_last_click: None,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -675,6 +682,7 @@ impl App {
             Some(Target::Label(link)) => self.drag_label(link),
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
+            Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::Pan(x0, y0)) => {
                 let (x, y) = self.pointer_xy();
                 if let Mode::Graph(view) = &self.mode {
@@ -686,6 +694,28 @@ impl App {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Extends the selection in the note typed into in the canvas view
+    /// to the pointer, while it is over that note.
+    fn drag_map_note(&mut self) {
+        let (x, y) = self.pointer_xy();
+        let (Mode::Graph(view), Some(id)) = (&self.mode, &self.map_note) else {
+            return;
+        };
+        let MapHit::Note(over, cursor) = view.hit(&self.scene(), x, y, None) else {
+            return;
+        };
+        if over != *id {
+            return;
+        }
+        if let Some(page) = self.file.document.page_mut(&over) {
+            if page.cursor() != cursor {
+                page.move_to(cursor, true);
+                self.blink.restart(Instant::now());
+                self.request_redraw();
+            }
         }
     }
 
@@ -836,6 +866,8 @@ impl App {
         if self.unsaved_since.is_some() {
             self.save();
         }
+        // A file opened from the canvas view opens in it.
+        let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
             Ok(file) => {
                 self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
@@ -846,6 +878,12 @@ impl App {
                 self.screen = Screen::default();
                 self.mode = Mode::Normal;
                 self.collapse();
+                self.map = None;
+                self.map_note = None;
+                self.label = None;
+                if in_map {
+                    self.mode = Mode::Graph(GraphView::new(&self.scene()));
+                }
                 self.unsaved_since = None;
                 if let Some(gui) = &self.gui {
                     gui.window.set_title(&window_title(&self.path));
@@ -867,7 +905,39 @@ impl App {
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
         let editing = self.label.as_ref().map(|(link, _)| *link);
-        match view.hit(&self.scene(), x, y, editing) {
+        let (hit, clicked) = {
+            let scene = self.scene();
+            (view.hit(&scene, x, y, editing), view.note_at(&scene, x, y))
+        };
+        let first = self
+            .map_last_click
+            .take()
+            .filter(|(at, id, _)| now - *at < DOUBLE_CLICK && clicked.as_ref() == Some(id));
+        if let Some((_, id, fresh)) = first {
+            // A double-click on a note not being typed into brings it to
+            // the middle at full size to type into; in the note typed
+            // into, it selects a word.
+            if fresh || view.reflowed() {
+                self.leave_label();
+                self.open_page(&id, now);
+                let mut view = *view;
+                view.bring(&self.scene(), &id);
+                self.mode = Mode::Graph(view);
+                self.map_note = Some(id);
+            } else if let MapHit::Note(id, cursor) = hit {
+                if let Some(page) = self.file.document.page_mut(&id) {
+                    page.select_word(cursor);
+                }
+            }
+            self.drag = None;
+            self.after_input(now);
+            return;
+        }
+        if let Some(id) = clicked {
+            let fresh = self.map_note.as_ref() != Some(&id);
+            self.map_last_click = Some((now, id, fresh));
+        }
+        match hit {
             MapHit::Note(id, cursor) => {
                 self.leave_label();
                 if let Some(page) = self.file.document.page_mut(&id) {
@@ -880,6 +950,7 @@ impl App {
                     self.open_page(&id, now);
                 }
                 self.map_note = Some(id);
+                self.drag = Some(Target::MapNote);
             }
             MapHit::Label(link, col) => {
                 self.map_note = None;
@@ -1012,10 +1083,17 @@ impl App {
             MouseScrollDelta::PixelDelta(pos) => (-pos.x as f32, -pos.y as f32),
         };
         if let Mode::Graph(view) = &self.mode {
-            // The wheel zooms about the pointer: up is in.
+            let mut view = *view;
+            if self.map_note.is_some() || self.label.is_some() {
+                // While typing, the wheel moves the canvas like a page.
+                view.pan(&self.scene(), -dx, -dy);
+                self.mode = Mode::Graph(view);
+                self.request_redraw();
+                return;
+            }
+            // Otherwise it zooms about the pointer: up is in.
             let notch = WHEEL_LINES * self.metrics.line_height();
             let factor = ZOOM_STEP.powf(-(dx + dy) / notch);
-            let mut view = *view;
             view.zoom_at(&self.scene(), factor, self.pointer_xy());
             if view.reflowed() {
                 // Text no longer all shown is not typed into.

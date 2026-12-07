@@ -445,12 +445,18 @@ prompt, verbatim). This document summarizes the design derived from it.
     link's color, in the info face and the link's color.
   - *Menu.* Right-click shows "Edit “title”" for the note under the
     pointer, which leaves the canvas with that note open in the main
-    panel, and "Index", a picker whose choice is centred in the view.
-    Closing either returns to the canvas.
+    panel; "Index", a picker whose choice is centred in the view; then
+    "New note" (made, centred and typed into), "Open…" (the file opens
+    in the canvas view) and "Settings". Closing any returns to the
+    canvas.
   - *Editing.* While nothing has reflowed, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and is framed in
-    `selection` meanwhile. Esc stops typing; zooming out
+    `selection` meanwhile. Dragging selects, Shift+click extends, and
+    a double-click in the note typed into selects a word. The wheel
+    moves the canvas like a page while typing, instead of zooming.
+  - *Double-click* on any other note, at any zoom, brings it to full
+    size in the middle of the view to type into. Esc stops typing; zooming out
     far enough to reflow stops it too.
   - Esc goes back.
 
