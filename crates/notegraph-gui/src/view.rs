@@ -73,7 +73,7 @@ const CORNER_RADIUS: f32 = 6.0;
 /// Space between an info line and the marks inside the gutter.
 const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dots (and gaps) of the lines above and below a mark.
-const DOT: f32 = 2.0;
+pub(crate) const DOT: f32 = 2.0;
 /// Length of the dashes (and gaps) of the outline beside a selected or
 /// linked-to paragraph.
 const DASH: f32 = 4.0;
@@ -92,8 +92,6 @@ const MIN_COLUMNS: usize = 8;
 const NOT_LINKED: &str = "not linked";
 /// The links that pin a section open, and close a pinned one.
 const PIN: &str = "pin";
-/// The canvas view button's label.
-const GRAPH: &str = "#";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
 const PIN_COLUMNS: usize = PIN.len() + 1;
@@ -110,6 +108,8 @@ pub struct Fonts {
     files: fonts::FamilyFiles,
     /// The text size, for the faces loaded on first use.
     px: f32,
+    /// The text and info sizes [`Fonts::zoom`] scales.
+    base: (f32, f32),
     /// Italic and bold italic text (markdown emphasis), loaded when first
     /// drawn: most notes never need them.
     italic: Option<FontFace>,
@@ -138,6 +138,7 @@ impl Fonts {
             info: link,
             files,
             px,
+            base: (px, px),
             italic: None,
             bold_italic: None,
         })
@@ -145,6 +146,20 @@ impl Fonts {
 
     /// Sets the text size and the link size.
     pub fn set_size(&mut self, px: f32, info_px: f32) {
+        self.base = (px, info_px);
+        self.resize(px, info_px);
+    }
+
+    /// Draws text at `scale` times the size set (1 for that size), as the
+    /// zoomed-out canvas view does. The faces are resized in place, so a
+    /// smaller size costs no more memory: only their glyph caches start
+    /// over.
+    pub fn zoom(&mut self, scale: f32) {
+        let (px, info_px) = self.base;
+        self.resize(px * scale, info_px * scale);
+    }
+
+    fn resize(&mut self, px: f32, info_px: f32) {
         self.regular.set_size(px);
         self.px = px;
         let faces = [&mut self.bold, &mut self.italic, &mut self.bold_italic];
@@ -205,6 +220,8 @@ pub struct Metrics {
     info_advance: f32,
     /// Thickness of borders and info lines, in logical pixels.
     border: f32,
+    /// The text size, in physical pixels.
+    font_px: f32,
 }
 
 impl Metrics {
@@ -219,7 +236,29 @@ impl Metrics {
             info_line_height: fonts.info.line_height(),
             info_advance: fonts.info.face_mut().glyph('M').advance.max(1.0),
             border: BORDER_WIDTH,
+            font_px: font.px(),
         }
+    }
+
+    /// These metrics for text `t` times the size, as [`Fonts::zoom`]
+    /// draws it; logical pixels scale with it.
+    pub fn scaled(&self, t: f32) -> Self {
+        Self {
+            scale: self.scale * t,
+            advance: self.advance * t,
+            line_height: (self.line_height * t).round().max(1.0),
+            ascent: (self.ascent * t).round(),
+            info_ascent: (self.info_ascent * t).round(),
+            info_line_height: (self.info_line_height * t).round().max(1.0),
+            info_advance: self.info_advance * t,
+            border: self.border,
+            font_px: self.font_px * t,
+        }
+    }
+
+    /// The text size, in physical pixels.
+    pub fn font_px(&self) -> f32 {
+        self.font_px
     }
 
     /// Metrics for text laid out in the info face, as labels are: its
@@ -281,6 +320,7 @@ pub fn test_metrics() -> Metrics {
         info_line_height: 20.0,
         info_advance: 10.0,
         border: BORDER_WIDTH,
+        font_px: 16.0,
     }
 }
 
@@ -767,8 +807,6 @@ pub enum Hit {
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
-    /// The `#` button at the top of the gutter: opens the canvas view.
-    Graph,
     Nothing,
 }
 
@@ -807,6 +845,7 @@ pub struct LabelEdit<'a> {
 }
 
 /// The state needed to lay out a window.
+#[derive(Clone, Copy)]
 pub struct Scene<'a> {
     pub document: &'a Document,
     pub theme: &'a Theme,
@@ -1645,9 +1684,6 @@ impl Screen {
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
         let layout = scene.layout();
         let m = scene.metrics;
-        if graph_button(scene).is_some_and(|b| b.contains(x, y)) {
-            return Hit::Graph;
-        }
         // The section's bar sits over the list's, so it is found first.
         for panel in [Panel::Main, Panel::Section, Panel::Right] {
             if let Some(bar) = self.scrollbar(scene, panel) {
@@ -1799,9 +1835,6 @@ impl Screen {
         }
         let marks = self.marks(scene, hover);
         self.draw_gutter(canvas, fonts, scene, &layout, &marks);
-        if let Some(button) = graph_button(scene) {
-            draw_graph_button(canvas, fonts, scene, button, *hover == Hit::Graph);
-        }
         if let Some(top) = layout.top {
             pins.extend(draw_top_bar(canvas, fonts, scene, top, hover));
         }
@@ -2234,45 +2267,6 @@ pub(crate) fn draw_page(
     }
 }
 
-/// The `#` button opening the canvas view: the top of the gutter, down to
-/// the bottom of the title's first row, while the main note has focus and
-/// nothing is expanded.
-pub fn graph_button(scene: &Scene) -> Option<Rect> {
-    if scene.expanded.is_some() || scene.focus != Focus::Pane(Pane::Primary) {
-        return None;
-    }
-    let gutter = scene.layout().gutter;
-    let m = scene.metrics;
-    Some(Rect {
-        h: (m.px(PADDING) + m.line_height).round(),
-        ..gutter
-    })
-}
-
-/// The `#` button: the title face's `#` in info on the surface (on the
-/// selection color while hovered), level with the title.
-pub(crate) fn draw_graph_button(
-    canvas: &mut Canvas,
-    fonts: &mut Fonts,
-    scene: &Scene,
-    button: Rect,
-    hovered: bool,
-) {
-    let (m, theme) = (scene.metrics, scene.theme);
-    let fill = if hovered {
-        theme.selection.0
-    } else {
-        theme.surface.0
-    };
-    button.fill(canvas, fill);
-    let text_w = m.advance;
-    let x = (button.x + (button.w - text_w) / 2.0).round();
-    let y = button.y + m.px(PADDING);
-    button.clip(canvas);
-    draw_chars(canvas, fonts.title(), m, GRAPH, x, y, theme.info.0);
-    canvas.reset_clip();
-}
-
 /// Where a header's title starts, from the header's left edge: past the
 /// scrollbar column the header runs over, lined up with the section's
 /// text.
@@ -2563,7 +2557,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_rect, min_zoom, GraphView};
+    use crate::graph::{label_rect, min_zoom, text_zoom, GraphView};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2645,35 +2639,6 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_button_tops_the_gutter_while_the_main_note_has_focus() {
-        let (doc, root, child) = linked_document(&["first"]);
-        let ws = workspace(&doc, &root);
-        let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme);
-        let screen = Screen::default();
-        let button = graph_button(&scene).expect("shown");
-        let gutter = scene.layout().gutter;
-        assert_eq!(
-            (button.x, button.w, button.y),
-            (gutter.x, gutter.w, gutter.y)
-        );
-        let (x, y) = (button.x + button.w / 2.0, button.y + 2.0);
-        assert_eq!(screen.hit(&scene, x, y), Hit::Graph);
-
-        let section = Scene {
-            focus: Focus::Pane(Pane::Section),
-            ..scene
-        };
-        assert_eq!(graph_button(&section), None, "the main note lacks focus");
-        let open = expanded(&doc, &child);
-        let with_expanded = Scene {
-            expanded: Some(&open),
-            ..scene
-        };
-        assert_eq!(graph_button(&with_expanded), None);
-    }
-
-    #[test]
     fn the_canvas_view_draws_every_note_where_the_layout_puts_it() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
@@ -2728,8 +2693,8 @@ mod tests {
         let full = view.nodes(&scene);
         assert!(full[0].text.lines[1].rows.len() > 1, "wrapped at full size");
 
-        view.zoom_at(&scene, 0.01, (0.0, 0.0));
-        assert_eq!(view.zoom, min_zoom(&scene), "capped");
+        view.zoom = text_zoom(&scene);
+        assert_eq!(view.text_scale(&scene), 1.0, "text still full size");
         let small = view.nodes(&scene);
         let (main, text) = (small[0].rect, &small[0].text);
         assert!(main.w < full[0].rect.w && main.h < full[0].rect.h);
@@ -2748,6 +2713,14 @@ mod tests {
         let empty = &text.lines[2];
         assert_eq!(empty.top, empty.bottom, "empty paragraphs left out");
         assert_eq!(text.lines[3].rows, vec![0..6; 1]);
+
+        // Further out the text shrinks with the canvas, down to 4px.
+        view.zoom_at(&scene, 0.01, (0.0, 0.0));
+        assert_eq!(view.zoom, min_zoom(&scene), "capped");
+        assert_eq!(view.text_scale(&scene), 4.0 / m.font_px());
+        let tiny = view.nodes(&scene);
+        assert!(tiny[0].rect.w < main.w / 3.0);
+        assert_eq!(tiny[0].text.lines[1].rows, text.lines[1].rows, "same text");
         // Zooming back in stops at full size.
         view.zoom_at(&scene, 1000.0, (0.0, 0.0));
         assert_eq!(view.zoom, 1.0);
@@ -2796,6 +2769,46 @@ mod tests {
     }
 
     #[test]
+    fn zoomed_out_notes_part_their_paragraphs_with_dotted_lines() {
+        let (doc, root, _) = linked_document(&["first", "second", "third"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let draw = |view: &GraphView, fonts: &mut Fonts| {
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, &scene);
+            let main = view.nodes(&scene).remove(0);
+            let (one, two) = (&main.text.lines[1], &main.text.lines[2]);
+            let gap = Rect {
+                x: main.rect.x + 14.0,
+                y: main.rect.y + 12.0 + one.bottom,
+                w: main.rect.w - 28.0,
+                h: two.top - one.bottom,
+            };
+            any_in(&pixels, scene.width, gap, theme.border.0)
+        };
+        assert!(!draw(&view, &mut fonts), "not at full size");
+        view.zoom_at(&scene, 0.9, (0.0, 0.0));
+        assert!(draw(&view, &mut fonts), "once reflowed");
+    }
+
+    #[test]
+    fn zooming_fonts_resizes_them_in_place_and_back() {
+        let mut fonts = fonts();
+        fonts.set_size(16.0, 14.0);
+        fonts.zoom(0.25);
+        assert_eq!(fonts.regular.px(), 4.0);
+        assert_eq!(fonts.info.face_mut().px(), 3.5);
+        fonts.zoom(1.0);
+        assert_eq!((fonts.regular.px(), fonts.title().px()), (16.0, 16.0));
+        assert_eq!(fonts.info.face_mut().px(), 14.0);
+    }
+
+    #[test]
     fn the_canvas_is_surface_stippled_with_background_dots() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
@@ -2810,9 +2823,21 @@ mod tests {
         view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
         // The strip above the notes is empty canvas.
         let top: Vec<u32> = pixels[..w * 300].to_vec();
-        let dots = top.iter().filter(|&&p| p == theme.background.0).count();
-        let surface = top.iter().filter(|&&p| p == theme.surface.0).count();
-        assert!(dots > 0 && surface > 10 * dots, "{dots} dots on {surface}");
+        let count = |color: u32| top.iter().filter(|&&p| p == color).count();
+        let surface = count(theme.surface.0);
+        let layers = [
+            theme.background,
+            theme.text,
+            theme.dim,
+            theme.border,
+            theme.info,
+            theme.selection,
+            theme.important,
+        ];
+        for color in layers {
+            let dots = count(color.0);
+            assert!(dots > 0 && surface > 4 * dots, "{dots} dots on {surface}");
+        }
     }
 
     #[test]
@@ -2899,15 +2924,7 @@ mod tests {
         for x in [gutter.x + 2.0, gutter.right() - 2.0] {
             assert_eq!(screen.hit(&scene, x, first), band(1));
         }
-        // Beside the title, the `#` button covers the band.
-        let title = screen.hit(&scene, gutter.x + 2.0, PADDING + 5.0);
-        assert_eq!(title, Hit::Graph);
-        let section = Scene {
-            focus: Focus::Pane(Pane::Section),
-            ..scene
-        };
-        let title = screen.hit(&section, gutter.x + 2.0, PADDING + 5.0);
-        assert_eq!(title, band(0), "without the button");
+        assert_eq!(screen.hit(&scene, gutter.x + 2.0, PADDING + 5.0), band(0));
         let empty = first + 20.0 + PARAGRAPH_GAP;
         assert_eq!(
             screen.hit(&scene, gutter.x + 2.0, empty),
@@ -3889,14 +3906,7 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        // Below the `#` button, which is info too.
-        let button = graph_button(&scene).unwrap();
         let gutter = scene.layout().gutter;
-        let gutter = Rect {
-            y: button.bottom(),
-            h: gutter.h - button.h,
-            ..gutter
-        };
         let mut info_in_gutter = |hover: &Hit| {
             let pixels = render(&scene, &mut fonts, &mut Screen::default(), hover);
             any_in(&pixels, scene.width, gutter, theme.info.0)

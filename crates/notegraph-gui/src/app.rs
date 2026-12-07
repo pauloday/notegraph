@@ -40,8 +40,7 @@ use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
 use crate::view::{
-    draw_graph_button, graph_button, BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics,
-    Pane, Panel, Scene, Screen,
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen,
 };
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
@@ -373,6 +372,10 @@ impl App {
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
+        if !matches!(self.mode, Mode::Graph(_)) {
+            // Back to full size after the canvas view's zoom.
+            fonts.zoom(1.0);
+        }
         let cursor = self.blink.visible();
         let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
         let mut frame = match &mut gui.presenter {
@@ -393,10 +396,6 @@ impl App {
         };
         if let Mode::Graph(view) = &self.mode {
             view.draw(&mut canvas, fonts, &scene);
-            if let Some(button) = graph_button(&scene) {
-                let hovered = self.hover == Hit::Graph;
-                draw_graph_button(&mut canvas, fonts, &scene, button, hovered);
-            }
         } else if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
@@ -777,10 +776,6 @@ impl App {
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
             Hit::TogglePin => self.toggle_pin(now),
-            Hit::Graph => {
-                self.mode = Mode::Graph(GraphView::new(&self.scene()));
-                self.hover = Hit::Nothing;
-            }
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Nothing => self.after_input(now),
@@ -891,15 +886,7 @@ impl App {
                 CursorIcon::Default
             }
             Mode::Settings(_) => self.settings_hover(x, y),
-            Mode::Graph(_) => {
-                let on = graph_button(&self.scene()).is_some_and(|b| b.contains(x, y));
-                self.hover = if on { Hit::Graph } else { Hit::Nothing };
-                if on {
-                    CursorIcon::Pointer
-                } else {
-                    CursorIcon::Grab
-                }
-            }
+            Mode::Graph(_) => CursorIcon::Grab,
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
@@ -1013,11 +1000,8 @@ impl App {
             }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
             Mode::Graph(view) => {
-                // The `#` button leaves; anywhere else starts panning.
-                if !graph_button(&self.scene()).is_some_and(|b| b.contains(x, y)) {
-                    self.mode = Mode::Graph(view);
-                    self.drag = Some(Target::Pan(x, y));
-                }
+                self.mode = Mode::Graph(view);
+                self.drag = Some(Target::Pan(x, y));
             }
         }
         self.blink.restart(now);

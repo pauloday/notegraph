@@ -28,6 +28,8 @@ pub enum MenuAction {
     Cut,
     Copy,
     Paste,
+    /// Show every note on the 2D canvas.
+    Map,
     /// Make an empty note and open it.
     NewNote,
     /// Pick a note to open, most recently edited first.
@@ -52,24 +54,33 @@ fn delete_item(title: Option<&str>) -> Entry {
         Some(title) => format!("Delete \u{201c}{}\u{201d}…", truncate(title, MAX_TITLE)),
         None => "Delete note…".to_owned(),
     };
-    Entry::Item {
+    Entry::Items(vec![Item {
         label,
         hint: "",
         action: MenuAction::DeleteNote,
         enabled: title.is_some(),
-    }
+    }])
 }
 
+/// One command in the menu.
+#[derive(Debug, Clone, PartialEq)]
+struct Item {
+    label: String,
+    hint: &'static str,
+    action: MenuAction,
+    enabled: bool,
+}
+
+/// One row of the menu: commands side by side (most rows hold one), or a
+/// separator line.
 #[derive(Debug, Clone, PartialEq)]
 enum Entry {
-    Item {
-        label: String,
-        hint: &'static str,
-        action: MenuAction,
-        enabled: bool,
-    },
+    Items(Vec<Item>),
     Separator,
 }
+
+/// What is drawn between two commands sharing a row.
+const ROW_BAR: &str = " | ";
 
 /// What the menu offers, from where it was opened.
 #[derive(Debug, Clone, Default)]
@@ -98,13 +109,21 @@ impl Menu {
     /// A menu with its top-left corner at the pointer (`x`, `y`), moved
     /// as needed to fit in a `width`×`height` window.
     pub fn new(spec: &MenuSpec, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
-        let item = |label: &str, hint, action, enabled| Entry::Item {
+        let command = |label: &str, hint, action, enabled| Item {
             label: label.to_owned(),
             hint,
             action,
             enabled,
         };
+        let item = |label: &str, hint, action, enabled| {
+            Entry::Items(vec![command(label, hint, action, enabled)])
+        };
         let mut entries = vec![
+            Entry::Items(vec![
+                command("Map", "", MenuAction::Map, true),
+                command("Index…", "", MenuAction::Index, true),
+            ]),
+            Entry::Separator,
             item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
             item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
@@ -123,7 +142,6 @@ impl Menu {
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             item("New note", "", MenuAction::NewNote, true),
-            item("Index…", "", MenuAction::Index, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
         ]);
@@ -131,10 +149,7 @@ impl Menu {
         let widest = entries
             .iter()
             .map(|e| match e {
-                Entry::Item { label, hint, .. } => {
-                    let gap = if hint.is_empty() { 0 } else { 4 };
-                    label.chars().count() + gap + hint.chars().count()
-                }
+                Entry::Items(items) => row_columns(items),
                 Entry::Separator => 0,
             })
             .max()
@@ -160,20 +175,54 @@ impl Menu {
         self.rect.contains(x, y)
     }
 
-    /// The enabled item at (`x`, `y`), if any.
+    /// The commands in menu order, each with the row it is in and where
+    /// it sits in the row, in columns from the text's left edge.
+    fn commands(&self) -> impl Iterator<Item = (usize, &Item, std::ops::Range<usize>)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(row, e)| match e {
+                Entry::Items(items) => Some((row, items)),
+                Entry::Separator => None,
+            })
+            .flat_map(|(row, items)| {
+                let mut start = 0;
+                items.iter().map(move |item| {
+                    let end = start + item.label.chars().count();
+                    let cols = start..end;
+                    start = end + ROW_BAR.len();
+                    (row, item, cols)
+                })
+            })
+    }
+
+    /// The command (by menu order) whose part of a row is at (`x`, `y`),
+    /// if it is enabled. A command sharing a row has its half of the bar
+    /// beside it.
     pub fn item_at(&self, x: f32, y: f32, m: &Metrics) -> Option<usize> {
         if !self.contains(x, y) {
             return None;
         }
         let mut top = self.rect.y + m.px(MENU_PAD_Y);
+        let mut row = None;
         for (i, entry) in self.entries.iter().enumerate() {
             let bottom = top + entry_height(entry, m);
             if y >= top && y < bottom {
-                return matches!(entry, Entry::Item { enabled: true, .. }).then_some(i);
+                row = Some(i);
+                break;
             }
             top = bottom;
         }
-        None
+        let row = row?;
+        let col = (x - self.rect.x - m.px(MENU_PAD_X)) / m.advance();
+        let half_bar = ROW_BAR.len() as f32 / 2.0;
+        let (index, (_, item, _)) = self
+            .commands()
+            .enumerate()
+            .filter(|(_, (r, _, _))| *r == row)
+            .take_while(|(_, (_, _, cols))| cols.start as f32 - half_bar <= col)
+            .last()?;
+        item.enabled.then_some(index)
     }
 
     /// Highlights item `hover`. Returns whether that changed anything.
@@ -184,14 +233,8 @@ impl Menu {
     }
 
     pub fn action(&self, item: usize) -> Option<MenuAction> {
-        match self.entries.get(item)? {
-            Entry::Item {
-                action,
-                enabled: true,
-                ..
-            } => Some(action.clone()),
-            _ => None,
-        }
+        let (_, item, _) = self.commands().nth(item)?;
+        item.enabled.then(|| item.action.clone())
     }
 
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, m: &Metrics, theme: &Theme) {
@@ -203,52 +246,101 @@ impl Menu {
         let pad_x = m.px(MENU_PAD_X);
         let pad_y = m.px(MENU_PAD_Y);
         let max_chars = ((r.w - 2.0 * pad_x) / m.advance()).max(1.0) as usize;
+        let mut tops = Vec::with_capacity(self.entries.len());
         let mut top = r.y + pad_y;
-        for (i, entry) in self.entries.iter().enumerate() {
+        for entry in &self.entries {
+            tops.push(top);
             let height = entry_height(entry, m);
-            let text_top = top + pad_y;
-            match entry {
-                Entry::Separator => {
-                    let mid = (top + height / 2.0) as i32;
-                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.border.0);
-                }
-                Entry::Item {
-                    label,
-                    hint,
-                    enabled,
-                    ..
-                } => {
-                    if self.hover == Some(i) {
-                        canvas.fill_rect(
-                            x + 1,
-                            top as i32,
-                            w - 2,
-                            height as i32,
-                            theme.selection.0,
-                        );
-                    }
-                    let color = if *enabled { theme.text.0 } else { theme.dim.0 };
-                    let label = truncate(label, max_chars);
-                    draw_chars(
-                        canvas,
-                        &mut fonts.regular,
-                        m,
-                        &label,
-                        r.x + pad_x,
-                        text_top,
-                        color,
-                    );
-                    if !hint.is_empty() {
-                        let hint_x = r.x + r.w - pad_x - hint.chars().count() as f32 * m.advance();
-                        let color = theme.dim.0;
-                        draw_chars(canvas, &mut fonts.regular, m, hint, hint_x, text_top, color);
-                    }
-                }
+            if let Entry::Separator = entry {
+                let mid = (top + height / 2.0) as i32;
+                canvas.fill_rect(x + 1, mid, w - 2, 1, theme.border.0);
             }
             top += height;
         }
+        let commands: Vec<_> = self.commands().collect();
+        let half_bar = ROW_BAR.len() as f32 / 2.0;
+        for (i, &(row, item, ref cols)) in commands.iter().enumerate() {
+            let (top, height) = (tops[row], entry_height(&self.entries[row], m));
+            let text_top = top + pad_y;
+            let shares = |other: Option<&(usize, &Item, std::ops::Range<usize>)>| {
+                other.is_some_and(|o| o.0 == row)
+            };
+            let (first, last) = (
+                i == 0 || !shares(commands.get(i - 1)),
+                !shares(commands.get(i + 1)),
+            );
+            if self.hover == Some(i) {
+                let col_x = |c: f32| r.x + pad_x + c * m.advance();
+                let left = if first {
+                    r.x + 1.0
+                } else {
+                    col_x(cols.start as f32 - half_bar)
+                };
+                let right = if last {
+                    r.right() - 1.0
+                } else {
+                    col_x(cols.end as f32 + half_bar)
+                };
+                let (l, rr) = (left.round() as i32, right.round() as i32);
+                canvas.fill_rect(l, top as i32, rr - l, height as i32, theme.selection.0);
+            }
+            let color = if item.enabled {
+                theme.text.0
+            } else {
+                theme.dim.0
+            };
+            let label = truncate(&item.label, max_chars.saturating_sub(cols.start));
+            let text_x = r.x + pad_x + cols.start as f32 * m.advance();
+            draw_chars(
+                canvas,
+                &mut fonts.regular,
+                m,
+                &label,
+                text_x,
+                text_top,
+                color,
+            );
+            if !last {
+                let bar_x = r.x + pad_x + cols.end as f32 * m.advance();
+                draw_chars(
+                    canvas,
+                    &mut fonts.regular,
+                    m,
+                    ROW_BAR,
+                    bar_x,
+                    text_top,
+                    theme.dim.0,
+                );
+            }
+            if !item.hint.is_empty() {
+                let hint_x = r.x + r.w - pad_x - item.hint.chars().count() as f32 * m.advance();
+                let color = theme.dim.0;
+                draw_chars(
+                    canvas,
+                    &mut fonts.regular,
+                    m,
+                    item.hint,
+                    hint_x,
+                    text_top,
+                    color,
+                );
+            }
+        }
         canvas.reset_clip();
     }
+}
+
+/// Columns a row of commands takes: their labels with bars between, or
+/// one label and its hint.
+fn row_columns(items: &[Item]) -> usize {
+    let labels: usize = items.iter().map(|i| i.label.chars().count()).sum();
+    let bars = ROW_BAR.len() * items.len().saturating_sub(1);
+    let hints: usize = items
+        .iter()
+        .filter(|i| !i.hint.is_empty())
+        .map(|i| 4 + i.hint.chars().count())
+        .sum();
+    labels + bars + hints
 }
 
 fn entry_height(entry: &Entry, m: &Metrics) -> f32 {
@@ -852,18 +944,19 @@ mod tests {
     fn menu_lists_every_command() {
         let m = metrics();
         let menu = Menu::new(&spec(), 10.0, 10.0, 800.0, 600.0, &m);
-        let actions: Vec<_> = (0..menu.entries.len())
+        let actions: Vec<_> = (0..menu.commands().count())
             .filter_map(|i| menu.action(i))
             .collect();
         assert_eq!(
             actions,
             [
+                MenuAction::Map,
+                MenuAction::Index,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
                 MenuAction::DeleteNote,
                 MenuAction::NewNote,
-                MenuAction::Index,
                 MenuAction::Open,
                 MenuAction::Settings,
             ]
@@ -876,13 +969,13 @@ mod tests {
         let actions = |table| {
             let spec = MenuSpec { table, ..spec() };
             let menu = Menu::new(&spec, 10.0, 10.0, 800.0, 600.0, &m);
-            (0..menu.entries.len())
+            (0..menu.commands().count())
                 .filter_map(|i| menu.action(i))
                 .collect::<Vec<_>>()
         };
         let table = actions(Some((0, 2)));
         assert_eq!(
-            table[3..7],
+            table[5..9],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -905,17 +998,32 @@ mod tests {
         let menu = Menu::new(&spec, 0.0, 0.0, 800.0, 600.0, &m);
         let x = menu.rect.x + 20.0;
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 1, &m), &m),
+            menu.item_at(x, entry_y(&menu, 3, &m), &m),
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 2, &m), &m), Some(2));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(4));
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 3, &m), &m),
+            menu.item_at(x, entry_y(&menu, 5, &m), &m),
             None,
             "separator"
         );
         assert_eq!(menu.item_at(x, menu.rect.y + menu.rect.h + 5.0, &m), None);
+    }
+
+    #[test]
+    fn map_and_index_share_the_top_row() {
+        let m = metrics();
+        let menu = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
+        let y = entry_y(&menu, 0, &m);
+        let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
+        let map = menu.item_at(at_col(1.0), y, &m);
+        assert_eq!(map.and_then(|i| menu.action(i)), Some(MenuAction::Map));
+        // "Map | Index…": Index starts at column 6.
+        let index = menu.item_at(at_col(7.0), y, &m);
+        assert_eq!(index.and_then(|i| menu.action(i)), Some(MenuAction::Index));
+        let near_bar = menu.item_at(at_col(4.0), y, &m);
+        assert_eq!(near_bar, map, "the bar's left half is Map's");
     }
 
     #[test]
@@ -1098,8 +1206,8 @@ mod tests {
     #[test]
     fn delete_item_names_the_note() {
         let label = |title: Option<&str>| match delete_item(title) {
-            Entry::Item { label, enabled, .. } => (label, enabled),
-            _ => unreachable!(),
+            Entry::Items(items) => (items[0].label.clone(), items[0].enabled),
+            Entry::Separator => unreachable!(),
         };
         assert_eq!(
             label(Some("Rust")),

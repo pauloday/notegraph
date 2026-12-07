@@ -1,13 +1,13 @@
-//! The canvas view (experimental): every note drawn at its place on the
-//! 2D canvas, with its links as curves between them.
+//! The canvas view (experimental, "Map" in the menu): every note drawn
+//! at its place on the 2D canvas, with its links as curves between them.
 //!
 //! Notes are placed by the core's tree layout, the same arrangement the
 //! file is saved with, one canvas unit to a logical pixel at full size.
-//! Zooming out shrinks the canvas but not the text: a note shows less of
-//! itself instead, its whole title and the first row of each paragraph.
-//! The narrowest note still fits the longest word of any title, which
-//! caps the zoom. The view zooms with the wheel and pans by dragging; the
-//! `#` button (or Esc) leaves it.
+//! Zooming out first shrinks the canvas but not the text: a note shows
+//! less of itself instead, its whole title and the first row of each
+//! paragraph. Once the narrowest note just fits the longest word of any
+//! title, the text shrinks too, down to [`MIN_FONT_SIZE`]. The view zooms
+//! with the wheel and pans by dragging; Esc leaves it.
 
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_page, page_layout, summary_layout, truncate, Fonts, Metrics,
-    Rect, Scene, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
+    Rect, Scene, DOT, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
 };
 
 /// Space between a note's frame and its text, in logical pixels.
@@ -26,6 +26,9 @@ const NODE_PAD: f32 = 12.0;
 
 /// The fewest text columns a note is ever narrowed to.
 const MIN_NODE_COLUMNS: usize = 12;
+
+/// The smallest text the canvas view zooms out to, in logical pixels.
+const MIN_FONT_SIZE: f32 = 4.0;
 
 /// Side of the square cell each stipple dot sits in, in logical pixels.
 const STIPPLE_CELL: f32 = 12.0;
@@ -124,8 +127,8 @@ impl GraphView {
 
     /// Every note's frame on screen, as tall as the text it shows.
     pub fn nodes(&self, scene: &Scene) -> Vec<Node> {
-        let m = scene.metrics;
-        let scale = unit(m) * self.zoom;
+        let scale = unit(scene.metrics) * self.zoom;
+        let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
         let w = (NODE_WIDTH as f32 * scale).ceil();
         let columns = text_columns(w, pad, m);
@@ -163,6 +166,26 @@ impl GraphView {
             .collect()
     }
 
+    /// How big text is drawn at this zoom, against its usual size: 1 down
+    /// to [`text_zoom`], then smaller with the canvas, in steps of half a
+    /// pixel.
+    pub fn text_scale(&self, scene: &Scene) -> f32 {
+        let t = self.zoom / text_zoom(scene);
+        if t >= 1.0 {
+            return 1.0;
+        }
+        let px = scene.metrics.font_px();
+        ((px * t * 2.0).round() / 2.0).max(0.5) / px
+    }
+
+    /// Metrics for the text as drawn at this zoom.
+    pub fn text_metrics(&self, scene: &Scene) -> Metrics {
+        match self.text_scale(scene) {
+            1.0 => *scene.metrics,
+            t => scene.metrics.scaled(t),
+        }
+    }
+
     /// What a note shows at this zoom: all of it at full size, else a
     /// summary.
     fn content(&self, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
@@ -178,7 +201,7 @@ impl GraphView {
     /// other's. An end leaves the side of its note facing the other note;
     /// notes in one column are joined on their right.
     pub fn edges(&self, scene: &Scene, nodes: &[Node]) -> Vec<Edge> {
-        let m = scene.metrics;
+        let m = &self.text_metrics(scene);
         let by_page: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.page, n)).collect();
         let primary = scene.primary().map(|p| p.id());
         let reach = m.px(EDGE_REACH);
@@ -221,9 +244,17 @@ impl GraphView {
     /// Paints the canvas over the whole window: the stippled surface, the
     /// links, the notes over them, then the links' labels. The main note
     /// is framed in the selection color, and its links are info; others
-    /// are dim.
+    /// are dim. Zoomed out, dotted lines part a note's paragraphs.
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene) {
-        let (m, theme) = (scene.metrics, scene.theme);
+        let theme = scene.theme;
+        let tm = self.text_metrics(scene);
+        fonts.zoom(self.text_scale(scene));
+        // The notes' text, and only that, is drawn at the zoom's size.
+        let text_scene = Scene {
+            metrics: &tm,
+            ..*scene
+        };
+        let m = scene.metrics;
         canvas.clear(theme.surface.0);
         draw_stipple(canvas, scene, self.origin);
         let window = Rect {
@@ -239,7 +270,7 @@ impl GraphView {
             draw_curve(canvas, edge, border_width(m), edge_color(edge), &window);
         }
         let primary = scene.primary().map(|p| p.id().clone());
-        let (bw, pad) = (border_width(m), m.px(NODE_PAD));
+        let (bw, pad) = (border_width(m), tm.px(NODE_PAD));
         for node in &nodes {
             let rect = node.rect;
             let visible = rect.intersect(&window);
@@ -268,10 +299,14 @@ impl GraphView {
                 origin: rect.y + pad,
                 clip: inner.intersect(&window),
             };
-            draw_page(canvas, fonts, scene, page, &area, false, None);
+            draw_page(canvas, fonts, &text_scene, page, &area, false, None);
+            if self.zoom < 1.0 {
+                let width = rect.w - 2.0 * pad;
+                draw_separators(canvas, page, &area, width, &tm, bw, theme.border.0);
+            }
         }
         for edge in edges.iter().filter(|e| !e.label.is_empty()) {
-            let r = label_rect(edge, m);
+            let r = label_rect(edge, &tm);
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
@@ -283,9 +318,9 @@ impl GraphView {
                 h: r.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
-            let grid = m.info_grid();
+            let grid = tm.info_grid();
             let text = truncate(&edge.label, LABEL_MAX_COLUMNS);
-            let (x, y) = (r.x + m.px(LABEL_PAD), r.y + m.px(LABEL_PAD));
+            let (x, y) = (r.x + tm.px(LABEL_PAD), r.y + tm.px(LABEL_PAD));
             draw_chars(
                 canvas,
                 fonts.face(Face::Info),
@@ -304,9 +339,18 @@ fn unit(m: &Metrics) -> f32 {
     m.px(NODE_WIDTH as f32) / NODE_WIDTH as f32
 }
 
-/// The smallest zoom: every note keeps room for [`MIN_NODE_COLUMNS`] and
-/// for the longest word of any title after its `# `.
+/// The smallest zoom: the zoom where text starts to shrink, scaled down
+/// until text is [`MIN_FONT_SIZE`].
 pub fn min_zoom(scene: &Scene) -> f32 {
+    let m = scene.metrics;
+    let t = (m.px(MIN_FONT_SIZE) / m.font_px()).min(1.0);
+    text_zoom(scene) * t
+}
+
+/// The smallest zoom with text at its usual size: every note keeps room
+/// for [`MIN_NODE_COLUMNS`] and for the longest word of any title after
+/// its `# `. Below it the text shrinks with the canvas.
+pub fn text_zoom(scene: &Scene) -> f32 {
     let m = scene.metrics;
     let longest = scene
         .document
@@ -320,6 +364,41 @@ pub fn min_zoom(scene: &Scene) -> f32 {
     let needed = longest as f32 * m.advance() + 2.0 * m.px(NODE_PAD);
     // A hair more, so rounding never takes a column away.
     ((needed + 0.5) / (NODE_WIDTH as f32 * unit(m))).min(1.0)
+}
+
+/// Dotted lines `width` long across the gaps between `page`'s shown
+/// paragraphs, as laid out in `area`; a table's rows are not parted.
+fn draw_separators(
+    canvas: &mut Canvas,
+    page: &Page,
+    area: &TextArea,
+    width: f32,
+    m: &Metrics,
+    thickness: f32,
+    color: Rgb,
+) {
+    let shown: Vec<_> = area
+        .layout
+        .lines
+        .iter()
+        .skip(1)
+        .filter(|l| l.bottom > l.top)
+        .collect();
+    let dot = m.px(DOT).max(thickness) as i32;
+    area.clip.clip(canvas);
+    for pair in shown.windows(2) {
+        let (above, below) = (pair[0], pair[1]);
+        let one_table = page
+            .table_at(above.line)
+            .is_some_and(|t| t.contains(&below.line));
+        if one_table {
+            continue;
+        }
+        let y = area.origin + ((above.bottom + below.top - thickness) / 2.0).round();
+        let (x0, x1) = (area.x as i32, (area.x + width) as i32);
+        canvas.dotted_hline(x0, x1, y as i32, thickness as i32, dot, color);
+    }
+    canvas.reset_clip();
 }
 
 /// Columns of text in a note frame `w` pixels wide.
@@ -399,28 +478,40 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     }
 }
 
-/// Dots of the background color scattered over the window: about every
-/// other cell of a grid fixed to the canvas holds one, somewhere in it,
-/// the same each time.
+/// Dots of every theme color but the surface scattered over the window,
+/// a layer per color: in each, about every other cell of a grid fixed to
+/// the canvas holds a dot, somewhere in it, the same each time.
 fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
     let m = scene.metrics;
     let cell = m.px(STIPPLE_CELL).max(4.0);
     let dot = m.px(STIPPLE_DOT).max(1.0);
-    let color = scene.theme.background.0;
+    let t = scene.theme;
+    let colors = [
+        t.background,
+        t.text,
+        t.dim,
+        t.border,
+        t.info,
+        t.selection,
+        t.important,
+    ];
     let first = |o: f32| (-o / cell).floor() as i64;
     let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
-    for j in first(origin.1)..=last(origin.1, scene.height) {
-        for i in first(origin.0)..=last(origin.0, scene.width) {
-            let h = hash(i, j);
-            if h & 1 == 0 {
-                continue;
+    let spread = cell - dot;
+    for (layer, color) in colors.iter().enumerate() {
+        let seed = layer as i64 * 0x1_0000_0000;
+        for j in first(origin.1)..=last(origin.1, scene.height) {
+            for i in first(origin.0)..=last(origin.0, scene.width) {
+                let h = hash(i + seed, j);
+                if h & 1 == 0 {
+                    continue;
+                }
+                let fx = ((h >> 8) & 0xff) as f32 / 255.0 * spread;
+                let fy = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
+                let x = (origin.0 + i as f32 * cell + fx).round() as i32;
+                let y = (origin.1 + j as f32 * cell + fy).round() as i32;
+                canvas.fill_rect(x, y, dot as i32, dot as i32, color.0);
             }
-            let spread = cell - dot;
-            let fx = ((h >> 8) & 0xff) as f32 / 255.0 * spread;
-            let fy = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
-            let x = (origin.0 + i as f32 * cell + fx).round() as i32;
-            let y = (origin.1 + j as f32 * cell + fy).round() as i32;
-            canvas.fill_rect(x, y, dot as i32, dot as i32, color);
         }
     }
 }
