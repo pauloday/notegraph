@@ -410,8 +410,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   for about the same ink. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
-  canvas unit to a logical pixel at full size. It opens at full size,
-  centred on the main note, framed in `selection`; the others are framed
+  canvas unit to a logical pixel at full size, each note 560 wide (the
+  saved layout's notes are 400). It opens at full size, centred on the
+  main note (the exit note), framed in `info`; the others are framed
   in `border`. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer; dragging the background
@@ -433,16 +434,18 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
-    Links of the main note are `info`, the rest `dim`. They are drawn
-    under the notes; a label sits over the middle of its curve in a
-    box framed in the link's color, in the info face and `text` color.
+    Links of the main note are `info`, those of the note being typed
+    into `selection`, the rest `dim`. They are drawn under the notes; a
+    label sits over the middle of its curve in a box framed in the
+    link's color, in the info face and the link's color.
   - *Menu.* Right-click shows "Edit “title”" for the note under the
     pointer, which leaves the canvas with that note open in the main
     panel, and "Index", a picker whose choice is centred in the view.
     Closing either returns to the canvas.
   - *Editing.* While nothing has reflowed, a click in a note's text or
-    in a label puts the cursor there to type, as in the editor (the
-    note is framed in `info` meanwhile). Esc stops typing; zooming out
+    in a label puts the cursor there to type, as in the editor. The note
+    becomes the main note, the one Esc returns to, and is framed in
+    `selection` meanwhile. Esc stops typing; zooming out
     far enough to reflow stops it too.
   - Esc goes back.
 

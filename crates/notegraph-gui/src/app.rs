@@ -876,6 +876,9 @@ impl App {
                         self.modifiers.shift_key() && self.map_note == Some(id.clone()),
                     );
                 }
+                if self.workspace.primary() != Some(&id) {
+                    self.open_page(&id, now);
+                }
                 self.map_note = Some(id);
             }
             MapHit::Label(link, col) => {
