@@ -179,8 +179,17 @@ impl Menu {
     }
 
     /// The canvas view's menu, opened on the note titled `title` (`None`
-    /// off the notes): edit it, or find a note.
+    /// off the notes): edit it, find a note, start one, open a file or
+    /// change the settings.
     pub fn map(title: Option<&str>, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
+        let item = |label: &str, action| {
+            Entry::Items(vec![Item {
+                label: label.to_owned(),
+                hint: "",
+                action,
+                enabled: true,
+            }])
+        };
         let edit = match title.map(str::trim) {
             Some("") => "Edit untitled note".to_owned(),
             Some(title) => format!("Edit \u{201c}{}\u{201d}", truncate(title, 24)),
@@ -193,12 +202,11 @@ impl Menu {
                 action: MenuAction::Edit,
                 enabled: title.is_some(),
             }]),
-            Entry::Items(vec![Item {
-                label: "Index".to_owned(),
-                hint: "",
-                action: MenuAction::Index,
-                enabled: true,
-            }]),
+            item("Index", MenuAction::Index),
+            Entry::Separator,
+            item("New note", MenuAction::NewNote),
+            item("Open…", MenuAction::Open),
+            item("Settings", MenuAction::Settings),
         ];
         Self::place(entries, x, y, width, height, m)
     }
@@ -1059,7 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn the_map_menu_edits_the_note_under_it_and_finds_notes() {
+    fn the_map_menu_edits_the_note_under_it_and_offers_the_file_commands() {
         let m = metrics();
         let actions = |menu: &Menu| -> Vec<_> {
             (0..menu.commands().count())
@@ -1067,11 +1075,18 @@ mod tests {
                 .collect()
         };
         let on_note = Menu::map(Some("Rust"), 0.0, 0.0, 800.0, 600.0, &m);
-        assert_eq!(actions(&on_note), [MenuAction::Edit, MenuAction::Index]);
+        let rest = [
+            MenuAction::Index,
+            MenuAction::NewNote,
+            MenuAction::Open,
+            MenuAction::Settings,
+        ];
+        assert_eq!(actions(&on_note)[0], MenuAction::Edit);
+        assert_eq!(actions(&on_note)[1..], rest);
         let (_, edit, _) = on_note.commands().next().unwrap();
         assert_eq!(edit.label, "Edit \u{201c}Rust\u{201d}");
         let off = Menu::map(None, 0.0, 0.0, 800.0, 600.0, &m);
-        assert_eq!(actions(&off), [MenuAction::Index], "nothing to edit");
+        assert_eq!(actions(&off), rest, "nothing to edit");
     }
 
     #[test]

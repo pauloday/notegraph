@@ -349,6 +349,19 @@ impl GraphView {
         MapHit::Nothing
     }
 
+    /// The note at (`x`, `y`), at any zoom.
+    pub fn note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
+        let nodes = self.nodes(scene);
+        let node = nodes.into_iter().rev().find(|n| n.rect.contains(x, y))?;
+        Some(node.page)
+    }
+
+    /// Back to full size, centred on `page`.
+    pub fn bring(&mut self, scene: &Scene, page: &NodeId) {
+        self.zoom = 1.0;
+        self.centre_on(scene, page);
+    }
+
     /// The columns a note's text wraps at, for editing it.
     pub fn columns(&self, scene: &Scene) -> usize {
         let m = &self.text_metrics(scene);
