@@ -430,9 +430,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     window, so the notes never leave it entirely. Zooming
     out, the text first shrinks with the canvas, each note wrapped as at
     full size, down to 60%. Past that the text keeps that size and notes
-    narrow and show less — the whole title (wrapped), then the first row
-    of each paragraph cut with a `…`, leaving empty paragraphs out —
-    with dotted `border` lines between paragraphs. Once a note is as
+    narrow and show less — the whole title (wrapped), then the first
+    rows of each paragraph cut with a `…`, leaving empty paragraphs out.
+    Just past 60% a paragraph keeps up to six rows, and fewer the
+    further out, down to one where the text shrinks again, so notes
+    shorten gradually. Paragraphs are striped meanwhile, every other one
+    filled in `selection` (a table is one stripe). Once a note is as
     narrow as 12 columns, or as the longest word of any title after its
     `# `, the text shrinks with the canvas again, down to 4 logical
     pixels, which caps the zoom out; full size caps the zoom in. Smaller
@@ -442,6 +445,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
+    A paragraph with a link has dotted `info` lines across the note
+    above and below it, and the frame beside it is solid `info`.
     Links of the main note are `info`, those of the note being typed
     into `selection`, the rest `dim`. They are drawn under the notes; a
     label sits over the middle of its curve in a box framed in the
