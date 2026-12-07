@@ -11,8 +11,8 @@ use crate::view::{draw_glyph, Metrics, Rect};
 
 /// Gap below the baseline to the underline, and its thickness, in logical
 /// pixels.
-const UNDERLINE_OFFSET: f32 = 2.0;
-const UNDERLINE_WIDTH: f32 = 1.0;
+pub(crate) const UNDERLINE_OFFSET: f32 = 2.0;
+pub(crate) const UNDERLINE_WIDTH: f32 = 1.0;
 /// Extra room around a link that still counts as clicking it.
 const HIT_SLOP: f32 = 3.0;
 

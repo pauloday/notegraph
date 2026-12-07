@@ -48,7 +48,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
-  in columns), `jsoncanvas` (file format and node layout).
+  in columns, with a hanging indent), `markdown` (a paragraph's block kind
+  and styled runs), `jsoncanvas` (file format and node layout).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -317,8 +318,36 @@ prompt, verbatim). This document summarizes the design derived from it.
     across roles where contrast allows; `dim` replaced the former `faint`.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
-- Markdown live preview in the editor. Images and math (fractions,
-  exponents) are out of scope for v1 but the architecture must allow them.
+- **Markdown live preview** in every note editor (the main panel, the
+  expanded section and the collapsed sections' context), per paragraph.
+  The text stays raw: syntax characters keep their place and are drawn
+  in `dim`, so cursor movement, selection and wrapping are unchanged and a
+  TUI can do the same. The title is not markdown.
+  - Emphasis: `**bold**` / `__bold__`, `*italic*` / `_italic_`,
+    `***both***`, nested freely (`**a *b* c**`). Unmatched delimiters, ones
+    followed by a space and `_` inside a word (`snake_case`) are text.
+  - Headings `# ` to `#### ` at the start of a paragraph:
+
+    | Level | Style |
+    | --- | --- |
+    | h1 | bold, underlined |
+    | h2 | bold |
+    | h3 | bold italic |
+    | h4 | underlined |
+
+    Deeper levels are plain text. Emphasis adds to the heading's style.
+  - List items, after optional leading spaces:
+    - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
+    - `1. ` and `1) ` numbers.
+
+    Wrapped rows of a heading or list item hang under its text.
+  - Italic and bold italic use the family's own faces (else its upright
+    ones, slanted). They are loaded the first time a note draws them,
+    about 0.5 MB with both, so notes without emphasis never pay for them.
+  - The parser is the core's `markdown` module; the GUI only maps its
+    runs to faces, colors and underlines.
+  - Images and math (fractions, exponents) are out of scope for v1, but
+    the architecture must allow them.
 
 ## Text rendering
 

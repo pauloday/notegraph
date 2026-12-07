@@ -25,13 +25,14 @@
 
 use std::collections::HashMap;
 
+use notegraph_core::markdown::{self, Block};
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
     Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
 };
 
 use crate::canvas::{Canvas, Rgb};
-use crate::editor::{Face, Inset, LineSpec, LineStyle, TextArea, TextLayout};
+use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
 use crate::fonts;
 use crate::link::{draw_link, LinkFont};
 use crate::outline::Outline;
@@ -46,6 +47,8 @@ pub(crate) const PADDING: f32 = 16.0;
 const SECTION_PAD: f32 = 8.0;
 const PARAGRAPH_GAP: f32 = 9.0;
 const TITLE_GAP: f32 = 10.0;
+/// Drawn for a bulleted list item's `-`, `*` or `+`.
+const BULLET: char = '•';
 /// Shown in an empty label box.
 const LABEL_HINT: &str = "+label";
 /// Space between a label box's edge and its text.
@@ -94,6 +97,14 @@ pub struct Fonts {
     pub regular: FontFace,
     pub bold: Option<FontFace>,
     pub info: LinkFont,
+    /// The family's files, for the faces loaded on first use.
+    files: fonts::FamilyFiles,
+    /// The text size, for the faces loaded on first use.
+    px: f32,
+    /// Italic and bold italic text (markdown emphasis), loaded when first
+    /// drawn: most notes never need them.
+    italic: Option<FontFace>,
+    bold_italic: Option<FontFace>,
 }
 
 impl Fonts {
@@ -104,25 +115,32 @@ impl Fonts {
         let regular = FontFace::load(&files.regular, px, files.options)?;
         let bold = files
             .bold
-            .and_then(|file| FontFace::load(&file, px, files.options).ok());
+            .as_ref()
+            .and_then(|file| FontFace::load(file, px, files.options).ok());
         let italic = TextStyle {
             italic: true,
             ..TextStyle::default()
         };
         let link = LinkFont::load(&files.family, px, italic)?;
         Ok(Self {
-            family: files.family,
+            family: files.family.clone(),
             regular,
             bold,
             info: link,
+            files,
+            px,
+            italic: None,
+            bold_italic: None,
         })
     }
 
     /// Sets the text size and the link size.
     pub fn set_size(&mut self, px: f32, info_px: f32) {
         self.regular.set_size(px);
-        if let Some(bold) = &mut self.bold {
-            bold.set_size(px);
+        self.px = px;
+        let faces = [&mut self.bold, &mut self.italic, &mut self.bold_italic];
+        for face in faces.into_iter().flatten() {
+            face.set_size(px);
         }
         self.info.set_size(info_px);
     }
@@ -132,6 +150,21 @@ impl Fonts {
         match face {
             Face::Regular => &mut self.regular,
             Face::Bold => self.title(),
+            Face::Italic | Face::BoldItalic => {
+                let bold = face == Face::BoldItalic;
+                let slot = if bold {
+                    &mut self.bold_italic
+                } else {
+                    &mut self.italic
+                };
+                if slot.is_none() {
+                    *slot = slanted_face(&self.files, bold, self.px);
+                }
+                match slot {
+                    Some(face) => face,
+                    None => &mut self.regular,
+                }
+            }
             Face::Info => self.info.face_mut(),
         }
     }
@@ -139,6 +172,14 @@ impl Fonts {
     pub fn title(&mut self) -> &mut FontFace {
         self.bold.as_mut().unwrap_or(&mut self.regular)
     }
+}
+
+/// The italic (`bold`: bold italic) face of `files` at `px`: the family's
+/// own, else its upright face slanted. `None` if it cannot be read.
+fn slanted_face(files: &fonts::FamilyFiles, bold: bool, px: f32) -> Option<FontFace> {
+    let (file, real) = files.face(bold, true);
+    let face = FontFace::load(file, px, files.options).ok()?;
+    Some(if real { face } else { face.slanted() })
 }
 
 /// Font-derived sizes, in physical pixels.
@@ -596,12 +637,17 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 }
 
 /// A page laid out for editing: the title after room for its `# `, then
-/// the paragraphs with gaps between them.
+/// the paragraphs with gaps between them, a heading's or list item's
+/// wrapped rows hanging under its text.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
     TextLayout::new(page.buffer(), columns, m, |line| LineSpec {
         inset: Inset {
             at: 0,
             columns: Page::indent(line),
+        },
+        hang: match line {
+            0 => 0,
+            _ => markdown::parse(page.buffer().line(line)).hang,
         },
         gap: m.px(if line == 0 { TITLE_GAP } else { PARAGRAPH_GAP }),
     })
@@ -2138,8 +2184,10 @@ fn draw_page(
             Some(current) if current != line => theme.dim.0,
             _ => theme.text.0,
         };
-        let face = if line == 0 { Face::Bold } else { Face::Regular };
-        LineStyle::whole(color, face)
+        match line {
+            0 => LineStyle::whole(color, Face::Bold),
+            _ => markdown_style(buffer.line(line), color, theme.dim.0),
+        }
     });
     if cursor {
         area.draw_cursor(canvas, m, buffer, theme.text.0);
@@ -2217,8 +2265,44 @@ fn draw_context(
             l if l == linked_line || linked_line == 0 => theme.text.0,
             _ => theme.dim.0,
         };
-        LineStyle::plain(color)
+        markdown_style(unselected.line(line), color, theme.dim.0)
     });
+}
+
+/// How paragraph `text` is drawn with its markdown: text in `color` with
+/// its emphasis and heading style, syntax characters in `dim` (a bullet's
+/// `-`, `*` or `+` as a `•`).
+fn markdown_style(text: &str, color: Rgb, dim: Rgb) -> LineStyle {
+    let paragraph = markdown::parse(text);
+    let bullet = match paragraph.block {
+        Block::Bullet { bullet } => Some(bullet),
+        _ => None,
+    };
+    let mut spans = Vec::with_capacity(paragraph.runs.len() + 2);
+    for run in paragraph.runs {
+        if run.syntax {
+            let mut syntax = |cols| spans.push(Span::new(cols, dim, Face::Regular));
+            match bullet.filter(|b| run.cols.contains(b)) {
+                Some(b) => {
+                    syntax(run.cols.start..b);
+                    spans.push(Span {
+                        glyph: Some(BULLET),
+                        ..Span::new(b..b + 1, dim, Face::Regular)
+                    });
+                    spans.push(Span::new(b + 1..run.cols.end, dim, Face::Regular));
+                }
+                None => syntax(run.cols),
+            }
+        } else {
+            let style = run.style;
+            spans.push(Span {
+                underline: style.underline,
+                ..Span::new(run.cols, color, Face::text(style.bold, style.italic))
+            });
+        }
+    }
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
 }
 
 /// The bar across the top while a section is expanded: surface, with a
@@ -2637,6 +2721,53 @@ mod tests {
         assert!(sections[1].header.h > 0.0, "the other's header, below");
         let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
         assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
+    }
+
+    #[test]
+    fn markdown_draws_syntax_dim_and_text_styled() {
+        let (text, dim) = (1, 2);
+        let spans = |line: &str| markdown_style(line, text, dim).spans;
+        let heading = spans("# Title *x*");
+        assert_eq!(heading[0], Span::new(0..2, dim, Face::Regular), "marker");
+        assert_eq!(heading[1].face, Face::Bold);
+        assert!(heading[1].underline, "h1 is underlined");
+        assert_eq!(heading[3].face, Face::BoldItalic, "emphasis adds to it");
+        let bullet = spans("  - item");
+        assert_eq!(
+            bullet.iter().map(|s| s.cols.clone()).collect::<Vec<_>>(),
+            [0..2, 2..3, 3..4, 4..8]
+        );
+        assert_eq!((bullet[1].glyph, bullet[1].color), (Some(BULLET), dim));
+        assert_eq!((bullet[3].face, bullet[3].color), (Face::Regular, text));
+        let plain = spans("a **b**");
+        assert_eq!(plain.len(), 4);
+        assert_eq!(plain[2].face, Face::Bold);
+        assert!(plain.iter().all(|s| !s.underline && s.glyph.is_none()));
+    }
+
+    #[test]
+    fn italic_faces_load_on_first_use() {
+        let mut fonts = fonts();
+        assert!(fonts.italic.is_none() && fonts.bold_italic.is_none());
+        let width = fonts.face(Face::Italic).glyph('M').advance;
+        assert!(fonts.italic.is_some());
+        assert!(fonts.bold_italic.is_none(), "only what is drawn");
+        assert_eq!(width, fonts.regular.glyph('M').advance, "monospace");
+        fonts.face(Face::BoldItalic);
+        assert!(fonts.bold_italic.is_some());
+    }
+
+    #[test]
+    fn list_items_hang_in_a_page() {
+        let mut doc = Document::new();
+        let id = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&id).unwrap();
+        page.insert("Title\n- word word word word word\nplain words words words");
+        let m = test_metrics();
+        let layout = page_layout(doc.page(&id).unwrap(), 12, &m);
+        assert_eq!(layout.lines[1].hang, 2, "under the item's text");
+        assert_eq!(layout.lines[2].hang, 0);
+        assert_eq!(layout.lines[0].hang, 0, "the title is not markdown");
     }
 
     #[test]

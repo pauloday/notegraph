@@ -5,10 +5,11 @@
 
 use std::ops::Range;
 
-use notegraph_core::wrap::{column_in_row, locate, wrap};
+use notegraph_core::wrap::{column_in_row, locate, wrap_hanging};
 use notegraph_core::{Cursor, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
+use crate::link::{UNDERLINE_OFFSET, UNDERLINE_WIDTH};
 use crate::view::{draw_chars, Fonts, Metrics, Rect};
 
 /// Cursor width in logical pixels.
@@ -27,6 +28,9 @@ pub struct Inset {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LineSpec {
     pub inset: Inset,
+    /// Columns wrapped rows after the first are indented by, besides the
+    /// inset: a list item's text hangs under its marker.
+    pub hang: usize,
     /// Space below the line, in physical pixels.
     pub gap: f32,
 }
@@ -38,6 +42,8 @@ pub struct LineBox {
     pub line: usize,
     pub rows: Vec<Range<usize>>,
     pub inset: Inset,
+    /// See [`LineSpec::hang`].
+    pub hang: usize,
     pub top: f32,
     pub bottom: f32,
 }
@@ -51,7 +57,9 @@ impl LineBox {
 
     /// Inset columns before `col` in `row`.
     fn shift(&self, row: usize, col: usize) -> usize {
-        if row > 0 || col >= self.inset.at {
+        if row > 0 {
+            self.inset.columns + self.hang
+        } else if col >= self.inset.at {
             self.inset.columns
         } else {
             0
@@ -66,7 +74,9 @@ impl LineBox {
         } else {
             0
         };
-        let text_col = if vcol < gap_start {
+        let text_col = if row > 0 {
+            vcol.saturating_sub(self.inset.columns + self.hang)
+        } else if vcol < gap_start {
             vcol
         } else if vcol < gap_start + self.inset.columns {
             gap_start
@@ -95,14 +105,15 @@ impl TextLayout {
         let mut lines = Vec::with_capacity(buffer.line_count());
         let mut y = 0.0;
         for line in 0..buffer.line_count() {
-            let LineSpec { inset, gap } = spec(line);
+            let LineSpec { inset, hang, gap } = spec(line);
             let width = columns.saturating_sub(inset.columns).max(1);
-            let rows = wrap(buffer.line(line), width);
+            let rows = wrap_hanging(buffer.line(line), width, hang);
             let bottom = y + rows.len() as f32 * m.line_height();
             lines.push(LineBox {
                 line,
                 rows,
                 inset,
+                hang,
                 top: y,
                 bottom,
             });
@@ -157,8 +168,22 @@ pub enum Face {
     Regular,
     /// The bold face, as titles use.
     Bold,
+    Italic,
+    BoldItalic,
     /// The info face, as links, labels and hints use.
     Info,
+}
+
+impl Face {
+    /// The text face for bold and/or italic text.
+    pub fn text(bold: bool, italic: bool) -> Face {
+        match (bold, italic) {
+            (false, false) => Face::Regular,
+            (true, false) => Face::Bold,
+            (false, true) => Face::Italic,
+            (true, true) => Face::BoldItalic,
+        }
+    }
 }
 
 /// A run of a line's chars (`cols`) drawn in one color and face.
@@ -167,6 +192,23 @@ pub struct Span {
     pub cols: Range<usize>,
     pub color: Rgb,
     pub face: Face,
+    pub underline: bool,
+    /// Drawn in place of each of the span's chars: a list's `-` shows as
+    /// a bullet.
+    pub glyph: Option<char>,
+}
+
+impl Span {
+    /// Columns `cols` in `color` and `face`, not underlined.
+    pub fn new(cols: Range<usize>, color: Rgb, face: Face) -> Self {
+        Self {
+            cols,
+            color,
+            face,
+            underline: false,
+            glyph: None,
+        }
+    }
 }
 
 /// How a line's text is drawn: which chars get which color and face.
@@ -185,11 +227,7 @@ impl LineStyle {
     /// The whole line in one color and face.
     pub fn whole(color: Rgb, face: Face) -> Self {
         Self {
-            spans: vec![Span {
-                cols: 0..usize::MAX,
-                color,
-                face,
-            }],
+            spans: vec![Span::new(0..usize::MAX, color, face)],
         }
     }
 }
@@ -259,14 +297,10 @@ impl TextArea<'_> {
             let LineStyle { spans } = style(line.line);
             for (row, cols) in line.rows.iter().enumerate() {
                 let top = self.row_top(line, row, m);
-                for Span {
-                    cols: span,
-                    color,
-                    face,
-                } in &spans
-                {
-                    let font = fonts.face(*face);
-                    let (from, to) = (cols.start.max(span.start), cols.end.min(span.end));
+                for span in &spans {
+                    let font = fonts.face(span.face);
+                    let (color, span_cols) = (span.color, &span.cols);
+                    let (from, to) = (cols.start.max(span_cols.start), cols.end.min(span_cols.end));
                     // A span crossing the inset is drawn in two pieces.
                     let at = line.inset.at;
                     let (first, second) = if row == 0 && from < at && at < to {
@@ -276,9 +310,19 @@ impl TextArea<'_> {
                     };
                     for piece in [first, second].into_iter().filter(|p| p.start < p.end) {
                         let vcol = piece.start - cols.start + line.shift(row, piece.start);
-                        let chars: String = text[piece].iter().collect();
+                        let n = piece.len();
+                        let chars: String = match span.glyph {
+                            Some(glyph) => std::iter::repeat_n(glyph, n).collect(),
+                            None => text[piece].iter().collect(),
+                        };
                         let x = self.column_x(vcol, m);
-                        draw_chars(canvas, font, m, &chars, x, top, *color);
+                        draw_chars(canvas, font, m, &chars, x, top, color);
+                        if span.underline {
+                            let y = (top + m.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
+                            let h = m.px(UNDERLINE_WIDTH).max(1.0) as i32;
+                            let w = (n as f32 * m.advance()).round() as i32;
+                            canvas.fill_rect(x.round() as i32, y, w, h, color);
+                        }
                     }
                 }
             }
@@ -350,6 +394,7 @@ mod tests {
         let m = test_metrics();
         TextLayout::new(&buffer, columns, &m, |line| LineSpec {
             inset: if line == 0 { inset } else { Inset::default() },
+            hang: 0,
             gap: 5.0,
         })
     }
@@ -388,6 +433,22 @@ mod tests {
         assert_eq!(line.locate(5), (1, 3));
         assert_eq!(line.column_at(1, 3), 5);
         assert_eq!(line.column_at(1, 0), 4);
+    }
+
+    #[test]
+    fn hanging_rows_line_up_under_the_text() {
+        let buffer = TextBuffer::from_text("- one two three");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 10, &m, |_| LineSpec {
+            hang: 2,
+            ..LineSpec::default()
+        });
+        let line = &layout.lines[0];
+        assert_eq!(line.rows, [0..10, 10..15], "- one two / three");
+        assert_eq!(line.locate(10), (1, 2), "under the text");
+        assert_eq!(line.locate(2), (0, 2));
+        assert_eq!(line.column_at(1, 2), 10);
+        assert_eq!(line.column_at(1, 0), 10, "a click in the hang");
     }
 
     #[test]
