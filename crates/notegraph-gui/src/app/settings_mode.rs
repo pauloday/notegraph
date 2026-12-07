@@ -218,6 +218,10 @@ impl App {
                     editor.picker = Some((name, self.font_picker(name, &current)));
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
+                SettingsHit::Toggle(name) => {
+                    let on = editor.value(name).trim() == "true";
+                    self.set_setting(&mut editor, name, if on { "false" } else { "true" });
+                }
                 SettingsHit::Reset => {
                     let lines = vec!["Reset all settings to their defaults?".to_owned()];
                     editor.confirm = Some(Confirm::new(lines, "Reset"));

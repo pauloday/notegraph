@@ -33,6 +33,8 @@ pub enum SettingsHit {
     FontLink(&'static str),
     /// The link style value, which opens the style dialog.
     StyleLink,
+    /// The line of a true/false setting, which a click switches.
+    Toggle(&'static str),
     Reset,
     /// Close without saving: put back the file as it was when opened.
     Discard,
@@ -273,6 +275,12 @@ impl SettingsEditor {
                 Kind::Style => {
                     value_links.push((SettingsHit::StyleLink, s.value.to_owned(), value_x, row_top))
                 }
+                Kind::Bool => value_links.push((
+                    SettingsHit::Toggle(s.name),
+                    s.value.to_owned(),
+                    value_x,
+                    row_top,
+                )),
                 _ => {}
             }
         }
@@ -293,6 +301,15 @@ impl SettingsEditor {
                 theme.accent.0,
                 hovered,
             );
+            // A true/false line is clickable along its whole width.
+            let rect = match hit {
+                SettingsHit::Toggle(_) => Rect {
+                    x: clip.x,
+                    w: clip.w,
+                    ..rect
+                },
+                _ => rect,
+            };
             self.drawn.links.push((hit, rect));
         }
         canvas.reset_clip();
@@ -547,7 +564,7 @@ pub fn font_default_label(name: &str, system_font: &str) -> String {
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::{FONT, LINK_SIZE};
+    use notegraph_core::settings::{DIM_OTHERS, FONT, LINK_SIZE};
 
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
@@ -606,6 +623,19 @@ mod tests {
             let (x, y) = centre(link(&editor, hit));
             assert_eq!(editor.hit(x, y, &m), hit);
         }
+    }
+
+    #[test]
+    fn a_true_false_line_is_clickable_across_its_width() {
+        let (mut editor, mut fonts, m) = setup();
+        draw(&mut editor, &mut fonts, &m);
+        let hit = SettingsHit::Toggle(DIM_OTHERS);
+        let rect = link(&editor, hit);
+        assert_eq!(editor.hit(rect.x + 1.0, rect.y + rect.h / 2.0, &m), hit);
+        assert_eq!(
+            editor.hit(rect.right() - 1.0, rect.y + rect.h / 2.0, &m),
+            hit
+        );
     }
 
     #[test]

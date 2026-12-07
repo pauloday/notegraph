@@ -74,10 +74,13 @@ prompt, verbatim). This document summarizes the design derived from it.
 - A **paragraph** is a block of text separated by Enter. A **link**
   joins two paragraphs of different pages and has no direction; a link to
   a page's title is a link to the whole page. A paragraph can have any
-  number of links, two paragraphs at most one, and a page never links to
-  itself (an edge from a node to itself in the file is kept as is but is
-  not a link). A link can carry a short
-  text **label**.
+  number of links, but at most one to each other page: linking it to a
+  second paragraph of a page links that page's title (the whole page)
+  instead, replacing the paragraph link and keeping its label. A link to
+  the title covers every paragraph, so linking one of them again keeps
+  it. A page never links to itself (an edge from a node to itself in the
+  file is kept as is but is not a link). A link can carry a short text
+  **label**.
 - A page that is only a title works like a tag (what earlier versions
   called a subject): it is listed first among a paragraph's links.
 - Node `x`/`y` coordinates are computed on every save: pages form a
@@ -115,9 +118,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph or to the page as a whole (a whole-page link shows for every
   paragraph). Order: title-only pages linked to the paragraph, then those
   linked to the page, then other pages linked to the paragraph, then to
-  the page. Two links that would show the same paragraph (one from the
-  current paragraph, one from the whole page) share one section, the
-  first in that order. Sections split the height evenly, but are never shorter than
+  the page. Two links that would show the same paragraph share one
+  section, the first in that order. Sections split the height evenly, but are never shorter than
   their linked paragraph: the panel scrolls instead. A section shows the
   linked page's title, then its linked paragraph centred, with as much of
   the surrounding page in dim text as fits.
@@ -137,7 +139,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   hint, "Editing linked note, Esc to exit". Main paragraphs linked to the section's
   current paragraph are tinted red: clicking one removes that link (after
   confirmation if it has a label); clicking any other main paragraph links
-  it. Esc or opening another page collapses the section.
+  it. Removing every link leaves the note open (without a label) until Esc
+  or opening another page collapses the section.
+- **The title stands for the whole note.** Wherever a title is hovered,
+  highlighted or marked for unlinking (the main panel, the gutter, pick
+  mode), the whole note is marked.
 - **Index…** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
 - **Add link…** (right-click menu) keeps the clicked paragraph highlighted,
@@ -210,6 +216,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     `underline`, or `plain` (default `italic`). The style is drawn as a
     link that opens a small dialog of toggles with a sample link. A family
     without an italic face gets slanted glyphs instead.
+  - `dim_others` (`true` or `false`, default `true`): dim the main note's
+    paragraphs other than the cursor's. A true/false setting is not typed:
+    its value is drawn as a link and a click anywhere on its line switches
+    it.
   - Nine colors (`#rrggbb` or `#rgb`), each with a swatch at the start of
     its line that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers), `text`, `dim`

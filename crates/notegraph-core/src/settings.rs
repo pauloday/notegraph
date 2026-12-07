@@ -18,6 +18,7 @@ pub const FONT: &str = "font";
 pub const LINK_FONT: &str = "link_font";
 pub const LINK_SIZE: &str = "link_size";
 pub const LINK_STYLE: &str = "link_style";
+pub const DIM_OTHERS: &str = "dim_others";
 
 const HEADER: &str = "\
 notegraph settings. Changes apply as you type and save automatically.
@@ -134,14 +135,16 @@ pub enum Kind {
     Font,
     /// Text styles: any of bold, italic and underline, chosen in a dialog.
     Style,
+    /// `true` or `false`, switched by clicking the line.
+    Bool,
     Color,
 }
 
 impl Kind {
-    /// Whether the value is typed. Fonts are picked from a list and styles
-    /// in a dialog instead.
+    /// Whether the value is typed. Fonts are picked from a list, styles
+    /// in a dialog and booleans switched by a click instead.
     pub fn is_typed(self) -> bool {
-        !matches!(self, Kind::Font | Kind::Style)
+        !matches!(self, Kind::Font | Kind::Style | Kind::Bool)
     }
 }
 
@@ -167,6 +170,12 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
         ),
         (LINK_SIZE, Kind::OptionalNumber, ""),
         (LINK_STYLE, Kind::Style, ""),
+        (
+            DIM_OTHERS,
+            Kind::Bool,
+            "Dim the main note's paragraphs except the one being edited; click\n\
+             the line to switch it.\n",
+        ),
     ];
     let colors = COLORS.iter().enumerate().map(|(i, key)| {
         let comment = if i == 0 { COLORS_COMMENT } else { "" };
@@ -192,6 +201,7 @@ fn default_value(name: &str) -> String {
             .map(|s| s.to_string())
             .unwrap_or_default(),
         LINK_STYLE => defaults.link_style.to_string(),
+        DIM_OTHERS => defaults.dim_others.to_string(),
         _ => {
             let mut theme = defaults.theme;
             COLORS
@@ -446,6 +456,8 @@ pub struct Settings {
     /// Link text size; `None` for the text size.
     pub link_size: Option<f32>,
     pub link_style: TextStyle,
+    /// Dim the main note's paragraphs other than the cursor's.
+    pub dim_others: bool,
     pub theme: Theme,
 }
 
@@ -460,6 +472,7 @@ impl Default for Settings {
                 italic: true,
                 ..TextStyle::default()
             },
+            dim_others: true,
             theme: Theme::default(),
         }
     }
@@ -491,6 +504,11 @@ impl Settings {
                 LINK_STYLE => {
                     if let Some(style) = TextStyle::parse(value) {
                         settings.link_style = style;
+                    }
+                }
+                DIM_OTHERS => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.dim_others = on;
                     }
                 }
                 name => {
@@ -841,6 +859,16 @@ mod tests {
         assert_eq!(parse("$link_style = bol").link_style, default);
         assert_eq!(parse("$link_style = ").link_style, default);
         assert_eq!(TextStyle::parse(&style.to_string()), Some(style));
+    }
+
+    #[test]
+    fn booleans_are_true_or_false() {
+        assert!(parse(&default_settings()).dim_others, "on by default");
+        let off = default_settings().replace("$dim_others = true", "$dim_others = false");
+        assert!(!parse(&off).dim_others);
+        let junk = default_settings().replace("$dim_others = true", "$dim_others = yes");
+        assert!(parse(&junk).dim_others, "anything else is ignored");
+        assert!(!Kind::Bool.is_typed());
     }
 
     #[test]

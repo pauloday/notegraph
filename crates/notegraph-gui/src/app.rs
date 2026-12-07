@@ -37,7 +37,9 @@ use crate::overlay::{draw_status, Confirm, ConfirmButton, Menu, Picker};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
-use crate::view::{BarPart, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen};
+use crate::view::{
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen,
+};
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 /// How long after the last change the file is saved.
@@ -145,8 +147,8 @@ pub struct App {
     metrics: Metrics,
     screen: Screen,
     mode: Mode,
-    /// The link whose section is expanded, if any.
-    expanded: Option<LinkId>,
+    /// The expanded section, if any.
+    expanded: Option<Expanded>,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkId, TextBuffer)>,
@@ -299,7 +301,7 @@ impl App {
             metrics: &self.metrics,
             size: self.window_size(),
             mode: &self.mode,
-            expanded: self.expanded,
+            expanded: self.expanded.as_ref(),
             focus: self.focus,
             label: &self.label,
         })
@@ -339,7 +341,7 @@ impl App {
             metrics: &self.metrics,
             size,
             mode: &self.mode,
-            expanded: self.expanded,
+            expanded: self.expanded.as_ref(),
             focus: self.focus,
             label: &self.label,
         });
@@ -500,8 +502,9 @@ impl App {
         }
     }
 
-    /// Collapses the expanded section if its link is no longer among the
-    /// current paragraph's, and stops editing a label whose link is gone.
+    /// Collapses the expanded section if its note is gone (removing its
+    /// links keeps it open until Esc), and stops editing a label whose
+    /// link is gone.
     fn settle(&mut self) {
         if let Some((link, _)) = &self.label {
             if self.file.document.link(*link).is_none() {
@@ -1006,7 +1009,7 @@ struct SceneParts<'a> {
     metrics: &'a Metrics,
     size: (f32, f32),
     mode: &'a Mode,
-    expanded: Option<LinkId>,
+    expanded: Option<&'a Expanded>,
     focus: Focus,
     label: &'a Option<(LinkId, TextBuffer)>,
 }
@@ -1046,6 +1049,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             link: *link,
             buffer,
         }),
+        dim_others: parts.settings.dim_others,
     }
 }
 

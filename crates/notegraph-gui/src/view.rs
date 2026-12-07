@@ -421,6 +421,24 @@ pub enum Hit {
     Nothing,
 }
 
+/// The expanded section: its note, and the link it was opened from. The
+/// link may since be gone: the note stays open until Esc.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expanded {
+    pub page: NodeId,
+    pub link: Option<LinkId>,
+}
+
+/// What a section of the right panel shows: paragraph `line` of `page`,
+/// and the link to it (none for an expanded note whose links were all
+/// removed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub link: Option<LinkId>,
+    pub page: NodeId,
+    pub line: usize,
+}
+
 /// The label being edited, which is drawn instead of the stored one.
 #[derive(Debug, Clone, Copy)]
 pub struct LabelEdit<'a> {
@@ -436,8 +454,8 @@ pub struct Scene<'a> {
     pub metrics: &'a Metrics,
     pub width: f32,
     pub height: f32,
-    /// The link whose section is expanded, if any.
-    pub expanded: Option<LinkId>,
+    /// The expanded section, if any.
+    pub expanded: Option<&'a Expanded>,
     pub focus: Focus,
     /// The note shown whole in the right panel, to pick a paragraph to
     /// link to.
@@ -446,6 +464,8 @@ pub struct Scene<'a> {
     /// paragraph a link is being added to.
     pub highlight: Option<usize>,
     pub label_edit: Option<LabelEdit<'a>>,
+    /// Dim the main note's paragraphs other than the cursor's.
+    pub dim_others: bool,
 }
 
 impl Scene<'_> {
@@ -468,6 +488,31 @@ impl Scene<'_> {
         }
     }
 
+    /// What the right panel's sections show: the connections, then the
+    /// expanded note if it is no longer one of them.
+    pub fn shown(&self) -> Vec<Shown> {
+        let mut shown: Vec<Shown> = self
+            .connections()
+            .into_iter()
+            .map(|c| Shown {
+                link: Some(c.link),
+                page: c.page,
+                line: c.line,
+            })
+            .collect();
+        if let Some(expanded) = self.expanded {
+            let listed = shown.iter().any(|s| s.page == expanded.page);
+            if let Some(page) = self.document.page(&expanded.page).filter(|_| !listed) {
+                shown.push(Shown {
+                    link: None,
+                    page: expanded.page.clone(),
+                    line: page.cursor().line,
+                });
+            }
+        }
+        shown
+    }
+
     fn has_right_panel(&self) -> bool {
         self.document.pages().len() > 1
     }
@@ -484,9 +529,10 @@ impl Scene<'_> {
         let widest = if self.picking.is_some() {
             LABEL_MIN_COLUMNS
         } else {
-            self.connections()
+            self.shown()
                 .iter()
-                .map(|c| label_layout(&self.label_buffer(c.link), self.metrics).1)
+                .filter_map(|s| s.link)
+                .map(|link| label_layout(&self.label_buffer(link), self.metrics).1)
                 .max()
                 .unwrap_or(LABEL_MIN_COLUMNS)
         };
@@ -511,10 +557,15 @@ impl Scene<'_> {
         self.expanded.is_some() && self.picking.is_none()
     }
 
-    /// Position of the expanded section among the connections.
+    /// Position of the expanded section among the sections: the one for
+    /// its link, else the first showing its note.
     fn expanded_section(&self) -> Option<usize> {
-        let link = self.expanded?;
-        self.connections().iter().position(|c| c.link == link)
+        let expanded = self.expanded?;
+        let shown = self.shown();
+        let by_link = expanded
+            .link
+            .and_then(|link| shown.iter().position(|s| s.link == Some(link)));
+        by_link.or_else(|| shown.iter().position(|s| s.page == expanded.page))
     }
 
     /// The page shown in `pane`.
@@ -523,8 +574,8 @@ impl Scene<'_> {
             Pane::Primary => self.primary(),
             Pane::Section => {
                 let index = self.expanded_section()?;
-                let connection = self.connections().into_iter().nth(index)?;
-                self.document.page(&connection.page)
+                let shown = self.shown().into_iter().nth(index)?;
+                self.document.page(&shown.page)
             }
         }
     }
@@ -562,7 +613,7 @@ struct Frame {
 /// A section of the right panel on screen.
 #[derive(Debug, Clone)]
 struct SectionBox {
-    connection: Connection,
+    shown: Shown,
     rect: Rect,
     header: Rect,
     body: Rect,
@@ -691,14 +742,14 @@ impl Screen {
 
     /// Height of the paragraph a section is centred on, the least its
     /// body shows.
-    fn linked_height(scene: &Scene, connection: &Connection, panel: Rect) -> f32 {
+    fn linked_height(scene: &Scene, shown: &Shown, panel: Rect) -> f32 {
         let m = scene.metrics;
-        let Some(page) = scene.document.page(&connection.page) else {
+        let Some(page) = scene.document.page(&shown.page) else {
             return m.line_height;
         };
         let text = page_layout(page, columns(panel, m.px(SECTION_PAD), m), m);
-        match text.lines.get(connection.line.max(1)) {
-            Some(line) if connection.line > 0 => line.bottom - line.top,
+        match text.lines.get(shown.line.max(1)) {
+            Some(line) if shown.line > 0 => line.bottom - line.top,
             _ => m.line_height,
         }
     }
@@ -708,12 +759,12 @@ impl Screen {
             return Vec::new();
         };
         let m = scene.metrics;
-        let connections = scene.connections();
+        let shown = scene.shown();
         let expanded = scene.expanded_section();
-        let count = connections.len() as f32;
+        let count = shown.len() as f32;
         let header = Self::header_height(m);
         let pad = 2.0 * m.px(SECTION_PAD);
-        let heights: Vec<f32> = connections
+        let heights: Vec<f32> = shown
             .iter()
             .enumerate()
             .map(|(i, c)| match expanded {
@@ -730,11 +781,11 @@ impl Screen {
             })
             .collect();
         let mut y = panel.y - self.right_scroll;
-        connections
+        shown
             .into_iter()
             .zip(heights)
             .enumerate()
-            .map(|(i, (connection, h))| {
+            .map(|(i, (shown, h))| {
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -743,7 +794,7 @@ impl Screen {
                 };
                 y += h;
                 SectionBox {
-                    connection,
+                    shown,
                     rect,
                     header: Rect { h: header, ..rect },
                     body: Rect {
@@ -785,9 +836,9 @@ impl Screen {
         self.frame(scene, pane).map_or(WRAP_COLUMNS, |f| f.columns)
     }
 
-    /// The connection section `index` shows.
-    pub fn section(&self, scene: &Scene, index: usize) -> Option<Connection> {
-        scene.connections().into_iter().nth(index)
+    /// What section `index` shows.
+    pub fn section(&self, scene: &Scene, index: usize) -> Option<Shown> {
+        scene.shown().into_iter().nth(index)
     }
 
     /// The editor in `pane`: its frame, page and laid-out text.
@@ -844,7 +895,7 @@ impl Screen {
         let pad = m.px(SECTION_PAD);
         let text = page_layout(page, columns(body, pad, m), m);
         let view = body.h - 2.0 * pad;
-        let line = section.connection.line.max(1).min(text.lines.len() - 1);
+        let line = section.shown.line.max(1).min(text.lines.len() - 1);
         let linked = &text.lines[line];
         // Centre the linked paragraph; never show the title (the header
         // does).
@@ -861,7 +912,7 @@ impl Screen {
         let m = scene.metrics;
         let header_row = section.header.y + (section.header.h - m.line_height) / 2.0;
         let header = (header_row, header_row + m.line_height);
-        let line = section.connection.line;
+        let line = section.shown.line;
         if line == 0 || section.body.h <= 0.0 {
             return header;
         }
@@ -874,7 +925,7 @@ impl Screen {
             }
             return header;
         }
-        let Some(page) = scene.document.page(&section.connection.page) else {
+        let Some(page) = scene.document.page(&section.shown.page) else {
             return header;
         };
         let (text, _, origin) = Self::context(scene, page, section);
@@ -891,8 +942,8 @@ impl Screen {
             .iter()
             // While a section is expanded only its label shows.
             .filter(|section| section.expanded || scene.expanded_section().is_none())
-            .map(|section| {
-                let link = section.connection.link;
+            .filter_map(|section| {
+                let link = section.shown.link?;
                 let buffer = scene.label_buffer(link);
                 let (text, columns) = label_layout(&buffer, m);
                 let w = label_width(columns, m);
@@ -903,13 +954,13 @@ impl Screen {
                     w,
                     h: (text.height + 2.0 * pad).round(),
                 };
-                LabelBox {
+                Some(LabelBox {
                     link,
                     rect,
                     layout: text,
                     buffer,
                     mark,
-                }
+                })
             })
             .collect()
     }
@@ -1210,11 +1261,18 @@ impl Screen {
             .fill(canvas, ground);
         }
         layout.main.clip(canvas);
+        // The title stands for the whole note: marking it marks every
+        // paragraph.
+        let covers = |marked: usize, line: usize| marked == line || marked == 0;
+        let hovered_line = match hover {
+            Hit::Band(l) | Hit::MainParagraph(l) => Some(*l),
+            _ => None,
+        };
         for &(line, top, bottom) in &bands {
-            let hovered = matches!(hover, Hit::Band(l) | Hit::MainParagraph(l) if *l == line);
-            let color = if unlinkable.contains(&line) {
+            let hovered = hovered_line.is_some_and(|l| covers(l, line));
+            let color = if unlinkable.iter().any(|&l| covers(l, line)) {
                 unlink
-            } else if hovered || scene.highlight == Some(line) {
+            } else if hovered || scene.highlight.is_some_and(|h| covers(h, line)) {
                 theme.highlight.0
             } else {
                 continue;
@@ -1249,7 +1307,7 @@ impl Screen {
         // The gutter: surface, with the hovered paragraph's band.
         gutter.fill(canvas, theme.surface.0);
         if let Hit::Band(line) = hover {
-            if let Some(&(_, top, bottom)) = bands.iter().find(|b| b.0 == *line) {
+            for &(_, top, bottom) in bands.iter().filter(|b| covers(*line, b.0)) {
                 let band = Rect {
                     y: top,
                     h: bottom - top,
@@ -1261,7 +1319,8 @@ impl Screen {
         if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
             let area = self.area(&frame, page, &text);
             let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
-            draw_page(canvas, fonts, scene, page, &area, cursor);
+            let current = scene.dim_others.then(|| page.cursor().line);
+            draw_page(canvas, fonts, scene, page, &area, cursor, current);
         }
     }
 
@@ -1293,7 +1352,7 @@ impl Screen {
             return;
         }
         for (i, section) in sections.iter().enumerate() {
-            let Some(page) = scene.document.page(&section.connection.page) else {
+            let Some(page) = scene.document.page(&section.shown.page) else {
                 continue;
             };
             let r = section.rect;
@@ -1327,7 +1386,7 @@ impl Screen {
                     let clip = area.clip.intersect(&panel);
                     let area = TextArea { clip, ..area };
                     let cursor = scene.focus == Focus::Pane(Pane::Section) && cursor_visible;
-                    draw_page(canvas, fonts, scene, page, &area, cursor);
+                    draw_page(canvas, fonts, scene, page, &area, cursor, None);
                 }
             } else if section.body.h > 0.0 {
                 draw_context(canvas, fonts, scene, page, section, panel);
@@ -1361,19 +1420,24 @@ impl Screen {
         );
         let area = self.pick_area(&text, body, m);
         if let Hit::Pick(line) = hover {
-            if let Some(l) = text.lines.get(*line) {
+            // The title picks the whole note, so it highlights all of it.
+            let span = match (*line, text.lines.first(), text.lines.last()) {
+                (0, Some(first), Some(last)) => Some((first.top, last.bottom)),
+                (l, ..) => text.lines.get(l).map(|l| (l.top, l.bottom)),
+            };
+            if let Some((top, bottom)) = span {
                 let gap = m.px(PARAGRAPH_GAP) / 2.0;
                 body.clip(canvas);
                 Rect {
-                    y: area.origin + l.top - gap,
-                    h: l.bottom - l.top + 2.0 * gap,
+                    y: area.origin + top - gap,
+                    h: bottom - top + 2.0 * gap,
                     ..body
                 }
                 .fill(canvas, theme.highlight.0);
                 canvas.reset_clip();
             }
         }
-        draw_page(canvas, fonts, scene, page, &area, false);
+        draw_page(canvas, fonts, scene, page, &area, false, None);
     }
 
     fn draw_labels(
@@ -1446,7 +1510,7 @@ impl Screen {
             self.right_scroll = 0.0;
             let sections = self.sections(scene, layout);
             self.right_scroll = saved;
-            if let Some(s) = sections.iter().find(|s| s.connection.link == link) {
+            if let Some(s) = sections.iter().find(|s| s.shown.link == Some(link)) {
                 let top = s.rect.y - panel.y;
                 if top < self.right_scroll {
                     self.right_scroll = top;
@@ -1486,7 +1550,7 @@ impl Screen {
 }
 
 /// Draws a page as editable text: title (after a dim `# `), paragraphs,
-/// selection and cursor.
+/// selection and cursor. With `current`, every other paragraph is dim.
 fn draw_page(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
@@ -1494,6 +1558,7 @@ fn draw_page(
     page: &Page,
     area: &TextArea,
     cursor: bool,
+    current: Option<usize>,
 ) {
     let (m, theme) = (scene.metrics, scene.theme);
     // The "# " appears once the page has content, so a fresh notepad shows
@@ -1516,9 +1581,13 @@ fn draw_page(
     }
     let buffer = page.buffer();
     area.draw_text(canvas, fonts, m, buffer, theme.selection.0, |line| {
+        let color = match current {
+            Some(current) if current != line => theme.dim.0,
+            _ => theme.text.0,
+        };
         LineStyle {
             bold: line == 0,
-            ..LineStyle::plain(theme.text.0)
+            ..LineStyle::plain(color)
         }
     });
     if cursor {
@@ -1550,7 +1619,7 @@ fn draw_section_header(
     let title = truncate(title, max);
     let title_len = title.chars().count();
     draw_chars(canvas, fonts.title(), m, &title, h.x + pad, top, color);
-    let line = section.connection.line;
+    let line = section.shown.line;
     if header_only && line > 0 && title_len + 3 < max {
         let snippet = format!("· {}", page.buffer().line(line));
         let snippet = truncate(&snippet, max - title_len - 1);
@@ -1578,7 +1647,7 @@ fn draw_context(
         origin,
         clip: body,
     };
-    let linked_line = section.connection.line;
+    let linked_line = section.shown.line;
     // Context drawn without selection: it is not being edited.
     let unselected = TextBuffer::from_lines(page.buffer().lines().to_vec());
     area.draw_text(canvas, fonts, m, &unselected, theme.selection.0, |line| {
@@ -1714,6 +1783,7 @@ mod tests {
             picking: None,
             highlight: None,
             label_edit: None,
+            dim_others: false,
         }
     }
 
@@ -1897,7 +1967,11 @@ mod tests {
         doc.page_mut(&child).unwrap().set_cursor(Cursor::default());
         let (m, theme) = (test_metrics(), Theme::default());
         let mut scene = scene(&doc, &ws, &m, &theme);
-        scene.expanded = Some(link);
+        let expanded = Expanded {
+            page: child.clone(),
+            link: Some(link),
+        };
+        scene.expanded = Some(&expanded);
         let screen = Screen::default();
         assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&child));
         assert_eq!(
@@ -2018,7 +2092,11 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let mut scene = scene(&doc, &ws, &m, &theme);
-        scene.expanded = Some(doc.links()[0].id);
+        let expanded = Expanded {
+            page: child,
+            link: Some(doc.links()[0].id),
+        };
+        scene.expanded = Some(&expanded);
         scene.focus = Focus::Pane(Pane::Section);
         let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
         let red = mix(theme.important.0, theme.surface.0, UNLINK_TINT);
@@ -2040,12 +2118,37 @@ mod tests {
         let screen = Screen::default();
         let layout = scene.layout();
         assert_eq!(screen.labels(&scene, &layout).len(), 2);
-        let expanded = scene.connections()[1].link;
-        scene.expanded = Some(expanded);
+        let link = scene.connections()[1].link;
+        let expanded = Expanded {
+            page: other,
+            link: Some(link),
+        };
+        scene.expanded = Some(&expanded);
         let labels = screen.labels(&scene, &scene.layout());
-        assert_eq!(
-            labels.iter().map(|l| l.link).collect::<Vec<_>>(),
-            [expanded]
+        assert_eq!(labels.iter().map(|l| l.link).collect::<Vec<_>>(), [link]);
+    }
+
+    #[test]
+    fn an_expanded_note_stays_open_without_links() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.remove_link(link);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let expanded = Expanded {
+            page: child.clone(),
+            link: Some(link),
+        };
+        scene.expanded = Some(&expanded);
+        assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&child));
+        let shown = scene.shown();
+        assert_eq!(shown.len(), 1);
+        assert_eq!((shown[0].link, &shown[0].page), (None, &child));
+        let screen = Screen::default();
+        assert!(
+            screen.labels(&scene, &scene.layout()).is_empty(),
+            "no label"
         );
     }
 
@@ -2061,6 +2164,28 @@ mod tests {
         // A short page still scrolls away; then its bar shows.
         screen.set_scroll(&scene, Panel::Main, 10.0);
         assert!(screen.scrollbar(&scene, Panel::Main).is_some());
+    }
+
+    #[test]
+    fn other_main_paragraphs_can_be_dimmed() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // Text-colored pixels in the main panel's title row (the cursor is
+        // on paragraph 1).
+        let title_in_text_color = |scene: &Scene, fonts: &mut Fonts| {
+            let pixels = render(scene, fonts, &mut Screen::default(), &Hit::Nothing);
+            let (main, w) = (scene.layout().main, scene.width as usize);
+            let rows = PADDING as usize..(PADDING + m.line_height) as usize;
+            rows.flat_map(|y| (main.x as usize..main.right() as usize).map(move |x| y * w + x))
+                .any(|i| pixels[i] == theme.text.0)
+        };
+        assert!(title_in_text_color(&scene, &mut fonts));
+        scene.dim_others = true;
+        assert!(!title_in_text_color(&scene, &mut fonts), "dimmed");
     }
 
     #[test]

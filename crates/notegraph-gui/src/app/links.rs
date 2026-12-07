@@ -12,7 +12,7 @@ use winit::window::CursorIcon;
 use super::{App, Mode, Purpose, Target};
 use crate::keymap::Shortcut;
 use crate::overlay::{Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
-use crate::view::{Focus, Hit, Pane};
+use crate::view::{Expanded, Focus, Hit, Pane};
 
 impl App {
     /// The paragraph under the pointer (`hit`), as (page, line): what Add
@@ -214,17 +214,20 @@ impl App {
     /// of its linked paragraph.
     pub(super) fn expand(&mut self, index: usize, now: Instant) {
         self.leave_label();
-        let Some(connection) = self.screen.section(&self.scene(), index) else {
+        let Some(shown) = self.screen.section(&self.scene(), index) else {
             return;
         };
-        if let Some(p) = self.file.document.page_mut(&connection.page) {
-            let col = p.buffer().line_len(connection.line);
+        if let Some(p) = self.file.document.page_mut(&shown.page) {
+            let col = p.buffer().line_len(shown.line);
             p.set_cursor(Cursor {
-                line: connection.line,
+                line: shown.line,
                 col,
             });
         }
-        self.expanded = Some(connection.link);
+        self.expanded = Some(Expanded {
+            page: shown.page,
+            link: shown.link,
+        });
         self.focus = Focus::Pane(Pane::Section);
         self.after_input(now);
     }

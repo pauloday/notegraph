@@ -128,6 +128,11 @@ impl Document {
     /// Links paragraph `a` to paragraph `b` (page, line pairs; line 0 is
     /// the whole page). Returns the link, or the one already joining them.
     /// Paragraphs of the same page are not linked.
+    ///
+    /// A paragraph links to at most one paragraph of another page: if `a`
+    /// is already linked to a different paragraph of `b`'s page, both are
+    /// replaced by one link to that page's title (and the same the other
+    /// way round). The new link keeps `label`, or else a replaced link's.
     pub fn add_link(
         &mut self,
         a: (&NodeId, usize),
@@ -137,18 +142,58 @@ impl Document {
         if a.0 == b.0 {
             return None;
         }
-        if let Some(existing) = self.link_between(a, b) {
-            return Some(existing);
+        let (mut a_line, mut b_line) = (a.1, b.1);
+        self.end_at(a.0, a_line)?;
+        self.end_at(b.0, b_line)?;
+        let mut label = label.to_owned();
+        // Each pass widens a side to its title, so this ends.
+        loop {
+            // The same link, or one to the other page's title, already
+            // covers the request.
+            let covering = [
+                ((a.0, a_line), (b.0, b_line)),
+                ((a.0, a_line), (b.0, 0)),
+                ((a.0, 0), (b.0, b_line)),
+            ];
+            if let Some(id) = covering.iter().find_map(|&(x, y)| self.link_between(x, y)) {
+                if self.link(id).is_some_and(|l| l.label.trim().is_empty()) {
+                    self.set_label(id, &label);
+                }
+                return Some(id);
+            }
+            let rivals = self.rivals((a.0, a_line), (b.0, b_line));
+            let rivals_back = self.rivals((b.0, b_line), (a.0, a_line));
+            if rivals.is_empty() && rivals_back.is_empty() {
+                break;
+            }
+            for (rival, other_line) in [(rivals, &mut b_line), (rivals_back, &mut a_line)] {
+                if rival.is_empty() {
+                    continue;
+                }
+                *other_line = 0;
+                for c in rival {
+                    if let Some(link) = self.remove_link(c.link) {
+                        if label.trim().is_empty() {
+                            label = link.label;
+                        }
+                    }
+                }
+            }
         }
-        let ends = [self.end_at(a.0, a.1)?, self.end_at(b.0, b.1)?];
+        let ends = [self.end_at(a.0, a_line)?, self.end_at(b.0, b_line)?];
         let id = LinkId(self.next_link);
         self.next_link += 1;
-        self.links.push(Link {
-            id,
-            ends,
-            label: label.to_owned(),
-        });
+        self.links.push(Link { id, ends, label });
         Some(id)
+    }
+
+    /// Links from paragraph `from` to a paragraph of `to`'s page other
+    /// than `to` itself: what linking `from` to `to` would duplicate.
+    fn rivals(&self, from: (&NodeId, usize), to: (&NodeId, usize)) -> Vec<Connection> {
+        self.connections_at(from.0, from.1)
+            .into_iter()
+            .filter(|c| c.page == *to.0 && c.line != to.1)
+            .collect()
     }
 
     /// Removes link `id`, returning it.
@@ -197,9 +242,8 @@ impl Document {
     /// What paragraph `line` of `page` is connected to: links to that
     /// paragraph and links to the whole page. Title-only pages (tags) come
     /// first, then other pages; each group lists the paragraph's links
-    /// before the page's. When the paragraph and the page are both linked
-    /// to the same paragraph elsewhere, only the first such connection is
-    /// listed: both would show the same thing.
+    /// before the page's. Two links that show the same paragraph (which
+    /// joining lines can cause) are listed once.
     pub fn connections(&self, page: &NodeId, line: usize) -> Vec<Connection> {
         let mut levels = vec![self.connections_at(page, 0)];
         if line > 0 {
@@ -315,17 +359,37 @@ mod tests {
     }
 
     #[test]
-    fn connections_to_the_same_paragraph_are_listed_once() {
+    fn two_paragraphs_linking_one_paragraph_become_the_whole_note() {
         let mut doc = Document::new();
-        let root = titled(&mut doc, "Root\nidea");
+        let root = titled(&mut doc, "Root\nidea\nmore");
         let note = titled(&mut doc, "Note\nbody");
-        let by_paragraph = doc.add_link((&root, 1), (&note, 1), "").unwrap();
-        doc.add_link((&root, 0), (&note, 1), "").unwrap();
-        let found = doc.connections(&root, 1);
-        assert_eq!(pages(&found), [(&note, 1)]);
-        assert_eq!(found[0].link, by_paragraph);
-        // Elsewhere in the page only the whole-page link applies.
-        assert_eq!(doc.connections(&root, 0).len(), 1);
+        let first = doc.add_link((&root, 1), (&note, 1), "").unwrap();
+        doc.add_link((&root, 2), (&note, 1), "").unwrap();
+        // That made the note paragraph link the whole root note.
+        assert_eq!(pages(&doc.connections(&note, 1)), [(&root, 0)]);
+        assert!(doc.link(first).is_none());
+    }
+
+    #[test]
+    fn a_paragraph_links_to_one_paragraph_per_page() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nidea\nmore");
+        let note = titled(&mut doc, "Note\none\ntwo");
+        let first = doc.add_link((&root, 1), (&note, 1), "why").unwrap();
+        // A second paragraph of the same note: the whole note instead.
+        let whole = doc.add_link((&root, 1), (&note, 2), "").unwrap();
+        assert!(doc.link(first).is_none(), "replaced");
+        assert_eq!(pages(&doc.connections_at(&root, 1)), [(&note, 0)]);
+        assert_eq!(doc.link(whole).unwrap().label, "why", "the label is kept");
+        // Linking the whole note again changes nothing.
+        assert_eq!(doc.add_link((&root, 1), (&note, 1), ""), Some(whole));
+        assert_eq!(doc.links().len(), 1);
+        // A paragraph linked to the whole note is linked to all of it.
+        assert_eq!(doc.add_link((&note, 2), (&root, 1), ""), Some(whole));
+        // Other paragraphs are independent.
+        let other = doc.add_link((&root, 2), (&note, 2), "").unwrap();
+        assert_eq!(pages(&doc.connections_at(&root, 2)), [(&note, 2)]);
+        assert!(doc.link(whole).is_some() && doc.link(other).is_some());
     }
 
     #[test]
