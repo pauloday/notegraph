@@ -349,8 +349,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `wallpaper` (`stipple`, `sandstone`, `weave`, `stone`, `bubbles` or
-    `arcs`, default `sandstone`): the map's background (see **Canvas
+  - `wallpaper` (`stipple`, `sandstone`, `weave`, `stone`, `bubbles`,
+    `arcs`, `starfield`, `granite` or `static`, default `sandstone`): the map's background (see **Canvas
     view**). Like true/false settings it is not typed: a click on its line
     picks the next.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
@@ -458,8 +458,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   it is, so it never visibly repeats. They are fixed to the canvas, so
   they pan with it, and don't scale with zoom. Except stipple, each is
   drawn in texels of one logical pixel (chunky on dense displays), only
-  in the theme's `surface`, `background` and `border` colors (never the
-  canvas colors), with 4×4 ordered dithering for the tones between:
+  in the theme's own colors (never the canvas colors): mostly `surface`,
+  `background` and `border`, with 4×4 ordered dithering for the tones
+  between:
   - `sandstone`: smooth noise at three sizes, dithered: pale clouds and
     grain, at most half-dithered so there are no solid blotches.
   - `weave`: a basket weave of three-strand squares, across and down in
@@ -468,10 +469,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `stone`: cobbles, the cells of one random point per grid square
     (Voronoi), grooved, with rims lit up and left and half shaded down
     and right; some stones a dithered shade lighter or darker.
-  - `bubbles`: about half the squares of a 30-texel grid hold a bubble
-    of random size, ringed with a lit rim and a highlight.
-  - `arcs`: Truchet tiles, two quarter circles each, turned at random so
-    they join into winding grooves with a lit edge.
+  - `bubbles`: most squares of a 13-texel grid hold a small bubble of
+    random size (radius 2–6), ringed with a lit rim and a highlight.
+  - `arcs`: Truchet tiles 8 texels square, two quarter circles each,
+    turned at random so they join into winding grooves with a lit edge.
+  - `starfield`: a sky of `text` with faint `dim` stars, thicker along
+    a winding band of smooth noise, and in some 23-texel cells one bright
+    star of `background`, the brightest a cross with a `dim` glow.
+  - `granite`: dense grains, fine noise mixed with smooth noise at two
+    sizes, in `border` and `background` crystals, with flecks of
+    `selection` in about one texel in 250.
+  - `static`: television snow, each texel random, the rows faintly
+    lighter or darker by turns like scanlines, and rare short streaks of
+    `info` along a row.
   - `stipple`: the earlier texture, dots of `important`, `info`, `border`,
   `selection` and `background`, a layer
   per color on a grid fixed to the canvas, drawn

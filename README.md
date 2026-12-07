@@ -87,7 +87,8 @@ file, created if missing), by default
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
   `dim_others` and `vim` (click a value to switch it), `wallpaper` (the
   map's background, in the spirit of old tiled desktops: `sandstone`,
-  `weave`, `stone`, `bubbles`, `arcs` or the old `stipple`; click it for
+  `weave`, `stone`, `bubbles`, `arcs`, `starfield`, `granite`, `static`
+  or the old `stipple`; click it for
   the next), `border_width`, eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
   settings side by side in columns. The header links edit your default settings (kept in
