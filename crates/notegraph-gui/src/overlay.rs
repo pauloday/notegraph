@@ -28,8 +28,6 @@ pub enum MenuAction {
     Cut,
     Copy,
     Paste,
-    /// Link the paragraph the menu was opened on to another note.
-    AddLink,
     /// Pick a note to open, most recently edited first.
     Index,
     Open,
@@ -75,8 +73,6 @@ pub struct MenuSpec {
     /// The title of the page the menu was opened on, offered for
     /// deletion; `None` if there is no such page.
     pub delete: Option<String>,
-    /// Whether there is a paragraph to link from.
-    pub can_link: bool,
 }
 
 /// The right-click menu: every application command.
@@ -102,7 +98,6 @@ impl Menu {
             item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
-            item("Add link…", "", MenuAction::AddLink, spec.can_link),
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             item("Index…", "", MenuAction::Index, true),
@@ -277,6 +272,28 @@ pub struct Picker {
     free_text: bool,
     /// Shown instead of the list when nothing matches.
     no_match: &'static str,
+    /// Shown, dim and italic, in the empty field (instead of a label).
+    placeholder: Option<&'static str>,
+    /// Before the typed text when it matches nothing: what Enter does.
+    new_text: &'static str,
+}
+
+/// What Enter or a click chose in a [`Picker`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// The value of a list entry.
+    Item(String),
+    /// Free text that is not in the list, as typed (possibly empty).
+    New(String),
+}
+
+impl Choice {
+    /// The chosen value, or the typed text.
+    pub fn into_text(self) -> String {
+        match self {
+            Choice::Item(text) | Choice::New(text) => text,
+        }
+    }
 }
 
 impl Picker {
@@ -314,9 +331,23 @@ impl Picker {
             scroll: 0,
             free_text,
             no_match,
+            placeholder: None,
+            new_text: "Enter adds",
         };
         picker.refilter();
         picker
+    }
+
+    /// This picker with `text` shown in the empty field.
+    pub fn with_placeholder(mut self, text: &'static str) -> Self {
+        self.placeholder = Some(text);
+        self
+    }
+
+    /// This picker saying `text` before typed text that matches nothing.
+    pub fn with_new_text(mut self, text: &'static str) -> Self {
+        self.new_text = text;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -397,19 +428,33 @@ impl Picker {
 
     /// What Enter chooses: the selected item, or for free text the typed
     /// text (as the list spells it if it is in the list).
+    #[cfg(test)]
     pub fn choice(&self) -> Option<String> {
-        if let Some(&item) = self.selected.and_then(|i| self.matches.get(i)) {
-            return Some(self.items[item].value.clone());
+        match self.pick()? {
+            Choice::New(typed) if typed.is_empty() => None,
+            choice => Some(choice.into_text()),
         }
-        let typed = self.text().trim();
-        if !self.free_text || typed.is_empty() {
+    }
+
+    /// What Enter chooses: the selected item, or for free text the typed
+    /// text, which is an item if the list spells it the same way. Empty
+    /// free text is a choice too.
+    pub fn pick(&self) -> Option<Choice> {
+        if let Some(&item) = self.selected.and_then(|i| self.matches.get(i)) {
+            return Some(Choice::Item(self.items[item].value.clone()));
+        }
+        if !self.free_text {
             return None;
         }
+        let typed = self.text().trim();
         let known = self
             .items
             .iter()
-            .find(|item| item.label.eq_ignore_ascii_case(typed));
-        Some(known.map_or_else(|| typed.to_owned(), |item| item.value.clone()))
+            .find(|item| !typed.is_empty() && item.label.eq_ignore_ascii_case(typed));
+        Some(match known {
+            Some(item) => Choice::Item(item.value.clone()),
+            None => Choice::New(typed.to_owned()),
+        })
     }
 
     /// The value of the list entry at `index` (a position in the list).
@@ -502,7 +547,7 @@ impl Picker {
         if self.matches.is_empty() {
             let typed = self.text().trim();
             let message = if self.free_text && !typed.is_empty() {
-                format!("Enter adds \u{201c}{typed}\u{201d}")
+                format!("{} \u{201c}{typed}\u{201d}", self.new_text)
             } else {
                 self.no_match.to_owned()
             };
@@ -576,7 +621,26 @@ impl Picker {
             text_top,
             color,
         );
-        let text_x = field.x + pad + (self.label.chars().count() + 1) as f32 * m.advance();
+        let text_x = match self.label.chars().count() {
+            0 => field.x + pad,
+            n => field.x + pad + (n + 1) as f32 * m.advance(),
+        };
+        if let Some(placeholder) = self.placeholder.filter(|_| self.text().is_empty()) {
+            let max = ((field.right() - pad - text_x) / m.advance()).max(1.0) as usize;
+            let text = truncate(placeholder, max);
+            // Just after the cursor, so the cursor stays visible.
+            let x = text_x + m.px(3.0);
+            draw_link(
+                canvas,
+                &mut fonts.italic,
+                m,
+                &text,
+                x,
+                text_top,
+                theme.dim.0,
+                false,
+            );
+        }
         canvas.reset_clip();
         // The field is a one-line editor: no wrapping.
         let layout = TextLayout::new(&self.input, usize::MAX / 2, m, |_| Default::default());
@@ -748,7 +812,6 @@ mod tests {
             can_copy: true,
             can_paste: true,
             delete: Some("Notes".into()),
-            can_link: true,
         }
     }
 
@@ -774,7 +837,6 @@ mod tests {
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
-                MenuAction::AddLink,
                 MenuAction::DeleteNote,
                 MenuAction::Index,
                 MenuAction::Open,
@@ -872,8 +934,26 @@ mod tests {
         assert_eq!(picker.choice().as_deref(), Some("Rust"), "list's spelling");
         let mut empty = Picker::new("Note:", Vec::new(), true, "");
         assert_eq!(empty.choice(), None);
+        assert_eq!(
+            empty.pick(),
+            Some(Choice::New(String::new())),
+            "Enter alone"
+        );
         empty.insert("New one\nignored");
         assert_eq!(empty.choice().as_deref(), Some("New one"));
+    }
+
+    #[test]
+    fn picks_tell_list_entries_from_new_text() {
+        let items = vec![PickItem {
+            label: "Rust".into(),
+            value: "id-1".into(),
+        }];
+        let mut picker = Picker::new("", items, true, "");
+        picker.insert("rust");
+        assert_eq!(picker.pick(), Some(Choice::Item("id-1".into())));
+        picker.insert("acean");
+        assert_eq!(picker.pick(), Some(Choice::New("rustacean".into())));
     }
 
     #[test]

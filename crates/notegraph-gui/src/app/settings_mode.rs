@@ -97,7 +97,9 @@ impl App {
             match self.picker_key(&mut picker, event) {
                 PickerKey::Stay => editor.picker = Some((name, picker)),
                 PickerKey::Close => {}
-                PickerKey::Chosen(font) => self.set_setting(&mut editor, name, &font),
+                PickerKey::Chosen(font) => {
+                    self.set_setting(&mut editor, name, &font.into_text());
+                }
             }
             true
         } else if let Some(dialog) = editor.confirm.take() {

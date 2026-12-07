@@ -33,7 +33,7 @@ use crate::canvas::Canvas;
 use crate::dialog;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
-use crate::overlay::{draw_status, Confirm, ConfirmButton, Menu, Picker};
+use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
@@ -80,11 +80,10 @@ enum Purpose {
 /// What the window is showing on top of (or instead of) the panels.
 enum Mode {
     Normal,
-    /// The right-click menu, with the page and paragraph it was opened on.
+    /// The right-click menu, with the page it was opened on.
     Menu {
         menu: Menu,
         page: Option<NodeId>,
-        from: Option<(NodeId, usize)>,
     },
     /// Asking whether to delete `page`.
     ConfirmDelete {
@@ -98,7 +97,7 @@ enum Mode {
     },
     /// Picking a note from a list.
     PickNote {
-        picker: Picker,
+        picker: Box<Picker>,
         purpose: Purpose,
     },
     /// `page` is shown in the right panel: clicking one of its paragraphs
@@ -115,8 +114,8 @@ enum PickerKey {
     /// Keep the picker open.
     Stay,
     Close,
-    /// Enter chose this value.
-    Chosen(String),
+    /// Enter chose this.
+    Chosen(Choice),
 }
 
 /// What a left-button drag acts on.
@@ -710,7 +709,7 @@ impl App {
         }
         match hit {
             Hit::Text { pane, cursor } => self.click_text(pane, cursor, now),
-            Hit::Band(line) => self.new_linked_note(line, now),
+            Hit::Band(line) => self.start_add_link(line, now),
             Hit::MainParagraph(line) => self.toggle_main_link(line, now),
             Hit::Section(index) => self.expand(index, now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
@@ -741,7 +740,7 @@ impl App {
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => return PickerKey::Close,
             Key::Named(NamedKey::Enter) => {
-                return picker.choice().map_or(PickerKey::Stay, PickerKey::Chosen)
+                return picker.pick().map_or(PickerKey::Stay, PickerKey::Chosen)
             }
             Key::Named(NamedKey::Tab) => picker.complete(),
             _ if self.shortcut(event) == Some(Shortcut::Paste) => {
@@ -850,7 +849,7 @@ impl App {
         };
         let picker = match &mut self.mode {
             Mode::Normal | Mode::Picking { .. } => None,
-            Mode::PickNote { picker, .. } => Some(picker),
+            Mode::PickNote { picker, .. } => Some(&mut **picker),
             Mode::Settings(editor) => match &mut editor.picker {
                 Some((_, picker)) => Some(picker),
                 None if editor.confirm.is_some() || editor.style_dialog.is_some() => return,
@@ -880,15 +879,15 @@ impl App {
         let (width, height) = self.window_size();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.click(now),
-            Mode::Menu { menu, page, from } => {
+            Mode::Menu { menu, page } => {
                 let action = menu
                     .item_at(x, y, &self.metrics)
                     .and_then(|item| menu.action(item));
                 match action {
-                    Some(action) => self.run_menu_action(action, page, from, now),
+                    Some(action) => self.run_menu_action(action, page, now),
                     // A click on a disabled item keeps the menu open; any
                     // click outside closes it without doing anything else.
-                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page, from },
+                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page },
                     None => {}
                 }
             }
@@ -908,7 +907,7 @@ impl App {
                 match picker.item_at(x, y, width, height, m) {
                     Some(index) => {
                         if let Some(id) = picker.value_at(index) {
-                            self.note_chosen(purpose, &id, now);
+                            self.note_chosen(purpose, Choice::Item(id), now);
                         }
                     }
                     None if picker.contains(x, y, width, height, m) => {
@@ -986,7 +985,7 @@ impl App {
             } => match self.picker_key(&mut picker, event) {
                 PickerKey::Stay => self.mode = Mode::PickNote { picker, purpose },
                 PickerKey::Close => {}
-                PickerKey::Chosen(id) => self.note_chosen(purpose, &id, now),
+                PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
             picking @ Mode::Picking { .. } => {
                 // Escape cancels; other keys are ignored.
@@ -1023,11 +1022,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             (Some(page), highlight)
         }
         // The paragraph being linked stays marked while its note is chosen.
-        Mode::Menu {
-            from: Some((page, line)),
-            ..
-        }
-        | Mode::PickNote {
+        Mode::PickNote {
             purpose: Purpose::Link((page, line)),
             ..
         } if Some(page) == primary => (None, Some(*line)),

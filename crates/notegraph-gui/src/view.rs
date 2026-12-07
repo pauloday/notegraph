@@ -1237,7 +1237,7 @@ impl Screen {
         cursor_visible: bool,
         hover: &Hit,
     ) {
-        let theme = scene.theme;
+        let (m, theme) = (scene.metrics, scene.theme);
         let bands = self.main_bands(scene);
         let unlinkable = if scene.expanded.is_some() {
             scene.unlinkable()
@@ -1299,6 +1299,15 @@ impl Screen {
         }
         if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
             let area = self.area(&frame, page, &text);
+            // The hovered band is a button: a plus beside the paragraph's
+            // first row adds a link to it.
+            if let Some(row) = hovered_band(hover).and_then(|l| text.lines.get(l)) {
+                let top = area.row_top(row, 0, m);
+                let x = gutter.x + m.px(GUTTER_PAD);
+                gutter.clip(canvas);
+                draw_chars(canvas, fonts.title(), m, "+", x, top, theme.accent.0);
+                canvas.reset_clip();
+            }
             let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
             let current = scene.dim_others.then(|| page.cursor().line);
             draw_page(canvas, fonts, scene, page, &area, cursor, current);
@@ -1641,6 +1650,14 @@ fn draw_context(
         };
         LineStyle::plain(color)
     });
+}
+
+/// The main paragraph whose gutter band is hovered.
+fn hovered_band(hover: &Hit) -> Option<usize> {
+    match hover {
+        Hit::Band(line) => Some(*line),
+        _ => None,
+    }
 }
 
 /// The hint above the main panel while a linked note is edited: dim
@@ -2142,6 +2159,30 @@ mod tests {
         // A short page still scrolls away; then its bar shows.
         screen.set_scroll(&scene, Panel::Main, 10.0);
         assert!(screen.scrollbar(&scene, Panel::Main).is_some());
+    }
+
+    #[test]
+    fn a_hovered_band_shows_a_plus_in_the_gutter() {
+        // A single note: no labels in the gutter.
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\nfirst");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let gutter = scene.layout().gutter;
+        let accent_in_gutter = |hover: &Hit, fonts: &mut Fonts| {
+            let pixels = render(&scene, fonts, &mut Screen::default(), hover);
+            let w = scene.width as usize;
+            (0..scene.height as usize).any(|y| {
+                (gutter.x as usize..gutter.right() as usize)
+                    .any(|x| pixels[y * w + x] == theme.accent.0)
+            })
+        };
+        assert!(!accent_in_gutter(&Hit::Nothing, &mut fonts));
+        assert!(accent_in_gutter(&Hit::Band(1), &mut fonts));
     }
 
     #[test]

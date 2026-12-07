@@ -1,7 +1,6 @@
-//! Links in the app: making notes from the gutter, linking and unlinking
-//! paragraphs with a section expanded, Add link… (pick a note, then one of
-//! its paragraphs), editing labels, and the right-click menu and the note
-//! pickers that lead to them.
+//! Links in the app: adding a link from the gutter (pick a note, or make
+//! a new one), linking and unlinking paragraphs with a section expanded,
+//! editing labels, and the right-click menu and the note pickers.
 
 use std::time::Instant;
 
@@ -11,12 +10,15 @@ use winit::window::CursorIcon;
 
 use super::{App, Mode, Purpose, Target};
 use crate::keymap::Shortcut;
-use crate::overlay::{Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+
+/// The reminder in the empty field of the picker the gutter opens.
+const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
 use crate::view::{Expanded, Focus, Hit, Pane};
 
 impl App {
-    /// The paragraph under the pointer (`hit`), as (page, line): what Add
-    /// link… links from. The primary cursor's paragraph if there is none.
+    /// The paragraph under the pointer (`hit`), as (page, line): what the
+    /// menu acts on. The primary cursor's paragraph if there is none.
     fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
         let scene = self.scene();
         let primary = scene.primary()?.id().clone();
@@ -34,8 +36,7 @@ impl App {
         }
     }
 
-    /// Opens the right-click menu at the pointer. The paragraph it was
-    /// opened on stays highlighted while it is open.
+    /// Opens the right-click menu at the pointer.
     pub(super) fn open_menu(&mut self) {
         let (x, y) = self.pointer_xy();
         let hit = self.screen.hit(&self.scene(), x, y);
@@ -43,8 +44,7 @@ impl App {
         if let Hit::Text { pane, .. } = hit {
             self.focus = Focus::Pane(pane);
         }
-        let from = self.paragraph_at(&hit);
-        let page = from.as_ref().map(|(page, _)| page.clone());
+        let page = self.paragraph_at(&hit).map(|(page, _)| page);
         let document = &self.file.document;
         let spec = MenuSpec {
             can_copy: self.selected_text().is_some(),
@@ -53,12 +53,11 @@ impl App {
                 .as_ref()
                 .and_then(|id| document.page(id))
                 .map(|p| p.title().to_owned()),
-            can_link: from.is_some() && document.pages().len() > 1,
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
         let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
-        self.mode = Mode::Menu { menu, page, from };
+        self.mode = Mode::Menu { menu, page };
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
@@ -67,28 +66,17 @@ impl App {
         &mut self,
         action: MenuAction,
         page: Option<NodeId>,
-        from: Option<(NodeId, usize)>,
         now: Instant,
     ) {
         match action {
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
-            MenuAction::AddLink => {
-                if let Some(from) = from {
-                    let picker = self.note_picker("Link to:", Some(&from.0));
-                    self.mode = Mode::PickNote {
-                        picker,
-                        purpose: Purpose::Link(from),
-                    };
-                    self.blink.restart(now);
-                }
-            }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
-                let picker = self.note_picker("Open:", primary.as_ref());
+                let picker = self.note_picker("Open:", primary.as_ref(), false);
                 self.mode = Mode::PickNote {
-                    picker,
+                    picker: Box::new(picker),
                     purpose: Purpose::Open,
                 };
                 self.blink.restart(now);
@@ -104,8 +92,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// A picker of every note but `except`, most recently edited first.
-    fn note_picker(&self, label: &'static str, except: Option<&NodeId>) -> Picker {
+    /// A picker of every note but `except`, most recently edited first;
+    /// with `free_text`, Enter may also take a new title.
+    fn note_picker(&self, label: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
         let items = self
             .workspace
             .recent()
@@ -121,22 +110,46 @@ impl App {
                 })
             })
             .collect();
-        Picker::new(label, items, false, "No matching notes")
+        Picker::new(label, items, free_text, "No matching notes")
     }
 
-    /// A note was chosen in a note picker.
-    pub(super) fn note_chosen(&mut self, purpose: Purpose, id: &str, now: Instant) {
-        let page = NodeId::from(id);
-        if self.file.document.page(&page).is_none() {
+    /// A click on the gutter beside main paragraph `line`: asks which note
+    /// to link it to, or the title of a new one.
+    pub(super) fn start_add_link(&mut self, line: usize, now: Instant) {
+        let Some(primary) = self.workspace.primary().cloned() else {
             return;
-        }
-        match purpose {
-            Purpose::Open => self.open_page(&page, now),
-            Purpose::Link(from) => {
-                self.screen.start_picking();
-                self.mode = Mode::Picking { from, page };
-                self.after_input(now);
+        };
+        let picker = self
+            .note_picker("", Some(&primary), true)
+            .with_placeholder(ADD_LINK_HINT)
+            .with_new_text("Enter makes a new note");
+        self.mode = Mode::PickNote {
+            picker: Box::new(picker),
+            purpose: Purpose::Link((primary, line)),
+        };
+        self.blink.restart(now);
+        self.request_redraw();
+    }
+
+    /// A note was chosen in a note picker: a listed one, or a new title.
+    pub(super) fn note_chosen(&mut self, purpose: Purpose, choice: Choice, now: Instant) {
+        match (purpose, choice) {
+            (purpose, Choice::Item(id)) => {
+                let page = NodeId::from(id.as_str());
+                if self.file.document.page(&page).is_none() {
+                    return;
+                }
+                match purpose {
+                    Purpose::Open => self.open_page(&page, now),
+                    Purpose::Link(from) => {
+                        self.screen.start_picking();
+                        self.mode = Mode::Picking { from, page };
+                        self.after_input(now);
+                    }
+                }
             }
+            (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
+            (Purpose::Open, Choice::New(_)) => {}
         }
     }
 
@@ -159,15 +172,18 @@ impl App {
         self.changed(now);
     }
 
-    /// A click on the gutter beside main paragraph `line`: a new note,
-    /// linked as a whole to that paragraph, opens in the main panel.
-    pub(super) fn new_linked_note(&mut self, line: usize, now: Instant) {
-        let Some(from) = self.workspace.primary().cloned() else {
+    /// A new note titled `title` (possibly empty), linked as a whole to
+    /// paragraph `from`, opens in the main panel.
+    fn new_linked_note(&mut self, from: (NodeId, usize), title: &str, now: Instant) {
+        let document = &mut self.file.document;
+        let Some(target) = document.create_linked_page(&from.0, from.1) else {
             return;
         };
-        if let Some(target) = self.file.document.create_linked_page(&from, line) {
-            self.open_page(&target, now);
+        if let Some(page) = document.page_mut(&target) {
+            page.insert(title);
         }
+        self.workspace.touch(&target);
+        self.open_page(&target, now);
     }
 
     /// A click on main paragraph `line` while a section is expanded: links

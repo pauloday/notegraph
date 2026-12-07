@@ -40,7 +40,9 @@ file, created if missing), by default
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
   select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
-- Click the gutter beside a paragraph to create a new page linked to it.
+- Click the `+` in the gutter beside a paragraph to link it: pick a page
+  (Tab completes), then click one of its paragraphs; or type a new title
+  (or nothing) and press Enter to create a new page linked to it.
   Esc on a still-empty page deletes it; empty pages are also discarded
   when you leave them.
 - The right panel lists the pages linked to the current paragraph (or to
@@ -48,8 +50,7 @@ file, created if missing), by default
   the box beside a section. Click a section to edit it in place; then
   click a main paragraph to link it, or a red one to unlink it. Esc
   collapses the section.
-- Right-click for the menu: Cut, Copy, Paste, Add link… (pick a page,
-  then click one of its paragraphs), Delete (with confirmation), Index…
+- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation), Index…
   (pages by last edit), Open… (another canvas file) and Settings.
 - Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
   you type in the Settings editor. Lines like `$font_size = 16` are

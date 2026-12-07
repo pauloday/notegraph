@@ -104,9 +104,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** beside the main panel: hovering it highlights the
-  paragraph at that height across the main panel; clicking creates a new
-  page linked (as a whole) to that paragraph and opens it. Esc on a page
-  that is still empty closes and deletes it, links and all.
+  paragraph at that height across the main panel and shows an accent `+`
+  in the gutter beside it. Clicking adds a link from that paragraph (see
+  *Add link* below). Esc on a page that is still empty closes and deletes
+  it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
   in settings) is a text link: accent color, italic by default,
@@ -147,9 +148,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   mode), the whole note is marked.
 - **Index…** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link…** (right-click menu) keeps the clicked paragraph highlighted,
-  then asks for a page in a picker (most recently edited first). The
-  chosen page appears in the right panel in pick mode: clicking one of its
+- **Add link** (the gutter `+`) keeps the paragraph highlighted, then asks
+  for a page in a picker (most recently edited first). The field has no
+  prompt; while empty it shows a dim italic hint, "Enter: new note, titled
+  as typed · Tab completes". Enter on text matching no page (or on an
+  empty field) creates a new page with that title, linked as a whole to
+  the paragraph, and opens it. Otherwise the chosen page appears in the right panel in pick mode: clicking one of its
   paragraphs links it (its title links the whole page) and shows the new
   section, scrolled into view; any other click cancels and restores the
   right panel.
@@ -167,7 +171,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
 - **Right-click menu** holds every command for now: Cut, Copy (the
-  selection), Paste, Add link…, Delete "title"…, Index…, Open…, Settings.
+  selection), Paste, Delete "title"…, Index…, Open…, Settings.
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
@@ -178,7 +182,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   cancels). The page and
   every link to it are removed; the next most recently opened page takes
   its place in the editor.
-- **Pickers.** Add link…, Index… and the font settings share one control: a
+- **Pickers.** Add link, Index… and the font settings share one control: a
   search field at the top of the window over a scrollable list. Typing
   filters the list fuzzily (characters in order, word starts and runs rank
   first), Up/Down move the selection, Tab fills in the top (or selected)
