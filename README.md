@@ -88,12 +88,12 @@ file, created if missing), by default
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
-  `dim_others` and `vim` (click a value to switch it), `wallpaper` (the
-  map's background, in the spirit of old tiled desktops: `starfield`
-  (the default, a fresh stretch each time the map opens), `weave`,
-  `bubbles`, `arcs`, `granite`,
-  `static` or the old `stipple`; click it to pick one, or use
-  "Background…" in the map's right-click menu), `border_width`, eight
+  `dim_others`, `vim` and `panel_help` (click a value to switch it),
+  `settings_bg` (the map's background, in the spirit of old tiled
+  desktops: `starfield` (the default, a fresh stretch each time the map
+  opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
+  `stipple`, or a plain color by name or `#rrggbb`; click it to pick
+  one, or use "Background…" in the map's right-click menu), `border_width`, eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
   settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use notegraph_core::settings::{
     default_settings, kind_of, store, view_text, Kind, Scope, Values, Wallpaper, INFO_FONT,
-    INFO_STYLE, WALLPAPER,
+    INFO_STYLE, SETTINGS_BG,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -88,18 +88,16 @@ impl App {
             return;
         }
         let mut editor = self.settings_editor(Scope::File);
-        self.set_setting(&mut editor, WALLPAPER, name);
+        self.set_setting(&mut editor, SETTINGS_BG, name);
     }
 
     /// The list of a choice setting's values, `current` selected.
     fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
+        if name == SETTINGS_BG {
+            return background_picker(current);
+        }
         let items = choices.iter().map(|c| PickItem::plain(*c)).collect();
-        let hint = if name == WALLPAPER {
-            "choose a background"
-        } else {
-            "choose a value"
-        };
-        Picker::new(hint, items, false, "No such value").with_value(current)
+        Picker::new("choose a value", items, false, "No such value").with_value(current)
     }
 
     /// Puts every setting back to its default, after confirmation.
@@ -134,8 +132,12 @@ impl App {
             match self.picker_key(&mut picker, event) {
                 PickerKey::Stay => editor.picker = Some((name, picker)),
                 PickerKey::Close => {}
-                PickerKey::Chosen(font) => {
-                    self.set_setting(&mut editor, name, &font.into_text());
+                PickerKey::Chosen(choice) => {
+                    let value = choice.into_text();
+                    // A typed background must be a texture or a color.
+                    if name != SETTINGS_BG || Wallpaper::parse(&value).is_some() {
+                        self.set_setting(&mut editor, name, &value);
+                    }
                 }
             }
             true
@@ -364,4 +366,17 @@ impl App {
             _ => CursorIcon::Pointer,
         }
     }
+}
+
+/// The list of map backgrounds, `current` selected: the textures and the
+/// plainest colors, or any color typed by name or code.
+pub(super) fn background_picker(current: &str) -> Picker {
+    let items = Wallpaper::NAMES
+        .iter()
+        .map(|n| PickItem::plain(*n))
+        .collect();
+    let hint = "choose a background, or type a color's name or #rrggbb";
+    Picker::new(hint, items, true, "")
+        .with_new_text("Enter uses")
+        .with_value(current)
 }
