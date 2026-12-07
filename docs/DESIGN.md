@@ -401,6 +401,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     the cursor is in the table it scrolls sideways as one to keep the
     cursor in view.
 
+- **Canvas view (experimental).** While the main panel has focus and
+  nothing is expanded, a `#` button tops the gutter, level with the title
+  row (it covers the title's band there, so the title cannot be linked
+  from the gutter while it is at the top). Clicking it replaces the
+  window with the canvas: every note drawn as the editor draws it
+  (markdown and tables included) in a frame, at the position the file is
+  saved with (`jsoncanvas::layout`), one canvas unit to a logical pixel; a
+  frame grows to fit its text if the layout's estimate is short. It opens
+  centred on the main note, framed in `selection`; the others are framed
+  in `border`. The wheel pans (Shift for sideways) and so does dragging;
+  `#` or Esc goes back. Nothing can be edited there yet, and links are
+  not drawn.
+
 ## Text rendering
 
 Text is drawn by the app (ab_glyph rasterizes outlines; no FreeType), so it
