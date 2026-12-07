@@ -9,11 +9,12 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
-use super::{App, Mode, PickerKey, Target};
+use super::{App, Mode, PickerKey, Target, PAGE_FRACTION};
 use crate::fonts;
 use crate::keymap::Shortcut;
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit, StyleChoice};
+use crate::view::BarPart;
 
 impl App {
     /// Opens the settings editor on the notes file's settings, with the
@@ -208,6 +209,18 @@ impl App {
                     self.settings_changed(&original);
                     return;
                 }
+                SettingsHit::Scrollbar(part) => {
+                    if let Some(bar) = editor.scrollbar() {
+                        let page = bar.track.h * PAGE_FRACTION;
+                        match part {
+                            BarPart::Thumb => {
+                                self.drag = Some(Target::SettingsBar(y - bar.thumb.y));
+                            }
+                            BarPart::Before => editor.set_scroll(editor.scroll() - page),
+                            BarPart::After => editor.set_scroll(editor.scroll() + page),
+                        }
+                    }
+                }
                 SettingsHit::Close => return,
                 SettingsHit::Nothing => {}
             }
@@ -227,6 +240,19 @@ impl App {
         if editor.move_to(cursor, true) {
             editor.follow_cursor = true;
             self.blink.restart(Instant::now());
+            self.request_redraw();
+        }
+    }
+
+    /// Moves the settings scrollbar's thumb, held `grab` pixels below its
+    /// top, to the pointer.
+    pub(super) fn drag_settings_bar(&mut self, grab: f32) {
+        let (_, y) = self.pointer_xy();
+        let Mode::Settings(editor) = &mut self.mode else {
+            return;
+        };
+        if let Some(bar) = editor.scrollbar() {
+            editor.set_scroll(bar.scroll_for(y - grab));
             self.request_redraw();
         }
     }

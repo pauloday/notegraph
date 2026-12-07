@@ -13,7 +13,10 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
 use crate::overlay::{Confirm, Picker};
-use crate::view::{draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
+use crate::view::{
+    draw_chars, draw_scrollbar, truncate, BarPart, Fonts, Metrics, Rect, Scrollbar, PADDING,
+    SCROLLBAR,
+};
 
 /// Space around the style dialog's contents, in logical pixels.
 const DIALOG_PAD: f32 = 16.0;
@@ -34,6 +37,8 @@ pub enum SettingsHit {
     /// The line of a true/false setting, which a click switches.
     Toggle(&'static str),
     Reset,
+    /// The scrollbar, when the text does not fit.
+    Scrollbar(BarPart),
     /// Close without saving: put back the settings as they were when
     /// opened.
     Discard,
@@ -49,6 +54,7 @@ struct Drawn {
     origin: f32,
     clip: Rect,
     links: Vec<(SettingsHit, Rect)>,
+    bar: Option<Scrollbar>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +73,8 @@ pub struct SettingsEditor {
     /// The link style dialog, while open.
     pub style_dialog: Option<StyleDialog>,
     pub hover: SettingsHit,
+    /// Whether the scrollbar's thumb is being dragged, which lights it.
+    pub bar_held: bool,
     drawn: Drawn,
 }
 
@@ -81,6 +89,7 @@ impl SettingsEditor {
             confirm: None,
             style_dialog: None,
             hover: SettingsHit::Nothing,
+            bar_held: false,
             drawn: Drawn::default(),
         }
     }
@@ -146,6 +155,9 @@ impl SettingsEditor {
     /// What is under (`x`, `y`), as last drawn.
     pub fn hit(&self, x: f32, y: f32, m: &Metrics) -> SettingsHit {
         let drawn = &self.drawn;
+        if let Some(bar) = drawn.bar.filter(|b| b.track.contains(x, y)) {
+            return SettingsHit::Scrollbar(bar.part_at(y));
+        }
         if let Some((hit, _)) = drawn.links.iter().find(|(_, r)| r.contains(x, y)) {
             return *hit;
         }
@@ -166,6 +178,21 @@ impl SettingsEditor {
     /// Scrolls the text by `dy` pixels.
     pub fn scroll_by(&mut self, dy: f32) {
         self.scroll = (self.scroll + dy).max(0.0);
+    }
+
+    /// The scrollbar, as last drawn, if the text did not fit.
+    pub fn scrollbar(&self) -> Option<Scrollbar> {
+        self.drawn.bar
+    }
+
+    /// The scroll position, in pixels.
+    pub fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    /// Scrolls to `scroll`; the next draw keeps it in range.
+    pub fn set_scroll(&mut self, scroll: f32) {
+        self.scroll = scroll.max(0.0);
     }
 
     fn area<'l>(&self, layout: &'l TextLayout) -> TextArea<'l> {
@@ -210,13 +237,14 @@ impl SettingsEditor {
         let pad = m.px(PADDING);
         let top = pad + m.line_height() + m.px(12.0);
         let x = pad + m.px(8.0);
+        let bar_w = m.px(SCROLLBAR);
         let clip = Rect {
             x: 0.0,
             y: top,
-            w: width,
+            w: (width - bar_w).max(0.0),
             h: (height - top).max(0.0),
         };
-        let columns = ((width - 2.0 * x) / m.advance()).floor().max(0.0) as usize;
+        let columns = ((clip.w - 2.0 * x) / m.advance()).floor().max(0.0) as usize;
         let layout = self.layout(columns.clamp(MIN_COLUMNS, WRAP_COLUMNS), m);
         let view = (clip.h - pad).max(m.line_height());
         if self.follow_cursor {
@@ -224,6 +252,17 @@ impl SettingsEditor {
             self.follow_cursor = false;
         }
         self.scroll = layout.clamp_scroll(self.scroll, view);
+        let range = (layout.height - view).max(0.0);
+        let track = Rect {
+            x: clip.right(),
+            w: bar_w,
+            ..clip
+        };
+        self.drawn.bar = (range > 0.0).then(|| Scrollbar::new(track, self.scroll, range, view, m));
+        if let Some(bar) = &self.drawn.bar {
+            let active = self.bar_held || self.hover == SettingsHit::Scrollbar(BarPart::Thumb);
+            draw_scrollbar(canvas, theme, bar, active);
+        }
         self.drawn.x = x;
         self.drawn.origin = top - self.scroll;
         self.drawn.clip = clip;
@@ -589,6 +628,26 @@ mod tests {
 
     fn centre(r: Rect) -> (f32, f32) {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn a_scrollbar_shows_when_the_settings_do_not_fit() {
+        let (mut editor, mut fonts, m) = setup();
+        draw(&mut editor, &mut fonts, &m);
+        assert!(editor.scrollbar().is_none(), "a tall window fits them");
+        let (w, h) = (600, 200);
+        let mut pixels = vec![0; w * h];
+        let theme = Theme::default();
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        let size = (w as f32, h as f32);
+        editor.draw(&mut canvas, &mut fonts, &m, &theme, size, true, "Mono");
+        let bar = editor.scrollbar().expect("a bar");
+        assert_eq!(bar.track.right(), w as f32);
+        let (x, y) = (bar.thumb.x + 1.0, bar.thumb.y + 1.0);
+        assert_eq!(editor.hit(x, y, &m), SettingsHit::Scrollbar(BarPart::Thumb));
+        assert_eq!(pixels[y as usize * w + x as usize], theme.surface.0);
+        editor.set_scroll(bar.scroll_for(bar.track.bottom()));
+        assert_eq!(editor.scroll(), bar.range);
     }
 
     #[test]

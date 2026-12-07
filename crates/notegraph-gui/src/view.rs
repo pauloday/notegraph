@@ -48,9 +48,11 @@ const TITLE_GAP: f32 = 10.0;
 const LABEL_PAD: f32 = 4.0;
 /// Space above and below a label box in a header or the top bar.
 const BAR_MARGIN: f32 = 2.0;
-const SCROLLBAR: f32 = 14.0;
+pub(crate) const SCROLLBAR: f32 = 14.0;
 const MIN_THUMB: f32 = 28.0;
 const INFO_LINE_WIDTH: f32 = 3.0;
+/// Space between an info line and the marks inside the gutter.
+const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dots (and gaps) of the lines above and below a mark.
 const DOT: f32 = 2.0;
 /// Width of the gutter, in columns: room for its `+link` button.
@@ -58,8 +60,8 @@ const GUTTER_COLUMNS: usize = 5;
 /// Width of the gutter's mark for one side while a section is expanded.
 const SIDE_COLUMNS: usize = 3;
 /// Columns of an empty label box, and the most before its text wraps.
-pub const LABEL_MIN_COLUMNS: usize = 15;
-pub const LABEL_MAX_COLUMNS: usize = 30;
+pub const LABEL_MIN_COLUMNS: usize = 20;
+pub const LABEL_MAX_COLUMNS: usize = 40;
 /// Text rows an expanded section shows at least, before the panel scrolls.
 const MIN_EXPANDED_ROWS: f32 = 6.0;
 /// Narrowest wrap width, for very small windows.
@@ -229,7 +231,11 @@ impl Rect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Main,
+    /// The list of sections.
     Right,
+    /// The expanded section's editor, whose bar runs beside it in the
+    /// right panel's scrollbar column.
+    Section,
 }
 
 /// Where each part sits in the window, left to right: the main panel and
@@ -294,80 +300,101 @@ impl Layout {
     pub fn bar(&self, panel: Panel) -> Option<Rect> {
         match panel {
             Panel::Main => Some(self.main_bar),
-            Panel::Right => self.right_bar,
+            Panel::Right | Panel::Section => self.right_bar,
         }
     }
 }
 
-/// The gutter's width: [`GUTTER_COLUMNS`] columns.
+/// The gutter's width: [`GUTTER_COLUMNS`] columns, with a strip for an
+/// info line on each side.
 fn gutter_width(m: &Metrics) -> f32 {
-    (GUTTER_COLUMNS as f32 * m.advance).round()
+    (GUTTER_COLUMNS as f32 * m.advance).round() + 2.0 * gutter_edge(m)
+}
+
+/// The strip at each side of the gutter that holds an info line, kept
+/// clear of the marks and their buttons.
+fn gutter_edge(m: &Metrics) -> f32 {
+    info_line(m) + m.px(INFO_LINE_GAP).round()
 }
 
 /// The part of the gutter that marks paragraphs of `side`: its left
 /// [`SIDE_COLUMNS`] for the main note, its right ones for the expanded
 /// section; all of it for `None` (nothing expanded).
 fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
-    let w = (SIDE_COLUMNS as f32 * m.advance).round().min(gutter.w);
+    let edge = gutter_edge(m).min(gutter.w / 2.0);
+    let inner = Rect {
+        x: gutter.x + edge,
+        w: gutter.w - 2.0 * edge,
+        ..gutter
+    };
+    let w = (SIDE_COLUMNS as f32 * m.advance).round().min(inner.w);
     match side {
-        None => gutter,
-        Some(Side::Main) => Rect { w, ..gutter },
+        None => inner,
+        Some(Side::Main) => Rect { w, ..inner },
         Some(Side::Section) => Rect {
-            x: gutter.right() - w,
+            x: inner.right() - w,
             w,
-            ..gutter
+            ..inner
         },
     }
 }
 
-/// The spans beside the text of `line` among `rows` (line, top, bottom):
-/// its rows, or for the title (line 0) every row of text in the note,
-/// with `header_row` standing in for the title when it is not among the
-/// rows. Rows of blank lines are left out, the gaps between paragraphs
-/// bridged, and the spans clipped to `visible`.
+/// The span beside the text of `line` among `rows` (line, top, bottom):
+/// its rows, or for the title (line 0) the whole note down to its last
+/// line of text (blank lines in between are bridged, trailing ones left
+/// out), clipped to `visible`.
 fn text_spans(
     page: Option<&Page>,
     rows: &[(usize, f32, f32)],
     line: usize,
-    header_row: Option<(f32, f32)>,
     visible: Rect,
-    m: &Metrics,
 ) -> Vec<(f32, f32)> {
     let has_text = |line: usize| page.is_some_and(|p| !p.buffer().line(line).trim().is_empty());
-    let mut spans: Vec<(f32, f32)> = Vec::new();
-    if line == 0 {
-        spans.extend(header_row);
-        spans.extend(
-            rows.iter()
-                .filter(|r| has_text(r.0))
-                .map(|&(_, top, bottom)| (top, bottom)),
-        );
+    let mut own = rows.iter().filter(|r| {
+        if line == 0 {
+            has_text(r.0)
+        } else {
+            r.0 == line
+        }
+    });
+    let Some(&(_, top, mut bottom)) = own.next() else {
+        return Vec::new();
+    };
+    for &(_, _, b) in own {
+        bottom = bottom.max(b);
+    }
+    let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
+    if bottom > top {
+        vec![(top, bottom)]
     } else {
-        let own: Vec<(f32, f32)> = rows
-            .iter()
-            .filter(|r| r.0 == line)
-            .map(|&(_, top, bottom)| (top, bottom))
-            .collect();
-        if own.is_empty() {
-            spans.extend(header_row);
-        }
-        spans.extend(own);
+        Vec::new()
     }
-    let mut joined: Vec<(f32, f32)> = Vec::new();
-    for (top, bottom) in spans {
-        match joined.last_mut() {
-            // Paragraph gaps are bridged; a blank line is not.
-            Some(last) if top - last.1 < m.line_height => last.1 = last.1.max(bottom),
-            _ => joined.push((top, bottom)),
+}
+
+/// Heights for stacked boxes sharing `space`, each wanting `(least,
+/// natural)`: every box gets as much of its natural height as the space
+/// allows, what a short box leaves going to the taller ones, and never
+/// less than its least (the panel scrolls instead).
+fn fill_heights(wants: &[(f32, f32)], space: f32) -> Vec<f32> {
+    let mut heights: Vec<f32> = wants.iter().map(|w| w.0).collect();
+    let mut open: Vec<usize> = (0..wants.len())
+        .filter(|&i| wants[i].1 > wants[i].0)
+        .collect();
+    let mut left = space - heights.iter().sum::<f32>();
+    while left > 0.5 && !open.is_empty() {
+        let share = left / open.len() as f32;
+        let mut still = Vec::new();
+        for &i in &open {
+            let grow = share.min(wants[i].1 - heights[i]);
+            heights[i] += grow;
+            left -= grow;
+            if heights[i] < wants[i].1 {
+                still.push(i);
+            }
         }
+        open = still;
     }
-    joined
-        .into_iter()
-        .filter_map(|(top, bottom)| {
-            let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
-            (bottom > top).then_some((top, bottom))
-        })
-        .collect()
+    heights.iter().map(|h| h.floor()).collect()
 }
 
 /// Width of a label box `columns` wide, frame included.
@@ -735,7 +762,7 @@ pub struct Scrollbar {
 }
 
 impl Scrollbar {
-    fn new(track: Rect, scroll: f32, range: f32, view: f32, m: &Metrics) -> Self {
+    pub(crate) fn new(track: Rect, scroll: f32, range: f32, view: f32, m: &Metrics) -> Self {
         let total = range + view;
         let min = m.px(MIN_THUMB).min(track.h);
         let h = if total > 0.0 {
@@ -769,7 +796,7 @@ impl Scrollbar {
         ((top - self.track.y) / travel).clamp(0.0, 1.0) * self.range
     }
 
-    fn part_at(&self, y: f32) -> BarPart {
+    pub(crate) fn part_at(&self, y: f32) -> BarPart {
         if y < self.thumb.y {
             BarPart::Before
         } else if y < self.thumb.bottom() {
@@ -862,24 +889,31 @@ impl Screen {
             })
             .collect();
         let others: f32 = headers.iter().sum();
-        let share = (panel.h / shown.len().max(1) as f32).floor();
-        let heights: Vec<f32> = shown
-            .iter()
-            .zip(&headers)
-            .enumerate()
-            .map(|(i, (s, &header))| match expanded {
-                Some(e) if e == i => {
-                    let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
-                    (panel.h - others).max(least)
-                }
-                Some(_) => header,
-                None => {
-                    // Never smaller than the linked paragraph: it is not cut.
-                    let (least, natural) = Self::body_heights(scene, s, panel);
-                    header + natural.min(share - header).max(least)
-                }
-            })
-            .collect();
+        let heights: Vec<f32> = match expanded {
+            Some(e) => headers
+                .iter()
+                .enumerate()
+                .map(|(i, &header)| {
+                    if i == e {
+                        let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
+                        (panel.h - others).max(least)
+                    } else {
+                        header
+                    }
+                })
+                .collect(),
+            None => {
+                let wants: Vec<(f32, f32)> = shown
+                    .iter()
+                    .zip(&headers)
+                    .map(|(s, &header)| {
+                        let (least, natural) = Self::body_heights(scene, s, panel);
+                        (header + least, header + natural.max(least))
+                    })
+                    .collect();
+                fill_heights(&wants, panel.h)
+            }
+        };
         let total: f32 = heights.iter().sum();
         let mut y = panel.y + ((panel.h - total) / 2.0).max(0.0) - self.right_scroll;
         shown
@@ -977,61 +1011,37 @@ impl Screen {
         (text, body.x + pad, body.y + pad - offset)
     }
 
-    /// Where a section's linked text is on screen, which the info line
-    /// runs beside: the rows of its linked paragraph, or for a whole-note
-    /// link every row of text (the title, then each paragraph that is not
-    /// empty), with runs of them joined. Blank space is left out.
-    fn info_spans(&self, scene: &Scene, layout: &Layout, section: &SectionBox) -> Vec<(f32, f32)> {
-        let m = scene.metrics;
+    /// Where the expanded section's linked text is on screen, which the
+    /// info line at the gutter's right edge runs beside (see
+    /// [`text_spans`]). Collapsed sections have none.
+    fn info_spans(&self, scene: &Scene, layout: &Layout) -> Vec<(f32, f32)> {
         // An expanded note whose link was removed is not linked to anything.
-        if section.shown.link.is_none() {
+        let Some(expanded) = scene.expanded.filter(|_| scene.expanded_link().is_some()) else {
             return Vec::new();
-        }
-        let page = scene.document.page(&section.shown.page);
-        let header_row = (section.header.h > 0.0).then(|| {
-            let top = section.header.y + (section.header.h - m.line_height) / 2.0;
-            (top, top + m.line_height)
-        });
-        // The note's text rows on screen, as (line, top, bottom).
-        let rows: Vec<(usize, f32, f32)> = if section.expanded {
-            match self.editor(scene, Pane::Section) {
-                Some((frame, page, text)) => {
-                    let area = self.area(&frame, page, &text);
-                    text.lines
-                        .iter()
-                        .map(|l| (l.line, area.origin + l.top, area.origin + l.bottom))
-                        .collect()
-                }
-                None => Vec::new(),
-            }
-        } else if let Some(page) = page.filter(|_| section.body.h > 0.0) {
-            let (text, _, origin) = Self::context(scene, page, section);
-            // The header shows the title.
-            text.lines
-                .iter()
-                .skip(1)
-                .map(|l| (l.line, origin + l.top, origin + l.bottom))
-                .collect()
-        } else {
-            Vec::new()
         };
+        let Some((frame, page, text)) = self.editor(scene, Pane::Section) else {
+            return Vec::new();
+        };
+        let area = self.area(&frame, page, &text);
+        let rows: Vec<(usize, f32, f32)> = text
+            .lines
+            .iter()
+            .map(|l| (l.line, area.origin + l.top, area.origin + l.bottom))
+            .collect();
         let visible = layout
             .right
-            .map_or(section.rect, |r| section.rect.intersect(&r));
-        text_spans(page, &rows, section.shown.line, header_row, visible, m)
+            .map_or(frame.clip, |r| frame.clip.intersect(&r));
+        text_spans(Some(page), &rows, expanded.line, visible)
     }
 
     /// Where the main note's linked text is on screen, which the info
     /// line at the gutter's left edge runs beside: the expanded link's
-    /// main end, or with nothing expanded the current paragraph if it has
-    /// links.
+    /// main end. With nothing expanded there is none.
     fn main_info_spans(&self, scene: &Scene, layout: &Layout) -> Vec<(f32, f32)> {
-        let line = match scene.expanded {
-            Some(expanded) if scene.expanded_link().is_some() => expanded.main_line,
-            Some(_) => return Vec::new(),
-            None if self.sections(scene, layout).is_empty() => return Vec::new(),
-            None => scene.current_line(),
+        let Some(expanded) = scene.expanded.filter(|_| scene.expanded_link().is_some()) else {
+            return Vec::new();
         };
+        let line = expanded.main_line;
         let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
             return Vec::new();
         };
@@ -1042,11 +1052,12 @@ impl Screen {
             .map(|l| (l.line, area.origin + l.top, area.origin + l.bottom))
             .collect();
         let visible = frame.clip.intersect(&layout.main);
-        text_spans(Some(page), &rows, line, None, visible, scene.metrics)
+        text_spans(Some(page), &rows, line, visible)
     }
 
     /// The label boxes: the expanded link's in the middle of the top bar,
-    /// over the gutter, and each collapsed section's after its title.
+    /// over the gutter; with nothing expanded, each section's after its
+    /// title.
     fn labels(&self, scene: &Scene, layout: &Layout) -> Vec<LabelBox> {
         let m = scene.metrics;
         let mut boxes = Vec::new();
@@ -1067,8 +1078,13 @@ impl Screen {
                 buffer,
             });
         }
-        for section in self.sections(scene, layout) {
-            let (Some(link), false) = (section.shown.link, section.expanded) else {
+        // While a section is expanded, only its label is shown.
+        let sections = match scene.expanded {
+            Some(_) => Vec::new(),
+            None => self.sections(scene, layout),
+        };
+        for section in sections {
+            let Some(link) = section.shown.link else {
                 continue;
             };
             let Some(page) = scene.document.page(&section.shown.page) else {
@@ -1214,6 +1230,19 @@ impl Screen {
                 let bar = Scrollbar::new(track, self.right_scroll, range, right.h, m);
                 Some((bar, bar.range > 0.0))
             }
+            Panel::Section => {
+                let (frame, page, text) = self.editor(scene, Pane::Section)?;
+                let beside = frame.clip.intersect(&layout.right?);
+                let track = Rect {
+                    y: beside.y,
+                    h: beside.h,
+                    ..track
+                };
+                let scroll = self.scroll_of(Pane::Section, page.id());
+                let range = (text.height - frame.view).max(0.0);
+                let bar = Scrollbar::new(track, scroll, range, frame.view, m);
+                Some((bar, range > 0.0))
+            }
         }
     }
 
@@ -1234,6 +1263,12 @@ impl Screen {
                 }
             }
             Panel::Right => self.right_scroll = scroll,
+            Panel::Section => {
+                if let Some(page) = scene.page_in(Pane::Section) {
+                    self.scrolls(Pane::Section)
+                        .insert(page.id().clone(), scroll);
+                }
+            }
         }
     }
 
@@ -1244,6 +1279,9 @@ impl Screen {
                 .primary()
                 .map_or(0.0, |p| self.scroll_of(Pane::Primary, p.id())),
             Panel::Right => self.right_scroll,
+            Panel::Section => scene
+                .page_in(Pane::Section)
+                .map_or(0.0, |p| self.scroll_of(Pane::Section, p.id())),
         }
     }
 
@@ -1268,7 +1306,8 @@ impl Screen {
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
         let layout = scene.layout();
         let m = scene.metrics;
-        for panel in [Panel::Main, Panel::Right] {
+        // The section's bar sits over the list's, so it is found first.
+        for panel in [Panel::Main, Panel::Section, Panel::Right] {
             if let Some(bar) = self.scrollbar(scene, panel) {
                 if bar.track.contains(x, y) {
                     return Hit::Scrollbar(panel, bar.part_at(y));
@@ -1402,7 +1441,7 @@ impl Screen {
             draw_top_bar(canvas, fonts, scene, top);
         }
         self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
-        for panel in [Panel::Main, Panel::Right] {
+        for panel in [Panel::Main, Panel::Right, Panel::Section] {
             if let Some(bar) = self.scrollbar(scene, panel) {
                 draw_scrollbar(
                     canvas,
@@ -1456,19 +1495,16 @@ impl Screen {
             .fill(canvas, theme.highlight.0);
         }
         let w = info_line(m);
-        for (top, bottom) in self.main_info_spans(scene, layout) {
-            Rect {
-                x: gutter.x,
-                y: top,
-                w,
-                h: bottom - top,
-            }
-            .fill(canvas, theme.info.0);
-        }
-        for section in self.sections(scene, layout) {
-            for (top, bottom) in self.info_spans(scene, layout, &section) {
+        // A border against the main panel's scrollbar, under its info line.
+        Rect { w: 1.0, ..gutter }.fill(canvas, theme.dim.0);
+        let lines = [
+            (gutter.x, self.main_info_spans(scene, layout)),
+            (gutter.right() - w, self.info_spans(scene, layout)),
+        ];
+        for (x, spans) in lines {
+            for (top, bottom) in spans {
                 Rect {
-                    x: gutter.right() - w,
+                    x,
                     y: top,
                     w,
                     h: bottom - top,
@@ -1803,7 +1839,7 @@ fn draw_top_bar(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, top: Rect
 
 /// A blocky scrollbar: a background track and a surface thumb, in the
 /// selection color while hovered or dragged.
-fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, active: bool) {
+pub(crate) fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, active: bool) {
     bar.track.fill(canvas, theme.background.0);
     let thumb = if active {
         theme.selection.0
@@ -1951,7 +1987,9 @@ mod tests {
         assert_eq!(one.main_bar.x, one.main.right());
         assert_eq!(one.gutter.x, one.main_bar.right());
         assert_eq!(one.gutter.right(), 1000.0);
-        assert_eq!(one.gutter.w, 50.0);
+        // Five columns, and a strip for an info line (3) and its gap (4)
+        // on each side.
+        assert_eq!(one.gutter.w, 50.0 + 2.0 * 7.0);
         assert_eq!((one.right, one.right_bar, one.top), (None, None, None));
 
         let two = Layout::new(1000.0, 500.0, true, 0.0, &m);
@@ -2090,24 +2128,35 @@ mod tests {
     }
 
     #[test]
-    fn the_info_line_runs_beside_text_only() {
+    fn the_info_line_bridges_blank_lines_but_not_trailing_ones() {
         let (mut doc, root, child) = linked_document(&["first"]);
-        // The link is to the whole child note; it has a blank paragraph.
-        doc.page_mut(&child).unwrap().insert("\n\nafter");
+        // Child: "Child", "body", "", "after", "", "".
+        doc.page_mut(&child).unwrap().insert("\n\nafter\n\n");
+        let page = doc.page(&child);
+        let rows: Vec<(usize, f32, f32)> = (0..6)
+            .map(|i| (i, i as f32 * 20.0, i as f32 * 20.0 + 10.0))
+            .collect();
+        let all = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 1000.0,
+        };
+        assert_eq!(text_spans(page, &rows, 0, all), [(0.0, 70.0)], "whole note");
+        assert_eq!(text_spans(page, &rows, 1, all), [(20.0, 30.0)]);
+        let clipped = Rect { y: 25.0, ..all };
+        assert_eq!(text_spans(page, &rows, 1, clipped), [(25.0, 30.0)]);
+
+        // Collapsed sections, and the main note while it is edited, have
+        // no info line.
         let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
         let scene = scene(&doc, &ws, &m, &theme);
         let screen = Screen::default();
         let layout = scene.layout();
-        let section = &screen.sections(&scene, &layout)[0];
-        let spans = screen.info_spans(&scene, &layout, section);
-        assert_eq!(spans.len(), 2, "split at the blank line: {spans:?}");
-        let title = section.header.y + (section.header.h - 20.0) / 2.0;
-        assert_eq!(spans[0].0, title, "from the title in the header");
-        assert!(
-            spans[1].1 < section.rect.bottom() - SECTION_PAD,
-            "not below the text"
-        );
+        assert_eq!(screen.sections(&scene, &layout).len(), 1);
+        assert!(screen.info_spans(&scene, &layout).is_empty());
+        assert!(screen.main_info_spans(&scene, &layout).is_empty());
     }
 
     #[test]
@@ -2214,8 +2263,7 @@ mod tests {
             any_in(&pixels, w, at(gutter.x, y), theme.info.0),
             "main side"
         );
-        let section = &screen.sections(&scene, &layout)[0];
-        let (top, _) = screen.info_spans(&scene, &layout, section)[0];
+        let (top, _) = screen.info_spans(&scene, &layout)[0];
         let right = at(gutter.right() - 1.0, top + 2.0);
         assert!(any_in(&pixels, w, right, theme.info.0), "section side");
 
@@ -2230,10 +2278,26 @@ mod tests {
         let mark = &marks[0];
         let part = |side| gutter_part(gutter, Some(side), &m);
         let side = SIDE_COLUMNS as f32 * m.advance();
-        assert_eq!((part(Side::Main).x, part(Side::Main).w), (gutter.x, side));
-        assert_eq!(part(Side::Section).right(), gutter.right());
+        // The edges are left for the info lines.
+        let edge = gutter_edge(&m);
+        assert_eq!(
+            (part(Side::Main).x, part(Side::Main).w),
+            (gutter.x + edge, side)
+        );
+        assert_eq!(part(Side::Section).right(), gutter.right() - edge);
         let y = mark.top + 2.0;
-        assert!(any_in(&pixels, w, at(gutter.x + 4.0, y), theme.highlight.0));
+        assert!(any_in(
+            &pixels,
+            w,
+            at(gutter.x + edge + 1.0, y),
+            theme.highlight.0
+        ));
+        assert!(!any_in(
+            &pixels,
+            w,
+            at(gutter.x + 1.0, y),
+            theme.highlight.0
+        ));
         assert!(!any_in(
             &pixels,
             w,
@@ -2254,33 +2318,6 @@ mod tests {
         };
         assert!(any_in(&pixels, w, edge, theme.dim.0), "dotted line");
         assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
-    }
-
-    #[test]
-    fn the_current_paragraph_has_an_info_line_only_when_linked() {
-        let (doc, root, _) = linked_document(&["first", "second"]);
-        let ws = workspace(&doc, &root);
-        let (m, theme) = (test_metrics(), Theme::default());
-        let scene = scene(&doc, &ws, &m, &theme);
-        let screen = Screen::default();
-        let layout = scene.layout();
-        assert_eq!(scene.current_line(), 1);
-        let band = screen.bands(&scene, Pane::Primary)[1];
-        let spans = screen.main_info_spans(&scene, &layout);
-        assert_eq!(spans.len(), 1);
-        assert!(spans[0].0 >= band.top && spans[0].1 <= band.bottom);
-
-        let (mut doc, root, _) = linked_document(&["first", "second"]);
-        doc.page_mut(&root)
-            .unwrap()
-            .set_cursor(Cursor { line: 2, col: 0 });
-        let ws = workspace(&doc, &root);
-        let scene = super::tests::scene(&doc, &ws, &m, &theme);
-        let layout = scene.layout();
-        assert!(
-            screen.main_info_spans(&scene, &layout).is_empty(),
-            "unlinked"
-        );
     }
 
     #[test]
@@ -2341,7 +2378,51 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_headers_keep_their_labels_while_one_is_expanded() {
+    fn sections_share_the_space_and_short_ones_give_theirs_away() {
+        // Room for everything: each gets its natural height.
+        assert_eq!(
+            fill_heights(&[(10.0, 50.0), (10.0, 80.0)], 300.0),
+            [50.0, 80.0]
+        );
+        // A short one leaves its share to the tall one.
+        assert_eq!(
+            fill_heights(&[(10.0, 50.0), (10.0, 500.0)], 300.0),
+            [50.0, 250.0]
+        );
+        // Too little room: an even share, never under the least.
+        assert_eq!(
+            fill_heights(&[(10.0, 400.0), (10.0, 500.0)], 300.0),
+            [150.0, 150.0]
+        );
+        assert_eq!(
+            fill_heights(&[(200.0, 400.0), (200.0, 500.0)], 300.0),
+            [200.0, 200.0]
+        );
+    }
+
+    #[test]
+    fn a_long_expanded_note_has_its_own_scrollbar() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let long = "\nline".repeat(60);
+        doc.page_mut(&child).unwrap().insert(&long);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let expanded = expanded(&doc, &child);
+        scene.expanded = Some(&expanded);
+        let mut screen = Screen::default();
+        let bar = screen.scrollbar(&scene, Panel::Section).expect("a bar");
+        let frame = screen.frame(&scene, Pane::Section).unwrap();
+        assert_eq!(bar.track.x, scene.layout().right_bar.unwrap().x);
+        assert!(bar.track.y >= frame.clip.y && bar.track.bottom() <= frame.clip.bottom());
+        let hit = screen.hit(&scene, bar.thumb.x + 1.0, bar.thumb.y + 1.0);
+        assert_eq!(hit, Hit::Scrollbar(Panel::Section, BarPart::Thumb));
+        screen.set_scroll(&scene, Panel::Section, 1e6);
+        assert_eq!(screen.scroll(&scene, Panel::Section), bar.range);
+    }
+
+    #[test]
+    fn only_the_expanded_label_shows_while_one_is_expanded() {
         let (mut doc, root, _) = linked_document(&["first"]);
         let other = doc.create_linked_page(&root, 1).unwrap();
         doc.page_mut(&other).unwrap().insert("Other");
@@ -2360,11 +2441,10 @@ mod tests {
         scene.expanded = Some(&expanded);
         let layout = scene.layout();
         let labels = screen.labels(&scene, &layout);
-        assert_eq!(labels.len(), 2);
+        assert_eq!(labels.len(), 1, "the others' are hidden");
         assert_eq!(labels[0].link, link, "the expanded one, in the top bar");
         let top = layout.top.unwrap();
         assert!(top.contains(labels[0].rect.x, labels[0].rect.y));
-        assert!(!top.contains(labels[1].rect.x, labels[1].rect.y));
     }
 
     #[test]
@@ -2385,9 +2465,8 @@ mod tests {
         assert!(screen.labels(&scene, &layout).is_empty(), "no label");
         assert!(layout.top.is_some(), "the bar stays");
         assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
-        let section = &screen.sections(&scene, &layout)[0];
         assert!(
-            screen.info_spans(&scene, &layout, section).is_empty(),
+            screen.info_spans(&scene, &layout).is_empty(),
             "no info line"
         );
     }

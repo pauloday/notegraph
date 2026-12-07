@@ -94,8 +94,10 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Layout**, left to right: the **main panel** (the primary page), the
   **gutter** and the **right panel** (the current paragraph's links). With
   a single page only the main panel and the gutter are shown, like
-  notepad. Each panel has a blocky scrollbar on its right edge, shown
-  only when there is something to scroll to: a `surface` thumb on a
+  notepad. Each panel, the expanded section and the settings view has a
+  blocky scrollbar on its right edge, shown only when there is something
+  to scroll to (the expanded section's runs beside it in the right
+  panel's scrollbar column): a `surface` thumb on a
   `background` track, in `selection` while hovered or dragged. The main
   panel scrolls until its text is gone.
 - The editor behaves like a regular text editor: clicking places the
@@ -104,16 +106,16 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
-- **The gutter** between the panels is five columns wide. Hovering it
+- **The gutter** between the panels is five columns wide, plus a strip
+  at each side for an info line, kept clear of the marks and buttons by a
+  small gap. A `dim` border runs down its left edge, against the main
+  panel's scrollbar, under the main side's info line. Hovering it
   beside a main paragraph marks that paragraph in the gutter and shows
   an info `+link` button there; clicking adds a link from that paragraph
   (see *Add link* below). Marks never spill into the editors: dotted
   `dim` lines run across the editor above and below a marked paragraph
-  instead. An info line at the gutter's right edge runs beside each
-  section's linked text, and one at its left edge beside the main
-  note's current paragraph while it has links: only beside rows of text
-  (a whole-note link covers its title and every paragraph that is not
-  empty, broken at blank lines). Esc on a page that is still empty closes and deletes it, links
+  instead. Info lines show only while a section is expanded (see below):
+  none beside collapsed sections or the main note being edited. Esc on a page that is still empty closes and deletes it, links
   and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
@@ -128,16 +130,18 @@ prompt, verbatim). This document summarizes the design derived from it.
   linked to the page, then other pages linked to the paragraph, then to
   the page. Two links that would show the same paragraph share one
   section, the first in that order. A section is as tall as its note
-  (below the title) up to an even share of the panel, but never shorter
-  than its linked paragraph: the panel scrolls instead. The sections are
+  (below the title) as the panel allows: space a short section does not
+  need goes to the taller ones, so together they fill as much of the
+  panel as they can. A section is never shorter than its linked
+  paragraph: the panel scrolls instead. The sections are
   stacked in the middle of the panel, so a single one sits in its centre.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
 - **Labels.** A section's label box follows its title in the header, with
-  an even `dim` border. It starts 15 characters wide and one line
-  tall, grows to 30 characters (or half the header, but never under
-  15), then wraps and the
+  an even `dim` border. It starts 20 characters wide and one line
+  tall, grows to 40 characters (or half the header, but never under
+  20), then wraps and the
   header grows with it. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
   in a paragraph.
@@ -150,8 +154,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor.
   - Both ends of the link get an info line: at the gutter's left edge
     beside the main paragraph, at its right edge beside the section's. A
-    link to a title runs beside the whole note. Nothing in the gutter is
-    highlighted until hovered.
+    link to a title runs beside the whole note, bridging blank lines in
+    it but stopping at its last line of text. Nothing in the gutter is
+    highlighted until hovered. The other sections' label boxes are
+    hidden; only the expanded link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
     that side's three columns (the left three for the main note, the
     right three for the section, overlapping in the middle column), with

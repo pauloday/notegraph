@@ -50,7 +50,7 @@ const WHEEL_LINES: f32 = 3.0;
 /// Longest gap between the clicks of a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How much of a panel a click on its scrollbar track scrolls.
-const PAGE_FRACTION: f32 = 0.9;
+pub(super) const PAGE_FRACTION: f32 = 0.9;
 
 /// Events sent to the event loop from other threads.
 #[derive(Debug)]
@@ -122,6 +122,8 @@ enum Target {
     Label(LinkId),
     /// Moves a scrollbar thumb held this far below its top.
     Scrollbar(Panel, f32),
+    /// Moves the settings scrollbar's thumb, held this far below its top.
+    SettingsBar(f32),
 }
 
 pub struct App {
@@ -348,6 +350,7 @@ impl App {
         }
         match &mut self.mode {
             Mode::Settings(editor) => {
+                editor.bar_held = matches!(self.drag, Some(Target::SettingsBar(_)));
                 editor.draw(
                     &mut canvas,
                     fonts,
@@ -631,6 +634,7 @@ impl App {
             Some(Target::Settings) => self.drag_settings(),
             Some(Target::Label(link)) => self.drag_label(link),
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
+            Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             None => {}
         }
     }
