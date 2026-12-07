@@ -464,9 +464,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `weave`: a basket weave of three-strand squares, across and down in
     turn, each strand lit on one edge, shaded where it passes under, and
     mottled by its own random amount.
-  - `stone`: cobbles, the cells of one random point per grid square
-    (Voronoi), grooved, with rims lit up and left and half shaded down
-    and right; some stones a dithered shade lighter or darker.
+  - `stone`: flagstones, the cells (Voronoi) of points anywhere in
+    their 64-texel grid square (two in a quarter of them), most cracked
+    in two along a random line through their point, so they are
+    triangles, wedges and irregular polygons rather than boxes; grooved,
+    with rims lit up and left and half shaded down and right; some
+    pieces a dithered shade lighter or darker.
   - `bubbles`: about half the squares of a 30-texel grid hold a bubble
     of random size, ringed with a lit rim and a highlight.
   - `arcs`: Truchet tiles 14 texels square, two quarter circles each,

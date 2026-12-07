@@ -18,7 +18,7 @@ const WEAVE_CELL: i64 = 15;
 /// Width of a woven strand, gap included, in texels.
 const WEAVE_STRAND: i64 = 5;
 /// Spacing of the cobbles, in texels.
-const STONE_SPACING: f32 = 26.0;
+const STONE_SPACING: f32 = 64.0;
 /// Spacing of the bubbles, in texels.
 const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
@@ -191,28 +191,33 @@ fn weave(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Cobbles: the cells of points scattered one to a grid square (a
-/// Voronoi pattern), each edge a groove lit on the side facing up and
-/// left, and some stones a shade lighter or darker.
+/// Flagstones: the cells (a Voronoi pattern) of points scattered
+/// anywhere in their grid square, a second one in some squares, so the
+/// stones are irregular polygons rather than boxes, most cracked in two
+/// along a line through their point into triangles and wedges; each edge a groove lit on the side facing up and left, and
+/// some stones a shade lighter or darker.
 fn stone(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
     let s = STONE_SPACING;
     let (gx, gy) = ((p.0 / s).floor() as i64, (p.1 / s).floor() as i64);
     let mut nearest = (f32::MAX, (0.0, 0.0), 0u64);
     let mut second = (f32::MAX, (0.0, 0.0));
-    for j in gy - 1..=gy + 1 {
-        for i in gx - 1..=gx + 1 {
-            let h = hash(i, j);
-            let point = (
-                (i as f32 + 0.15 + 0.7 * unit(h)) * s,
-                (j as f32 + 0.15 + 0.7 * unit(h >> 20)) * s,
-            );
-            let d = (p.0 - point.0).powi(2) + (p.1 - point.1).powi(2);
-            if d < nearest.0 {
-                second = (nearest.0, nearest.1);
-                nearest = (d, point, h);
-            } else if d < second.0 {
-                second = (d, point);
+    // Points can sit anywhere in their square, so the nearest two may be
+    // two squares away.
+    for j in gy - 2..=gy + 2 {
+        for i in gx - 2..=gx + 2 {
+            let first = hash(i, j);
+            let extra = hash(i ^ 0x33, j);
+            let points = if unit(extra) < 0.25 { 2 } else { 1 };
+            for h in [first, extra].into_iter().take(points) {
+                let point = ((i as f32 + unit(h)) * s, (j as f32 + unit(h >> 20)) * s);
+                let d = (p.0 - point.0).powi(2) + (p.1 - point.1).powi(2);
+                if d < nearest.0 {
+                    second = (nearest.0, nearest.1);
+                    nearest = (d, point, h);
+                } else if d < second.0 {
+                    second = (d, point);
+                }
             }
         }
     }
@@ -220,22 +225,39 @@ fn stone(x: i64, y: i64, t: &Tones) -> u8 {
     let between = ((f2.0 - f1.0).powi(2) + (f2.1 - f1.1).powi(2))
         .sqrt()
         .max(1e-3);
-    // Distance to the edge between the two nearest stones.
-    let edge = (second.0 - nearest.0) / (2.0 * between);
+    // Distance to the edge between the two nearest stones, and the way
+    // to the stone across it.
+    let mut edge = (second.0 - nearest.0) / (2.0 * between);
+    let mut across = (f2.0 - f1.0, f2.1 - f1.1);
+    let mut piece = nearest.2;
+    // Most stones are cracked in two along a line through their point,
+    // which makes triangles and wedges of them.
+    if (nearest.2 >> 50) & 3 != 0 {
+        let angle = unit(nearest.2 >> 24) * std::f32::consts::PI;
+        let normal = (angle.cos(), angle.sin());
+        let side = (p.0 - f1.0) * normal.0 + (p.1 - f1.1) * normal.1;
+        if side > 0.0 {
+            piece = piece.rotate_left(7);
+        }
+        if side.abs() < edge {
+            edge = side.abs();
+            across = (-side.signum() * normal.0, -side.signum() * normal.1);
+        }
+    }
     if edge < 0.7 {
         return t.dark;
     }
     if edge < 1.7 {
         // The stone's rim: lit where it faces up and left, half shaded
         // where it faces away.
-        let facing_up_left = (f2.0 - f1.0) + (f2.1 - f1.1) < 0.0;
+        let facing_up_left = across.0 + across.1 < 0.0;
         return match facing_up_left {
             true => t.light,
             false if bayer(x, y) < 0.5 => t.dark,
             false => t.base,
         };
     }
-    match (nearest.2 >> 40) & 7 {
+    match (piece >> 40) & 7 {
         0 | 1 if bayer(x, y) < 0.19 => t.light,
         2 if bayer(x, y) < 0.07 => t.dark,
         _ => t.base,
