@@ -30,6 +30,8 @@ pub enum MenuAction {
     Paste,
     /// Show every note on the 2D canvas.
     Map,
+    /// Leave the canvas view to edit the note the menu was opened on.
+    Edit,
     /// Make an empty note and open it.
     NewNote,
     /// Pick a note to open, most recently edited first.
@@ -145,7 +147,12 @@ impl Menu {
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
         ]);
+        Self::place(entries, x, y, width, height, m)
+    }
 
+    /// A menu of `entries` with its top-left corner at (`x`, `y`), moved
+    /// as needed to fit in a `width`×`height` window.
+    fn place(entries: Vec<Entry>, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
         let widest = entries
             .iter()
             .map(|e| match e {
@@ -169,6 +176,31 @@ impl Menu {
             rect,
             hover: None,
         }
+    }
+
+    /// The canvas view's menu, opened on the note titled `title` (`None`
+    /// off the notes): edit it, or find a note.
+    pub fn map(title: Option<&str>, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
+        let edit = match title.map(str::trim) {
+            Some("") => "Edit untitled note".to_owned(),
+            Some(title) => format!("Edit \u{201c}{}\u{201d}", truncate(title, 24)),
+            None => "Edit note".to_owned(),
+        };
+        let entries = vec![
+            Entry::Items(vec![Item {
+                label: edit,
+                hint: "",
+                action: MenuAction::Edit,
+                enabled: title.is_some(),
+            }]),
+            Entry::Items(vec![Item {
+                label: "Index…".to_owned(),
+                hint: "",
+                action: MenuAction::Index,
+                enabled: true,
+            }]),
+        ];
+        Self::place(entries, x, y, width, height, m)
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -1024,6 +1056,22 @@ mod tests {
         assert_eq!(index.and_then(|i| menu.action(i)), Some(MenuAction::Index));
         let near_bar = menu.item_at(at_col(4.0), y, &m);
         assert_eq!(near_bar, map, "the bar's left half is Map's");
+    }
+
+    #[test]
+    fn the_map_menu_edits_the_note_under_it_and_finds_notes() {
+        let m = metrics();
+        let actions = |menu: &Menu| -> Vec<_> {
+            (0..menu.commands().count())
+                .filter_map(|i| menu.action(i))
+                .collect()
+        };
+        let on_note = Menu::map(Some("Rust"), 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(actions(&on_note), [MenuAction::Edit, MenuAction::Index]);
+        let (_, edit, _) = on_note.commands().next().unwrap();
+        assert_eq!(edit.label, "Edit \u{201c}Rust\u{201d}");
+        let off = Menu::map(None, 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(actions(&off), [MenuAction::Index], "nothing to edit");
     }
 
     #[test]

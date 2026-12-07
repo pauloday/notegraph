@@ -79,6 +79,8 @@ enum Purpose {
     Open,
     /// Link this paragraph (page, line) to the chosen note.
     Link((NodeId, usize)),
+    /// Centre the chosen note in the canvas view.
+    Centre,
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -136,6 +138,9 @@ enum Target {
 }
 
 pub struct App {
+    /// The canvas view under a menu or picker opened on it, to go back to
+    /// once that closes.
+    map: Option<GraphView>,
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
@@ -219,6 +224,7 @@ impl App {
             metrics: Metrics::default(),
             screen: Screen::default(),
             mode: Mode::Normal,
+            map: None,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -324,6 +330,7 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        self.back_to_map();
         let (w, h) = self.window_size();
         let (Some(width), Some(height)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32))
         else {
@@ -358,8 +365,13 @@ impl App {
             Err(err) => return fail(err),
         };
         let mut canvas = Canvas::new(&mut buffer, w as usize, h as usize);
-        if let Mode::Graph(view) = &self.mode {
+        if let Some(view) = match &self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_ref(),
+        } {
             view.draw(&mut canvas, fonts, &scene);
+            // Menus and pickers over it are drawn at full size.
+            fonts.zoom(1.0);
         } else if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
@@ -833,7 +845,18 @@ impl App {
     }
 
     /// Recomputes what the pointer is over and sets the pointer shape.
+    /// Returns to the canvas view once a menu or picker opened on it has
+    /// closed.
+    fn back_to_map(&mut self) {
+        if matches!(self.mode, Mode::Normal) {
+            if let Some(view) = self.map.take() {
+                self.mode = Mode::Graph(view);
+            }
+        }
+    }
+
     fn update_hover(&mut self) {
+        self.back_to_map();
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
         let icon = match &mut self.mode {
@@ -1191,6 +1214,9 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => match button {
                 MouseButton::Left => self.left_click(now),
+                MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
+                    self.open_map_menu();
+                }
                 MouseButton::Right if matches!(self.mode, Mode::Normal | Mode::Menu { .. }) => {
                     self.mode = Mode::Normal;
                     self.open_menu();

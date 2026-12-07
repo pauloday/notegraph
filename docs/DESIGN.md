@@ -396,8 +396,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Canvas view (experimental).** "Map", first in the right-click menu
   (sharing its row with "Index…", a bar between them), replaces the
   window with the canvas: the surface color densely stippled with
-  one-pixel dots of `background`, `border` and `selection`, a layer
-  each at the same density (a
+  one-pixel dots of `background`, `border`, `selection`, `info` and
+  `important`, a layer each at the same density (a
   fixed random pattern that pans with the canvas). Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
@@ -406,8 +406,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   in `border`. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer; dragging pans. Panning
-    (and zooming) stops while a tenth of some note, across and down, is
-    still in the window, so the notes never leave it entirely. Zooming
+    (and zooming) stops while a tenth of some note, across and down (60
+    logical pixels at least, all of a smaller note), is still in the
+    window, so the notes never leave it entirely. Zooming
     out, the text first shrinks with the canvas, each note wrapped as at
     full size, down to 60%. Past that the text keeps that size and notes
     narrow and show less — the whole title (wrapped), then the first row
@@ -425,7 +426,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     Links of the main note are `info`, the rest `dim`. They are drawn
     under the notes; a label sits over the middle of its curve in a
     box framed in the link's color, in the info face and `text` color.
-  - Esc goes back. Nothing can be edited there yet.
+  - *Menu.* Right-click shows "Edit “title”" for the note under the
+    pointer, which leaves the canvas with that note open in the main
+    panel, and "Index…", a picker whose choice is centred in the view.
+    Closing either returns to the canvas.
+  - Esc goes back.
 
 ## Text rendering
 

@@ -46,6 +46,30 @@ impl App {
     }
 
     /// Opens the right-click menu at the pointer.
+    /// The canvas view's menu: edit the note under the pointer, or find
+    /// a note to centre.
+    pub(super) fn open_map_menu(&mut self) {
+        let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
+            return;
+        };
+        let (x, y) = self.pointer_xy();
+        let page = view
+            .nodes(&self.scene())
+            .into_iter()
+            .find(|n| n.rect.contains(x, y))
+            .map(|n| n.page);
+        let title = page
+            .as_ref()
+            .and_then(|id| self.file.document.page(id))
+            .map(|p| p.title().to_owned());
+        let (width, height) = self.window_size();
+        let menu = Menu::map(title.as_deref(), x, y, width, height, &self.metrics);
+        self.map = Some(view);
+        self.mode = Mode::Menu { menu, page };
+        self.set_cursor_icon(CursorIcon::Default);
+        self.request_redraw();
+    }
+
     pub(super) fn open_menu(&mut self) {
         let (x, y) = self.pointer_xy();
         let hit = self.screen.hit(&self.scene(), x, y);
@@ -86,6 +110,20 @@ impl App {
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
+            MenuAction::Edit => {
+                if let Some(page) = page {
+                    self.map = None;
+                    self.open_page(&page, now);
+                }
+            }
+            MenuAction::Index if self.map.is_some() => {
+                let picker = self.note_picker("Find:", None, false);
+                self.mode = Mode::PickNote {
+                    picker: Box::new(picker),
+                    purpose: Purpose::Centre,
+                };
+                self.blink.restart(now);
+            }
             MenuAction::Map => {
                 self.mode = Mode::Graph(GraphView::new(&self.scene()));
                 self.set_cursor_icon(CursorIcon::Grab);
@@ -194,10 +232,17 @@ impl App {
                 match purpose {
                     Purpose::Open => self.open_page(&page, now),
                     Purpose::Link(from) => self.link_whole(from, &page, now),
+                    Purpose::Centre => {
+                        let scene = self.scene();
+                        if let Some(mut view) = self.map {
+                            view.centre_on(&scene, &page);
+                            self.map = Some(view);
+                        }
+                    }
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
-            (Purpose::Open, Choice::New(_)) => {}
+            (Purpose::Open | Purpose::Centre, Choice::New(_)) => {}
         }
     }
 

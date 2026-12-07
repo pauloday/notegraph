@@ -27,8 +27,11 @@ const NODE_PAD: f32 = 12.0;
 /// The fewest text columns a note is ever narrowed to.
 const MIN_NODE_COLUMNS: usize = 12;
 
-/// How much of a note, across and down, panning keeps in the window.
+/// How much of a note, across and down, panning keeps in the window...
 const MIN_VISIBLE: f32 = 0.1;
+
+/// ...and at least this much of it, in logical pixels.
+const MIN_VISIBLE_PX: f32 = 60.0;
 
 /// The zoom down to which text shrinks with the canvas and notes keep all
 /// their text; zoomed out further, they show a summary.
@@ -97,23 +100,32 @@ impl GraphView {
             origin: (0.0, 0.0),
             zoom: 1.0,
         };
-        let primary = scene.primary().map(|p| p.id().clone());
-        let nodes = view.nodes(scene);
-        let centre = nodes
-            .iter()
-            .find(|n| Some(&n.page) == primary.as_ref())
-            .or(nodes.first())
-            .map(|n| n.rect);
-        if let Some(rect) = centre {
-            // The note's top stays in view when it is taller than the
-            // window.
-            let x = (scene.width - rect.w) / 2.0 - rect.x;
-            let top = (scene.height - rect.h) / 2.0;
-            let y = top.max(scene.metrics.px(PADDING)) - rect.y;
-            view.origin = (x, y);
+        match scene.primary().map(|p| p.id().clone()) {
+            Some(primary) => view.centre_on(scene, &primary),
+            None => {
+                if let Some(first) = scene.document.pages().first() {
+                    view.centre_on(scene, &first.id().clone());
+                }
+            }
         }
-        view.keep_in_frame(scene);
         view
+    }
+
+    /// Pans so `page`'s note is in the middle of the window; its top stays
+    /// in view when it is taller than the window.
+    pub fn centre_on(&mut self, scene: &Scene, page: &NodeId) {
+        let Some(rect) = self
+            .nodes(scene)
+            .into_iter()
+            .find(|n| n.page == *page)
+            .map(|n| n.rect)
+        else {
+            return;
+        };
+        let dx = (scene.width - rect.w) / 2.0 - rect.x;
+        let top = (scene.height - rect.h) / 2.0;
+        let dy = top.max(scene.metrics.px(PADDING)) - rect.y;
+        self.pan(scene, dx, dy);
     }
 
     /// Moves the canvas by (`dx`, `dy`) physical pixels, as far as the
@@ -124,14 +136,15 @@ impl GraphView {
     }
 
     /// Moves the canvas the least needed to keep a note in frame: at
-    /// least [`MIN_VISIBLE`] of some note's width and of its height stays
-    /// inside the window.
+    /// least [`MIN_VISIBLE`] of some note's width and of its height, and
+    /// no less than [`MIN_VISIBLE_PX`] of either, stays inside the window.
     pub fn keep_in_frame(&mut self, scene: &Scene) {
         let nodes = self.nodes(scene);
         // For each note, the moves that would show enough of it; the
         // nearest such move to staying put wins.
+        let least = scene.metrics.px(MIN_VISIBLE_PX);
         let range = |start: f32, size: f32, window: f32| {
-            let min = (size * MIN_VISIBLE).min(window);
+            let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
             (min - start - size, window - min - start)
         };
         let best = nodes
@@ -541,7 +554,7 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     }
 }
 
-/// Dots of the background, border and selection colors scattered over the window,
+/// Dots of the background, border, selection, info and important colors scattered over the window,
 /// a layer per color: in each, about every other cell of a grid fixed to
 /// the canvas holds a dot, somewhere in it, the same each time.
 fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
@@ -549,7 +562,7 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
     let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0);
     let t = scene.theme;
-    let colors = [t.background, t.border, t.selection];
+    let colors = [t.background, t.border, t.selection, t.info, t.important];
     let first = |o: f32| (-o / cell).floor() as i64;
     let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
     let spread = cell - dot;
