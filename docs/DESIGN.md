@@ -95,24 +95,26 @@ prompt, verbatim). This document summarizes the design derived from it.
   **gutter** and the **right panel** (the current paragraph's links). With
   a single page only the main panel and the gutter are shown, like
   notepad. Each panel, the expanded section and the settings view has a
-  blocky scrollbar on its right edge, shown only when there is something
-  to scroll to (the expanded section's runs beside it in the right
-  panel's scrollbar column): a `surface` thumb on a
-  `background` track, in `selection` while hovered or dragged. The main
-  panel scrolls until its text is gone.
+  blocky scrollbar, 16 pixels wide, shown only when there is something
+  to scroll to. Both panels' scrollbars sit against the gutter: the main
+  panel's on its right edge, the right panel's (and the expanded
+  section's, in the same column) on its left edge; the settings view's
+  is on its right edge. It is a `surface` thumb on a `background` track,
+  never highlighted, hovered or dragged. The main panel scrolls until
+  its text is gone.
 - **Borders.** The gutter, the top bar, the section headers (which run
-  across the right scrollbar's column to the window's edge) and the
-  scrollbar thumbs are drawn as one surface shape. It is outlined once,
-  2 pixels thick in `border`, wherever it meets the `background`, so
-  parts that touch join without a seam or a doubled line: stacked
-  headers, a header and the gutter, the top bar and the gutter, the main
-  thumb and the gutter (a tab). Its corners are rounded (6 pixels):
+  across the right scrollbar's column from the gutter), the scrollbar
+  thumbs and a hovered gutter mark's tab are drawn as one surface shape.
+  It is outlined once, `border_width` pixels thick (default 2) in
+  `border`, wherever it meets the `background`, so parts that touch join
+  without a seam or a doubled line: stacked headers, a header and the
+  gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
   in whole pixels of the theme's colors. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
-  is left too thin to outline. Boxes (labels, menus, pickers, dialogs)
-  are framed in `border` too.
+  is left too thin to outline. Menus, pickers and dialogs are framed in
+  `border` too; label boxes are not (see *Labels*).
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -120,21 +122,30 @@ prompt, verbatim). This document summarizes the design derived from it.
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** between the panels is five columns wide, plus a strip
-  at each side for an info line, kept clear of the marks and buttons by a
-  small gap. An info line is the outline itself, in `info` along the
-  linked span: on the main side it follows the outline around the main
-  scrollbar's thumb where that joins the gutter. Hovering it
-  beside a main paragraph marks that paragraph in the gutter and shows
-  an info `+link` button there; clicking adds a link from that paragraph
-  (see *Add link* below). Marks never spill into the editors: dotted
-  `border` lines run across the editor above and below a marked paragraph
-  instead. Info lines show only while a section is expanded (see below):
-  none beside collapsed sections or the main note being edited. Esc on a page that is still empty closes and deletes it, links
-  and all.
+  at each side for the outline, kept clear of the marks and buttons by a
+  small gap. The outline down each side of the gutter is coloured beside
+  the paragraphs it concerns (around a scrollbar thumb, where that joins
+  the gutter):
+  - left side: the main note's selected paragraph (the cursor's, or the
+    expanded link's main end) in `selection`, and every other paragraph
+    with links in dashes of `info` and `border`;
+  - right side: each section's linked paragraph in `selection`, whether
+    collapsed or expanded. A link to a title runs beside the whole note,
+    bridging blank lines in it but stopping at its last line of text.
+
+  Hovering the gutter beside a main paragraph marks that paragraph in the
+  gutter, out through the edge strip and the scrollbar column as a tab,
+  and shows an info `+link` button there; clicking adds a link from that
+  paragraph (see *Add link* below). Marks never spill into the editors:
+  dotted `border` lines, as thick as the border, run from the tab across
+  the editor above and below a marked paragraph instead. Esc on a page
+  that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
-  in settings) is a text link: info color, italic by default,
-  underlined while hovered. Destructive ones use the important color.
+  in settings) is a text link in the info face (`info_font`,
+  `info_size`, `info_style`; italic by default) and info color,
+  underlined while hovered. Every other italic (hints, "not linked") is
+  drawn in the info face too, never a separate italic face. Destructive ones use the important color.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
@@ -152,11 +163,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
-- **Labels.** A section's label box follows its title in the header, with
-  an even `border` frame. It starts 20 characters wide and one line
-  tall, grows to 40 characters (or half the header, but never under
-  20), then wraps and the
-  header grows with it. Clicking the box edits the label (Enter or Esc
+- **Labels.** A section's label box follows its title in the header. It
+  is `surface` with no frame, and its text is in the info face, size and
+  color; while empty it shows a `+label` hint the same way. It starts 20
+  info columns wide and one line tall, grows to 40 (or half the header,
+  but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
   in a paragraph.
 - Clicking a section **expands** it into an editor for that page with the
@@ -165,13 +176,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   their headers. A bar appears across the top of the window with the
   link's label box in the middle, over the gutter, bridging the two notes.
   The right panel keeps following the link's main paragraph rather than
-  the main cursor.
-  - Both ends of the link get an info line: at the gutter's left edge
-    beside the main paragraph, at its right edge beside the section's. A
-    link to a title runs beside the whole note, bridging blank lines in
-    it but stopping at its last line of text. Nothing in the gutter is
-    highlighted until hovered. The other sections' label boxes are
-    hidden; only the expanded link's shows, in the top bar.
+  the main cursor. The expanded section moves to the top of the right
+  panel and the other sections' headers to the bottom, without their pin
+  links.
+  - Both ends of the link are marked on the outline in `selection` (see
+    *The gutter*). Nothing in the gutter is highlighted until hovered.
+    The other sections' label boxes are hidden; only the expanded
+    link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
     that side's three columns (the left three for the main note, the
     right three for the section, overlapping in the middle column), with
@@ -196,7 +207,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   recently edited first, in a picker; choosing one opens it.
 - **Add link** (the gutter `+link`) keeps the paragraph marked, then asks
   for a page in a picker (most recently edited first). The field has no
-  prompt; while empty it shows a dim italic hint, "Enter: new note, titled
+  prompt; while empty it shows a dim hint in the info face, "Enter: new note, titled
   as typed · Tab completes". Enter on text matching no page (or on an
   empty field) creates a new page with that title, linked as a whole to
   the paragraph, and opens it. Otherwise the paragraph is linked to the
@@ -217,7 +228,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
 - **Right-click menu** holds every command for now: Cut, Copy (the
-  selection), Paste, Delete "title"…, Index…, Open…, Settings.
+  selection), Paste, Delete "title"…, New note (an empty page, opened in
+  the main panel), Index…, Open…, Settings.
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
@@ -239,20 +251,30 @@ prompt, verbatim). This document summarizes the design derived from it.
   neither installed, a status message says so.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
-  holding only the settings that differ from their defaults. A file need
-  not have any; each missing setting takes its default, and opening
-  another file switches to its settings.
+  holding only the settings that differ from the user's defaults. A file
+  need not have any; each missing setting takes the user's default, and
+  opening another file switches to its settings.
+- **Default settings** are the user's own, for every notes file: kept in
+  `$XDG_CONFIG_HOME/notegraph/defaults.json` (`~/.config/...`), holding
+  only what differs from the built-in defaults. A setting a file leaves
+  out takes its default from there, else the built-in one.
 - **The settings view** is a full-window editor built on the same text
   editor as pages (layout, drawing, clicks, drag selection). Its text is
   fixed by the app: comments, then one `name: value` line per setting,
   filled in from the file or with the default. Every keypress stores the
   values in the file (saved with the notes, by autosave) and applies them;
-  Esc closes it. The header holds three links: Reset to defaults (asks for
-  confirmation first), Close without saving (puts back the settings as
-  they were when opened) and Close (esc).
+  Esc closes it. The header holds four links: Edit defaults (switches
+  the view to the default settings, titled "Default settings"; there the
+  link reads Edit file settings and switches back), Reset to defaults
+  (asks for confirmation first; a file's settings go back to the user's
+  defaults, the defaults to the built-in ones), Close without saving
+  (puts back the settings as they were when opened) and Close (esc).
+  Edits to the defaults are saved to their file as you type and apply to
+  whatever the open file leaves out.
   - Invalid or out-of-range values are ignored, keeping the last valid
     one, so half-typed values never break the view.
-  - Only values can be edited: comments and `name: ` are drawn dim, and
+  - Only values can be edited: comments and `name: ` are drawn dim (the
+    name in bold), and
     clicks, drags and selections stay inside one value. Enter, Up and Down
     move between values; Home/End go to the ends of the value.
   - `font_size`: the em size in pixels before display scaling (6–96,
@@ -273,14 +295,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     paragraphs other than the cursor's. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
+  - `border_width` (1–8 pixels, default 2): thickness of the outline and
+    of the dotted lines beside a gutter mark.
   - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
     of its line that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
     `dim` (secondary text, comments, setting names, hints), `border`
     (borders, frames, rules and dotted lines; a light grey with a slight
     cream tint, between `surface` and `dim`), `info` (links, link marks,
-    info lines), `selection` (selected text and anything hovered, such as
-    a scrollbar thumb or a gutter mark; it absorbed the former
+    dashes beside linked paragraphs), `selection` (selected text,
+    anything hovered such as a gutter mark, and the outline beside the
+    selected and linked paragraphs; it absorbed the former
     `highlight`) and `important` (destructive actions). Everything is drawn in exactly
     these colors, with no tints or transparency; only glyph edges are
     antialiased. The former `control` and `highlight` colors are gone;

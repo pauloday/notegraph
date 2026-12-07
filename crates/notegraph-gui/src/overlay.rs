@@ -28,6 +28,8 @@ pub enum MenuAction {
     Cut,
     Copy,
     Paste,
+    /// Make an empty note and open it.
+    NewNote,
     /// Pick a note to open, most recently edited first.
     Index,
     Open,
@@ -100,6 +102,7 @@ impl Menu {
             Entry::Separator,
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
+            item("New note", "", MenuAction::NewNote, true),
             item("Index…", "", MenuAction::Index, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
@@ -272,7 +275,7 @@ pub struct Picker {
     free_text: bool,
     /// Shown instead of the list when nothing matches.
     no_match: &'static str,
-    /// Shown, dim and italic, in the empty field (instead of a label).
+    /// Shown, dim in the info face, in the empty field (instead of a label).
     placeholder: Option<&'static str>,
     /// Before the typed text when it matches nothing: what Enter does.
     new_text: &'static str,
@@ -632,7 +635,7 @@ impl Picker {
             let x = text_x + m.px(3.0);
             draw_link(
                 canvas,
-                &mut fonts.italic,
+                &mut fonts.info,
                 m,
                 &text,
                 x,
@@ -838,6 +841,7 @@ mod tests {
                 MenuAction::Copy,
                 MenuAction::Paste,
                 MenuAction::DeleteNote,
+                MenuAction::NewNote,
                 MenuAction::Index,
                 MenuAction::Open,
                 MenuAction::Settings,

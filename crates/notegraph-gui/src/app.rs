@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use notegraph_core::settings::Values;
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
     Workspace,
@@ -133,6 +134,10 @@ pub struct App {
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
+    /// The user's default settings, for whatever the notes file leaves
+    /// out, and where they are kept.
+    defaults: Values,
+    defaults_path: PathBuf,
     fonts: Fonts,
     /// The family used when the font setting is empty.
     system_font: String,
@@ -167,7 +172,9 @@ impl App {
         file: CanvasFile,
     ) -> Result<Self, FontError> {
         let mut status = None;
-        let mut settings = Settings::from_values(&file.settings);
+        let defaults_path = storage::defaults_path();
+        let defaults = storage::load_defaults(&defaults_path);
+        let mut settings = Settings::from_values(&file.settings, &defaults);
         let mut fonts = match Fonts::load(&settings.font, settings.font_size) {
             Ok(fonts) => fonts,
             Err(err) => {
@@ -196,6 +203,8 @@ impl App {
             file,
             workspace,
             settings,
+            defaults,
+            defaults_path,
             fonts,
             system_font,
             scale: 1.0,
@@ -226,7 +235,7 @@ impl App {
         let info_size = self.settings.info_size.unwrap_or(size);
         let scale = scale as f32;
         self.fonts.set_size(size * scale, info_size * scale);
-        self.metrics = Metrics::new(&mut self.fonts, scale);
+        self.metrics = Metrics::new(&mut self.fonts, scale).with_border(self.settings.border_width);
     }
 
     /// Switches to new settings. A font that is not installed (yet: it
@@ -340,17 +349,11 @@ impl App {
         if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
-            // A dragged thumb stays lit wherever the pointer goes.
-            let hover = match self.drag {
-                Some(Target::Scrollbar(panel, _)) => Hit::Scrollbar(panel, BarPart::Thumb),
-                _ => self.hover.clone(),
-            };
             self.screen
-                .draw(&mut canvas, &scene, fonts, editor_cursor, &hover);
+                .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
         }
         match &mut self.mode {
             Mode::Settings(editor) => {
-                editor.bar_held = matches!(self.drag, Some(Target::SettingsBar(_)));
                 editor.draw(
                     &mut canvas,
                     fonts,
@@ -781,7 +784,7 @@ impl App {
         match storage::load(&path) {
             Ok(file) => {
                 self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
-                let settings = Settings::from_values(&file.settings);
+                let settings = Settings::from_values(&file.settings, &self.defaults);
                 self.file = file;
                 self.apply_settings(settings);
                 self.path = path;

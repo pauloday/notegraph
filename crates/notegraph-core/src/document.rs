@@ -264,6 +264,20 @@ impl Document {
         ordered
     }
 
+    /// The lines of `page` with a link, in order, each once.
+    pub fn linked_lines(&self, page: &NodeId) -> Vec<usize> {
+        let mut lines: Vec<usize> = self
+            .links
+            .iter()
+            .flat_map(|l| &l.ends)
+            .filter(|end| end.page == *page)
+            .filter_map(|end| self.line_of(end))
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
     /// Deletes page `id` and every link to it. Returns whether it existed.
     pub fn delete_page(&mut self, id: &NodeId) -> bool {
         let before = self.pages.len();
@@ -322,6 +336,20 @@ mod tests {
         assert_eq!(doc.link(link).unwrap().label, "why");
         assert_eq!(doc.add_link((&a, 1), (&a, 2), ""), None, "same page");
         assert_eq!(doc.add_link((&a, 9), (&b, 1), ""), None, "no such line");
+    }
+
+    #[test]
+    fn linked_lines_lists_each_linked_line_of_a_page_once() {
+        let mut doc = Document::new();
+        let a = titled(&mut doc, "A\none\ntwo\nthree");
+        let b = titled(&mut doc, "B\nfour");
+        let c = titled(&mut doc, "C");
+        doc.add_link((&a, 3), (&b, 1), "").unwrap();
+        doc.add_link((&a, 1), (&b, 0), "").unwrap();
+        doc.add_link((&c, 0), (&a, 3), "").unwrap();
+        assert_eq!(doc.linked_lines(&a), vec![1, 3]);
+        assert_eq!(doc.linked_lines(&b), vec![0, 1]);
+        assert_eq!(doc.linked_lines(&c), vec![0]);
     }
 
     #[test]

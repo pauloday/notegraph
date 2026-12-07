@@ -44,6 +44,11 @@ impl LinkFont {
         self.face.set_size(px);
     }
 
+    /// The face links are drawn in, for text laid out in it.
+    pub fn face_mut(&mut self) -> &mut FontFace {
+        &mut self.face
+    }
+
     /// Width of `text` in pixels.
     pub fn width(&mut self, text: &str) -> f32 {
         text.chars().map(|ch| self.face.glyph(ch).advance).sum()

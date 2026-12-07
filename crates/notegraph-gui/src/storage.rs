@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use notegraph_core::jsoncanvas::CanvasError;
+use notegraph_core::settings::{values_from_json, values_to_json, Values};
 use notegraph_core::Canvas;
 
 /// `$XDG_DATA_HOME/notegraph/notes.canvas`, falling back to
@@ -13,6 +14,28 @@ pub fn default_path() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share")
         .join("notegraph")
         .join("notes.canvas")
+}
+
+/// `$XDG_CONFIG_HOME/notegraph/defaults.json`, falling back to
+/// `~/.config/notegraph/defaults.json`: the user's default settings.
+pub fn defaults_path() -> PathBuf {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+        .join("notegraph")
+        .join("defaults.json")
+}
+
+/// The default settings stored at `path`; none when it is missing or
+/// unreadable.
+pub fn load_defaults(path: &Path) -> Values {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|json| values_from_json(&json))
+        .unwrap_or_default()
+}
+
+/// Writes the default settings `values` to `path` atomically.
+pub fn save_defaults(path: &Path, values: &Values) -> io::Result<()> {
+    write_atomic(path, &values_to_json(values))
 }
 
 /// An XDG base directory: `$var` if set to an absolute path, else
@@ -100,6 +123,18 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.document.pages()[0].title(), "Saved title");
         assert!(!path.with_extension("canvas.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn defaults_round_trip_and_a_missing_file_is_empty() {
+        let dir = temp_dir("defaults");
+        let path = dir.join("config/defaults.json");
+        assert!(load_defaults(&path).is_empty());
+        let mut values = Values::new();
+        values.insert("border_width".into(), 3.into());
+        save_defaults(&path, &values).unwrap();
+        assert_eq!(load_defaults(&path), values);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

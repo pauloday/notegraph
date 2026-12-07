@@ -3,9 +3,11 @@
 //! `name: value` lines.
 //!
 //! A file need not hold any settings: each one it lacks takes its
-//! default. The text shown is always [`view_text`], with the file's values
-//! (or the defaults) filled in. While editing, [`SettingsText`] lets only
-//! the values change, and [`store`] writes them back to the file.
+//! default, from the user's own defaults (kept outside any notes file, in
+//! the same form) or else the built-in one. The text shown is always
+//! [`view_text`], with the values (or the defaults) filled in. While
+//! editing, [`SettingsText`] lets only the values change, and [`store`]
+//! writes them back.
 
 use std::ops::Range;
 
@@ -22,11 +24,27 @@ pub const INFO_FONT: &str = "info_font";
 pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
+pub const BORDER_WIDTH: &str = "border_width";
+
+/// Border widths outside this range are ignored.
+pub const BORDER_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
 
 const HEADER: &str = "\
 notegraph settings, saved in the notes file. Changes apply as you type;
-settings the file leaves out use their defaults.
+settings the file leaves out use your defaults.
 ";
+
+const DEFAULTS_HEADER: &str = "\
+notegraph default settings, for every notes file that does not set its
+own. Changes apply as you type.
+";
+
+/// Which settings the view shows: a notes file's, or the defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    File,
+    Defaults,
+}
 
 /// The `settings` object of a notes file: setting names to values.
 pub type Values = Map<String, Value>;
@@ -176,6 +194,12 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
             "Dim the main note's paragraphs except the one being edited; click\n\
              the line to switch it.\n",
         ),
+        (
+            BORDER_WIDTH,
+            Kind::Number,
+            "Thickness of borders and of the lines beside linked paragraphs, in\n\
+             pixels, 1 to 8.\n",
+        ),
     ];
     let colors = COLORS.iter().enumerate().map(|(i, key)| {
         let comment = if i == 0 { COLORS_COMMENT } else { "" };
@@ -202,6 +226,7 @@ fn default_value(name: &str) -> String {
             .unwrap_or_default(),
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
+        BORDER_WIDTH => format!("{}", defaults.border_width),
         _ => {
             let mut theme = defaults.theme;
             COLORS
@@ -213,10 +238,15 @@ fn default_value(name: &str) -> String {
     }
 }
 
-/// The settings text: every setting with its value from `values`, or
-/// its default where `values` has none.
-pub fn view_text(values: &Values) -> String {
-    let mut text = HEADER.to_owned();
+/// The settings text for `scope`: every setting with its value from
+/// `values`, or where it has none from `defaults` (the user's defaults;
+/// for the defaults themselves, empty), or else the built-in default.
+pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
+    let mut text = match scope {
+        Scope::File => HEADER,
+        Scope::Defaults => DEFAULTS_HEADER,
+    }
+    .to_owned();
     let mut first = true;
     for (name, _, comment) in known_keys() {
         // A blank line before each commented group of settings.
@@ -228,15 +258,38 @@ pub fn view_text(values: &Values) -> String {
         let value = values
             .get(name)
             .and_then(value_text)
-            .unwrap_or_else(|| default_value(name));
+            .unwrap_or_else(|| fallback(name, defaults));
         text.push_str(&setting_line(name, &value));
     }
     text
 }
 
-/// The settings text with every setting at its default.
-pub fn default_settings() -> String {
-    view_text(&Values::new())
+/// What `name` is when it is not set: the user's default from
+/// `defaults`, or the built-in one.
+fn fallback(name: &str, defaults: &Values) -> String {
+    defaults
+        .get(name)
+        .and_then(value_text)
+        .unwrap_or_else(|| default_value(name))
+}
+
+/// Settings values read from JSON (the user's defaults file); none when
+/// the text is not a JSON object.
+pub fn values_from_json(json: &str) -> Values {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+/// Settings values as pretty JSON, ending in a newline.
+pub fn values_to_json(values: &Values) -> String {
+    let mut json = serde_json::to_string_pretty(values).unwrap_or_else(|_| "{}".into());
+    json.push('\n');
+    json
+}
+
+/// The settings text for `scope` with every setting at its built-in
+/// default.
+pub fn default_settings(scope: Scope) -> String {
+    view_text(scope, &Values::new(), &Values::new())
 }
 
 fn setting_line(name: &str, value: &str) -> String {
@@ -273,12 +326,12 @@ fn json_value(kind: Kind, text: &str) -> Value {
 }
 
 /// Writes the settings of `text` (the settings view) into `values`: a
-/// setting at its default is left out, so files only hold what differs.
-/// Entries that are not settings are kept.
-pub fn store(text: &str, values: &mut Values) {
+/// setting at its default (from `defaults`, else built in) is left out,
+/// so only what differs is kept. Entries that are not settings are kept.
+pub fn store(text: &str, values: &mut Values, defaults: &Values) {
     for line in classify(text.lines()) {
         let Line::Setting(s) = line else { continue };
-        if s.value == default_value(s.name) {
+        if s.value == fallback(s.name, defaults) {
             values.remove(s.name);
         } else {
             values.insert(s.name.to_owned(), json_value(s.kind, s.value));
@@ -400,6 +453,8 @@ pub struct Settings {
     pub info_style: TextStyle,
     /// Dim the main note's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// Thickness of borders and info lines, in pixels before scaling.
+    pub border_width: f32,
     pub theme: Theme,
 }
 
@@ -415,15 +470,20 @@ impl Default for Settings {
                 ..TextStyle::default()
             },
             dim_others: true,
+            border_width: 2.0,
             theme: Theme::default(),
         }
     }
 }
 
 impl Settings {
-    /// The settings a notes file's `settings` object asks for.
-    pub fn from_values(values: &Values) -> Settings {
-        Settings::parse(&view_text(values), &Settings::default())
+    /// The settings a notes file's `settings` object asks for, over the
+    /// user's `defaults`.
+    pub fn from_values(values: &Values, defaults: &Values) -> Settings {
+        Settings::parse(
+            &view_text(Scope::File, values, defaults),
+            &Settings::default(),
+        )
     }
 
     /// Reads settings from `text`, starting from `base`: settings that are
@@ -456,6 +516,12 @@ impl Settings {
                 DIM_OTHERS => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.dim_others = on;
+                    }
+                }
+                BORDER_WIDTH => {
+                    let width = value.parse::<f32>().ok();
+                    if let Some(width) = width.filter(|w| BORDER_WIDTH_RANGE.contains(w)) {
+                        settings.border_width = width;
                     }
                 }
                 name => {
@@ -703,7 +769,7 @@ mod tests {
             },
             ..Settings::default()
         };
-        let text = default_settings();
+        let text = default_settings(Scope::File);
         assert_eq!(Settings::parse(&text, &base), Settings::default());
         for (name, ..) in known_keys() {
             assert!(text.contains(&format!("\n{name}: ")), "{name} missing");
@@ -797,7 +863,7 @@ mod tests {
 
     #[test]
     fn comments_in_the_view_are_never_settings() {
-        let text = default_settings();
+        let text = default_settings(Scope::File);
         let settings = classify(text.lines())
             .iter()
             .filter(|l| matches!(l, Line::Setting(_)))
@@ -821,16 +887,19 @@ mod tests {
             "unknown": [1],
         }))
         .unwrap();
-        let text = view_text(&values);
+        let text = view_text(Scope::File, &values, &Values::new());
         assert!(text.contains("\nfont_size: 20\n"));
         assert!(text.contains("\ndim_others: false\n"));
         assert!(text.contains("\ninfo_size: 12.5\n"));
         assert!(text.contains("\nfont: \n"), "a default");
-        let settings = Settings::from_values(&values);
+        let settings = Settings::from_values(&values, &Values::new());
         assert_eq!(settings.font_size, 20.0);
         assert!(!settings.dim_others);
         assert_eq!(settings.theme.info, Color(0x123456));
-        assert_eq!(Settings::from_values(&Values::new()), Settings::default());
+        assert_eq!(
+            Settings::from_values(&Values::new(), &Values::new()),
+            Settings::default()
+        );
     }
 
     #[test]
@@ -840,12 +909,12 @@ mod tests {
             "other": "kept",
         }))
         .unwrap();
-        let text = default_settings()
+        let text = default_settings(Scope::File)
             .replace("font_size: 16", "font_size: 13.5")
             .replace("dim_others: true", "dim_others: false")
             .replace("\nfont: \n", "\nfont: Hack\n")
             .replace("info_size: \n", "info_size: 1x\n");
-        store(&text, &mut values);
+        store(&text, &mut values, &Values::new());
         let expected = serde_json::json!({
             "font_size": 13.5,
             "dim_others": false,
@@ -854,7 +923,7 @@ mod tests {
             "other": "kept",
         });
         assert_eq!(serde_json::Value::Object(values.clone()), expected);
-        store(&default_settings(), &mut values);
+        store(&default_settings(Scope::File), &mut values, &Values::new());
         assert_eq!(
             serde_json::Value::Object(values),
             serde_json::json!({"other": "kept"})
@@ -862,11 +931,47 @@ mod tests {
     }
 
     #[test]
+    fn files_fall_back_to_the_users_defaults_then_the_built_in_ones() {
+        let defaults: Values =
+            serde_json::from_value(serde_json::json!({"font_size": 20, "border_width": 3}))
+                .unwrap();
+        let file: Values = serde_json::from_value(serde_json::json!({"font_size": 12})).unwrap();
+        let settings = Settings::from_values(&file, &defaults);
+        assert_eq!(settings.font_size, 12.0, "the file's own");
+        assert_eq!(settings.border_width, 3.0, "the user's default");
+        assert!(settings.dim_others, "built in");
+
+        // A file value equal to the user's default is not kept.
+        let text =
+            view_text(Scope::File, &file, &defaults).replace("font_size: 12", "font_size: 20");
+        let mut stored = file.clone();
+        store(&text, &mut stored, &defaults);
+        assert!(stored.is_empty(), "{stored:?}");
+
+        // The defaults view shows the defaults over the built-in values.
+        let text = view_text(Scope::Defaults, &defaults, &Values::new());
+        assert!(text.starts_with("notegraph default settings"));
+        assert!(text.contains("\nborder_width: 3\n"));
+    }
+
+    #[test]
+    fn border_width_is_one_to_eight_pixels() {
+        let base = Settings::default();
+        let width = |v: &str| Settings::parse(&format!("border_width: {v}"), &base).border_width;
+        assert_eq!(width("4"), 4.0);
+        assert_eq!(width("0"), 2.0, "too thin: kept");
+        assert_eq!(width("9"), 2.0, "too thick: kept");
+    }
+
+    #[test]
     fn booleans_are_true_or_false() {
-        assert!(parse(&default_settings()).dim_others, "on by default");
-        let off = default_settings().replace("dim_others: true", "dim_others: false");
+        assert!(
+            parse(&default_settings(Scope::File)).dim_others,
+            "on by default"
+        );
+        let off = default_settings(Scope::File).replace("dim_others: true", "dim_others: false");
         assert!(!parse(&off).dim_others);
-        let junk = default_settings().replace("dim_others: true", "dim_others: yes");
+        let junk = default_settings(Scope::File).replace("dim_others: true", "dim_others: yes");
         assert!(parse(&junk).dim_others, "anything else is ignored");
         assert!(!Kind::Bool.is_typed());
     }

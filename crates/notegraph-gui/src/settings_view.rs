@@ -6,11 +6,11 @@
 //! The header has links to reset everything to the defaults, to close
 //! without saving and to close.
 
-use notegraph_core::settings::{default_settings, Kind, Line, INFO_FONT, INFO_STYLE};
+use notegraph_core::settings::{Kind, Line, Scope, INFO_FONT, INFO_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
-use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
+use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
 use crate::link::draw_link;
 use crate::overlay::{Confirm, Picker};
 use crate::view::{
@@ -37,6 +37,9 @@ pub enum SettingsHit {
     /// The line of a true/false setting, which a click switches.
     Toggle(&'static str),
     Reset,
+    /// Switches between the notes file's settings and the user's
+    /// defaults.
+    SwitchScope,
     /// The scrollbar, when the text does not fit.
     Scrollbar(BarPart),
     /// Close without saving: put back the settings as they were when
@@ -59,6 +62,9 @@ struct Drawn {
 
 #[derive(Debug, Clone)]
 pub struct SettingsEditor {
+    /// Whose settings are edited: the notes file's or the user's
+    /// defaults.
+    pub scope: Scope,
     text: SettingsText,
     /// The text as it was when opened, for "Close without saving".
     original: String,
@@ -73,14 +79,13 @@ pub struct SettingsEditor {
     /// The link style dialog, while open.
     pub style_dialog: Option<StyleDialog>,
     pub hover: SettingsHit,
-    /// Whether the scrollbar's thumb is being dragged, which lights it.
-    pub bar_held: bool,
     drawn: Drawn,
 }
 
 impl SettingsEditor {
-    pub fn new(text: &str) -> Self {
+    pub fn new(text: &str, scope: Scope) -> Self {
         Self {
+            scope,
             text: SettingsText::new(text),
             original: text.to_owned(),
             scroll: 0.0,
@@ -89,7 +94,6 @@ impl SettingsEditor {
             confirm: None,
             style_dialog: None,
             hover: SettingsHit::Nothing,
-            bar_held: false,
             drawn: Drawn::default(),
         }
     }
@@ -135,9 +139,9 @@ impl SettingsEditor {
             .unwrap_or_default()
     }
 
-    /// Replaces every setting with its default.
-    pub fn reset(&mut self) {
-        self.text = SettingsText::new(&default_settings());
+    /// Replaces the text with `text`: every setting at its default.
+    pub fn reset(&mut self, text: &str) {
+        self.text = SettingsText::new(text);
         self.follow_cursor = true;
     }
 
@@ -260,8 +264,7 @@ impl SettingsEditor {
         };
         self.drawn.bar = (range > 0.0).then(|| Scrollbar::new(track, self.scroll, range, view, m));
         if let Some(bar) = &self.drawn.bar {
-            let active = self.bar_held || self.hover == SettingsHit::Scrollbar(BarPart::Thumb);
-            draw_scrollbar(canvas, theme, bar, active, Some(border_width(m)));
+            draw_scrollbar(canvas, theme, bar, Some(border_width(m)));
         }
         self.drawn.x = x;
         self.drawn.origin = top - self.scroll;
@@ -278,11 +281,20 @@ impl SettingsEditor {
             |line| match lines[line] {
                 Line::Comment => LineStyle::plain(theme.dim.0),
                 Line::Setting(s) => {
-                    let mut spans = vec![(0..s.value_start, theme.dim.0)];
+                    // The name in bold.
+                    let mut spans = vec![Span {
+                        cols: 0..s.value_start,
+                        color: theme.dim.0,
+                        face: Face::Bold,
+                    }];
                     if s.kind.is_typed() {
-                        spans.push((s.value_start..usize::MAX, theme.text.0));
+                        spans.push(Span {
+                            cols: s.value_start..usize::MAX,
+                            color: theme.text.0,
+                            face: Face::Regular,
+                        });
                     }
-                    LineStyle { bold: false, spans }
+                    LineStyle { spans }
                 }
             },
         );
@@ -385,6 +397,11 @@ impl SettingsEditor {
             (SettingsHit::Close, "Close (esc)", theme.info.0),
             (SettingsHit::Discard, "Close without saving", theme.info.0),
             (SettingsHit::Reset, "Reset to defaults", theme.important.0),
+            (
+                SettingsHit::SwitchScope,
+                scope_link(self.scope),
+                theme.info.0,
+            ),
         ];
         let mut right = width - pad;
         for (hit, label, color) in links {
@@ -394,12 +411,23 @@ impl SettingsEditor {
             self.drawn.links.push((hit, rect));
             right = x - gap;
         }
-        let title = "Settings";
+        let title = match self.scope {
+            Scope::File => "Settings",
+            Scope::Defaults => "Default settings",
+        };
         let max = ((right - pad) / m.advance()).max(0.0) as usize;
         let title = truncate(title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
         canvas.fill_rect(0, rule_y, width as i32, 1, theme.border.0);
+    }
+}
+
+/// The header link that switches away from `scope`.
+fn scope_link(scope: Scope) -> &'static str {
+    match scope {
+        Scope::File => "Edit defaults",
+        Scope::Defaults => "Edit file settings",
     }
 }
 
@@ -596,12 +624,12 @@ pub fn font_default_label(name: &str, system_font: &str) -> String {
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::{DIM_OTHERS, FONT, INFO_SIZE};
+    use notegraph_core::settings::{default_settings, DIM_OTHERS, FONT, INFO_SIZE};
 
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
         let m = Metrics::new(&mut fonts, 1.0);
-        let editor = SettingsEditor::new(&default_settings());
+        let editor = SettingsEditor::new(&default_settings(Scope::File), Scope::File);
         (editor, fonts, m)
     }
 
@@ -669,6 +697,7 @@ mod tests {
         );
         for hit in [
             SettingsHit::Reset,
+            SettingsHit::SwitchScope,
             SettingsHit::Discard,
             SettingsHit::Close,
             SettingsHit::FontLink(FONT),
@@ -771,8 +800,9 @@ mod tests {
     fn reset_restores_defaults_and_the_original_is_kept() {
         let (mut editor, ..) = setup();
         editor.set_value(INFO_STYLE, "bold");
-        editor.reset();
-        assert_eq!(editor.text(), default_settings());
-        assert_eq!(editor.original(), default_settings());
+        let defaults = default_settings(Scope::File);
+        editor.reset(&defaults);
+        assert_eq!(editor.text(), defaults);
+        assert_eq!(editor.original(), defaults);
     }
 }

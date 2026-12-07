@@ -115,13 +115,13 @@ impl<'a> Canvas<'a> {
         self.fill_rect(x + w - 1, y, 1, h, color);
     }
 
-    /// A one-pixel horizontal dotted line from `x0` up to `x1` at `y`:
-    /// dots `dot` pixels long with gaps as long.
-    pub fn dotted_hline(&mut self, x0: i32, x1: i32, y: i32, dot: i32, color: Rgb) {
+    /// A horizontal dotted line `h` pixels thick from `x0` up to `x1` at
+    /// `y`: dots `dot` pixels long with gaps as long.
+    pub fn dotted_hline(&mut self, x0: i32, x1: i32, y: i32, h: i32, dot: i32, color: Rgb) {
         let dot = dot.max(1);
         let mut x = x0;
         while x < x1 {
-            self.fill_rect(x, y, dot.min(x1 - x), 1, color);
+            self.fill_rect(x, y, dot.min(x1 - x), h, color);
             x += 2 * dot;
         }
     }
@@ -234,10 +234,12 @@ mod tests {
 
     #[test]
     fn dotted_lines_alternate_dots_and_gaps() {
-        let mut pixels = vec![WHITE; 7];
-        let mut canvas = Canvas::new(&mut pixels, 7, 1);
-        canvas.dotted_hline(0, 7, 0, 2, BLACK);
-        assert_eq!(pixels, [BLACK, BLACK, WHITE, WHITE, BLACK, BLACK, WHITE]);
+        let mut pixels = vec![WHITE; 14];
+        let mut canvas = Canvas::new(&mut pixels, 7, 2);
+        canvas.dotted_hline(0, 7, 0, 2, 2, BLACK);
+        let row = [BLACK, BLACK, WHITE, WHITE, BLACK, BLACK, WHITE];
+        assert_eq!(pixels[..7], row);
+        assert_eq!(pixels[7..], row, "two pixels thick");
     }
 
     #[test]

@@ -80,6 +80,10 @@ impl App {
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
+            MenuAction::NewNote => {
+                let page = self.file.document.create_page();
+                self.open_page(&page, now);
+            }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
                 let picker = self.note_picker("Open:", primary.as_ref(), false);

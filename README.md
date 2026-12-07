@@ -48,20 +48,24 @@ file, created if missing), by default
 - The right panel lists the pages linked to the current paragraph (or to
   the whole page), each centred on its linked paragraph, with its label
   box after the title. Click a section to edit it in place: its label
-  moves to a bar at the top, and a blue line on each side of the gutter
-  marks its end of the link. Click beside a paragraph on either side to move that end
+  moves to a bar at the top, and the gutter's border on each side marks
+  its end of the link. Paragraphs of the main note that have links get a
+  dashed blue border beside the gutter. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
-- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation), Index…
-  (pages by last edit), Open… (another canvas file) and Settings.
+- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
+  New note, Index… (pages by last edit), Open… (another canvas file) and
+  Settings.
 - Settings are saved in the notes file (its `settings` object, holding
-  only what differs from the defaults) and apply as you type in the
+  only what differs from your defaults) and apply as you type in the
   Settings view. Lines like `font_size: 16` are settings (only the value
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
-  `dim_others` (click the line to switch it) and nine colors. The header links reset to defaults (with
-  confirmation), close without saving, or close.
+  `dim_others` (click the line to switch it), `border_width` and eight
+  colors. The header links edit your default settings (kept in
+  `~/.config/notegraph/defaults.json`, for every notes file), reset to
+  defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
   from fontconfig, as set by KDE) and is drawn at the display's physical
   resolution, including fractional scales.

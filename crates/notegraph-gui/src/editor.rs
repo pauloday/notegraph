@@ -150,20 +150,46 @@ impl TextLayout {
     }
 }
 
-/// How a line's text is drawn: its face and which chars get which color.
-/// Chars outside every span are not drawn (the caller draws them itself).
+/// Which of the app's fonts a run of text is drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Face {
+    #[default]
+    Regular,
+    /// The bold face, as titles use.
+    Bold,
+    /// The info face, as links, labels and hints use.
+    Info,
+}
+
+/// A run of a line's chars (`cols`) drawn in one color and face.
 #[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub cols: Range<usize>,
+    pub color: Rgb,
+    pub face: Face,
+}
+
+/// How a line's text is drawn: which chars get which color and face.
+/// Chars outside every span are not drawn (the caller draws them itself).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LineStyle {
-    pub bold: bool,
-    pub spans: Vec<(Range<usize>, Rgb)>,
+    pub spans: Vec<Span>,
 }
 
 impl LineStyle {
     /// The whole line in one color.
     pub fn plain(color: Rgb) -> Self {
+        Self::whole(color, Face::Regular)
+    }
+
+    /// The whole line in one color and face.
+    pub fn whole(color: Rgb, face: Face) -> Self {
         Self {
-            bold: false,
-            spans: vec![(0..usize::MAX, color)],
+            spans: vec![Span {
+                cols: 0..usize::MAX,
+                color,
+                face,
+            }],
         }
     }
 }
@@ -230,15 +256,16 @@ impl TextArea<'_> {
             if let Some(range) = selected_columns(selection, line.line, text.len()) {
                 self.draw_selection(canvas, m, line, range, text.len(), selection_color);
             }
-            let LineStyle { bold, spans } = style(line.line);
-            let font = if bold {
-                fonts.title()
-            } else {
-                &mut fonts.regular
-            };
+            let LineStyle { spans } = style(line.line);
             for (row, cols) in line.rows.iter().enumerate() {
                 let top = self.row_top(line, row, m);
-                for (span, color) in &spans {
+                for Span {
+                    cols: span,
+                    color,
+                    face,
+                } in &spans
+                {
+                    let font = fonts.face(*face);
                     let (from, to) = (cols.start.max(span.start), cols.end.min(span.end));
                     // A span crossing the inset is drawn in two pieces.
                     let at = line.inset.at;

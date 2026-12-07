@@ -3,7 +3,9 @@
 
 use std::time::Instant;
 
-use notegraph_core::settings::{store, view_text, INFO_FONT, INFO_STYLE};
+use notegraph_core::settings::{
+    default_settings, store, view_text, Scope, Values, INFO_FONT, INFO_STYLE,
+};
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -14,38 +16,74 @@ use crate::fonts;
 use crate::keymap::Shortcut;
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit, StyleChoice};
+use crate::storage;
 use crate::view::BarPart;
 
 impl App {
     /// Opens the settings editor on the notes file's settings, with the
     /// defaults for any it does not set.
     pub(super) fn open_settings(&mut self, now: Instant) {
-        let text = view_text(&self.file.settings);
-        self.mode = Mode::Settings(Box::new(SettingsEditor::new(&text)));
+        self.mode = Mode::Settings(Box::new(self.settings_editor(Scope::File)));
         self.blink.restart(now);
     }
 
-    /// Stores the settings editor's text in the notes file (saved with
-    /// it) and applies it, after every edit.
-    pub(super) fn settings_changed(&mut self, text: &str) {
-        let before = self.file.settings.clone();
-        store(text, &mut self.file.settings);
-        if self.file.settings != before {
-            self.unsaved_since.get_or_insert(Instant::now());
+    /// A settings editor on the notes file's settings or on the user's
+    /// defaults.
+    fn settings_editor(&self, scope: Scope) -> SettingsEditor {
+        let text = match scope {
+            Scope::File => view_text(scope, &self.file.settings, &self.defaults),
+            Scope::Defaults => view_text(scope, &self.defaults, &Values::new()),
+        };
+        SettingsEditor::new(&text, scope)
+    }
+
+    /// The text "Reset to defaults" puts in an editor on `scope`: the
+    /// user's defaults for a file, the built-in ones for the defaults.
+    fn reset_text(&self, scope: Scope) -> String {
+        match scope {
+            Scope::File => view_text(scope, &Values::new(), &self.defaults),
+            Scope::Defaults => default_settings(scope),
         }
-        self.apply_settings(Settings::parse(text, &self.settings));
+    }
+
+    /// Stores the settings editor's text in the notes file (saved with
+    /// it) or in the user's defaults file, and applies it, after every
+    /// edit.
+    pub(super) fn settings_changed(&mut self, scope: Scope, text: &str) {
+        match scope {
+            Scope::File => {
+                let before = self.file.settings.clone();
+                store(text, &mut self.file.settings, &self.defaults);
+                if self.file.settings != before {
+                    self.unsaved_since.get_or_insert(Instant::now());
+                }
+                self.apply_settings(Settings::parse(text, &self.settings));
+            }
+            Scope::Defaults => {
+                let before = self.defaults.clone();
+                store(text, &mut self.defaults, &Values::new());
+                if self.defaults != before {
+                    if let Err(err) = storage::save_defaults(&self.defaults_path, &self.defaults) {
+                        let path = self.defaults_path.display();
+                        self.set_status(format!("Could not save {path}: {err}"));
+                    }
+                }
+                let settings = Settings::from_values(&self.file.settings, &self.defaults);
+                self.apply_settings(settings);
+            }
+        }
     }
 
     /// Puts `value` into setting `name` in the settings editor.
     fn set_setting(&mut self, editor: &mut SettingsEditor, name: &str, value: &str) {
         editor.set_value(name, value);
-        self.settings_changed(&editor.text());
+        self.settings_changed(editor.scope, &editor.text());
     }
 
     /// Puts every setting back to its default, after confirmation.
     fn reset_settings(&mut self, editor: &mut SettingsEditor) {
-        editor.reset();
-        self.settings_changed(&editor.text());
+        editor.reset(&self.reset_text(editor.scope));
+        self.settings_changed(editor.scope, &editor.text());
     }
 
     /// The picker for font setting `name`: its default, then every
@@ -131,7 +169,7 @@ impl App {
         }
         let after = editor.text();
         if after != before {
-            self.settings_changed(&after);
+            self.settings_changed(editor.scope, &after);
         }
     }
 
@@ -206,8 +244,15 @@ impl App {
                 }
                 SettingsHit::Discard => {
                     let original = editor.original().to_owned();
-                    self.settings_changed(&original);
+                    self.settings_changed(editor.scope, &original);
                     return;
+                }
+                SettingsHit::SwitchScope => {
+                    let scope = match editor.scope {
+                        Scope::File => Scope::Defaults,
+                        Scope::Defaults => Scope::File,
+                    };
+                    *editor = self.settings_editor(scope);
                 }
                 SettingsHit::Scrollbar(part) => {
                     if let Some(bar) = editor.scrollbar() {
