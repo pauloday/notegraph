@@ -61,6 +61,8 @@ const MIN_COLUMNS: usize = 8;
 /// How strongly the important color tints a paragraph a click would
 /// unlink, out of 256.
 const UNLINK_TINT: u32 = 48;
+/// What the banner above the main panel says while a linked note is edited.
+const BANNER: &str = "Editing linked note, Esc to exit";
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the link face.
@@ -233,20 +235,31 @@ pub enum Panel {
     Right,
 }
 
-/// Where each part sits in the window.
+/// Where each part sits in the window, left to right: the main panel and
+/// its scrollbar, the gutter, then the right panel and its scrollbar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
-    pub main_bar: Rect,
+    /// The bar above the main panel while a linked note is edited.
+    pub banner: Option<Rect>,
     pub main: Rect,
+    pub main_bar: Rect,
     pub gutter: Rect,
-    pub right_bar: Option<Rect>,
     pub right: Option<Rect>,
+    pub right_bar: Option<Rect>,
 }
 
 impl Layout {
     /// The layout for a window `width`×`height`, with a right panel or not,
-    /// and a gutter wide enough for label boxes `label_columns` wide.
-    pub fn new(width: f32, height: f32, right: bool, label_columns: usize, m: &Metrics) -> Self {
+    /// a gutter wide enough for label boxes `label_columns` wide, and a
+    /// banner `banner` high above the main panel (0 for none).
+    pub fn new(
+        width: f32,
+        height: f32,
+        right: bool,
+        label_columns: usize,
+        banner: f32,
+        m: &Metrics,
+    ) -> Self {
         let bar_w = m.px(SCROLLBAR);
         let gutter_w = (m.px(GUTTER_PAD) + label_width(label_columns, m)).round();
         let column = |x: f32, w: f32| Rect {
@@ -255,30 +268,40 @@ impl Layout {
             w: w.max(0.0),
             h: height,
         };
-        let main_bar = column(0.0, bar_w);
-        if !right {
-            let main_w = (width - bar_w - gutter_w).max(0.0);
-            let main = column(bar_w, main_w);
-            return Self {
-                main_bar,
-                main,
-                gutter: column(main.right(), gutter_w),
-                right_bar: None,
-                right: None,
-            };
-        }
-        let shared = (width - 2.0 * bar_w - gutter_w).max(0.0);
-        let main_w = (shared / 2.0).floor();
-        let main = column(bar_w, main_w);
-        let right_bar = column(main.right(), bar_w);
-        let gutter = column(right_bar.right(), gutter_w);
-        let right = column(gutter.right(), width - gutter.right());
+        // The main panel and its bar sit below the banner.
+        let below = |r: Rect| Rect {
+            y: banner,
+            h: (height - banner).max(0.0),
+            ..r
+        };
+        let main_w = if right {
+            ((width - 2.0 * bar_w - gutter_w).max(0.0) / 2.0).floor()
+        } else {
+            (width - bar_w - gutter_w).max(0.0)
+        };
+        let main = below(column(0.0, main_w));
+        let main_bar = below(column(main.right(), bar_w));
+        let banner = (banner > 0.0).then_some(Rect {
+            h: banner,
+            ..column(0.0, main_bar.right())
+        });
+        let gutter = column(main_bar.right(), gutter_w);
+        let (right, right_bar) = if right {
+            let bar = column((width - bar_w).max(gutter.right()), bar_w);
+            (
+                Some(column(gutter.right(), bar.x - gutter.right())),
+                Some(bar),
+            )
+        } else {
+            (None, None)
+        };
         Self {
-            main_bar,
+            banner,
             main,
+            main_bar,
             gutter,
-            right_bar: Some(right_bar),
-            right: Some(right),
+            right,
+            right_bar,
         }
     }
 
@@ -453,13 +476,25 @@ impl Scene<'_> {
                 .max()
                 .unwrap_or(LABEL_MIN_COLUMNS)
         };
+        let banner = if self.editing_linked_note() {
+            Screen::header_height(self.metrics)
+        } else {
+            0.0
+        };
         Layout::new(
             self.width,
             self.height,
             self.has_right_panel(),
             widest,
+            banner,
             self.metrics,
         )
+    }
+
+    /// Whether a section is expanded for editing (and not replaced by a
+    /// note being picked from).
+    fn editing_linked_note(&self) -> bool {
+        self.expanded.is_some() && self.picking.is_none()
     }
 
     /// Position of the expanded section among the connections.
@@ -833,6 +868,8 @@ impl Screen {
         let pad = m.px(LABEL_PAD);
         self.sections(scene, layout)
             .iter()
+            // While a section is expanded only its label shows.
+            .filter(|section| section.expanded || scene.expanded_section().is_none())
             .map(|section| {
                 let link = section.connection.link;
                 let buffer = scene.label_buffer(link);
@@ -878,8 +915,16 @@ impl Screen {
             .collect()
     }
 
-    /// The scrollbar of `panel`, if it is shown.
+    /// The scrollbar of `panel`, if it is shown: only when there is
+    /// something to scroll to.
     pub fn scrollbar(&self, scene: &Scene, panel: Panel) -> Option<Scrollbar> {
+        self.scrolling(scene, panel)
+            .filter(|&(_, needed)| needed)
+            .map(|(bar, _)| bar)
+    }
+
+    /// How `panel` scrolls, as a scrollbar, and whether that bar is needed.
+    fn scrolling(&self, scene: &Scene, panel: Panel) -> Option<(Scrollbar, bool)> {
         let layout = scene.layout();
         let track = layout.bar(panel)?;
         let m = scene.metrics;
@@ -887,18 +932,23 @@ impl Screen {
             Panel::Main => {
                 let (frame, page, text) = self.editor(scene, Pane::Primary)?;
                 let scroll = self.scroll_of(Pane::Primary, page.id());
-                // The text can scroll away entirely.
-                Some(Scrollbar::new(track, scroll, text.height, frame.view, m))
+                // The text can scroll away entirely, but the bar shows only
+                // when it does not fit or is scrolled.
+                let needed = text.height > frame.view || scroll > 0.0;
+                let bar = Scrollbar::new(track, scroll, text.height, frame.view, m);
+                Some((bar, needed))
             }
             Panel::Right => {
                 let right = layout.right?;
-                if let Some((_, text, _, body)) = self.pick_view(scene) {
+                let bar = if let Some((_, text, _, body)) = self.pick_view(scene) {
                     let view = body.h - 2.0 * m.px(PADDING);
                     let range = (text.height - view).max(0.0);
-                    return Some(Scrollbar::new(track, self.pick_scroll, range, view, m));
-                }
-                let range = (self.sections_height(scene, &layout) - right.h).max(0.0);
-                Some(Scrollbar::new(track, self.right_scroll, range, right.h, m))
+                    Scrollbar::new(track, self.pick_scroll, range, view, m)
+                } else {
+                    let range = (self.sections_height(scene, &layout) - right.h).max(0.0);
+                    Scrollbar::new(track, self.right_scroll, range, right.h, m)
+                };
+                Some((bar, bar.range > 0.0))
             }
         }
     }
@@ -909,7 +959,7 @@ impl Screen {
 
     /// Scrolls `panel` to `scroll`, clamped.
     pub fn set_scroll(&mut self, scene: &Scene, panel: Panel, scroll: f32) {
-        let Some(bar) = self.scrollbar(scene, panel) else {
+        let Some((bar, _)) = self.scrolling(scene, panel) else {
             return;
         };
         let scroll = scroll.clamp(0.0, bar.range);
@@ -1049,7 +1099,7 @@ impl Screen {
         }
         let main = Rect {
             x: 0.0,
-            w: layout.main.right(),
+            w: layout.main_bar.right(),
             ..layout.main
         };
         let panel = if main.contains(x, y) {
@@ -1078,6 +1128,9 @@ impl Screen {
         self.update_right_scroll(scene, &layout);
 
         self.draw_main(canvas, fonts, scene, &layout, cursor_visible, hover);
+        if let Some(banner) = layout.banner {
+            draw_banner(canvas, fonts, scene, banner);
+        }
         if let Some(panel) = layout.right {
             if scene.picking.is_some() {
                 self.draw_pick(canvas, fonts, scene, hover);
@@ -1110,15 +1163,29 @@ impl Screen {
         cursor_visible: bool,
         hover: &Hit,
     ) {
-        let theme = scene.theme;
+        let (m, theme) = (scene.metrics, scene.theme);
         let bands = self.main_bands(scene);
         let unlinkable = if scene.expanded.is_some() {
             scene.unlinkable()
         } else {
             Vec::new()
         };
-        let unlink = mix(theme.important.0, theme.background.0, UNLINK_TINT);
+        let editing_linked = scene.editing_linked_note();
+        let ground = if editing_linked {
+            theme.surface.0
+        } else {
+            theme.background.0
+        };
+        let unlink = mix(theme.important.0, ground, UNLINK_TINT);
         let gutter = layout.gutter;
+        if editing_linked {
+            // The main page steps back while a linked note is edited.
+            Rect {
+                w: layout.main_bar.right(),
+                ..layout.main
+            }
+            .fill(canvas, ground);
+        }
         layout.main.clip(canvas);
         for &(line, top, bottom) in &bands {
             let hovered = matches!(hover, Hit::Band(l) | Hit::MainParagraph(l) if *l == line);
@@ -1135,6 +1202,25 @@ impl Screen {
                 ..layout.main
             };
             band.fill(canvas, color);
+        }
+        if editing_linked {
+            // Dotted lines between paragraphs show what a click picks.
+            let (dot, step) = (m.px(2.0).max(1.0), m.px(5.0).max(2.0));
+            let thick = m.px(1.0).max(1.0);
+            for &(_, _, bottom) in bands.iter().rev().skip(1) {
+                let mut x = layout.main.x + m.px(PADDING);
+                while x < layout.main.right() - m.px(PADDING) {
+                    let y = bottom - (thick / 2.0).floor();
+                    canvas.fill_rect(
+                        x as i32,
+                        y as i32,
+                        dot as i32,
+                        thick as i32,
+                        theme.control.0,
+                    );
+                    x += step;
+                }
+            }
         }
         canvas.reset_clip();
         // The gutter: surface, with the hovered paragraph's band.
@@ -1407,7 +1493,7 @@ fn draw_page(
 
 /// A section's header: the page title, and when collapsed to just the
 /// header, the linked paragraph after it. An accent bar marks the header
-/// of a link to the whole note, and the whole expanded section.
+/// of a collapsed link to the whole note.
 fn draw_section_header(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
@@ -1420,18 +1506,8 @@ fn draw_section_header(
     let h = section.header;
     h.fill(canvas, theme.surface.0);
     let bar = m.px(LINK_BAR_WIDTH).max(1.0);
-    if section.expanded || section.connection.line == 0 {
-        let height = if section.expanded {
-            section.rect.h
-        } else {
-            h.h
-        };
-        Rect {
-            w: bar,
-            h: height,
-            ..h
-        }
-        .fill(canvas, theme.accent.0);
+    if !section.expanded && section.connection.line == 0 {
+        Rect { w: bar, ..h }.fill(canvas, theme.accent.0);
     }
     let pad = m.px(SECTION_PAD);
     let max = ((h.w - 2.0 * pad) / m.advance).max(1.0) as usize;
@@ -1500,6 +1576,27 @@ fn draw_context(
         };
         LineStyle::plain(color)
     });
+}
+
+/// The bar above the main panel while a linked note is edited.
+fn draw_banner(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, banner: Rect) {
+    let (m, theme) = (scene.metrics, scene.theme);
+    banner.fill(canvas, theme.control.0);
+    let pad = m.px(SECTION_PAD);
+    let max = ((banner.w - 2.0 * pad) / m.advance).max(1.0) as usize;
+    let text = truncate(BANNER, max);
+    let top = banner.y + (banner.h - m.line_height) / 2.0;
+    banner.clip(canvas);
+    draw_chars(
+        canvas,
+        &mut fonts.regular,
+        m,
+        &text,
+        banner.x + pad,
+        top,
+        theme.text.0,
+    );
+    canvas.reset_clip();
 }
 
 /// A blocky scrollbar: a surface track and a solid thumb.
@@ -1613,29 +1710,36 @@ mod tests {
     }
 
     #[test]
-    fn layout_has_scrollbars_on_the_left_of_both_panels() {
+    fn layout_has_scrollbars_on_the_right_of_both_panels() {
         let m = test_metrics();
         let gutter_w = GUTTER_PAD + 40.0 + 2.0 * LABEL_PAD + LABEL_JOIN;
-        let one = Layout::new(1000.0, 500.0, false, 4, &m);
-        assert_eq!(one.main_bar.x, 0.0);
-        assert_eq!(one.main.x, SCROLLBAR);
+        let one = Layout::new(1000.0, 500.0, false, 4, 0.0, &m);
+        assert_eq!(one.main.x, 0.0);
+        assert_eq!(one.main_bar.x, one.main.right());
+        assert_eq!(one.gutter.x, one.main_bar.right());
         assert_eq!(one.gutter.right(), 1000.0);
         assert_eq!(one.gutter.w, gutter_w);
-        assert_eq!((one.right, one.right_bar), (None, None));
+        assert_eq!((one.right, one.right_bar, one.banner), (None, None, None));
 
-        let two = Layout::new(1000.0, 500.0, true, 4, &m);
+        let two = Layout::new(1000.0, 500.0, true, 4, 0.0, &m);
         let (bar, right) = (two.right_bar.unwrap(), two.right.unwrap());
-        assert_eq!(bar.x, two.main.right());
-        assert_eq!(two.gutter.x, bar.right());
+        assert_eq!(two.gutter.x, two.main_bar.right());
         assert_eq!(right.x, two.gutter.right());
-        assert_eq!(right.right(), 1000.0);
+        assert_eq!(bar.x, right.right());
+        assert_eq!(bar.right(), 1000.0);
 
-        let wide = Layout::new(1000.0, 500.0, true, 30, &m);
+        let wide = Layout::new(1000.0, 500.0, true, 30, 0.0, &m);
         assert_eq!(
             wide.gutter.w,
             gutter_w + 260.0,
             "the gutter grows with labels"
         );
+
+        let banner = Layout::new(1000.0, 500.0, true, 4, 30.0, &m);
+        assert_eq!(banner.banner.unwrap().bottom(), 30.0);
+        assert_eq!(banner.banner.unwrap().right(), banner.main_bar.right());
+        assert_eq!((banner.main.y, banner.main_bar.y), (30.0, 30.0));
+        assert_eq!(banner.gutter.y, 0.0, "only the main panel moves down");
     }
 
     #[test]
@@ -1660,7 +1764,7 @@ mod tests {
         let (m, theme) = (test_metrics(), Theme::default());
         let scene = scene(&doc, &ws, &m, &theme);
         let y = PADDING + 20.0 + TITLE_GAP + 5.0;
-        let x = SCROLLBAR + PADDING + 2.0 * 10.0;
+        let x = PADDING + 2.0 * 10.0;
         assert_eq!(
             Screen::default().hit(&scene, x, y),
             Hit::Text {
@@ -1757,11 +1861,11 @@ mod tests {
             [1],
             "the child's title is linked to line 1"
         );
-        let y = PADDING + 20.0 + TITLE_GAP + 5.0;
-        assert_eq!(
-            screen.hit(&scene, SCROLLBAR + 30.0, y),
-            Hit::MainParagraph(1)
-        );
+        // The banner pushes the main panel down.
+        let banner = scene.layout().banner.unwrap();
+        assert_eq!(banner.h, Screen::header_height(&m));
+        let y = banner.h + PADDING + 20.0 + TITLE_GAP + 5.0;
+        assert_eq!(screen.hit(&scene, 30.0, y), Hit::MainParagraph(1));
         let frame = screen.frame(&scene, Pane::Section).unwrap();
         assert_eq!(
             screen.hit(&scene, frame.x + 1.0, frame.top + 1.0),
@@ -1873,8 +1977,49 @@ mod tests {
         scene.expanded = Some(doc.links()[0].id);
         scene.focus = Focus::Pane(Pane::Section);
         let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
-        let red = mix(theme.important.0, theme.background.0, UNLINK_TINT);
-        assert!(pixels.contains(&red));
+        let red = mix(theme.important.0, theme.surface.0, UNLINK_TINT);
+        assert!(pixels.contains(&red), "on the stepped-back main panel");
+        let banner = scene.layout().banner.unwrap();
+        let at = |x: f32, y: f32| pixels[y as usize * scene.width as usize + x as usize];
+        assert_eq!(at(banner.right() - 2.0, banner.y + 2.0), theme.control.0);
+        assert!(
+            !pixels.contains(&theme.accent.0),
+            "no accent bar on the expanded section"
+        );
+    }
+
+    #[test]
+    fn only_the_expanded_sections_label_shows() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let other = doc.create_linked_page(&root, 1).unwrap();
+        doc.page_mut(&other).unwrap().insert("Other");
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        assert_eq!(screen.labels(&scene, &layout).len(), 2);
+        let expanded = scene.connections()[1].link;
+        scene.expanded = Some(expanded);
+        let labels = screen.labels(&scene, &scene.layout());
+        assert_eq!(
+            labels.iter().map(|l| l.link).collect::<Vec<_>>(),
+            [expanded]
+        );
+    }
+
+    #[test]
+    fn scrollbars_show_only_when_needed() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        assert_eq!(screen.scrollbar(&scene, Panel::Main), None);
+        assert_eq!(screen.scrollbar(&scene, Panel::Right), None);
+        // A short page still scrolls away; then its bar shows.
+        screen.set_scroll(&scene, Panel::Main, 10.0);
+        assert!(screen.scrollbar(&scene, Panel::Main).is_some());
     }
 
     #[test]

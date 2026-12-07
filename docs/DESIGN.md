@@ -89,9 +89,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Layout**, left to right: the **main panel** (the primary page), the
   **gutter** and the **right panel** (the current paragraph's links). With
   a single page only the main panel and the gutter are shown, like
-  notepad. Each panel has a blocky scrollbar on its left edge in the
-  `control` color; the one before the gutter also sets the right panel
-  apart from the main one. The main panel scrolls until its text is gone.
+  notepad. Each panel has a blocky scrollbar on its right edge in the
+  `control` color, shown only when there is something to scroll to. The
+  main panel scrolls until its text is gone.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -113,7 +113,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph or to the page as a whole (a whole-page link shows for every
   paragraph). Order: title-only pages linked to the paragraph, then those
   linked to the page, then other pages linked to the paragraph, then to
-  the page. Sections split the height evenly, but are never shorter than
+  the page. Two links that would show the same paragraph (one from the
+  current paragraph, one from the whole page) share one section, the
+  first in that order. Sections split the height evenly, but are never shorter than
   their linked paragraph: the panel scrolls instead. A section shows the
   linked page's title, then its linked paragraph centred and marked with
   an accent bar, with as much of the surrounding page in dim text as fits.
@@ -121,11 +123,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   linked paragraph and joined to the right panel by a thick bar in the
   `control` color. It starts 4 characters wide and one line tall, grows to
   30 characters, then wraps; the gutter is as wide as the widest label.
-  Clicking the box edits the label (Enter or Esc stops). Longer labels
+  Clicking the box edits the label (Enter or Esc stops). While a section
+  is expanded only its label is shown. Longer labels
   are allowed, just not designed for: they belong in a paragraph.
 - Clicking a section **expands** it into an editor for that page with the
   cursor at the end of its linked paragraph; the other sections shrink to
-  a header line. While expanded, main paragraphs linked to the section's
+  a header line. While expanded, the main panel steps back: it turns the
+  surface color with dotted lines between paragraphs, under a banner
+  reading "Editing linked note, Esc to exit". Main paragraphs linked to the section's
   current paragraph are tinted red: clicking one removes that link (after
   confirmation if it has a label); clicking any other main paragraph links
   it. Esc or opening another page collapses the section.

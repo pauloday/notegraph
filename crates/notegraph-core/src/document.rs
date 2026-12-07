@@ -197,17 +197,24 @@ impl Document {
     /// What paragraph `line` of `page` is connected to: links to that
     /// paragraph and links to the whole page. Title-only pages (tags) come
     /// first, then other pages; each group lists the paragraph's links
-    /// before the page's.
+    /// before the page's. When the paragraph and the page are both linked
+    /// to the same paragraph elsewhere, only the first such connection is
+    /// listed: both would show the same thing.
     pub fn connections(&self, page: &NodeId, line: usize) -> Vec<Connection> {
         let mut levels = vec![self.connections_at(page, 0)];
         if line > 0 {
             levels.insert(0, self.connections_at(page, line));
         }
         let is_tag = |c: &Connection| self.page(&c.page).is_some_and(Page::is_title_only);
-        let mut ordered = Vec::new();
+        let mut ordered: Vec<Connection> = Vec::new();
         for tags in [true, false] {
             for level in &levels {
-                ordered.extend(level.iter().filter(|c| is_tag(c) == tags).cloned());
+                for c in level.iter().filter(|c| is_tag(c) == tags) {
+                    let shown = ordered.iter().any(|o| o.page == c.page && o.line == c.line);
+                    if !shown {
+                        ordered.push(c.clone());
+                    }
+                }
             }
         }
         ordered
@@ -305,6 +312,20 @@ mod tests {
         );
         let title = doc.connections(&root, 0);
         assert_eq!(pages(&title), [(&page_tag, 0), (&page_note, 0)]);
+    }
+
+    #[test]
+    fn connections_to_the_same_paragraph_are_listed_once() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nidea");
+        let note = titled(&mut doc, "Note\nbody");
+        let by_paragraph = doc.add_link((&root, 1), (&note, 1), "").unwrap();
+        doc.add_link((&root, 0), (&note, 1), "").unwrap();
+        let found = doc.connections(&root, 1);
+        assert_eq!(pages(&found), [(&note, 1)]);
+        assert_eq!(found[0].link, by_paragraph);
+        // Elsewhere in the page only the whole-page link applies.
+        assert_eq!(doc.connections(&root, 0).len(), 1);
     }
 
     #[test]
