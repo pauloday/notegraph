@@ -2555,7 +2555,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_rect, min_zoom, text_zoom, GraphView};
+    use crate::graph::{label_rect, min_zoom, text_zoom, Editing, GraphView};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2660,7 +2660,12 @@ mod tests {
 
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
-        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
         let frame = moved[0].rect;
         let edge = Rect { w: 2.0, ..frame };
         // Panning stops with a tenth of a note, across and down, still
@@ -2788,7 +2793,12 @@ mod tests {
 
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
-        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
         let gap = Rect {
             x: main.rect.right() + 1.0,
             y: main.rect.y,
@@ -2812,7 +2822,12 @@ mod tests {
         let draw = |view: &GraphView, fonts: &mut Fonts| {
             let (w, h) = (scene.width as usize, scene.height as usize);
             let mut pixels = vec![0; w * h];
-            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, &scene);
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                fonts,
+                &scene,
+                &Editing::default(),
+            );
             let main = view.nodes(&scene).remove(0);
             let pad = view.text_metrics(&scene).px(12.0);
             let (one, two) = (&main.text.lines[1], &main.text.lines[2]);
@@ -2829,6 +2844,62 @@ mod tests {
         assert!(!draw(&view, &mut fonts), "nor while only the text shrinks");
         view.zoom_at(&scene, 0.8, (0.0, 0.0));
         assert!(draw(&view, &mut fonts), "once reflowed");
+    }
+
+    #[test]
+    fn clicks_in_the_map_land_in_notes_and_labels_until_text_reflows() {
+        use crate::graph::MapHit;
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.set_label(link, "because");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes);
+        let label = label_rect(&edges[0], &m);
+        let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
+        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 0));
+        let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
+        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 7));
+        let linked = nodes[1].rect;
+        let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None);
+        assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
+        assert_eq!(view.hit(&scene, 1.0, 1.0, None), MapHit::Nothing);
+
+        view.zoom = 0.5;
+        let middle = view.nodes(&scene)[0].rect;
+        let (x, y) = (middle.x + 20.0, middle.y + 20.0);
+        assert_eq!(view.hit(&scene, x, y, None), MapHit::Nothing, "reflowed");
+    }
+
+    #[test]
+    fn the_note_typed_into_in_the_map_is_framed_in_info() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        let editing = Editing {
+            note: Some(&child),
+            ..Editing::default()
+        };
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &editing,
+        );
+        let frame = view.nodes(&scene)[1].rect;
+        let edge = Rect { w: 1.0, ..frame };
+        assert!(any_in(&pixels, scene.width, edge, theme.info.0));
     }
 
     #[test]
@@ -2854,7 +2925,12 @@ mod tests {
         let view = GraphView::new(&scene);
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
-        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
         // The strip left of the notes is empty canvas.
         let left = view.nodes(&scene)[0].rect.x as usize;
         let top: Vec<u32> = pixels

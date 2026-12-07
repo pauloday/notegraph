@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use notegraph_core::jsoncanvas::{layout_with, NODE_WIDTH};
-use notegraph_core::{NodeId, Page};
+use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
@@ -43,7 +43,10 @@ const MIN_FONT_SIZE: f32 = 4.0;
 /// Side of the square cell each stipple dot sits in, in logical pixels.
 const STIPPLE_CELL: f32 = 4.0;
 
-/// Side of a stipple dot, in logical pixels.
+/// The share of grid cells a middling stipple layer puts a dot in.
+const STIPPLE_BASE_DENSITY: f32 = 0.5;
+
+/// Side of a stipple dot's pixels, in logical pixels.
 const STIPPLE_DOT: f32 = 1.0;
 
 /// How far an edge leaves its note straight out, at least, in logical
@@ -64,6 +67,7 @@ pub struct Node {
 /// A link drawn between two notes: a curve leaving each end sideways.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edge {
+    pub link: LinkId,
     /// The curve's control points, from one end to the other.
     pub points: [(f32, f32); 4],
     pub label: String,
@@ -82,6 +86,27 @@ impl Edge {
             a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
         )
     }
+}
+
+/// What is being edited in the canvas view, to draw with a cursor.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Editing<'a> {
+    /// The note typed into.
+    pub note: Option<&'a NodeId>,
+    /// The label typed into, drawn from its buffer.
+    pub label: Option<(LinkId, &'a TextBuffer)>,
+    /// Whether the cursor is in its blink's visible phase.
+    pub cursor: bool,
+}
+
+/// What a click in the canvas view lands on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MapHit {
+    /// A link's label box, at this column of its text.
+    Label(LinkId, usize),
+    /// A note, at this place in its text.
+    Note(NodeId, Cursor),
+    Nothing,
 }
 
 /// Where the canvas view is looking.
@@ -260,6 +285,51 @@ impl GraphView {
         }
     }
 
+    /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
+    /// is empty) or a note. Nothing once notes have reflowed, when their
+    /// text is not all shown.
+    pub fn hit(&self, scene: &Scene, x: f32, y: f32, editing: Option<LinkId>) -> MapHit {
+        if self.reflowed() {
+            return MapHit::Nothing;
+        }
+        let m = &self.text_metrics(scene);
+        let nodes = self.nodes(scene);
+        let edges = self.edges(scene, &nodes);
+        let grid = m.info_grid();
+        let labelled = edges
+            .iter()
+            .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
+        for edge in labelled {
+            let r = label_rect(edge, m);
+            if r.contains(x, y) {
+                let col = ((x - r.x - m.px(LABEL_PAD)) / grid.advance())
+                    .round()
+                    .max(0.0);
+                let col = (col as usize).min(edge.label.chars().count());
+                return MapHit::Label(edge.link, col);
+            }
+        }
+        let pad = m.px(NODE_PAD);
+        for node in nodes.iter().rev() {
+            if node.rect.contains(x, y) {
+                let area = TextArea {
+                    layout: &node.text,
+                    x: node.rect.x + pad,
+                    origin: node.rect.y + pad,
+                    clip: node.rect,
+                };
+                return MapHit::Note(node.page.clone(), area.cursor_at(x, y, m));
+            }
+        }
+        MapHit::Nothing
+    }
+
+    /// The columns a note's text wraps at, for editing it.
+    pub fn columns(&self, scene: &Scene) -> usize {
+        let m = &self.text_metrics(scene);
+        text_columns(self.node_width(scene), m.px(NODE_PAD), m)
+    }
+
     /// What a note shows at this zoom: all of it until reflowed, then a
     /// summary.
     fn content(&self, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
@@ -307,6 +377,7 @@ impl GraphView {
                 let (p0, p3) = ((side(na, da), ya), (side(nb, db), yb));
                 let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
                 Some(Edge {
+                    link: link.id,
                     points: [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3],
                     label: link.label.trim().to_owned(),
                     primary: primary.is_some_and(|p| *p == a.page || *p == b.page),
@@ -319,7 +390,7 @@ impl GraphView {
     /// links, the notes over them, then the links' labels. The main note
     /// is framed in the selection color, and its links are info; others
     /// are dim. Zoomed out, dotted lines part a note's paragraphs.
-    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene) {
+    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
         let theme = scene.theme;
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
@@ -338,7 +409,14 @@ impl GraphView {
             h: scene.height,
         };
         let nodes = self.nodes(scene);
-        let edges = self.edges(scene, &nodes);
+        let mut edges = self.edges(scene, &nodes);
+        let edited_label = editing.label.map(|(link, _)| link);
+        for edge in &mut edges {
+            if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+                debug_assert_eq!(link, edge.link);
+                edge.label = buffer.text();
+            }
+        }
         let edge_color = |e: &Edge| if e.primary { theme.info.0 } else { theme.dim.0 };
         for edge in &edges {
             draw_curve(canvas, edge, border_width(m), edge_color(edge), &window);
@@ -354,7 +432,10 @@ impl GraphView {
             let Some(page) = scene.document.page(&node.page) else {
                 continue;
             };
-            let frame = if Some(&node.page) == primary.as_ref() {
+            let edited = editing.note == Some(&node.page);
+            let frame = if edited {
+                theme.info.0
+            } else if Some(&node.page) == primary.as_ref() {
                 theme.selection.0
             } else {
                 theme.border.0
@@ -373,13 +454,17 @@ impl GraphView {
                 origin: rect.y + pad,
                 clip: inner.intersect(&window),
             };
-            draw_page(canvas, fonts, &text_scene, page, &area, false, None);
+            let cursor = edited && editing.cursor;
+            draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
             if self.reflowed() {
                 let width = rect.w - 2.0 * pad;
                 draw_separators(canvas, page, &area, width, &tm, bw, theme.border.0);
             }
         }
-        for edge in edges.iter().filter(|e| !e.label.is_empty()) {
+        let labelled = edges
+            .iter()
+            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
+        for edge in labelled {
             let r = label_rect(edge, &tm);
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
@@ -404,6 +489,18 @@ impl GraphView {
                 y,
                 theme.text.0,
             );
+            if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+                if editing.cursor {
+                    let col = buffer.cursor().col.min(LABEL_MAX_COLUMNS) as f32;
+                    let bar = Rect {
+                        x: (x + col * grid.advance()).round(),
+                        y,
+                        w: bw,
+                        h: grid.line_height(),
+                    };
+                    bar.fill(canvas, theme.text.0);
+                }
+            }
         }
     }
 }
@@ -499,7 +596,7 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
 /// curve.
 pub fn label_rect(edge: &Edge, m: &Metrics) -> Rect {
     let grid = m.info_grid();
-    let chars = edge.label.chars().count().min(LABEL_MAX_COLUMNS);
+    let chars = edge.label.chars().count().clamp(1, LABEL_MAX_COLUMNS);
     let pad = m.px(LABEL_PAD);
     let (w, h) = (
         chars as f32 * grid.advance() + 2.0 * pad,
@@ -554,34 +651,80 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     }
 }
 
-/// Dots of the background, border, selection, info and important colors scattered over the window,
-/// a layer per color: in each, about every other cell of a grid fixed to
-/// the canvas holds a dot, somewhere in it, the same each time.
+/// Dots of the background, border, selection, info and important colors
+/// scattered over the window, a layer per color on a grid fixed to the
+/// canvas, the same each time. Layers go from the color that stands out
+/// most from the surface to the one that stands out least, each drawn
+/// over the last, and sparsest to densest: the boldest dots are few and
+/// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
+/// an L or four in a square.
 fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
     let m = scene.metrics;
     let cell = m.px(STIPPLE_CELL).max(3.0);
-    let dot = m.px(STIPPLE_DOT).max(1.0);
+    let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
     let t = scene.theme;
-    let colors = [t.background, t.border, t.selection, t.info, t.important];
+    let mut colors = [t.background, t.border, t.selection, t.info, t.important];
+    let surface = luminance(t.surface.0);
+    colors.sort_by(|a, b| {
+        let contrast = |c: &Color| (luminance(c.0) - surface).abs();
+        contrast(b).total_cmp(&contrast(a))
+    });
     let first = |o: f32| (-o / cell).floor() as i64;
     let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
-    let spread = cell - dot;
+    let spread = cell - 2.0 * dot as f32;
+    let layers = colors.len();
     for (layer, color) in colors.iter().enumerate() {
+        let density = stipple_density(layer, layers);
+        let threshold = (density * 65536.0) as u64;
         let seed = layer as i64 * 0x1_0000_0000;
         for j in first(origin.1)..=last(origin.1, scene.height) {
             for i in first(origin.0)..=last(origin.0, scene.width) {
                 let h = hash(i + seed, j);
-                if h & 1 == 0 {
+                if h & 0xffff >= threshold {
                     continue;
                 }
-                let fx = ((h >> 8) & 0xff) as f32 / 255.0 * spread;
-                let fy = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
+                let fx = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
+                let fy = ((h >> 24) & 0xff) as f32 / 255.0 * spread;
                 let x = (origin.0 + i as f32 * cell + fx).round() as i32;
                 let y = (origin.1 + j as f32 * cell + fy).round() as i32;
-                canvas.fill_rect(x, y, dot as i32, dot as i32, color.0);
+                for (px, py) in dot_shape(h >> 32) {
+                    canvas.fill_rect(x + px * dot, y + py * dot, dot, dot, color.0);
+                }
             }
         }
     }
+}
+
+/// The share of grid cells layer `layer` of `layers` puts a dot in: a
+/// quarter of [`STIPPLE_BASE_DENSITY`] for the first, boldest layer, up
+/// to one and a half times it for the last.
+fn stipple_density(layer: usize, layers: usize) -> f32 {
+    let t = layer as f32 / (layers.max(2) - 1) as f32;
+    STIPPLE_BASE_DENSITY * (0.25 + 1.25 * t)
+}
+
+/// The pixels of a stipple dot, chosen by `bits`: one, two side by side
+/// or stacked, three in an L, or four in a square.
+fn dot_shape(bits: u64) -> &'static [(i32, i32)] {
+    const SHAPES: [&[(i32, i32)]; 10] = [
+        &[(0, 0)],
+        &[(0, 0), (1, 0)],
+        &[(0, 0), (0, 1)],
+        &[(0, 0), (1, 0), (0, 1)],
+        &[(0, 0), (1, 0), (1, 1)],
+        &[(0, 0), (0, 1), (1, 1)],
+        &[(1, 0), (0, 1), (1, 1)],
+        &[(0, 0), (1, 0), (0, 1), (1, 1)],
+        &[(0, 0)],
+        &[(0, 0), (1, 0)],
+    ];
+    SHAPES[(bits % SHAPES.len() as u64) as usize]
+}
+
+/// The relative luminance of an `0xRRGGBB` color, 0 to 1.
+fn luminance(rgb: Rgb) -> f32 {
+    let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
 
 /// A well-mixed number for grid cell (`i`, `j`).
@@ -591,4 +734,30 @@ fn hash(i: i64, j: i64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_boldest_stipple_layer_is_sparsest_and_the_faintest_densest() {
+        let base = STIPPLE_BASE_DENSITY;
+        assert_eq!(stipple_density(0, 5), base * 0.25);
+        assert_eq!(stipple_density(4, 5), base * 1.5);
+        assert!(stipple_density(1, 5) < stipple_density(2, 5));
+    }
+
+    #[test]
+    fn stipple_dots_are_one_to_four_pixels() {
+        let sizes: std::collections::BTreeSet<_> = (0..10).map(|b| dot_shape(b).len()).collect();
+        assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn luminance_runs_from_black_to_white() {
+        assert_eq!(luminance(0x000000), 0.0);
+        assert!((luminance(0xffffff) - 1.0).abs() < 1e-6);
+        assert!(luminance(0xc0392b) < luminance(0xd9d6cc), "red stands out");
+    }
 }
