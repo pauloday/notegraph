@@ -403,8 +403,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 - **Canvas view (experimental).** "Map", first in the right-click menu
   (sharing its row with "Index…", a bar between them), replaces the
-  window with the canvas: the surface color densely stippled with dots
-  of `background` and of `border`, a layer each at the same density (a
+  window with the canvas: the surface color densely stippled with
+  one-pixel dots of `background` and of `border`, a layer each at the same density (a
   fixed random pattern that pans with the canvas). Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
@@ -412,7 +412,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   centred on the main note, framed in `selection`; the others are framed
   in `border`. At full size every note is drawn as the editor draws it
   (markdown and tables included).
-  - *Zoom.* The wheel zooms about the pointer; dragging pans. At first
+  - *Zoom.* The wheel zooms about the pointer; dragging pans. Panning
+    (and zooming) stops before the notes leave the frame: notes that fit
+    stay a tenth of the window inside its edges; notes that do not may
+    leave no more than a tenth of it empty on any side. At first
     the text keeps its size: notes get narrower and show less — the
     whole title (wrapped), then the first row of each paragraph cut with
     a `…`, leaving empty paragraphs out — with dotted `border` lines

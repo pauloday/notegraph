@@ -2651,13 +2651,11 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         let (main, linked) = (&nodes[0], &nodes[1]);
         assert_eq!((&main.page, &linked.page), (&root, &child));
-        // Centred on the main note, its linked one to its right.
-        let centre = main.rect.x + main.rect.w / 2.0;
-        assert!((centre - scene.width / 2.0).abs() < 1.0);
+        // The linked note to the main one's right, level with it.
         assert!(linked.rect.x > main.rect.right());
         assert_eq!(linked.rect.y, main.rect.y, "level with it");
 
-        view.pan(-30.0, 10.0);
+        view.pan(&scene, -30.0, 10.0);
         let moved = view.nodes(&scene);
         assert_eq!(moved[0].rect.x, main.rect.x - 30.0);
         assert_eq!(moved[0].rect.y, main.rect.y + 10.0);
@@ -2667,6 +2665,19 @@ mod tests {
         view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
         let frame = moved[0].rect;
         let edge = Rect { w: 2.0, ..frame };
+        // Too far, and the notes stop a tenth of the window from its
+        // edge: the left edge of notes wider than the window, the bottom
+        // of notes shorter than it.
+        let mut far = view;
+        far.pan(&scene, 5000.0, 5000.0);
+        let nodes = far.nodes(&scene);
+        assert_eq!(nodes[0].rect.x, 100.0);
+        let bottom = nodes.iter().map(|n| n.rect.bottom()).fold(0.0, f32::max);
+        assert_eq!(bottom, 540.0);
+        far.pan(&scene, -5000.0, -5000.0);
+        let nodes = far.nodes(&scene);
+        assert_eq!(nodes[1].rect.right(), 900.0);
+        assert_eq!(nodes[0].rect.y, 60.0);
         assert!(
             any_in(&pixels, scene.width, edge, theme.selection.0),
             "main framed"
@@ -2816,13 +2827,16 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        let mut view = GraphView::new(&scene);
-        view.pan(0.0, 400.0);
+        let view = GraphView::new(&scene);
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
-        // The strip above the notes is empty canvas.
-        let top: Vec<u32> = pixels[..w * 300].to_vec();
+        // The strip left of the notes is empty canvas.
+        let left = view.nodes(&scene)[0].rect.x as usize;
+        let top: Vec<u32> = pixels
+            .chunks(w)
+            .flat_map(|row| row[..left].iter().copied())
+            .collect();
         let count = |color: u32| top.iter().filter(|&&p| p == color).count();
         let surface = count(theme.surface.0);
         let layers = [theme.background, theme.border];

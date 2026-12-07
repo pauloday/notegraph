@@ -27,6 +27,9 @@ const NODE_PAD: f32 = 12.0;
 /// The fewest text columns a note is ever narrowed to.
 const MIN_NODE_COLUMNS: usize = 12;
 
+/// The part of the window, on each side, notes may not be panned past.
+const FRAME_MARGIN: f32 = 0.1;
+
 /// The smallest text the canvas view zooms out to, in logical pixels.
 const MIN_FONT_SIZE: f32 = 4.0;
 
@@ -34,7 +37,7 @@ const MIN_FONT_SIZE: f32 = 4.0;
 const STIPPLE_CELL: f32 = 6.0;
 
 /// Side of a stipple dot, in logical pixels.
-const STIPPLE_DOT: f32 = 1.5;
+const STIPPLE_DOT: f32 = 1.0;
 
 /// How far an edge leaves its note straight out, at least, in logical
 /// pixels.
@@ -105,12 +108,44 @@ impl GraphView {
             let y = top.max(scene.metrics.px(PADDING)) - rect.y;
             view.origin = (x, y);
         }
+        view.keep_in_frame(scene);
         view
     }
 
-    /// Moves the canvas by (`dx`, `dy`) physical pixels.
-    pub fn pan(&mut self, dx: f32, dy: f32) {
+    /// Moves the canvas by (`dx`, `dy`) physical pixels, as far as the
+    /// notes stay in frame.
+    pub fn pan(&mut self, scene: &Scene, dx: f32, dy: f32) {
         self.origin = (self.origin.0 + dx, self.origin.1 + dy);
+        self.keep_in_frame(scene);
+    }
+
+    /// Moves the canvas the least needed to keep the notes in frame, with
+    /// [`FRAME_MARGIN`] of the window to spare on each side: notes that
+    /// fit stay inside that margin; notes that do not cannot leave more
+    /// than it empty.
+    pub fn keep_in_frame(&mut self, scene: &Scene) {
+        let nodes = self.nodes(scene);
+        let Some(first) = nodes.first() else {
+            return;
+        };
+        let bounds = nodes.iter().fold(first.rect, |b, n| {
+            let (x, y) = (b.x.min(n.rect.x), b.y.min(n.rect.y));
+            Rect {
+                x,
+                y,
+                w: b.right().max(n.rect.right()) - x,
+                h: b.bottom().max(n.rect.bottom()) - y,
+            }
+        });
+        let shift = |start: f32, end: f32, size: f32| {
+            let margin = (size * FRAME_MARGIN).round();
+            let (a, b) = (margin - start, size - margin - end);
+            0.0f32.clamp(a.min(b), a.max(b))
+        };
+        self.origin.0 += shift(bounds.x, bounds.right(), scene.width);
+        self.origin.1 += shift(bounds.y, bounds.bottom(), scene.height);
+        // Whole pixels, so notes land exactly where they were kept.
+        self.origin = (self.origin.0.round(), self.origin.1.round());
     }
 
     /// Scales the canvas by `factor` about the screen point `at`, within
@@ -123,6 +158,7 @@ impl GraphView {
             at.1 - (at.1 - self.origin.1) * ratio,
         );
         self.zoom = zoom;
+        self.keep_in_frame(scene);
     }
 
     /// Every note's frame on screen, as tall as the text it shows.
