@@ -621,29 +621,6 @@ enum EdgeKind {
     Note,
 }
 
-/// Where the vim mode's letter at the top of `gutter` ends, if it is
-/// shown: the gutter's bands and buttons start below it.
-fn vim_mode_bottom(scene: &Scene, gutter: Rect) -> Option<f32> {
-    let m = scene.metrics;
-    scene
-        .vim
-        .map(|_| (gutter.y + m.px(PADDING) + m.line_height() + m.px(PADDING) / 2.0).round())
-}
-
-/// The vim mode's letter, centred at the top of the gutter.
-fn draw_vim_mode(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, gutter: Rect) {
-    let Some(letter) = scene.vim else {
-        return;
-    };
-    let m = scene.metrics;
-    let text = letter.to_string();
-    let x = (gutter.x + (gutter.w - m.advance) / 2.0).round();
-    let y = (gutter.y + m.px(PADDING)).round();
-    gutter.clip(canvas);
-    draw_chars(canvas, fonts.title(), m, &text, x, y, scene.theme.dim.0);
-    canvas.reset_clip();
-}
-
 /// `page`'s canvas color, if it has one.
 fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
     scene
@@ -1015,8 +992,8 @@ pub struct Scene<'a> {
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
-    /// The vim mode's letter, shown at the top of the gutter; `None`
-    /// without vim keys.
+    /// The vim mode's letter (N, I or V), which shapes the editors'
+    /// cursor; `None` without vim keys.
     pub vim: Option<char>,
     /// The map's background texture.
     pub wallpaper: notegraph_core::settings::Wallpaper,
@@ -1987,17 +1964,6 @@ impl Screen {
             .filter(|b| !page.buffer().line(b.line).trim().is_empty())
             .collect();
         let band = |b: &Band| Hit::Band { side, line: b.line };
-        if let Some(bottom) = vim_mode_bottom(scene, layout.gutter) {
-            // The vim mode's letter is not part of any band; the topmost
-            // band it covers is reached for a row just below it instead.
-            if y < bottom {
-                return Hit::Nothing;
-            }
-            let covered = bands.iter().find(|b| b.top < bottom);
-            if let Some(b) = covered.filter(|_| y < bottom + scene.metrics.line_height) {
-                return band(b);
-            }
-        }
         bands
             .iter()
             .find(|b| y >= b.top && y < b.bottom)
@@ -2069,7 +2035,6 @@ impl Screen {
         }
         let marks = self.marks(scene, hover);
         self.draw_gutter(canvas, fonts, scene, &layout, &marks);
-        draw_vim_mode(canvas, fonts, scene, layout.gutter);
         if let Some(top) = layout.top {
             pins.extend(draw_top_bar(canvas, fonts, scene, top, hover));
         }
@@ -2207,11 +2172,8 @@ impl Screen {
             }
         }
         gutter.clip(canvas);
-        let below_mode = vim_mode_bottom(scene, gutter);
         for mark in marks {
             if let Some((text, row)) = mark.button {
-                // Below the vim mode's letter, where its band is reached.
-                let row = below_mode.map_or(row, |bottom| row.max(bottom));
                 let part = gutter_part(gutter, mark.side, m);
                 let text_w = text.chars().count() as f32 * m.advance;
                 let x = (part.x + (part.w - text_w) / 2.0).round();
@@ -2525,21 +2487,39 @@ pub(crate) fn draw_page(
         canvas.reset_clip();
     }
     let buffer = page.buffer();
+    let style = |line: usize, color: Rgb, dim: Rgb| match line {
+        0 => LineStyle::whole(color, Face::Bold),
+        _ => paragraph_style(page, line, color, dim),
+    };
     area.draw_text(canvas, fonts, m, buffer, theme.selection.0, |line| {
         let color = match current {
             Some(current) if current != line => theme.dim.0,
             _ => theme.text.0,
         };
-        match line {
-            0 => LineStyle::whole(color, Face::Bold),
-            _ => paragraph_style(page, line, color, theme.dim.0),
-        }
+        style(line, color, theme.dim.0)
     });
-    if cursor {
-        // Vim's normal and visual modes show a block; insert, a bar.
-        let block = scene.vim.is_some_and(|mode| mode != 'I');
-        area.draw_cursor_shaped(canvas, m, buffer, theme.text.0, block);
+    if !cursor {
+        return;
     }
+    // Vim's normal mode shows a block of text with its character in the
+    // background color; visual mode, a block of selection; insert, a bar.
+    let block = match scene.vim {
+        Some('N') => Some((theme.text.0, theme.background.0)),
+        Some('V') => Some((theme.selection.0, theme.text.0)),
+        _ => None,
+    };
+    let Some((fill, ink)) = block else {
+        area.draw_cursor(canvas, m, buffer, theme.text.0);
+        return;
+    };
+    let clip = area.cursor_cell(m, buffer).intersect(&area.clip);
+    if clip.w <= 0.0 || clip.h <= 0.0 {
+        return;
+    }
+    clip.fill(canvas, fill);
+    let cell = TextArea { clip, ..*area };
+    cell.draw_text(canvas, fonts, m, buffer, fill, |line| style(line, ink, ink));
+    canvas.reset_clip();
 }
 
 /// Where a header's title starts, from the header's left edge: past the
@@ -3628,40 +3608,6 @@ mod tests {
     }
 
     #[test]
-    fn the_vim_mode_letter_tops_the_gutter_and_the_title_band_starts_below_it() {
-        let (doc, root, _) = linked_document(&["first"]);
-        let ws = workspace(&doc, &root);
-        let (m, theme) = (test_metrics(), Theme::default());
-        let scene = Scene {
-            vim: Some('N'),
-            ..scene(&doc, &ws, &m, &theme)
-        };
-        let screen = Screen::default();
-        let gutter = scene.layout().gutter;
-        let bottom = vim_mode_bottom(&scene, gutter).unwrap();
-        assert!(bottom > gutter.y + m.line_height);
-        let x = gutter.x + 2.0;
-        assert_eq!(
-            screen.hit(&scene, x, PADDING + 5.0),
-            Hit::Nothing,
-            "the letter"
-        );
-        let band = Hit::Band {
-            side: Side::Main,
-            line: 0,
-        };
-        assert_eq!(screen.hit(&scene, x, bottom + 1.0), band);
-        // A one-row title ends above the letter's bottom: its zone is the
-        // row below the letter, before the next paragraph's.
-        let title_bottom = PADDING + TITLE_H;
-        assert!(title_bottom < bottom + m.line_height);
-        assert_eq!(screen.hit(&scene, x, bottom + m.line_height - 1.0), band);
-        let without = Scene { vim: None, ..scene };
-        assert_eq!(vim_mode_bottom(&without, gutter), None);
-        assert_eq!(screen.hit(&without, x, PADDING + 5.0), band);
-    }
-
-    #[test]
     fn sections_list_the_current_paragraphs_connections_centred() {
         let (doc, root, child) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);
@@ -4727,6 +4673,52 @@ mod tests {
         let pixels = render(&hidden, &mut fonts, &mut screen, &Hit::Nothing);
         let right = hidden.layout().right.unwrap();
         assert!(!any_in(&pixels, hidden.width, right, theme.dim.0));
+    }
+
+    #[test]
+    fn vim_cursors_are_an_inverted_block_and_a_selection_box() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&root).unwrap();
+        page.insert("Root\nmm");
+        page.move_to(Cursor { line: 1, col: 0 }, false);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let mut pixels = |mode| {
+            let scene = Scene {
+                vim: Some(mode),
+                ..base
+            };
+            render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing)
+        };
+        let bar = pixels('I');
+        // Where a mode's cursor differs from the bar: its cell.
+        let cell = |other: &[u32]| -> Vec<u32> {
+            other
+                .iter()
+                .zip(&bar)
+                .filter(|(a, b)| a != b)
+                .map(|(a, _)| *a)
+                .collect()
+        };
+        let count = |cell: &[u32], color: notegraph_core::Color| {
+            cell.iter().filter(|p| **p == color.0).count()
+        };
+        let normal = cell(&pixels('N'));
+        assert!(
+            count(&normal, theme.text) > normal.len() / 2,
+            "a text block"
+        );
+        assert!(count(&normal, theme.background) > 0, "its letter inverted");
+        let visual = cell(&pixels('V'));
+        assert!(
+            count(&visual, theme.selection) > visual.len() / 2,
+            "a selection box"
+        );
+        assert_eq!(count(&visual, theme.background), 0);
     }
 
     #[test]
