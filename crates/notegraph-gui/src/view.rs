@@ -525,10 +525,10 @@ type Row = (usize, f32, f32);
 /// How a stretch of the gutter's outline is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
-    /// The selected main paragraph: dashes of selection and border.
+    /// The selected main paragraph, or a section's linked one: dashes of
+    /// selection and border.
     Selected,
-    /// A main paragraph with links, or a section's linked paragraph:
-    /// solid info.
+    /// Another main paragraph with links: dashes of info and border.
     Linked,
 }
 
@@ -1337,8 +1337,8 @@ impl Screen {
     }
 
     /// The coloured stretches of the outline's right edge of the gutter:
-    /// the linked paragraph of each section, collapsed or expanded, solid
-    /// info.
+    /// the linked paragraph of each section, collapsed or expanded, in
+    /// selection dashes.
     fn section_edge_spans(&self, scene: &Scene, layout: &Layout) -> Vec<EdgeSpan> {
         if let Some(expanded) = scene.expanded {
             // An expanded note whose link was removed is linked to nothing.
@@ -1351,7 +1351,7 @@ impl Screen {
             let page = scene.page_in(Pane::Section);
             return text_spans(page, &rows, expanded.line, visible)
                 .into_iter()
-                .map(EdgeSpan::linked)
+                .map(EdgeSpan::selected)
                 .collect();
         }
         let Some(panel) = layout.right else {
@@ -1370,7 +1370,7 @@ impl Screen {
                 .collect();
             let visible = section.body.intersect(&panel);
             let found = text_spans(Some(page), &rows, section.shown.line, visible);
-            spans.extend(found.into_iter().map(EdgeSpan::linked));
+            spans.extend(found.into_iter().map(EdgeSpan::selected));
         }
         spans
     }
@@ -1840,9 +1840,10 @@ impl Screen {
                 .iter()
                 .filter(|s| y >= s.top && y < s.bottom)
                 .min_by_key(|s| s.kind != EdgeKind::Selected);
+            let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| s.kind) {
-                Some(EdgeKind::Selected) if (y / dash) as i32 % 2 == 0 => theme.selection.0,
-                Some(EdgeKind::Linked) => theme.info.0,
+                Some(EdgeKind::Selected) if on => theme.selection.0,
+                Some(EdgeKind::Linked) if on => theme.info.0,
                 _ => theme.border.0,
             }
         };
@@ -2758,7 +2759,7 @@ mod tests {
         assert_eq!(screen.sections(&scene, &layout).len(), 1);
         let kinds = |spans: Vec<EdgeSpan>| spans.iter().map(|s| s.kind).collect::<Vec<_>>();
         let section = screen.section_edge_spans(&scene, &layout);
-        assert_eq!(kinds(section), [EdgeKind::Linked]);
+        assert_eq!(kinds(section), [EdgeKind::Selected]);
         let main = screen.main_edge_spans(&scene, &layout);
         assert_eq!(kinds(main), [EdgeKind::Selected]);
     }
@@ -2956,7 +2957,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_paragraphs_get_a_solid_edge_and_the_selected_one_a_dashed_one() {
+    fn linked_paragraphs_get_an_info_dashed_edge_and_the_selected_one_a_selection_dashed_one() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -2974,15 +2975,19 @@ mod tests {
         let bands = screen.bands(&scene, Pane::Primary);
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
-        // Down the gutter's left edge: solid info beside the linked
-        // paragraph, dashes of selection and border beside the selected.
+        // Down the gutter's left edge: dashes of info and border beside
+        // the linked paragraph, of selection and border beside the
+        // selected.
         let x = layout.gutter.x as usize;
         let column = |span: &EdgeSpan| -> Vec<u32> {
             (span.top as usize..span.bottom as usize)
                 .map(|y| pixels[y * scene.width as usize + x])
                 .collect()
         };
-        assert!(column(&spans[0]).iter().all(|&p| p == theme.info.0));
+        let linked = column(&spans[0]);
+        assert!(linked.contains(&theme.info.0));
+        assert!(linked.contains(&theme.border.0));
+        assert!(!linked.contains(&theme.selection.0));
         let selected = column(&spans[1]);
         assert!(selected.contains(&theme.selection.0));
         assert!(selected.contains(&theme.border.0));
@@ -3096,7 +3101,7 @@ mod tests {
         );
         let top = screen.section_edge_spans(&scene, &layout)[0].top;
         let right = at(gutter.right() - 1.0, top);
-        assert!(any_in(&pixels, w, right, theme.info.0), "section side");
+        assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
 
         // Hovering a side marks its half, bounded by dotted lines.
         let hover = Hit::Band {
@@ -3456,9 +3461,14 @@ mod tests {
             !any_in(&pixels, w, right(mid), theme.border.0),
             "the header joins it"
         );
-        // Below it, beside the section's linked text, the edge is info.
+        // Below it, beside the section's linked text, the edge is in
+        // selection dashes.
         let below = header.bottom() + 5.0;
-        assert!(any_in(&pixels, w, right(below), theme.info.0));
+        let beside = Rect {
+            h: 2.0 * DASH,
+            ..right(below)
+        };
+        assert!(any_in(&pixels, w, beside, theme.selection.0));
         // The header is bordered above and below.
         let rule = Rect {
             h: bw,

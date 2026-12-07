@@ -138,9 +138,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   the gutter):
   - left side: the main note's selected paragraph (the cursor's, or the
     expanded link's main end) in dashes of `selection` and `border`, and
-    every other paragraph with links in solid `info`;
-  - right side: each section's linked paragraph in solid `info`, whether
-    collapsed or expanded.
+    every other paragraph with links in dashes of `info` and `border`;
+  - right side: each section's linked paragraph in dashes of `selection`
+    and `border`, whether collapsed or expanded.
 
   On either side, a link to a title runs beside the whole note, bridging
   blank lines in it but stopping at its last line of text.
@@ -195,8 +195,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
   links.
-  - Both ends of the link are marked on the outline: the main end in
-    `selection` dashes, the section's in solid `info` (see *The gutter*). Nothing in the gutter is highlighted until hovered.
+  - Both ends of the link are marked on the outline in `selection` dashes
+    (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
