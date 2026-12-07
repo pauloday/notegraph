@@ -262,9 +262,10 @@ impl GraphView {
             .iter()
             .map(|(id, text)| (*id, text.height + 2.0 * pad))
             .collect();
-        let places = layout_with(scene.document, NODE_WIDTH, |page| {
-            (heights[page.id()] / scale).ceil() as i64
-        });
+        // Notes are placed by their height at full size, whatever the
+        // zoom shows of them, so zooming only scales where they are.
+        let full = full_heights(scene, &heights, self.zoom);
+        let places = layout_with(scene.document, NODE_WIDTH, |page| full[page.id()]);
         scene
             .document
             .pages()
@@ -628,6 +629,31 @@ impl GraphView {
             }
         }
     }
+}
+
+/// Each note's height at full size, in canvas units: from `heights` (on
+/// screen) when `zoom` is full size, else laid out again at full size.
+fn full_heights<'a>(
+    scene: &Scene<'a>,
+    heights: &HashMap<&'a NodeId, f32>,
+    zoom: f32,
+) -> HashMap<&'a NodeId, i64> {
+    let m = scene.metrics;
+    let unit = unit(m);
+    let pad = m.px(NODE_PAD);
+    let columns = text_columns((NODE_WIDTH as f32 * unit).ceil(), pad, m);
+    scene
+        .document
+        .pages()
+        .iter()
+        .map(|page| {
+            let h = match heights.get(page.id()) {
+                Some(&h) if zoom == 1.0 => h,
+                _ => page_layout(page, columns, m).height + 2.0 * pad,
+            };
+            (page.id(), (h / unit).ceil() as i64)
+        })
+        .collect()
 }
 
 /// Physical pixels to one canvas unit at full size.

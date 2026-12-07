@@ -2976,6 +2976,37 @@ mod tests {
     }
 
     #[test]
+    fn zooming_only_scales_where_notes_are() {
+        let long = "a paragraph long enough to wrap over several rows at full size \
+                    and then some more words to be sure it wraps";
+        let (mut doc, root, _) = linked_document(&[long, "", "second"]);
+        // A third note in the main one's column, below a tall note.
+        let below = doc.create_linked_page(&root, 3).unwrap();
+        doc.page_mut(&below).unwrap().insert("Below\nthird");
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        let places = |view: &GraphView| -> Vec<(f32, f32)> {
+            view.nodes(&scene)
+                .iter()
+                .map(|n| (n.rect.x / view.zoom, n.rect.y / view.zoom))
+                .collect()
+        };
+        let full = places(&view);
+        for zoom in [0.9, 0.7, 0.5, 0.3, 0.2] {
+            view.zoom = zoom;
+            for (a, b) in places(&view).iter().zip(&full) {
+                // Within the rounding of whole pixels.
+                assert!((a.0 - b.0).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
+                assert!((a.1 - b.1).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn zooming_out_shrinks_text_then_narrows_notes_to_titles_and_first_rows() {
         let long = "a paragraph long enough to wrap over several rows at full size \
                     and then some more words to be sure it wraps";
