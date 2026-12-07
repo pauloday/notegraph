@@ -100,6 +100,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   panel's scrollbar column): a `surface` thumb on a
   `background` track, in `selection` while hovered or dragged. The main
   panel scrolls until its text is gone.
+- **Borders.** Wherever a `surface` area meets the `background` there is
+  a 2-pixel `border`, the same thickness as an info line: down both
+  edges of the gutter, along the top bar's bottom, around section
+  headers and around scrollbar thumbs. Where two surfaces meet there is
+  none, so they join without a seam: a header continues the gutter, the
+  top bar meets it, and the main scrollbar's thumb, bordered on every
+  side but the gutter's, joins it like a tab. Boxes (labels, menus,
+  pickers, dialogs) are framed in `border` too.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -108,13 +116,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** between the panels is five columns wide, plus a strip
   at each side for an info line, kept clear of the marks and buttons by a
-  small gap. Beside the main panel's scrollbar, while it shows, a `dim`
-  border as thick as an info line runs down the gutter's left edge,
-  under the main side's info line. Hovering it
+  small gap. Info lines are drawn over the gutter's borders. Hovering it
   beside a main paragraph marks that paragraph in the gutter and shows
   an info `+link` button there; clicking adds a link from that paragraph
   (see *Add link* below). Marks never spill into the editors: dotted
-  `dim` lines run across the editor above and below a marked paragraph
+  `border` lines run across the editor above and below a marked paragraph
   instead. Info lines show only while a section is expanded (see below):
   none beside collapsed sections or the main note being edited. Esc on a page that is still empty closes and deletes it, links
   and all.
@@ -140,7 +146,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
 - **Labels.** A section's label box follows its title in the header, with
-  an even `dim` border. It starts 20 characters wide and one line
+  an even `border` frame. It starts 20 characters wide and one line
   tall, grows to 40 characters (or half the header, but never under
   20), then wraps and the
   header grows with it. Clicking the box edits the label (Enter or Esc
@@ -263,13 +269,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
     of its line that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
-    `dim` (secondary text, comments, setting names, hints, borders and
-    dotted lines), `info` (links, link marks, info lines), `highlight`
-    (hover), `selection` (selected text, an active scrollbar thumb) and
-    `important` (destructive actions). Everything is drawn in exactly
+    `dim` (secondary text, comments, setting names, hints), `border`
+    (borders, frames, rules and dotted lines; a light grey with a slight
+    cream tint, between `surface` and `dim`), `info` (links, link marks,
+    info lines), `selection` (selected text and anything hovered, such as
+    a scrollbar thumb or a gutter mark; it absorbed the former
+    `highlight`) and `important` (destructive actions). Everything is drawn in exactly
     these colors, with no tints or transparency; only glyph edges are
-    antialiased. The former `control` color is gone; a stored value for
-    it is ignored. Colors are reused
+    antialiased. The former `control` and `highlight` colors are gone;
+    stored values for them are ignored. Colors are reused
     across roles where contrast allows; `dim` replaced the former `faint`.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.

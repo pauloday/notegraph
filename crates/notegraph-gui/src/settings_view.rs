@@ -14,8 +14,8 @@ use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
 use crate::overlay::{Confirm, Picker};
 use crate::view::{
-    draw_chars, draw_scrollbar, truncate, BarPart, Fonts, Metrics, Rect, Scrollbar, PADDING,
-    SCROLLBAR,
+    border_width, draw_chars, draw_scrollbar, truncate, BarPart, Fonts, Metrics, Rect, Scrollbar,
+    PADDING, SCROLLBAR,
 };
 
 /// Space around the style dialog's contents, in logical pixels.
@@ -261,7 +261,7 @@ impl SettingsEditor {
         self.drawn.bar = (range > 0.0).then(|| Scrollbar::new(track, self.scroll, range, view, m));
         if let Some(bar) = &self.drawn.bar {
             let active = self.bar_held || self.hover == SettingsHit::Scrollbar(BarPart::Thumb);
-            draw_scrollbar(canvas, theme, bar, active);
+            draw_scrollbar(canvas, theme, bar, active, border_width(m));
         }
         self.drawn.x = x;
         self.drawn.origin = top - self.scroll;
@@ -399,7 +399,7 @@ impl SettingsEditor {
         let title = truncate(title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
-        canvas.fill_rect(0, rule_y, width as i32, 1, theme.dim.0);
+        canvas.fill_rect(0, rule_y, width as i32, 1, theme.border.0);
     }
 }
 
@@ -480,7 +480,13 @@ impl StyleDialog {
             h,
         };
         r.fill(canvas, theme.background.0);
-        canvas.stroke_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32, theme.dim.0);
+        canvas.stroke_rect(
+            r.x as i32,
+            r.y as i32,
+            r.w as i32,
+            r.h as i32,
+            theme.border.0,
+        );
         let (x, mut top) = (r.x + pad, r.y + pad);
         draw_chars(canvas, &mut fonts.regular, m, TITLE, x, top, theme.text.0);
         top += 2.0 * row;
@@ -551,7 +557,7 @@ fn draw_swatch(
             draw_line(canvas, x, y + h - 1, x + w - 1, y, theme.dim.0);
         }
     }
-    canvas.stroke_rect(x, y, w, h, theme.dim.0);
+    canvas.stroke_rect(x, y, w, h, theme.border.0);
 }
 
 /// A one-pixel line between two points (Bresenham).
@@ -643,7 +649,10 @@ mod tests {
         editor.draw(&mut canvas, &mut fonts, &m, &theme, size, true, "Mono");
         let bar = editor.scrollbar().expect("a bar");
         assert_eq!(bar.track.right(), w as f32);
-        let (x, y) = (bar.thumb.x + 1.0, bar.thumb.y + 1.0);
+        let (x, y) = (
+            bar.thumb.x + bar.thumb.w / 2.0,
+            bar.thumb.y + bar.thumb.h / 2.0,
+        );
         assert_eq!(editor.hit(x, y, &m), SettingsHit::Scrollbar(BarPart::Thumb));
         assert_eq!(pixels[y as usize * w + x as usize], theme.surface.0);
         editor.set_scroll(bar.scroll_for(bar.track.bottom()));

@@ -50,7 +50,10 @@ const LABEL_PAD: f32 = 4.0;
 const BAR_MARGIN: f32 = 2.0;
 pub(crate) const SCROLLBAR: f32 = 14.0;
 const MIN_THUMB: f32 = 28.0;
-const INFO_LINE_WIDTH: f32 = 3.0;
+const INFO_LINE_WIDTH: f32 = 2.0;
+/// Thickness of a border where the surface meets the background: the
+/// same as an info line, which is drawn over it.
+const BORDER_WIDTH: f32 = INFO_LINE_WIDTH;
 /// Space between an info line and the marks inside the gutter.
 const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dots (and gaps) of the lines above and below a mark.
@@ -402,6 +405,25 @@ fn fill_heights(wants: &[(f32, f32)], space: f32) -> Vec<f32> {
     heights.iter().map(|h| h.floor()).collect()
 }
 
+/// The parts of `top..bottom` outside every span in `gaps`.
+fn runs_outside(top: f32, bottom: f32, gaps: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut gaps = gaps.to_vec();
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs = Vec::new();
+    let mut y = top;
+    for (start, end) in gaps {
+        if start > y {
+            runs.push((y, start.min(bottom)));
+        }
+        y = y.max(end);
+    }
+    if y < bottom {
+        runs.push((y, bottom));
+    }
+    runs.retain(|r| r.1 > r.0);
+    runs
+}
+
 /// Width of a label box `columns` wide, frame included.
 fn label_width(columns: usize, m: &Metrics) -> f32 {
     columns as f32 * m.advance + 2.0 * m.px(LABEL_PAD)
@@ -412,6 +434,11 @@ fn label_width(columns: usize, m: &Metrics) -> f32 {
 fn bar_height(label_h: f32, m: &Metrics) -> f32 {
     let single = m.line_height + 2.0 * m.px(LABEL_PAD);
     (label_h.max(single) + 2.0 * m.px(BAR_MARGIN)).round()
+}
+
+/// Thickness of a border; see [`BORDER_WIDTH`].
+pub(crate) fn border_width(m: &Metrics) -> f32 {
+    m.px(BORDER_WIDTH).max(1.0).round()
 }
 
 /// Thickness of the info line beside a linked paragraph.
@@ -1469,6 +1496,7 @@ impl Screen {
                     theme,
                     &bar,
                     *hover == Hit::Scrollbar(panel, BarPart::Thumb),
+                    border_width(scene.metrics),
                 );
             }
         }
@@ -1513,19 +1541,36 @@ impl Screen {
                 h: mark.bottom - mark.top,
                 ..gutter_part(gutter, mark.side, m)
             }
-            .fill(canvas, theme.highlight.0);
+            .fill(canvas, theme.selection.0);
         }
         let w = info_line(m);
-        // A border beside the main panel's scrollbar, as thick as the info
-        // line drawn over it.
-        if let Some(bar) = self.scrollbar(scene, Panel::Main) {
-            Rect {
-                y: bar.track.y,
-                h: bar.track.h,
-                w,
-                ..gutter
+        // Borders where the gutter meets the background: down both edges,
+        // except beside the main scrollbar's thumb and the section headers,
+        // which are surface too and join it without a seam.
+        let bw = border_width(m);
+        let thumb = self
+            .scrollbar(scene, Panel::Main)
+            .map(|bar| (bar.thumb.y, bar.thumb.bottom()));
+        let headers: Vec<(f32, f32)> = self
+            .sections(scene, layout)
+            .iter()
+            .filter(|s| s.header.h > 0.0)
+            .map(|s| (s.header.y, s.header.bottom()))
+            .collect();
+        let edges = [
+            (gutter.x, Vec::from_iter(thumb)),
+            (gutter.right() - bw, headers),
+        ];
+        for (x, gaps) in edges {
+            for (top, bottom) in runs_outside(gutter.y, gutter.bottom(), &gaps) {
+                Rect {
+                    x,
+                    y: top,
+                    w: bw,
+                    h: bottom - top,
+                }
+                .fill(canvas, theme.border.0);
             }
-            .fill(canvas, theme.dim.0);
         }
         let lines = [
             (gutter.x, self.main_info_spans(scene, layout)),
@@ -1563,7 +1608,7 @@ impl Screen {
             across.clip(canvas);
             let (x0, x1) = (across.x as i32, across.right() as i32);
             for y in [mark.top, mark.bottom - 1.0] {
-                canvas.dotted_hline(x0, x1, y as i32, dot, theme.dim.0);
+                canvas.dotted_hline(x0, x1, y as i32, dot, theme.border.0);
             }
             canvas.reset_clip();
         }
@@ -1608,7 +1653,7 @@ impl Screen {
             }
             panel.clip(canvas);
             if *hover == Hit::Section(i) && !section.expanded {
-                r.fill(canvas, theme.highlight.0);
+                r.fill(canvas, theme.selection.0);
             }
             if section.header.h > 0.0 {
                 let label_w = labels
@@ -1635,13 +1680,6 @@ impl Screen {
                     pins.push((hit, visible));
                 }
             }
-            canvas.fill_rect(
-                r.x as i32,
-                r.bottom() as i32 - 1,
-                r.w as i32,
-                1,
-                theme.dim.0,
-            );
             canvas.reset_clip();
             if section.expanded {
                 if let Some((frame, page, text)) = self.editor(scene, Pane::Section) {
@@ -1678,7 +1716,13 @@ impl Screen {
             };
             visible.clip(canvas);
             r.fill(canvas, theme.background.0);
-            canvas.stroke_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32, theme.dim.0);
+            canvas.stroke_rect(
+                r.x as i32,
+                r.y as i32,
+                r.w as i32,
+                r.h as i32,
+                theme.border.0,
+            );
             let area = label.area(m);
             let area = TextArea {
                 clip: area.clip.intersect(&visible),
@@ -1821,6 +1865,24 @@ fn draw_section_header(
     label_w: f32,
 ) {
     header.fill(canvas, theme.surface.0);
+    // Borders against the background above, below and to the right (the
+    // scrollbar's track); the left joins the gutter.
+    let bw = border_width(m);
+    for edge in [
+        Rect { h: bw, ..header },
+        Rect {
+            y: header.bottom() - bw,
+            h: bw,
+            ..header
+        },
+        Rect {
+            x: header.right() - bw,
+            w: bw,
+            ..header
+        },
+    ] {
+        edge.fill(canvas, theme.border.0);
+    }
     let pad = m.px(SECTION_PAD);
     let top = header.y + (header.h - m.line_height) / 2.0;
     let (title, untitled) = header_title(page, header, label_w, m);
@@ -1878,13 +1940,19 @@ fn draw_top_bar(
 ) -> Option<(Hit, Rect)> {
     let (m, theme) = (scene.metrics, scene.theme);
     top.fill(canvas, theme.surface.0);
-    canvas.fill_rect(
-        top.x as i32,
-        top.bottom() as i32 - 1,
-        top.w as i32,
-        1,
-        theme.dim.0,
-    );
+    // A border along the bottom, except over the gutter, which joins it.
+    let bw = border_width(m);
+    let gutter = scene.layout().gutter;
+    let rule = (top.bottom() - bw, gutter.x, gutter.right());
+    for (x0, x1) in [(top.x, rule.1), (rule.2, top.right())] {
+        Rect {
+            x: x0,
+            y: rule.0,
+            w: x1 - x0,
+            h: bw,
+        }
+        .fill(canvas, theme.border.0);
+    }
     if scene.expanded_link().is_none() {
         let text = NOT_LINKED;
         let x = (top.w - fonts.italic.width(text)) / 2.0;
@@ -1915,15 +1983,35 @@ fn draw_top_bar(
 }
 
 /// A blocky scrollbar: a background track and a surface thumb, in the
-/// selection color while hovered or dragged.
-pub(crate) fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, active: bool) {
+/// selection color while hovered or dragged. The thumb has a border
+/// `border` thick on its left, top and bottom; its right side is left
+/// open, so beside the gutter the two join without a seam.
+pub(crate) fn draw_scrollbar(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    bar: &Scrollbar,
+    active: bool,
+    border: f32,
+) {
     bar.track.fill(canvas, theme.background.0);
     let thumb = if active {
         theme.selection.0
     } else {
         theme.surface.0
     };
-    bar.thumb.fill(canvas, thumb);
+    let t = bar.thumb;
+    t.fill(canvas, thumb);
+    for edge in [
+        Rect { w: border, ..t },
+        Rect { h: border, ..t },
+        Rect {
+            y: t.bottom() - border,
+            h: border,
+            ..t
+        },
+    ] {
+        edge.fill(canvas, theme.border.0);
+    }
 }
 
 /// `text` cut to `max` chars, ending in an ellipsis if shortened.
@@ -2065,9 +2153,9 @@ mod tests {
         assert_eq!(one.main_bar.x, one.main.right());
         assert_eq!(one.gutter.x, one.main_bar.right());
         assert_eq!(one.gutter.right(), 1000.0);
-        // Five columns, and a strip for an info line (3) and its gap (4)
+        // Five columns, and a strip for an info line (2) and its gap (4)
         // on each side.
-        assert_eq!(one.gutter.w, 50.0 + 2.0 * 7.0);
+        assert_eq!(one.gutter.w, 50.0 + 2.0 * 6.0);
         assert_eq!((one.right, one.right_bar, one.top), (None, None, None));
 
         let two = Layout::new(1000.0, 500.0, true, 0.0, &m);
@@ -2325,7 +2413,7 @@ mod tests {
         assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
         let layout = scene.layout();
         let (gutter, w) = (layout.gutter, scene.width);
-        assert!(!any_in(&pixels, w, gutter, theme.highlight.0), "no marks");
+        assert!(!any_in(&pixels, w, gutter, theme.selection.0), "no marks");
         let first = screen.bands(&scene, Pane::Primary)[1];
         let spans = screen.main_info_spans(&scene, &layout);
         assert_eq!(spans.len(), 1);
@@ -2368,19 +2456,19 @@ mod tests {
             &pixels,
             w,
             at(gutter.x + edge + 1.0, y),
-            theme.highlight.0
+            theme.selection.0
         ));
         assert!(!any_in(
             &pixels,
             w,
             at(gutter.x + 1.0, y),
-            theme.highlight.0
+            theme.selection.0
         ));
         assert!(!any_in(
             &pixels,
             w,
             at(gutter.right() - 2.0, y),
-            theme.highlight.0
+            theme.selection.0
         ));
         // The marks stay in the gutter: dotted lines bound them instead.
         let inside = Rect {
@@ -2388,18 +2476,18 @@ mod tests {
             h: mark.bottom - mark.top - 4.0,
             ..layout.main
         };
-        assert!(!any_in(&pixels, w, inside, theme.highlight.0));
+        assert!(!any_in(&pixels, w, inside, theme.selection.0));
         let edge = Rect {
             y: mark.top,
             h: 1.0,
             ..layout.main
         };
-        assert!(any_in(&pixels, w, edge, theme.dim.0), "dotted line");
+        assert!(any_in(&pixels, w, edge, theme.border.0), "dotted line");
         assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
     }
 
     #[test]
-    fn scrollbars_use_surface_on_background_and_selection_when_active() {
+    fn scrollbars_have_a_bordered_surface_thumb_on_a_background_track() {
         let mut pixels = vec![0; 40 * 40];
         let theme = Theme::default();
         let bar = Scrollbar {
@@ -2417,13 +2505,19 @@ mod tests {
             },
             range: 30.0,
         };
+        let at = |x: usize, y: usize| y * 40 + x;
         let mut canvas = Canvas::new(&mut pixels, 40, 40);
-        draw_scrollbar(&mut canvas, &theme, &bar, false);
-        assert_eq!(pixels[0], theme.surface.0);
-        assert_eq!(pixels[20 * 40], theme.background.0);
+        draw_scrollbar(&mut canvas, &theme, &bar, false, 2.0);
+        assert_eq!(pixels[at(5, 5)], theme.surface.0);
+        assert_eq!(pixels[at(5, 20)], theme.background.0);
+        // A border on the left, top and bottom; the right side is open.
+        assert_eq!(pixels[at(0, 5)], theme.border.0);
+        assert_eq!(pixels[at(5, 0)], theme.border.0);
+        assert_eq!(pixels[at(5, 9)], theme.border.0);
+        assert_eq!(pixels[at(9, 5)], theme.surface.0);
         let mut canvas = Canvas::new(&mut pixels, 40, 40);
-        draw_scrollbar(&mut canvas, &theme, &bar, true);
-        assert_eq!(pixels[0], theme.selection.0);
+        draw_scrollbar(&mut canvas, &theme, &bar, true, 2.0);
+        assert_eq!(pixels[at(5, 5)], theme.selection.0);
     }
 
     #[test]
@@ -2492,32 +2586,74 @@ mod tests {
     }
 
     #[test]
-    fn the_scrollbar_border_is_only_beside_the_scrollbar() {
+    fn runs_outside_skips_the_gaps() {
+        assert_eq!(runs_outside(0.0, 100.0, &[]), [(0.0, 100.0)]);
+        assert_eq!(
+            runs_outside(0.0, 100.0, &[(60.0, 70.0), (10.0, 20.0)]),
+            [(0.0, 10.0), (20.0, 60.0), (70.0, 100.0)]
+        );
+        assert_eq!(runs_outside(0.0, 100.0, &[(-5.0, 120.0)]), []);
+    }
+
+    #[test]
+    fn the_gutter_is_bordered_where_it_meets_the_background() {
         let (mut doc, root, _) = linked_document(&["first"]);
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(Cursor { line: 1, col: 5 });
+        page.insert(&"\nmore".repeat(80));
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let border = |pixels: &[u32], scene: &Scene| {
-            let gutter = scene.layout().gutter;
-            let edge = Rect {
-                w: info_line(&m),
-                ..gutter
-            };
-            any_in(pixels, scene.width, edge, theme.dim.0)
-        };
-        {
-            let ws = workspace(&doc, &root);
-            let scene = scene(&doc, &ws, &m, &theme);
-            let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
-            assert!(!border(&pixels, &scene), "no scrollbar, no border");
-        }
-        doc.page_mut(&root).unwrap().insert(&"\nmore".repeat(80));
-        let ws = workspace(&doc, &root);
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-        assert!(screen.scrollbar(&scene, Panel::Main).is_some());
-        assert!(border(&pixels, &scene));
+        let layout = scene.layout();
+        let gutter = layout.gutter;
+        let bw = border_width(&m);
+        let thumb = screen.scrollbar(&scene, Panel::Main).unwrap().thumb;
+        let left = |y: f32| Rect {
+            x: gutter.x,
+            y,
+            w: bw,
+            h: 1.0,
+        };
+        let w = scene.width;
+        assert!(
+            !any_in(&pixels, w, left(thumb.y + 5.0), theme.border.0),
+            "the thumb joins it"
+        );
+        assert!(
+            any_in(&pixels, w, left(thumb.bottom() + 5.0), theme.border.0),
+            "the track does not"
+        );
+        // The thumb is bordered except on the gutter's side.
+        let thumb_left = Rect { w: bw, ..thumb };
+        assert!(any_in(&pixels, w, thumb_left, theme.border.0));
+        let section = &screen.sections(&scene, &layout)[0];
+        let right = |y: f32| Rect {
+            x: gutter.right() - bw,
+            y,
+            w: bw,
+            h: 1.0,
+        };
+        let header = section.header;
+        let mid = header.y + header.h / 2.0;
+        assert!(
+            !any_in(&pixels, w, right(mid), theme.border.0),
+            "the header joins it"
+        );
+        let below = header.bottom() + 5.0;
+        assert!(any_in(&pixels, w, right(below), theme.border.0));
+        // The header is bordered above and below.
+        let rule = Rect {
+            h: bw,
+            x: header.x + 20.0,
+            w: 10.0,
+            ..header
+        };
+        assert!(any_in(&pixels, w, rule, theme.border.0));
     }
 
     #[test]
@@ -2663,7 +2799,7 @@ mod tests {
         assert!(pixels.contains(&theme.info.0), "the info line and button");
         assert!(pixels.contains(&theme.selection.0), "selection is drawn");
         assert!(pixels.contains(&theme.dim.0), "label boxes, dots");
-        assert!(pixels.contains(&theme.highlight.0), "the hovered band");
+        assert!(pixels.contains(&theme.selection.0), "the hovered band");
     }
 
     #[test]

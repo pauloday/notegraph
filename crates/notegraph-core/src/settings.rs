@@ -72,14 +72,15 @@ pub struct Theme {
     /// Text and the cursor.
     pub text: Color,
     /// Secondary text: context paragraphs, comments, setting names,
-    /// placeholders; also borders, rules and dotted lines.
+    /// placeholders.
     pub dim: Color,
+    /// Borders, rules and dotted lines: wherever the surface meets the
+    /// background, and the frames of boxes.
+    pub border: Color,
     /// Information drawn for the user: links, the `+link` buttons and the
     /// line beside a linked paragraph.
     pub info: Color,
-    /// Hovered items.
-    pub highlight: Color,
-    /// Selected text, and a scrollbar thumb while hovered or dragged.
+    /// Selected text and hovered items, such as a scrollbar thumb.
     pub selection: Color,
     /// Destructive actions, such as deleting a note.
     pub important: Color,
@@ -92,9 +93,9 @@ impl Default for Theme {
             surface: Color::rgb(0xf3, 0xf3, 0xf1),
             text: Color::rgb(0x20, 0x20, 0x20),
             dim: Color::rgb(0x70, 0x70, 0x70),
+            border: Color::rgb(0xd9, 0xd6, 0xcc),
             info: Color::rgb(0x3d, 0x6f, 0xc4),
-            highlight: Color::rgb(0xe6, 0xee, 0xf9),
-            selection: Color::rgb(0xc4, 0xd7, 0xf5),
+            selection: Color::rgb(0xd5, 0xe2, 0xf7),
             important: Color::rgb(0xc0, 0x39, 0x2b),
         }
     }
@@ -114,12 +115,13 @@ macro_rules! color_keys {
 
 /// The color settings, in file order.
 pub const COLORS: &[ColorKey] =
-    color_keys![background, surface, text, dim, info, highlight, selection, important,];
+    color_keys![background, surface, text, dim, border, info, selection, important,];
 
 const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
-secondary text, comments and borders. info: links and link marks.
-Hovered items use highlight; destructive actions use important.
+secondary text and comments. border: borders and rules. info: links
+and link marks. Hovered and selected items use selection; destructive
+actions use important.
 ";
 
 /// What a known setting holds, which decides how the editor shows it.
