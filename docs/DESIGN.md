@@ -509,7 +509,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   while the map shows, so panning only works out the newly exposed ones,
   and are dropped when it closes. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
-  through `layout_with` so each note is as tall as what it shows), one
+  through `layout_with`, each note's slot as tall as the note at full
+  size, whatever the zoom shows of it, so zooming only scales where
+  notes are and never rearranges them), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
