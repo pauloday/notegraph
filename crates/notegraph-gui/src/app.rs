@@ -72,7 +72,7 @@ struct Gui {
 enum Purpose {
     /// Open the chosen note (the index).
     Open,
-    /// Link this paragraph (page, line) to a paragraph of the chosen note.
+    /// Link this paragraph (page, line) to the chosen note.
     Link((NodeId, usize)),
 }
 
@@ -98,12 +98,6 @@ enum Mode {
     PickNote {
         picker: Box<Picker>,
         purpose: Purpose,
-    },
-    /// `page` is shown in the right panel: clicking one of its paragraphs
-    /// links it to `from`; any other click cancels.
-    Picking {
-        from: (NodeId, usize),
-        page: NodeId,
     },
     Settings(Box<SettingsEditor>),
 }
@@ -366,7 +360,7 @@ impl App {
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 dialog.draw(&mut canvas, fonts, m, theme, (w, h))
             }
-            Mode::Normal | Mode::Picking { .. } => {}
+            Mode::Normal => {}
         }
         if let Some((message, _)) = &self.status {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
@@ -592,6 +586,10 @@ impl App {
     /// a double-click selects a word.
     fn click_text(&mut self, pane: Pane, cursor: Cursor, now: Instant) {
         self.leave_label();
+        // Leaving the expanded section collapses it.
+        if pane == Pane::Primary && self.expanded.is_some() {
+            self.collapse();
+        }
         self.focus = Focus::Pane(pane);
         let double = self.is_double_click(Target::Pane(pane), cursor, now);
         let shift = self.modifiers.shift_key();
@@ -694,12 +692,14 @@ impl App {
         }
         match hit {
             Hit::Text { pane, cursor } => self.click_text(pane, cursor, now),
-            Hit::Band(line) => self.start_add_link(line, now),
-            Hit::MainParagraph(line) => self.toggle_main_link(line, now),
+            Hit::Band { side, line } if self.expanded.is_some() => {
+                self.move_link_end(side, line, now)
+            }
+            Hit::Band { line, .. } => self.start_add_link(line, now),
             Hit::Section(index) => self.expand(index, now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
-            Hit::Pick(_) | Hit::Nothing => self.after_input(now),
+            Hit::Nothing => self.after_input(now),
         }
     }
 
@@ -812,7 +812,7 @@ impl App {
                 dialog.hover = button;
                 button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
             }
-            Mode::Normal | Mode::Picking { .. } => {
+            Mode::Normal => {
                 let hover = self.screen.hit(&self.scene(), x, y);
                 let icon = match hover {
                     Hit::Text { .. } | Hit::Label { .. } => CursorIcon::Text,
@@ -835,7 +835,7 @@ impl App {
             MouseScrollDelta::PixelDelta(pos) => -pos.y as f32,
         };
         let picker = match &mut self.mode {
-            Mode::Normal | Mode::Picking { .. } => None,
+            Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
             Mode::Settings(editor) => match &mut editor.picker {
                 Some((_, picker)) => Some(picker),
@@ -904,24 +904,6 @@ impl App {
                     None => {}
                 }
             }
-            Mode::Picking { from, page } => {
-                // Only a paragraph of the shown note is a choice; anything
-                // else cancels.
-                self.mode = Mode::Picking {
-                    from: from.clone(),
-                    page: page.clone(),
-                };
-                let hit = self.screen.hit(&self.scene(), x, y);
-                self.mode = Mode::Normal;
-                match hit {
-                    Hit::Pick(line) => self.pick(from, &page, line, now),
-                    Hit::Scrollbar(panel, part) => {
-                        self.mode = Mode::Picking { from, page };
-                        self.scrollbar_press(panel, part);
-                    }
-                    _ => {}
-                }
-            }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
         }
         self.blink.restart(now);
@@ -974,12 +956,6 @@ impl App {
                 PickerKey::Close => {}
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
-            picking @ Mode::Picking { .. } => {
-                // Escape cancels; other keys are ignored.
-                if !escape {
-                    self.mode = picking;
-                }
-            }
             Mode::Settings(editor) => self.settings_key(editor, event),
         }
         self.blink.restart(now);
@@ -1003,17 +979,13 @@ struct SceneParts<'a> {
 /// What the panels show, from the app's state.
 fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
     let primary = parts.workspace.primary();
-    let (picking, highlight) = match parts.mode {
-        Mode::Picking { from, page } => {
-            let highlight = (Some(&from.0) == primary).then_some(from.1);
-            (Some(page), highlight)
-        }
+    let highlight = match parts.mode {
         // The paragraph being linked stays marked while its note is chosen.
         Mode::PickNote {
             purpose: Purpose::Link((page, line)),
             ..
-        } if Some(page) == primary => (None, Some(*line)),
-        _ => (None, None),
+        } if Some(page) == primary => Some(*line),
+        _ => None,
     };
     let (width, height) = parts.size;
     Scene {
@@ -1023,9 +995,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         metrics: parts.metrics,
         width,
         height,
-        expanded: parts.expanded.filter(|_| picking.is_none()),
+        expanded: parts.expanded,
         focus: parts.focus,
-        picking,
         highlight,
         label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
             link: *link,

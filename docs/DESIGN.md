@@ -103,11 +103,16 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
-- **The gutter** beside the main panel: hovering it highlights the
-  paragraph at that height across the main panel and shows an info `+`
-  in the gutter beside it. Clicking adds a link from that paragraph (see
-  *Add link* below). Esc on a page that is still empty closes and deletes
-  it, links and all.
+- **The gutter** between the panels is five columns wide. Hovering it
+  beside a main paragraph marks that paragraph in the gutter and shows
+  an info `+link` button there; clicking adds a link from that paragraph
+  (see *Add link* below). Marks never spill into the editors: dotted
+  `control` lines run across the editor above and below a marked
+  paragraph instead. An info line at the gutter's right edge runs beside
+  each section's linked text: only beside rows of text (a whole-note link
+  covers its title and every paragraph that is not empty, broken at blank
+  lines). Esc on a page that is still empty closes and deletes it, links
+  and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
   in settings) is a text link: info color, italic by default,
@@ -120,44 +125,52 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph). Order: title-only pages linked to the paragraph, then those
   linked to the page, then other pages linked to the paragraph, then to
   the page. Two links that would show the same paragraph share one
-  section, the first in that order. Sections split the height evenly, but are never shorter than
-  their linked paragraph: the panel scrolls instead. A section shows the
-  linked page's title, then its linked paragraph centred, with as much of
-  the surrounding page in dim text as fits.
-- **Labels.** Each section has a label box in the gutter, level with its
-  linked paragraph, with an even `control` border. An info bar runs
-  down the gutter's edge beside the linked paragraph and turns under the
-  box at a right angle, tying the label to its section. When the section
-  shows a whole note (a link to its title), the bar runs the full height
-  of the section and the box sits in its middle. It starts 4 characters wide and one line tall, grows to
-  30 characters, then wraps; the gutter is as wide as the widest label.
-  Clicking the box edits the label (Enter or Esc stops). While a section
-  is expanded only its label is shown. Longer labels
-  are allowed, just not designed for: they belong in a paragraph.
+  section, the first in that order. A section is as tall as its note
+  (below the title) up to an even share of the panel, but never shorter
+  than its linked paragraph: the panel scrolls instead. The sections are
+  stacked in the middle of the panel, so a single one sits in its centre.
+  A section shows a header with the linked page's title, then its linked
+  paragraph centred, with as much of the surrounding page in dim text as
+  fits.
+- **Labels.** A section's label box follows its title in the header, with
+  an even `control` border. It starts 4 characters wide and one line
+  tall, grows to 30 characters (or half the header), then wraps and the
+  header grows with it. Clicking the box edits the label (Enter or Esc
+  stops). Longer labels are allowed, just not designed for: they belong
+  in a paragraph.
 - Clicking a section **expands** it into an editor for that page with the
-  cursor at the end of its linked paragraph; the other sections shrink to
-  a header line. While expanded, the main panel steps back: it turns the
-  surface color, under a dim italic
-  hint, "Editing linked note, Esc to exit". Main paragraphs linked to the section's
-  current paragraph are tinted red: clicking one removes that link (after
-  confirmation if it has a label); while the main title is linked the
-  whole note is red and a click anywhere in it removes that link. Clicking
-  any other main paragraph links it. Removing every link leaves the note open (without a label) until Esc
-  or opening another page collapses the section.
-- **The title stands for the whole note.** Wherever a title is hovered,
-  highlighted or marked for unlinking (the main panel, the gutter, pick
-  mode), the whole note is marked.
+  cursor at the end of its linked paragraph. The main panel is left as it
+  is. The expanded section loses its header; the other sections shrink to
+  their headers. A bar appears across the top of the window with the
+  link's label box in the middle, over the gutter, bridging the two notes.
+  The right panel keeps following the link's main paragraph rather than
+  the main cursor.
+  - Each side of the gutter marks its end of the link: three columns on
+    the left beside the main paragraph, three on the right beside the
+    section's (overlapping in the middle column), with dotted lines across
+    each editor. A link to a title marks the whole note.
+  - Hovering either side of the gutter beside a paragraph marks it with a
+    `+` in the middle of its three columns; clicking moves the link's end
+    on that side there, keeping its label. The whole note is chosen only
+    by the title's gutter. Over the linked end itself the button is `-`:
+    clicking removes the link (after confirmation if it has a label). The
+    note stays open, the top bar says "not linked", and a click on either
+    side links it again.
+  - Clicking the main panel (leaving the section), Esc or opening another
+    page collapses the section.
+- **The title stands for the whole note.** Wherever a title is hovered
+  or marked in the gutter, the whole note is marked.
 - **Index…** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+`) keeps the paragraph highlighted, then asks
+- **Add link** (the gutter `+link`) keeps the paragraph marked, then asks
   for a page in a picker (most recently edited first). The field has no
   prompt; while empty it shows a dim italic hint, "Enter: new note, titled
   as typed · Tab completes". Enter on text matching no page (or on an
   empty field) creates a new page with that title, linked as a whole to
-  the paragraph, and opens it. Otherwise the chosen page appears in the right panel in pick mode: clicking one of its
-  paragraphs links it (its title links the whole page) and shows the new
-  section, scrolled into view; any other click cancels and restores the
-  right panel.
+  the paragraph, and opens it. Otherwise the paragraph is linked to the
+  whole chosen page (or keeps its link if it already has one into it),
+  and that section opens expanded, as above: a click in the gutter beside
+  one of its paragraphs moves the link there.
 - **Empty notes are not kept.** A page with no text is
   deleted (with any link to it) when another page replaces it in the
   editor, and is never written to the file.

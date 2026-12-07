@@ -1,6 +1,6 @@
 //! Links in the app: adding a link from the gutter (pick a note, or make
-//! a new one), linking and unlinking paragraphs with a section expanded,
-//! editing labels, and the right-click menu and the note pickers.
+//! a new one), moving and removing an expanded section's link from the
+//! gutter, editing labels, and the right-click menu and the note pickers.
 
 use std::time::Instant;
 
@@ -12,9 +12,10 @@ use super::{App, Mode, Purpose, Target};
 use crate::keymap::Shortcut;
 use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
 
+use crate::view::{Expanded, Focus, Hit, Pane, Side};
+
 /// The reminder in the empty field of the picker the gutter opens.
 const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
-use crate::view::{Expanded, Focus, Hit, Pane};
 
 impl App {
     /// The paragraph under the pointer (`hit`), as (page, line): what the
@@ -27,7 +28,14 @@ impl App {
                 let page = scene.page_in(*pane)?.id().clone();
                 Some((page, cursor.line))
             }
-            Hit::Band(line) | Hit::MainParagraph(line) => Some((primary, *line)),
+            Hit::Band {
+                side: Side::Main,
+                line,
+            } => Some((primary, *line)),
+            Hit::Band {
+                side: Side::Section,
+                line,
+            } => Some((scene.page_in(Pane::Section)?.id().clone(), *line)),
             Hit::Section(index) => {
                 let c = self.screen.section(&scene, *index)?;
                 Some((c.page, c.line))
@@ -141,11 +149,7 @@ impl App {
                 }
                 match purpose {
                     Purpose::Open => self.open_page(&page, now),
-                    Purpose::Link(from) => {
-                        self.screen.start_picking();
-                        self.mode = Mode::Picking { from, page };
-                        self.after_input(now);
-                    }
+                    Purpose::Link(from) => self.link_whole(from, &page, now),
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
@@ -153,23 +157,63 @@ impl App {
         }
     }
 
-    /// Links `from` to paragraph `line` of `page`, which was picked for
-    /// it, and shows the new link's section.
-    pub(super) fn pick(&mut self, from: (NodeId, usize), page: &NodeId, line: usize, now: Instant) {
+    /// Links main paragraph `from` to the whole of `page` and expands that
+    /// section: a click in the gutter beside one of its paragraphs then
+    /// moves the link there. A paragraph already linked into `page` keeps
+    /// that link, which is expanded instead.
+    fn link_whole(&mut self, from: (NodeId, usize), page: &NodeId, now: Instant) {
         let document = &mut self.file.document;
-        let Some(link) = document.add_link((&from.0, from.1), (page, line), "") else {
-            return;
+        let existing = document
+            .connections(&from.0, from.1)
+            .into_iter()
+            .find(|c| c.page == *page);
+        let (link, line) = match existing {
+            Some(c) => (c.link, c.line),
+            None => match document.add_link((&from.0, from.1), (page, 0), "") {
+                Some(link) => (link, 0),
+                None => return,
+            },
         };
-        // The right panel follows the primary cursor's paragraph.
-        if self.workspace.primary() == Some(&from.0) {
-            if let Some(p) = document.page_mut(&from.0) {
-                let col = p.buffer().line_len(from.1);
-                p.set_cursor(Cursor { line: from.1, col });
-            }
+        self.leave_label();
+        self.expanded = Some(Expanded {
+            page: page.clone(),
+            link: Some(link),
+            main_line: from.1,
+            line,
+        });
+        self.sync_expanded();
+        if let Some(p) = self.file.document.page_mut(page) {
+            let col = p.buffer().line_len(line);
+            p.set_cursor(Cursor { line, col });
         }
-        self.collapse();
+        self.focus = Focus::Pane(Pane::Section);
         self.screen.reveal = Some(link);
         self.changed(now);
+    }
+
+    /// Reads the expanded link's ends back from the document: linking can
+    /// widen an end to its whole note.
+    fn sync_expanded(&mut self) {
+        let Some(primary) = self.workspace.primary().cloned() else {
+            return;
+        };
+        let document = &self.file.document;
+        let Some(expanded) = &mut self.expanded else {
+            return;
+        };
+        let Some(link) = expanded.link.and_then(|l| document.link(l)) else {
+            return;
+        };
+        for end in &link.ends {
+            let Some(line) = document.line_of(end) else {
+                continue;
+            };
+            if end.page == primary {
+                expanded.main_line = line;
+            } else if end.page == expanded.page {
+                expanded.line = line;
+            }
+        }
     }
 
     /// A new note titled `title` (possibly empty), linked as a whole to
@@ -186,58 +230,84 @@ impl App {
         self.open_page(&target, now);
     }
 
-    /// A click on main paragraph `line` while a section is expanded: links
-    /// it to the section's current paragraph, or unlinks them (asking
-    /// first if the link has a label). While the whole main note is
-    /// linked, any paragraph unlinks it.
-    pub(super) fn toggle_main_link(&mut self, line: usize, now: Instant) {
-        let scene = self.scene();
-        let (Some(primary), Some(section)) = (scene.primary(), scene.page_in(Pane::Section)) else {
+    /// A click in the gutter beside paragraph `line` of `side` while a
+    /// section is expanded: moves the expanded link's end on that side
+    /// there (its title: the whole note), keeping its label. If the link
+    /// already ends there, removes it instead (asking first if it has a
+    /// label); the section stays open, and a later click links it again.
+    pub(super) fn move_link_end(&mut self, side: Side, line: usize, now: Instant) {
+        let (Some(primary), Some(expanded)) =
+            (self.workspace.primary().cloned(), self.expanded.clone())
+        else {
             return;
         };
-        let (primary, other) = (primary.id().clone(), section.id().clone());
-        let other_line = section.cursor().line;
         let document = &mut self.file.document;
-        let other_end = (&other, other_line);
-        // A link from the main title covers (and turns red) every main
-        // paragraph, so clicking any of them removes it.
-        let link = document
-            .link_between((&primary, line), other_end)
-            .or_else(|| document.link_between((&primary, 0), other_end));
-        match link {
-            Some(link) => {
-                let label = document.link(link).map_or("", |l| l.label.trim());
-                if label.is_empty() {
-                    document.remove_link(link);
-                    self.settle();
-                } else {
-                    let lines = vec![
-                        "Remove this link?".to_owned(),
-                        format!("Its label \u{201c}{label}\u{201d} goes too."),
-                    ];
-                    let dialog = Confirm::new(lines, "Remove");
-                    self.mode = Mode::ConfirmUnlink { dialog, link };
-                }
-            }
-            None => {
-                document.add_link((&primary, line), (&other, other_line), "");
-            }
+        let link = expanded.link.filter(|&l| document.link(l).is_some());
+        let (mut main_line, mut other_line) = (expanded.main_line, expanded.line);
+        let end = match side {
+            Side::Main => &mut main_line,
+            Side::Section => &mut other_line,
+        };
+        if let Some(link) = link.filter(|_| *end == line) {
+            self.remove_link(link, now);
+            return;
         }
+        *end = line;
+        let label = link
+            .and_then(|l| document.remove_link(l))
+            .map(|l| l.label)
+            .unwrap_or_default();
+        let moved = document.add_link((&primary, main_line), (&expanded.page, other_line), &label);
+        self.expanded = Some(Expanded {
+            link: moved,
+            main_line,
+            line: other_line,
+            ..expanded
+        });
+        self.sync_expanded();
+        self.screen.reveal = moved;
+        self.settle();
         self.changed(now);
+    }
+
+    /// Removes `link`, asking first if it has a label.
+    fn remove_link(&mut self, link: LinkId, now: Instant) {
+        let label = self
+            .file
+            .document
+            .link(link)
+            .map_or(String::new(), |l| l.label.trim().to_owned());
+        if label.is_empty() {
+            self.unlink(link, now);
+        } else {
+            let lines = vec![
+                "Remove this link?".to_owned(),
+                format!("Its label \u{201c}{label}\u{201d} goes too."),
+            ];
+            let dialog = Confirm::new(lines, "Remove");
+            self.mode = Mode::ConfirmUnlink { dialog, link };
+            self.request_redraw();
+        }
     }
 
     /// Removes `link`, after confirmation.
     pub(super) fn unlink(&mut self, link: LinkId, now: Instant) {
         self.file.document.remove_link(link);
+        // The expanded note stays open, ready to be linked again.
+        if let Some(expanded) = self.expanded.as_mut().filter(|e| e.link == Some(link)) {
+            expanded.link = None;
+        }
         self.settle();
         self.changed(now);
     }
 
     /// Expands section `index` into an editor, with the cursor at the end
-    /// of its linked paragraph.
+    /// of its linked paragraph. The main panel is left as it is.
     pub(super) fn expand(&mut self, index: usize, now: Instant) {
         self.leave_label();
-        let Some(shown) = self.screen.section(&self.scene(), index) else {
+        let scene = self.scene();
+        let main_line = scene.current_line();
+        let Some(shown) = self.screen.section(&scene, index) else {
             return;
         };
         if let Some(p) = self.file.document.page_mut(&shown.page) {
@@ -250,6 +320,8 @@ impl App {
         self.expanded = Some(Expanded {
             page: shown.page,
             link: shown.link,
+            main_line,
+            line: shown.line,
         });
         self.focus = Focus::Pane(Pane::Section);
         self.after_input(now);
