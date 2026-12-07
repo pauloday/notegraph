@@ -25,7 +25,10 @@ pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
 pub const VIM: &str = "vim";
-pub const WALLPAPER: &str = "wallpaper";
+pub const PANEL_HELP: &str = "panel_help";
+pub const SETTINGS_BG: &str = "settings_bg";
+/// What [`SETTINGS_BG`] was called before, still read from older files.
+const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 
@@ -241,7 +244,8 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (INFO_STYLE, Kind::Style),
         (DIM_OTHERS, Kind::Bool),
         (VIM, Kind::Bool),
-        (WALLPAPER, Kind::Choice(Wallpaper::NAMES)),
+        (PANEL_HELP, Kind::Bool),
+        (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
         (BORDER_WIDTH, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
     ];
@@ -270,15 +274,17 @@ fn groups() -> Vec<Group> {
             ],
         ),
         (
-            "Dim the main note's paragraphs except the one being edited, and edit\n\
-             with vim keys (right-click, Help lists them); click a value to switch\n\
-             it.\n",
-            vec![vec![Some(DIM_OTHERS), Some(VIM)]],
+            "Dim the main note's paragraphs except the one being edited, edit with\n\
+             vim keys (right-click, Help lists them), and show the hint and help in\n\
+             the right panel while no notes are linked; click a value to switch it.\n",
+            vec![vec![Some(DIM_OTHERS), Some(VIM), Some(PANEL_HELP)]],
         ),
         (
             "The map's background: stipple, weave, bubbles, arcs, starfield,\n\
-             granite or static; click the value to pick one.\n",
-            one(WALLPAPER),
+             granite or static, or a plain color: the name of a color below\n\
+             (background, surface, text, ...) or a #rrggbb code. Click the value\n\
+             to pick one or type a color.\n",
+            one(SETTINGS_BG),
         ),
         (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
@@ -311,7 +317,8 @@ fn default_value(name: &str) -> String {
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
         VIM => defaults.vim.to_string(),
-        WALLPAPER => defaults.wallpaper.name().to_owned(),
+        PANEL_HELP => defaults.panel_help.to_string(),
+        SETTINGS_BG => defaults.wallpaper.name(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
@@ -339,10 +346,13 @@ pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
     .map(str::to_owned)
     .collect();
     let value = |name: &str| {
-        values
-            .get(name)
-            .and_then(value_text)
-            .unwrap_or_else(|| fallback(name, defaults))
+        let stored = |values: &Values| {
+            let legacy = (name == SETTINGS_BG).then(|| values.get(LEGACY_SETTINGS_BG));
+            values.get(name).or(legacy.flatten()).and_then(value_text)
+        };
+        stored(values)
+            .or_else(|| stored(defaults))
+            .unwrap_or_else(|| default_value(name))
     };
     for (comment, rows) in groups() {
         // A blank line before each commented group of settings.
@@ -430,6 +440,9 @@ pub fn store(text: &str, values: &mut Values, defaults: &Values) {
 }
 
 fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values) {
+    if s.name == SETTINGS_BG {
+        values.remove(LEGACY_SETTINGS_BG);
+    }
     {
         if s.value == fallback(s.name, defaults) {
             values.remove(s.name);
@@ -656,6 +669,8 @@ pub fn align(lines: &[String], cursor: Option<Cursor>) -> (Vec<String>, Option<C
 /// with enough randomness not to repeat visibly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Wallpaper {
+    /// One plain color.
+    Solid(Fill),
     /// Scattered dots, lines and rings in five colors.
     Stipple,
     /// Woven strands, each square turned its own way.
@@ -686,8 +701,8 @@ impl Wallpaper {
         Wallpaper::Granite,
         Wallpaper::Static,
     ];
-    /// The setting's values, in [`Wallpaper::ALL`] order.
-    pub const NAMES: &'static [&'static str] = &[
+    /// The textures' names, in [`Wallpaper::ALL`] order.
+    const TEXTURES: [&'static str; 7] = [
         "stipple",
         "weave",
         "bubbles",
@@ -696,15 +711,79 @@ impl Wallpaper {
         "granite",
         "static",
     ];
+    /// The values offered in the setting's list: the textures, then the
+    /// plainest colors. Any other color's name, or a hex code, can be
+    /// typed.
+    pub const NAMES: &'static [&'static str] = &[
+        "stipple",
+        "weave",
+        "bubbles",
+        "arcs",
+        "starfield",
+        "granite",
+        "static",
+        "background",
+        "surface",
+        "text",
+    ];
 
-    pub fn name(self) -> &'static str {
-        let i = Self::ALL.iter().position(|w| *w == self).unwrap_or(0);
-        Self::NAMES[i]
+    pub fn name(self) -> String {
+        match self {
+            Wallpaper::Solid(Fill::Named(name)) => name.to_owned(),
+            Wallpaper::Solid(Fill::Hex(color)) => color.hex(),
+            texture => {
+                let i = Self::ALL.iter().position(|w| *w == texture).unwrap_or(0);
+                Self::TEXTURES[i].to_owned()
+            }
+        }
     }
 
+    /// A texture's name, a color setting's name or a `#rrggbb` (or
+    /// `#rgb`) code; `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
-        let i = Self::NAMES.iter().position(|n| *n == text.trim())?;
-        Some(Self::ALL[i])
+        let text = text.trim();
+        if let Some(i) = Self::TEXTURES.iter().position(|n| *n == text) {
+            return Some(Self::ALL[i]);
+        }
+        let named = COLORS
+            .iter()
+            .map(|key| key.name)
+            .chain(CANVAS_COLORS)
+            .find(|name| *name == text);
+        if let Some(name) = named {
+            return Some(Wallpaper::Solid(Fill::Named(name)));
+        }
+        // Without its `#`, only a full six-digit code, so words such as
+        // "bad" are not colors.
+        let hex = text.starts_with('#') || text.len() == 6;
+        Color::parse(text)
+            .filter(|_| hex)
+            .map(|color| Wallpaper::Solid(Fill::Hex(color)))
+    }
+}
+
+/// A plain background's color: a color setting, by name, or a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    Named(&'static str),
+    Hex(Color),
+}
+
+impl Fill {
+    /// The color drawn in `theme`.
+    pub fn color(self, theme: &Theme) -> Color {
+        match self {
+            Fill::Hex(color) => color,
+            Fill::Named(name) => {
+                let mut theme = *theme;
+                let canvas = CANVAS_COLORS.iter().position(|n| *n == name);
+                match (COLORS.iter().find(|key| key.name == name), canvas) {
+                    (Some(key), _) => *(key.field)(&mut theme),
+                    (_, Some(i)) => theme.canvas[i],
+                    _ => theme.background,
+                }
+            }
+        }
     }
 }
 
@@ -772,6 +851,9 @@ pub struct Settings {
     pub dim_others: bool,
     /// Edit with vim keys, starting in normal mode.
     pub vim: bool,
+    /// Show the hint and help in the right panel while it has no
+    /// sections.
+    pub panel_help: bool,
     /// The texture the map is drawn on.
     pub wallpaper: Wallpaper,
     /// Thickness of borders and info lines, in pixels before scaling.
@@ -795,6 +877,7 @@ impl Default for Settings {
             },
             dim_others: true,
             vim: true,
+            panel_help: true,
             wallpaper: Wallpaper::default(),
             border_width: 2.0,
             gpu_rendering: false,
@@ -855,7 +938,12 @@ impl Settings {
                         settings.vim = on;
                     }
                 }
-                WALLPAPER => {
+                PANEL_HELP => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.panel_help = on;
+                    }
+                }
+                SETTINGS_BG => {
                     if let Some(wallpaper) = Wallpaper::parse(value) {
                         settings.wallpaper = wallpaper;
                     }
@@ -1319,25 +1407,22 @@ mod tests {
 
     #[test]
     fn a_choice_setting_cycles_through_its_names_by_click() {
-        let kind = kind_of(WALLPAPER).unwrap();
+        let kind = kind_of(SETTINGS_BG).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
-        assert_eq!(
-            kind.next("static").as_deref(),
-            Some("stipple"),
-            "round again"
-        );
+        assert_eq!(kind.next("static").as_deref(), Some("background"));
+        assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
         assert_eq!(Kind::Number.next("3"), None);
         for wallpaper in Wallpaper::ALL {
-            assert_eq!(Wallpaper::parse(wallpaper.name()), Some(wallpaper));
+            assert_eq!(Wallpaper::parse(&wallpaper.name()), Some(wallpaper));
         }
         let mut values = Values::new();
-        values.insert(WALLPAPER.into(), "weave".into());
+        values.insert(SETTINGS_BG.into(), "weave".into());
         let settings = Settings::from_values(&values, &Values::new());
         assert_eq!(settings.wallpaper, Wallpaper::Weave);
-        values.insert(WALLPAPER.into(), "plaid".into());
+        values.insert(SETTINGS_BG.into(), "plaid".into());
         let settings = Settings::from_values(&values, &Values::new());
         assert_eq!(
             settings.wallpaper,
@@ -1346,10 +1431,52 @@ mod tests {
         );
         assert_eq!(Wallpaper::default(), Wallpaper::Starfield);
         for dropped in ["sandstone", "stone"] {
-            values.insert(WALLPAPER.into(), dropped.into());
+            values.insert(SETTINGS_BG.into(), dropped.into());
             let settings = Settings::from_values(&values, &Values::new());
             assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
         }
+    }
+
+    #[test]
+    fn the_map_background_can_be_a_color_by_name_or_code() {
+        let theme = Theme::default();
+        let solid = |text: &str| match Wallpaper::parse(text) {
+            Some(Wallpaper::Solid(fill)) => Some(fill.color(&theme)),
+            _ => None,
+        };
+        assert_eq!(solid("surface"), Some(theme.surface));
+        assert_eq!(solid(" text "), Some(theme.text));
+        assert_eq!(solid("important"), Some(theme.important), "any color");
+        assert_eq!(solid("color_2"), Some(theme.canvas[1]));
+        assert_eq!(solid("#102030"), Some(Color(0x102030)));
+        assert_eq!(solid("102030"), Some(Color(0x102030)));
+        assert_eq!(solid("#abc"), Some(Color(0xaabbcc)));
+        assert_eq!(Wallpaper::parse("bad"), None, "a word, not a code");
+        for text in ["surface", "#102030"] {
+            assert_eq!(
+                Wallpaper::parse(text).map(Wallpaper::name).as_deref(),
+                Some(text)
+            );
+        }
+        // The list offers only the plainest colors.
+        let colors: Vec<_> = Wallpaper::NAMES
+            .iter()
+            .filter(|n| matches!(Wallpaper::parse(n), Some(Wallpaper::Solid(_))))
+            .collect();
+        assert_eq!(colors, [&"background", &"surface", &"text"]);
+    }
+
+    #[test]
+    fn the_map_background_was_once_called_wallpaper() {
+        let mut values = Values::new();
+        values.insert(LEGACY_SETTINGS_BG.into(), "weave".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        let text = view_text(Scope::File, &values, &Values::new());
+        assert!(text.contains("settings_bg: weave"));
+        store(&text.replace("weave", "arcs"), &mut values, &Values::new());
+        assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
+        assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
     }
 
     #[test]

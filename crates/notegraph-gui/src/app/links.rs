@@ -4,7 +4,6 @@
 
 use std::time::Instant;
 
-use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::window::CursorIcon;
@@ -112,7 +111,19 @@ impl App {
         };
         let colors = self.color_choices(page.as_ref(), link);
         let (width, height) = self.window_size();
-        let menu = Menu::map(&colors, x, y, width, height, &self.metrics);
+        let title = page
+            .as_ref()
+            .and_then(|id| self.file.document.page(id))
+            .map(|p| p.title().to_owned());
+        let menu = Menu::map(
+            &colors,
+            title.as_deref(),
+            x,
+            y,
+            width,
+            height,
+            &self.metrics,
+        );
         self.map = Some(view);
         self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
@@ -168,12 +179,7 @@ impl App {
             MenuAction::Paste => self.paste(now),
             MenuAction::Background => {
                 let current = self.settings.wallpaper.name();
-                let items = Wallpaper::NAMES
-                    .iter()
-                    .map(|n| PickItem::plain(*n))
-                    .collect();
-                let picker = Picker::new("choose a background", items, false, "No such background")
-                    .with_value(current);
+                let picker = super::settings_mode::background_picker(&current);
                 self.mode = Mode::PickNote {
                     picker: Box::new(picker),
                     purpose: Purpose::Wallpaper,
@@ -198,16 +204,14 @@ impl App {
                 let map = self.map.take();
                 let page = self.file.document.create_page();
                 self.open_page(&page, now);
+                // A new note is for typing into.
+                self.vim.insert();
                 if let Some(mut view) = map {
-                    // In the canvas view: centred and selected, typed
-                    // into once clicked or on Enter.
+                    // In the canvas view: centred and selected.
                     view.centre_on(&self.scene(), &page);
                     self.mode = Mode::Graph(view);
                     self.map_note = Some(page);
-                    self.map_selected = true;
-                } else {
-                    // In the editor, a new note is for typing into.
-                    self.vim.insert();
+                    self.blink.restart(now);
                 }
             }
             MenuAction::Index => {
@@ -302,8 +306,9 @@ impl App {
     /// A note was chosen in a note picker: a listed one, or a new title.
     pub(super) fn note_chosen(&mut self, purpose: Purpose, choice: Choice, now: Instant) {
         match (purpose, choice) {
-            (Purpose::Wallpaper, Choice::Item(name)) => self.set_wallpaper(&name),
-            (Purpose::Wallpaper, Choice::New(_)) => {}
+            (Purpose::Wallpaper, Choice::Item(name) | Choice::New(name)) => {
+                self.set_wallpaper(&name)
+            }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -399,6 +404,8 @@ impl App {
         }
         self.workspace.touch(&target);
         self.open_page(&target, now);
+        // Ready to type under its title.
+        self.vim.insert();
     }
 
     /// A click in the gutter beside paragraph `line` of `side` while a

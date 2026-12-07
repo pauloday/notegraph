@@ -1003,6 +1003,9 @@ pub struct Scene<'a> {
     pub label_edit: Option<LabelEdit<'a>>,
     /// Dim the main note's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// Show the hint and help in the right panel while it has no
+    /// sections; else it is left blank.
+    pub panel_help: bool,
     /// The vim mode's letter, shown at the foot of the gutter; `None`
     /// without vim keys.
     pub vim: Option<char>,
@@ -1824,7 +1827,7 @@ impl Screen {
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
         let sections = self.sections(scene, layout);
         match (sections.is_empty(), layout.right) {
-            (true, Some(right)) => {
+            (true, Some(right)) if scene.panel_help => {
                 let m = scene.metrics;
                 let rows = empty_panel_rows(empty_panel_columns(right, m)).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
@@ -2263,6 +2266,9 @@ impl Screen {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut pins = Vec::new();
         let sections = self.sections(scene, layout);
+        if sections.is_empty() && !scene.panel_help {
+            return pins;
+        }
         if sections.is_empty() {
             panel.clip(canvas);
             let pad = m.px(PADDING);
@@ -2853,6 +2859,7 @@ mod tests {
             highlight: None,
             label_edit: None,
             dim_others: false,
+            panel_help: true,
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -4645,6 +4652,17 @@ mod tests {
             .expect("too tall to fit");
         screen.set_scroll(&scene, Panel::Right, 1e6);
         assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
+        // Hidden by the setting: a blank panel, with nothing to scroll.
+        let hidden = Scene {
+            panel_help: false,
+            ..scene
+        };
+        let mut fonts = fonts();
+        let mut screen = Screen::default();
+        assert_eq!(screen.scrollbar(&hidden, Panel::Right), None);
+        let pixels = render(&hidden, &mut fonts, &mut screen, &Hit::Nothing);
+        let right = hidden.layout().right.unwrap();
+        assert!(!any_in(&pixels, hidden.width, right, theme.dim.0));
     }
 
     #[test]

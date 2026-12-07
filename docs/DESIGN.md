@@ -245,7 +245,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   completes" (elsewhere e.g. "type a title to open a note", "choose a
   background"). Enter on text matching no page (or on an
   empty field) creates a new page with that title, linked as a whole to
-  the paragraph, and opens it. Otherwise the paragraph is linked to the
+  the paragraph, and opens it ready to type (in vim's insert mode). Otherwise the paragraph is linked to the
   whole chosen page (or keeps its link if it already has one into it),
   and that section opens expanded, as above: a click in the gutter beside
   one of its paragraphs moves the link there.
@@ -355,10 +355,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `wallpaper` (`stipple`, `weave`, `bubbles`, `arcs`,
-    `starfield`, `granite` or `static`, default `starfield`): the map's background (see **Canvas
-    view**). It is not typed: a click on its value opens a list of the
-    backgrounds to pick from, as the map's "Background…" does.
+  - `panel_help` (`true` or `false`, default `true`, beside `vim`): show
+    the hint and help in the right panel while it has no sections; off,
+    the panel is left blank.
+  - `settings_bg` (called `wallpaper` before, which is still read and
+    renamed when the settings are next saved): the map's background (see
+    **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
+    `starfield`, `granite` or `static`, default `starfield`) or a plain
+    color: a color setting's name (`background`, `text`, `color_3`, …) or
+    a `#rrggbb` / `#rgb` code (`rrggbb` alone too). A click on its value
+    opens a list of the textures and the three plainest colors,
+    `background`, `surface` and `text`, as the map's "Background…" does;
+    its hint says another color can be typed by name or code, and Enter
+    uses it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
@@ -463,7 +472,7 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 - **Canvas view (experimental).** "Map", in the right-click menu's top
   row (between "+Note" and "Index", bars between them), replaces the
-  window with the canvas, drawn on the wallpaper the `wallpaper`
+  window with the canvas, drawn on the background the `settings_bg`
   setting picks (default `starfield`). The textures are in the spirit of
   old tiled desktop wallpapers: a pattern, randomized by a hash of where
   it is, so it never visibly repeats. Each time the map opens it gets a
@@ -546,14 +555,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     framed in the link's color, padded by 8 logical pixels, in the info
     face and `text`.
   - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
-    note, centred and selected (dashed) but not typed into until a click
-    on it or Enter (Esc unselects it); Index is a picker whose choice
-    is centred in the view. Then, on a note or label, the color rows of
-    the editor's menu for it; then "Open…" (the file opens in the canvas
-    view), "Background…", "Help" and "Settings". "Background…" lists the
-    wallpapers; the hovered or selected one is shown behind the list
-    until one is chosen (it becomes the file's `wallpaper`) or the list
-    closes. Closing any
+    note, centred, selected and ready to type into; Index is a picker
+    whose choice is centred in the view. Then, on a note or label, the
+    color rows of the editor's menu for it, and on a note
+    "Delete "title"…" (confirmed in a dialog over the map); then
+    "Background…", "Open…" (the file opens in the canvas view), "Help"
+    and "Settings". "Background…" lists the backgrounds (see
+    `settings_bg`); the hovered or selected one, or a color typed, is
+    shown behind the list until one is chosen (it becomes the file's
+    `settings_bg`) or the list closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
   - *Editing.* While nothing has reflowed, a click in a note's text or

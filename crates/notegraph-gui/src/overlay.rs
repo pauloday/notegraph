@@ -268,6 +268,7 @@ impl Menu {
     /// background or change the settings.
     pub fn map(
         colors: &ColorChoices,
+        delete: Option<&str>,
         x: f32,
         y: f32,
         width: f32,
@@ -294,9 +295,12 @@ impl Menu {
             entries.extend(colors);
             entries.push(Entry::Separator);
         }
+        if delete.is_some() {
+            entries.extend([delete_item(delete), Entry::Separator]);
+        }
         entries.extend([
-            item("Open…", MenuAction::Open),
             item("Background…", MenuAction::Background),
+            item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
         ]);
@@ -1185,7 +1189,7 @@ mod tests {
             Some(MenuAction::Map),
             "the bar's left half is Map's"
         );
-        let map = Menu::map(&ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
+        let map = Menu::map(&ColorChoices::default(), None, 0.0, 0.0, 800.0, 600.0, &m);
         let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
         assert_eq!(first_row.len(), 2, "+Note | Index on the map");
     }
@@ -1198,14 +1202,28 @@ mod tests {
                 .filter_map(|i| menu.action(i))
                 .collect()
         };
-        let menu = Menu::map(&ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
+        let on_note = Menu::map(
+            &ColorChoices::default(),
+            Some("A"),
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(actions(&on_note).contains(&MenuAction::DeleteNote));
+        let menu = Menu::map(&ColorChoices::default(), None, 0.0, 0.0, 800.0, 600.0, &m);
+        assert!(
+            !actions(&menu).contains(&MenuAction::DeleteNote),
+            "not on the background"
+        );
         assert_eq!(
             actions(&menu),
             [
                 MenuAction::NewNote,
                 MenuAction::Index,
-                MenuAction::Open,
                 MenuAction::Background,
+                MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
             ]

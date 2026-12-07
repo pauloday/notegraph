@@ -125,8 +125,8 @@ impl Cache {
     }
 }
 
-/// Paints the canvas in `wallpaper` (other than stipple, which the graph
-/// draws itself), in texels of `texel` pixels laid from `origin`, the
+/// Paints the canvas in `wallpaper` (a plain color, or a texture other
+/// than stipple, which the graph draws itself), in texels of `texel` pixels laid from `origin`, the
 /// pattern offset by `shift` texels, through `cache`.
 pub fn draw(
     canvas: &mut Canvas,
@@ -144,6 +144,7 @@ pub fn draw(
         Wallpaper::Granite => granite,
         Wallpaper::Static => snow,
         Wallpaper::Stipple => return,
+        Wallpaper::Solid(fill) => return canvas.clear(fill.color(theme).0),
     };
     let colors = colors(theme);
     let origin = (origin.0.round() as i32, origin.1.round() as i32);
@@ -504,6 +505,29 @@ mod tests {
             );
             let stray = pixels.iter().find(|p| !allowed.contains(p));
             assert_eq!(stray, None, "{}", wallpaper.name());
+        }
+    }
+
+    #[test]
+    fn a_plain_color_fills_the_canvas() {
+        use notegraph_core::settings::Fill;
+        let theme = Theme::default();
+        let mut pixels = vec![0; 40 * 30];
+        for (fill, color) in [
+            (Fill::Named("text"), theme.text.0),
+            (Fill::Hex(notegraph_core::Color(0x123456)), 0x123456),
+        ] {
+            let mut canvas = Canvas::new(&mut pixels, 40, 30);
+            let wallpaper = Wallpaper::Solid(fill);
+            draw(
+                &mut canvas,
+                &mut Cache::default(),
+                wallpaper,
+                &theme,
+                2,
+                ((0.0, 0.0), (0, 0)),
+            );
+            assert!(pixels.iter().all(|p| *p == color));
         }
     }
 
