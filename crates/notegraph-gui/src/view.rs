@@ -68,6 +68,11 @@ const MIN_EXPANDED_ROWS: f32 = 6.0;
 const MIN_COLUMNS: usize = 8;
 /// What the top bar says when the expanded note's link was removed.
 const NOT_LINKED: &str = "not linked";
+/// The links that pin a section open, and close a pinned one.
+const PIN: &str = "pin";
+const UNPIN: &str = "unpin";
+/// Columns a header keeps free at its right end for its pin link.
+const PIN_COLUMNS: usize = PIN.len() + 1;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed), an italic face for hints and the link face.
@@ -524,6 +529,11 @@ pub enum Hit {
         cursor: Cursor,
     },
     Scrollbar(Panel, BarPart),
+    /// The pin link in section `index`'s header: expands it, pinned.
+    Pin(usize),
+    /// The pin (or unpin) link in the top bar: pins the expanded section,
+    /// or closes it if it is pinned.
+    TogglePin,
     Nothing,
 }
 
@@ -539,6 +549,9 @@ pub struct Expanded {
     pub main_line: usize,
     /// The link's end in `page`.
     pub line: usize,
+    /// Pinned open: clicking the main panel or Esc leaves it open; only
+    /// its unpin link closes it.
+    pub pinned: bool,
 }
 
 /// What a section of the right panel shows: paragraph `line` of `page`,
@@ -819,6 +832,9 @@ pub struct Screen {
     pub follow_cursor: bool,
     /// A link whose section the next draw scrolls into view.
     pub reveal: Option<LinkId>,
+    /// The pin links as last drawn: their width depends on the info font,
+    /// so they are hit-tested where they were drawn.
+    pins: Vec<(Hit, Rect)>,
 }
 
 impl Screen {
@@ -1314,6 +1330,9 @@ impl Screen {
                 }
             }
         }
+        if let Some((hit, _)) = self.pins.iter().find(|(_, r)| r.contains(x, y)) {
+            return hit.clone();
+        }
         let visible = |r: &Rect| layout.right.map_or(*r, |right| r.intersect(&right));
         let labels = self.labels(scene, &layout);
         let label = labels.iter().find(|l| {
@@ -1433,13 +1452,15 @@ impl Screen {
         self.update_right_scroll(scene, &layout);
 
         self.draw_main(canvas, fonts, scene, cursor_visible);
+        let mut pins = Vec::new();
         if let Some(panel) = layout.right {
-            self.draw_sections(canvas, fonts, scene, &layout, panel, cursor_visible, hover);
+            pins = self.draw_sections(canvas, fonts, scene, &layout, panel, cursor_visible, hover);
         }
         self.draw_gutter(canvas, fonts, scene, &layout, hover);
         if let Some(top) = layout.top {
-            draw_top_bar(canvas, fonts, scene, top);
+            pins.extend(draw_top_bar(canvas, fonts, scene, top, hover));
         }
+        self.pins = pins;
         self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
         for panel in [Panel::Main, Panel::Right, Panel::Section] {
             if let Some(bar) = self.scrollbar(scene, panel) {
@@ -1495,8 +1516,17 @@ impl Screen {
             .fill(canvas, theme.highlight.0);
         }
         let w = info_line(m);
-        // A border against the main panel's scrollbar, under its info line.
-        Rect { w: 1.0, ..gutter }.fill(canvas, theme.dim.0);
+        // A border beside the main panel's scrollbar, as thick as the info
+        // line drawn over it.
+        if let Some(bar) = self.scrollbar(scene, Panel::Main) {
+            Rect {
+                y: bar.track.y,
+                h: bar.track.h,
+                w,
+                ..gutter
+            }
+            .fill(canvas, theme.dim.0);
+        }
         let lines = [
             (gutter.x, self.main_info_spans(scene, layout)),
             (gutter.right() - w, self.info_spans(scene, layout)),
@@ -1549,8 +1579,9 @@ impl Screen {
         panel: Rect,
         cursor_visible: bool,
         hover: &Hit,
-    ) {
+    ) -> Vec<(Hit, Rect)> {
         let (m, theme) = (scene.metrics, scene.theme);
+        let mut pins = Vec::new();
         let sections = self.sections(scene, layout);
         if sections.is_empty() {
             panel.clip(canvas);
@@ -1564,7 +1595,7 @@ impl Screen {
                 draw_chars(canvas, &mut fonts.regular, m, &text, x, top, theme.dim.0);
             }
             canvas.reset_clip();
-            return;
+            return pins;
         }
         let labels = self.labels(scene, layout);
         for (i, section) in sections.iter().enumerate() {
@@ -1585,6 +1616,24 @@ impl Screen {
                     .find(|l| Some(l.link) == section.shown.link && l.rect.y >= r.y)
                     .map_or(0.0, |l| l.rect.w);
                 draw_section_header(canvas, fonts, m, theme, page, section.header, label_w);
+                let header = section.header;
+                let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(PIN);
+                let top = header.y + (header.h - m.line_height) / 2.0;
+                let hit = Hit::Pin(i);
+                let hovered = *hover == hit;
+                let rect = draw_link(
+                    canvas,
+                    &mut fonts.info,
+                    m,
+                    PIN,
+                    x,
+                    top,
+                    theme.info.0,
+                    hovered,
+                );
+                if let Some(visible) = Some(rect.intersect(&panel)).filter(|r| r.h > 0.0) {
+                    pins.push((hit, visible));
+                }
             }
             canvas.fill_rect(
                 r.x as i32,
@@ -1606,6 +1655,7 @@ impl Screen {
                 draw_context(canvas, fonts, scene, page, section, panel);
             }
         }
+        pins
     }
 
     fn draw_labels(
@@ -1748,7 +1798,8 @@ fn draw_page(
 fn header_title(page: &Page, header: Rect, label_w: f32, m: &Metrics) -> (String, bool) {
     let pad = m.px(SECTION_PAD);
     let gap = if label_w > 0.0 { m.advance } else { 0.0 };
-    let max = ((header.w - 2.0 * pad - label_w - gap) / m.advance).max(1.0) as usize;
+    let pin = PIN_COLUMNS as f32 * m.advance;
+    let max = ((header.w - 2.0 * pad - label_w - gap - pin) / m.advance).max(1.0) as usize;
     let title = page.title().trim();
     if title.is_empty() {
         (truncate("Untitled", max), true)
@@ -1817,7 +1868,14 @@ fn draw_context(
 /// The bar across the top while a section is expanded: surface, with a
 /// rule below. Its label box is drawn with the other labels; without a
 /// link it says so.
-fn draw_top_bar(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, top: Rect) {
+/// Returns where its pin link is.
+fn draw_top_bar(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    scene: &Scene,
+    top: Rect,
+    hover: &Hit,
+) -> Option<(Hit, Rect)> {
     let (m, theme) = (scene.metrics, scene.theme);
     top.fill(canvas, theme.surface.0);
     canvas.fill_rect(
@@ -1835,6 +1893,25 @@ fn draw_top_bar(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, top: Rect
         draw_link(canvas, &mut fonts.italic, m, text, x, y, theme.dim.0, false);
         canvas.reset_clip();
     }
+    let pinned = scene.expanded.is_some_and(|e| e.pinned);
+    let text = if pinned { UNPIN } else { PIN };
+    let x = top.right() - m.px(PADDING) - fonts.info.width(text);
+    let y = top.y + (top.h - m.line_height) / 2.0;
+    let hit = Hit::TogglePin;
+    let hovered = *hover == hit;
+    top.clip(canvas);
+    let rect = draw_link(
+        canvas,
+        &mut fonts.info,
+        m,
+        text,
+        x,
+        y,
+        theme.info.0,
+        hovered,
+    );
+    canvas.reset_clip();
+    Some((hit, rect))
 }
 
 /// A blocky scrollbar: a background track and a surface thumb, in the
@@ -1955,6 +2032,7 @@ mod tests {
             link: Some(doc.links()[0].id),
             main_line: 1,
             line: 0,
+            pinned: false,
         }
     }
 
@@ -2378,6 +2456,71 @@ mod tests {
     }
 
     #[test]
+    fn headers_and_the_top_bar_have_pin_links() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let header = screen.sections(&scene, &scene.layout())[0].header;
+        let (hit, rect) = screen.pins[0].clone();
+        assert_eq!(hit, Hit::Pin(0));
+        assert!(rect.right() <= header.right() && rect.x > header.x + header.w / 2.0);
+        assert!(any_in(&pixels, scene.width, rect, theme.info.0), "drawn");
+        let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
+        assert_eq!(screen.hit(&scene, x, y), Hit::Pin(0));
+
+        let open = |pinned| Expanded {
+            pinned,
+            ..expanded(&doc, &child)
+        };
+        let states = [open(false), open(true)];
+        let mut widths = Vec::new();
+        for expanded in &states {
+            scene.expanded = Some(expanded);
+            render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+            let top = scene.layout().top.unwrap();
+            let (hit, rect) = screen.pins.last().unwrap().clone();
+            assert_eq!(hit, Hit::TogglePin);
+            assert!(top.contains(rect.x, rect.y) && rect.right() <= top.right());
+            widths.push(rect.w);
+        }
+        assert!(widths[1] > widths[0], "pin, then unpin");
+    }
+
+    #[test]
+    fn the_scrollbar_border_is_only_beside_the_scrollbar() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let border = |pixels: &[u32], scene: &Scene| {
+            let gutter = scene.layout().gutter;
+            let edge = Rect {
+                w: info_line(&m),
+                ..gutter
+            };
+            any_in(pixels, scene.width, edge, theme.dim.0)
+        };
+        {
+            let ws = workspace(&doc, &root);
+            let scene = scene(&doc, &ws, &m, &theme);
+            let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
+            assert!(!border(&pixels, &scene), "no scrollbar, no border");
+        }
+        doc.page_mut(&root).unwrap().insert(&"\nmore".repeat(80));
+        let ws = workspace(&doc, &root);
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(screen.scrollbar(&scene, Panel::Main).is_some());
+        assert!(border(&pixels, &scene));
+    }
+
+    #[test]
     fn sections_share_the_space_and_short_ones_give_theirs_away() {
         // Room for everything: each gets its natural height.
         assert_eq!(
@@ -2437,6 +2580,7 @@ mod tests {
             link: Some(link),
             main_line: 1,
             line: 0,
+            pinned: false,
         };
         scene.expanded = Some(&expanded);
         let layout = scene.layout();

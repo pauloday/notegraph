@@ -566,13 +566,15 @@ impl App {
     }
 
     /// Esc with nothing open: stops editing a label, collapses the
-    /// expanded section, or closes the main note if it is empty, deleting
-    /// it with its links. Otherwise it does nothing.
+    /// expanded section (unless it is pinned), or closes the main note if
+    /// it is empty, deleting it with its links. Otherwise it does nothing.
     fn escape(&mut self, now: Instant) {
         if self.label.is_some() {
             self.leave_label();
         } else if self.expanded.is_some() {
-            self.collapse();
+            if !self.pinned() {
+                self.collapse();
+            }
         } else {
             let primary = self.workspace.primary().cloned();
             let empty = primary
@@ -594,8 +596,8 @@ impl App {
     /// a double-click selects a word.
     fn click_text(&mut self, pane: Pane, cursor: Cursor, now: Instant) {
         self.leave_label();
-        // Leaving the expanded section collapses it.
-        if pane == Pane::Primary && self.expanded.is_some() {
+        // Leaving the expanded section collapses it, unless it is pinned.
+        if pane == Pane::Primary && self.expanded.is_some() && !self.pinned() {
             self.collapse();
         }
         self.focus = Focus::Pane(pane);
@@ -706,6 +708,8 @@ impl App {
             }
             Hit::Band { line, .. } => self.start_add_link(line, now),
             Hit::Section(index) => self.expand(index, now),
+            Hit::Pin(index) => self.pin(index, now),
+            Hit::TogglePin => self.toggle_pin(now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Nothing => self.after_input(now),

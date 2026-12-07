@@ -180,6 +180,7 @@ impl App {
             link: Some(link),
             main_line: from.1,
             line,
+            pinned: false,
         });
         self.sync_expanded();
         if let Some(p) = self.file.document.page_mut(page) {
@@ -317,14 +318,41 @@ impl App {
                 col,
             });
         }
+        // Switching sections keeps a pin.
+        let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
         self.expanded = Some(Expanded {
             page: shown.page,
             link: shown.link,
             main_line,
             line: shown.line,
+            pinned,
         });
         self.focus = Focus::Pane(Pane::Section);
         self.after_input(now);
+    }
+
+    /// Expands section `index` pinned: it stays open until unpinned.
+    pub(super) fn pin(&mut self, index: usize, now: Instant) {
+        self.expand(index, now);
+        if let Some(expanded) = &mut self.expanded {
+            expanded.pinned = true;
+        }
+    }
+
+    /// The top bar's pin link: pins the expanded section, or closes it if
+    /// it is pinned.
+    pub(super) fn toggle_pin(&mut self, now: Instant) {
+        match &mut self.expanded {
+            Some(expanded) if expanded.pinned => self.collapse(),
+            Some(expanded) => expanded.pinned = true,
+            None => {}
+        }
+        self.after_input(now);
+    }
+
+    /// Whether the expanded section is pinned open.
+    pub(super) fn pinned(&self) -> bool {
+        self.expanded.as_ref().is_some_and(|e| e.pinned)
     }
 
     pub(super) fn collapse(&mut self) {

@@ -108,8 +108,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** between the panels is five columns wide, plus a strip
   at each side for an info line, kept clear of the marks and buttons by a
-  small gap. A `dim` border runs down its left edge, against the main
-  panel's scrollbar, under the main side's info line. Hovering it
+  small gap. Beside the main panel's scrollbar, while it shows, a `dim`
+  border as thick as an info line runs down the gutter's left edge,
+  under the main side's info line. Hovering it
   beside a main paragraph marks that paragraph in the gutter and shows
   an info `+link` button there; clicking adds a link from that paragraph
   (see *Add link* below). Marks never spill into the editors: dotted
@@ -169,6 +170,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     side links it again.
   - Clicking the main panel (leaving the section), Esc or opening another
     page collapses the section.
+  - **Pinning.** Each collapsed section's header ends in a `pin` link:
+    it expands the section exactly like clicking it, but pinned, so
+    clicking the main panel and Esc leave it open (the main note can be
+    edited beside it). The top bar has the same link at its right end,
+    `pin` to pin the open section or `unpin` to close a pinned one.
+    Expanding another section keeps the pin; opening another page still
+    closes it.
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index…** (in the right-click menu) lists every other page, most
