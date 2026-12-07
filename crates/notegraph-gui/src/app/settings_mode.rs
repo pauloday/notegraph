@@ -4,7 +4,8 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{
-    default_settings, kind_of, store, view_text, Scope, Values, INFO_FONT, INFO_STYLE,
+    default_settings, kind_of, store, view_text, Kind, Scope, Values, Wallpaper, INFO_FONT,
+    INFO_STYLE, WALLPAPER,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -78,6 +79,27 @@ impl App {
     fn set_setting(&mut self, editor: &mut SettingsEditor, name: &str, value: &str) {
         editor.set_value(name, value);
         self.settings_changed(editor.scope, &editor.text());
+    }
+
+    /// Makes wallpaper `name` the file's map background, as the
+    /// settings view would.
+    pub(super) fn set_wallpaper(&mut self, name: &str) {
+        if Wallpaper::parse(name).is_none() {
+            return;
+        }
+        let mut editor = self.settings_editor(Scope::File);
+        self.set_setting(&mut editor, WALLPAPER, name);
+    }
+
+    /// The list of a choice setting's values, `current` selected.
+    fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
+        let items = choices.iter().map(|c| PickItem::plain(*c)).collect();
+        let label = if name == WALLPAPER {
+            "Background:"
+        } else {
+            "Value:"
+        };
+        Picker::new(label, items, false, "No such value").with_value(current)
     }
 
     /// Puts every setting back to its default, after confirmation.
@@ -234,12 +256,19 @@ impl App {
                     editor.picker = Some((name, self.font_picker(name, &current)));
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
-                SettingsHit::Toggle(name) => {
-                    let next = kind_of(name).and_then(|kind| kind.next(&editor.value(name)));
-                    if let Some(next) = next {
-                        self.set_setting(&mut editor, name, &next);
+                SettingsHit::Toggle(name) => match kind_of(name) {
+                    // A choice opens the list of its values.
+                    Some(Kind::Choice(choices)) => {
+                        let picker = Self::choice_picker(name, choices, &editor.value(name));
+                        editor.picker = Some((name, picker));
                     }
-                }
+                    kind => {
+                        let next = kind.and_then(|kind| kind.next(&editor.value(name)));
+                        if let Some(next) = next {
+                            self.set_setting(&mut editor, name, &next);
+                        }
+                    }
+                },
                 SettingsHit::Reset => {
                     let lines = vec!["Reset all settings to their defaults?".to_owned()];
                     editor.confirm = Some(Confirm::new(lines, "Reset"));

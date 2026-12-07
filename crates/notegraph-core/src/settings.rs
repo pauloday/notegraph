@@ -275,7 +275,7 @@ fn groups() -> Vec<Group> {
         ),
         (
             "The map's background: stipple, weave, stone, bubbles, arcs,\n\
-             starfield, granite or static; click the value for the next.\n",
+             starfield, granite or static; click the value to pick one.\n",
             one(WALLPAPER),
         ),
         (

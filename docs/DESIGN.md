@@ -232,8 +232,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `pin` to pin the open section or `unpin` to close a pinned one.
     Expanding another section keeps the pin; opening another page still
     closes it.
-  - **Edit.** Before each `pin` (or `unpin`) sits an `edit` link that
-    opens that section's note in the main panel.
+  - **Edit.** Before each `pin` (or `unpin`), three spaces apart, sits an
+    `edit` link that opens that section's note in the main panel.
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
@@ -262,7 +262,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   app refuses to start.
 - **Right-click menu** holds every command for now: Cut, Copy (the
   selection), Paste, Delete "title"…, New note (an empty page, opened in
-  the main panel), Index, Open…, Settings. Above Delete, a row
+  the main panel), Index, Open…, Help, Settings (Settings is last in
+  every right-click menu). Above Delete, a row
   "Note: none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
   preset, or none; the current one is framed or bracketed), and a "Link:"
   row the link of the section (or label) under the pointer, or the
@@ -353,8 +354,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     the main note and sections with vim keys; see **Vim keys** below.
   - `wallpaper` (`stipple`, `weave`, `stone`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`): the map's background (see **Canvas
-    view**). Like true/false settings it is not typed: a click on its line
-    picks the next.
+    view**). It is not typed: a click on its value opens a list of the
+    backgrounds to pick from, as the map's "Background…" does.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
@@ -469,7 +470,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `arcs`: Truchet tiles 14 texels square, two quarter circles each,
     turned at random so they join into winding grooves with a lit edge.
   - `starfield`: a sky of `text` with faint `dim` stars, thicker along
-    a winding band of smooth noise, and in three in four 23-texel cells
+    a winding band of smooth noise, and in about half the 30-texel cells
     one bright star of `background`, of five sizes, the bigger rarer: a
     texel, one with a `dim` glow, a cross with a glow, a diamond with
     short spikes, a disc with a glow and long spikes.
@@ -534,13 +535,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     face and `text`.
   - *Menu.* Right-click on the background lists the ten most recently
     edited notes, like the index (a click centres the view on one), then
-    "Index" for the rest, "New note", "Open…", "Settings" and "Help".
-    Right-click on a note or label shows "Edit “title”" for the note under the
-    pointer, which leaves the canvas with that note open in the main
-    panel; "Index", a picker whose choice is centred in the view; then
-    "New note" (made, centred and typed into), "Open…" (the file opens
-    in the canvas view) and "Settings", with the color rows of the
-    editor's menu for the note or label under the pointer. Closing any
+    "Index" for the rest, "New note", "Open…", "Background…", "Help" and
+    "Settings". Right-click on a note or label shows "Index", a picker
+    whose choice is centred in the view; the color rows of the editor's
+    menu for the note or label under the pointer; then "New note" (made,
+    centred and typed into), "Open…" (the file opens in the canvas view),
+    "Background…", "Help" and "Settings". "Background…" lists the
+    wallpapers; the hovered or selected one is shown behind the list
+    until one is chosen (it becomes the file's `wallpaper`) or the list
+    closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
   - *Editing.* While nothing has reflowed, a click in a note's text or
@@ -578,7 +581,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     panel; to the right panel (expanding its first section); to the next
     and previous section while one is expanded, else to the main note's
     next and previous linked paragraph.
-- **Help** (last in both right-click menus) shows the mouse and key
+- **Help** (above Settings, last in every right-click menu) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
   and any other key or a click closes it.
 
