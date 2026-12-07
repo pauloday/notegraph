@@ -17,6 +17,7 @@
 //! - [`settings`]: the user settings, their text view and its editor rules.
 //! - [`table`]: markdown pipe tables, kept aligned as they are edited.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
+//! - [`vim`]: vim-style modal editing and search.
 
 pub mod buffer;
 pub mod document;
@@ -28,6 +29,7 @@ pub mod page;
 pub mod settings;
 pub mod table;
 pub mod viewport;
+pub mod vim;
 pub mod workspace;
 pub mod wrap;
 

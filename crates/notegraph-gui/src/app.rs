@@ -5,6 +5,7 @@
 
 mod links;
 mod settings_mode;
+mod vim_keys;
 
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -13,6 +14,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use notegraph_core::settings::Values;
+use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
     Workspace,
@@ -33,6 +35,7 @@ use crate::canvas::{Canvas, Recording};
 use crate::dialog;
 use crate::gpu::GpuSurface;
 use crate::graph::{Editing, GraphView, MapHit};
+use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
@@ -109,6 +112,8 @@ enum Mode {
         page: Option<NodeId>,
         link: Option<LinkId>,
     },
+    /// The help page.
+    Help(Help),
     /// Asking whether to delete `page`.
     ConfirmDelete {
         dialog: Confirm,
@@ -192,6 +197,8 @@ pub struct App {
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkId, TextBuffer)>,
+    /// The vim mode and half-typed command, while vim keys are on.
+    vim: Vim,
     /// What the left button is dragging, while it is held.
     drag: Option<Target>,
     /// When and where the last left click placed the cursor, to detect
@@ -267,6 +274,7 @@ impl App {
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
+            vim: Vim::default(),
             drag: None,
             last_click: None,
             blink: Blink::new(Instant::now()),
@@ -350,6 +358,7 @@ impl App {
             expanded: self.expanded.as_ref(),
             focus: self.focus,
             label: &self.label,
+            vim: self.settings.vim.then(|| self.vim.mode().letter()),
         })
     }
 
@@ -391,6 +400,7 @@ impl App {
             expanded: self.expanded.as_ref(),
             focus: self.focus,
             label: &self.label,
+            vim: self.settings.vim.then(|| self.vim.mode().letter()),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -450,13 +460,15 @@ impl App {
                 picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
             }
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
+            Mode::Help(help) => help.draw(&mut canvas, fonts, m, theme, (w, h)),
             Mode::Graph(_) => {}
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 dialog.draw(&mut canvas, fonts, m, theme, (w, h))
             }
             Mode::Normal => {}
         }
-        if let Some((message, _)) = &self.status {
+        let prompt = self.settings.vim.then(|| self.vim.prompt()).flatten();
+        if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
         let shown = match frame {
@@ -686,6 +698,10 @@ impl App {
     /// a double-click selects a word.
     fn click_text(&mut self, pane: Pane, cursor: Cursor, now: Instant) {
         self.leave_label();
+        // A click ends a visual selection.
+        if self.vim.mode() == VimMode::Visual {
+            self.vim.reset();
+        }
         // Leaving the expanded section collapses it, unless it is pinned.
         if pane == Pane::Primary && self.expanded.is_some() && !self.pinned() {
             self.collapse();
@@ -1168,6 +1184,7 @@ impl App {
                 CursorIcon::Default
             }
             Mode::Settings(_) => self.settings_hover(x, y),
+            Mode::Help(_) => CursorIcon::Default,
             Mode::Graph(_) => map_icon,
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 let button = dialog.button_at(x, y);
@@ -1219,6 +1236,7 @@ impl App {
             self.request_redraw();
             return;
         }
+        let height = self.window_size().1;
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
@@ -1232,6 +1250,17 @@ impl App {
                     return;
                 }
             },
+            Mode::Help(help) => {
+                let rows = (dy / self.metrics.line_height()).round() as isize;
+                let rows = if rows == 0 {
+                    dy.signum() as isize
+                } else {
+                    rows
+                };
+                help.scroll(rows, height, &self.metrics);
+                self.request_redraw();
+                return;
+            }
             Mode::Menu { .. }
             | Mode::ConfirmDelete { .. }
             | Mode::ConfirmUnlink { .. }
@@ -1293,6 +1322,8 @@ impl App {
                 }
             }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
+            // Any click closes the help.
+            Mode::Help(_) => {}
             Mode::Graph(view) => {
                 self.mode = Mode::Graph(view);
                 self.map_click(&view, x, y, now);
@@ -1306,8 +1337,11 @@ impl App {
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
         let enter = event.logical_key == Key::Named(NamedKey::Enter);
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Normal if escape => self.escape(now),
+            Mode::Normal if escape && self.label.is_some() => self.escape(now),
             Mode::Normal if self.label.is_some() => self.label_key(event, now),
+            Mode::Normal if self.panel_key(event, now) => {}
+            Mode::Normal if self.vim_edit_key(event, now) => {}
+            Mode::Normal if escape => self.escape(now),
             Mode::Normal => match self.shortcut(event) {
                 Some(Shortcut::Copy) => self.copy_selection(false, now),
                 Some(Shortcut::Cut) => self.copy_selection(true, now),
@@ -1349,6 +1383,21 @@ impl App {
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
             Mode::Settings(editor) => self.settings_key(editor, event),
+            Mode::Help(mut help) => {
+                // j, k and the arrows scroll it; any other key closes it.
+                let (_, height) = self.window_size();
+                let rows = match &event.logical_key {
+                    Key::Named(NamedKey::ArrowDown) => 1,
+                    Key::Named(NamedKey::ArrowUp) => -1,
+                    Key::Character(c) if c == "j" => 1,
+                    Key::Character(c) if c == "k" => -1,
+                    _ => 0,
+                };
+                if rows != 0 {
+                    help.scroll(rows, height, &self.metrics);
+                    self.mode = Mode::Help(help);
+                }
+            }
             Mode::Graph(view) => {
                 // Esc stops typing first, then leaves the canvas.
                 self.mode = Mode::Graph(view);
@@ -1385,6 +1434,7 @@ struct SceneParts<'a> {
     expanded: Option<&'a Expanded>,
     focus: Focus,
     label: &'a Option<(LinkId, TextBuffer)>,
+    vim: Option<char>,
 }
 
 /// What the panels show, from the app's state.
@@ -1414,6 +1464,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             buffer,
         }),
         dim_others: parts.settings.dim_others,
+        vim: parts.vim,
     }
 }
 

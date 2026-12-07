@@ -1,0 +1,145 @@
+//! The help page: what the mouse and keys do, over the window until a
+//! click or a key closes it.
+
+use notegraph_core::Theme;
+
+use crate::canvas::Canvas;
+use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
+
+/// Space around the text, in pixels before scaling.
+const PAD: f32 = 16.0;
+/// The widest the page gets, in columns.
+const MAX_COLUMNS: usize = 76;
+
+/// The page's text. Lines ending in `:` are headings.
+pub const HELP: &str = "\
+Mouse:
+  Click the gutter beside a paragraph to link it to a note; click a
+  section to expand it, its header links to edit or pin it.
+  Double-click a note anywhere to open it in the main panel or map.
+  Middle-drag in the editor to pan the map from where the note is.
+  Right-click for this menu: notes, colors, map, settings and help.
+Keys:
+  Ctrl+H / Ctrl+L  the main panel / the right panel's sections
+  Ctrl+J / Ctrl+K  next / previous section, or linked paragraph
+  Ctrl+C X V A S   copy, cut, paste, select all, save
+  Ctrl+Z / Ctrl+Y  undo / redo; Esc closes a section or leaves
+Vim keys (vim: true in Settings; the gutter's foot shows N, I or V):
+  h j k l  w b e  0 ^ $  gg G   move, with a count before: 3w
+  i a I A o O   insert; Esc back to normal
+  x X  D C s  p P  u Ctrl+R   delete, change, put, undo, redo
+  d c y + motion, or dd cc yy  on whole paragraphs (3dd)
+  v + motion, then y d c    select, copy, delete or change
+  /text ?text  n N    search forward or back and repeat; . is any
+                      character, * repeats, ^ $ anchor, \\ escapes;
+                      a capital makes it match case
+Map:
+  Drag to pan, wheel to zoom; click text to type into a note.";
+
+/// The help page, scrolled `scroll` lines down.
+#[derive(Debug, Clone, Default)]
+pub struct Help {
+    scroll: usize,
+}
+
+impl Help {
+    fn lines() -> impl Iterator<Item = &'static str> {
+        HELP.lines()
+    }
+
+    /// The page's box in a `width`×`height` window: centred, as large as
+    /// the text or the window allows.
+    pub fn frame(&self, width: f32, height: f32, m: &Metrics) -> Rect {
+        let pad = m.px(PAD);
+        let columns = Self::lines().map(|l| l.chars().count()).max().unwrap_or(0);
+        let w = (columns.min(MAX_COLUMNS) as f32 * m.advance() + 2.0 * pad).min(width);
+        let rows = Self::lines().count() as f32;
+        let h = (rows * m.line_height() + 2.0 * pad).min(height);
+        Rect {
+            x: ((width - w) / 2.0).round(),
+            y: ((height - h) / 2.0).round(),
+            w,
+            h,
+        }
+    }
+
+    /// Scrolls by `lines` (negative up), within the page.
+    pub fn scroll(&mut self, lines: isize, height: f32, m: &Metrics) {
+        let frame = self.frame(f32::MAX, height, m);
+        let shown = ((frame.h - 2.0 * m.px(PAD)) / m.line_height()).max(1.0) as usize;
+        let most = Self::lines().count().saturating_sub(shown);
+        self.scroll = self.scroll.saturating_add_signed(lines).min(most);
+    }
+
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        theme: &Theme,
+        (width, height): (f32, f32),
+    ) {
+        let r = self.frame(width, height, m);
+        r.fill(canvas, theme.background.0);
+        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        let pad = m.px(PAD);
+        let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
+        let inner = Rect {
+            x: r.x + pad,
+            y: r.y + pad,
+            w: r.w - 2.0 * pad,
+            h: r.h - 2.0 * pad,
+        };
+        inner.clip(canvas);
+        for (i, line) in Self::lines().skip(self.scroll).enumerate() {
+            let top = inner.y + i as f32 * m.line_height();
+            if top > inner.bottom() {
+                break;
+            }
+            let heading = !line.starts_with(' ');
+            let (font, color) = if heading {
+                (fonts.title(), theme.info.0)
+            } else {
+                (&mut fonts.regular, theme.text.0)
+            };
+            draw_chars(canvas, font, m, &truncate(line, max), inner.x, top, color);
+        }
+        canvas.reset_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_fits_its_text_or_the_window_and_scrolls_within_it() {
+        let m = crate::view::test_metrics();
+        let help = Help::default();
+        let big = help.frame(2000.0, 2000.0, &m);
+        let rows = HELP.lines().count() as f32;
+        assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
+        assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
+        let small = help.frame(300.0, 200.0, &m);
+        assert!(small.w <= 300.0 && small.h <= 200.0);
+        assert_eq!((small.x, small.y), (0.0, 0.0));
+        let mut help = Help::default();
+        help.scroll(1000, 200.0, &m);
+        let shown = ((200.0 - 2.0 * m.px(PAD)) / m.line_height()) as usize;
+        assert_eq!(
+            help.scroll,
+            HELP.lines().count() - shown,
+            "stops at the end"
+        );
+        help.scroll(-1000, 200.0, &m);
+        assert_eq!(help.scroll, 0);
+    }
+
+    #[test]
+    fn every_line_fits_the_widest_page() {
+        for line in HELP.lines() {
+            assert!(line.chars().count() <= MAX_COLUMNS, "{line}");
+        }
+    }
+}

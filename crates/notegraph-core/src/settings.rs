@@ -24,6 +24,7 @@ pub const INFO_FONT: &str = "info_font";
 pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
+pub const VIM: &str = "vim";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 
@@ -219,6 +220,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (INFO_SIZE, Kind::OptionalNumber),
         (INFO_STYLE, Kind::Style),
         (DIM_OTHERS, Kind::Bool),
+        (VIM, Kind::Bool),
         (BORDER_WIDTH, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
     ];
@@ -247,9 +249,10 @@ fn groups() -> Vec<Group> {
             ],
         ),
         (
-            "Dim the main note's paragraphs except the one being edited; click\n\
-             the value to switch it.\n",
-            one(DIM_OTHERS),
+            "Dim the main note's paragraphs except the one being edited, and edit\n\
+             with vim keys (right-click, Help lists them); click a value to switch\n\
+             it.\n",
+            vec![vec![Some(DIM_OTHERS), Some(VIM)]],
         ),
         (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
@@ -281,6 +284,7 @@ fn default_value(name: &str) -> String {
             .unwrap_or_default(),
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
+        VIM => defaults.vim.to_string(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
@@ -682,6 +686,8 @@ pub struct Settings {
     pub info_style: TextStyle,
     /// Dim the main note's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// Edit with vim keys, starting in normal mode.
+    pub vim: bool,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
     /// Draw with the GPU instead of the CPU. The frontend reads this once
@@ -702,6 +708,7 @@ impl Default for Settings {
                 ..TextStyle::default()
             },
             dim_others: true,
+            vim: true,
             border_width: 2.0,
             gpu_rendering: false,
             theme: Theme::default(),
@@ -754,6 +761,11 @@ impl Settings {
                 GPU_RENDERING => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.gpu_rendering = on;
+                    }
+                }
+                VIM => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.vim = on;
                     }
                 }
                 BORDER_WIDTH => {
@@ -1225,7 +1237,7 @@ mod tests {
         .unwrap();
         let text = view_text(Scope::File, &values, &Values::new());
         assert!(text.contains("\nfont_size: 20 "));
-        assert!(text.contains("\ndim_others: false\n"));
+        assert!(text.contains("\ndim_others: false "), "{text}");
         assert!(text.contains("info_size: 12.5\n"));
         assert!(text.contains("\nfont:  "), "a default");
         let settings = Settings::from_values(&values, &Values::new());

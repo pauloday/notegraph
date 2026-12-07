@@ -577,6 +577,20 @@ enum EdgeKind {
     Note,
 }
 
+/// The vim mode's letter, centred at the foot of the gutter.
+fn draw_vim_mode(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, gutter: Rect) {
+    let Some(letter) = scene.vim else {
+        return;
+    };
+    let m = scene.metrics;
+    let text = letter.to_string();
+    let x = (gutter.x + (gutter.w - m.advance) / 2.0).round();
+    let y = (gutter.bottom() - m.line_height() - m.px(PADDING)).round();
+    gutter.clip(canvas);
+    draw_chars(canvas, fonts.title(), m, &text, x, y, scene.theme.info.0);
+    canvas.reset_clip();
+}
+
 /// `page`'s canvas color, if it has one.
 fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
     scene.theme.canvas_color(page.color()?).map(|c| c.0)
@@ -915,6 +929,9 @@ pub struct Scene<'a> {
     pub label_edit: Option<LabelEdit<'a>>,
     /// Dim the main note's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// The vim mode's letter, shown at the foot of the gutter; `None`
+    /// without vim keys.
+    pub vim: Option<char>,
 }
 
 impl Scene<'_> {
@@ -1015,7 +1032,7 @@ impl Scene<'_> {
 
     /// Position of the expanded section among the sections: the one for
     /// its link, else the first showing its note.
-    fn expanded_section(&self) -> Option<usize> {
+    pub(crate) fn expanded_section(&self) -> Option<usize> {
         let expanded = self.expanded?;
         let shown = self.shown();
         let by_link = expanded
@@ -1909,6 +1926,7 @@ impl Screen {
         }
         let marks = self.marks(scene, hover);
         self.draw_gutter(canvas, fonts, scene, &layout, &marks);
+        draw_vim_mode(canvas, fonts, scene, layout.gutter);
         if let Some(top) = layout.top {
             pins.extend(draw_top_bar(canvas, fonts, scene, top, hover));
         }
@@ -2682,6 +2700,7 @@ mod tests {
             highlight: None,
             label_edit: None,
             dim_others: false,
+            vim: None,
         }
     }
 

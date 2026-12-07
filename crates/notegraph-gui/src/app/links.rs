@@ -171,6 +171,7 @@ impl App {
         now: Instant,
     ) {
         match action {
+            MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
             MenuAction::Cut => self.copy_selection(true, now),
@@ -196,6 +197,8 @@ impl App {
                 self.set_cursor_icon(CursorIcon::Grab);
             }
             MenuAction::NewNote => {
+                // A new note is for typing into.
+                self.vim.insert();
                 let page = self.file.document.create_page();
                 self.open_page(&page, now);
                 if let Some(mut view) = self.map.take() {

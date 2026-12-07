@@ -13,6 +13,7 @@ mod editor;
 mod fonts;
 mod gpu;
 mod graph;
+mod help;
 mod keymap;
 mod link;
 mod outline;
