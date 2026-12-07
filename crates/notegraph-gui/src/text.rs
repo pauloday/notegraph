@@ -107,6 +107,11 @@ impl FontFace {
     }
 
     /// Changes the pixel size, dropping cached glyphs.
+    /// The text size, in pixels.
+    pub fn px(&self) -> f32 {
+        self.px
+    }
+
     pub fn set_size(&mut self, px: f32) {
         if self.px != px {
             self.px = px;

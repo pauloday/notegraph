@@ -9,6 +9,7 @@ use winit::event::KeyEvent;
 use winit::window::CursorIcon;
 
 use super::{App, Mode, Purpose, Target};
+use crate::graph::GraphView;
 use crate::keymap::Shortcut;
 use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
 
@@ -85,6 +86,10 @@ impl App {
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
+            MenuAction::Map => {
+                self.mode = Mode::Graph(GraphView::new(&self.scene()));
+                self.set_cursor_icon(CursorIcon::Grab);
+            }
             MenuAction::NewNote => {
                 let page = self.file.document.create_page();
                 self.open_page(&page, now);

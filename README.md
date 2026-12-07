@@ -49,9 +49,10 @@ file, created if missing), by default
   (Tab past the end adds a row), Enter adds a row and Enter on an empty
   last row leaves the table. Right-click a cell to add or delete rows and
   columns.
-- Experimental: the `#` at the top of the gutter shows every note on a 2D
+- Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
-  to pan; the wheel zooms out to titles and first lines; Esc returns.
+  to pan; the wheel zooms out to titles and first lines, then smaller
+  text; Esc returns.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
