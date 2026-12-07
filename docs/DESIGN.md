@@ -121,8 +121,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
-- **The gutter** between the panels is three columns wide (room for
-  ` + `), five while a section is expanded (a mark for each side), plus a
+- **The gutter** between the panels is one column wide (room for its
+  `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
   small gap. The outline down each side of the gutter is coloured beside
   the paragraphs it concerns (around a scrollbar thumb, where that joins
@@ -137,7 +137,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
   that paragraph (see *Add link* below). A mark fills the gutter from
-  border to border (from its side's border to its columns while a section
+  border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
   the same rows. Marks go no further: dotted `border` lines, as thick as
   the border, run from the gutter's edge across the empty scrollbar
@@ -188,9 +188,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
-    that side's three columns (the left three for the main note, the
-    right three for the section, overlapping in the middle column), with
-    dotted lines across that editor and a `+` in the middle; clicking moves the link's end
+    that side's half of the gutter (the left half for the main note, the
+    right half for the section), with dotted lines across that editor and
+    a `+` in the middle; clicking moves the link's end
     on that side there, keeping its label. The whole note is chosen only
     by the title's gutter. Over the linked end itself the button is `-`:
     clicking removes the link (after confirmation if it has a label). The

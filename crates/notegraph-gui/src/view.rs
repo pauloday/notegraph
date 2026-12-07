@@ -6,7 +6,7 @@
 //! - the **main panel**, an editor for the primary note, with its
 //!   scrollbar on the right. It scrolls until its text is gone, so a note
 //!   can be read from the top of the window;
-//! - the **gutter**, three columns wide (five while a section is
+//! - the **gutter**, one column wide (three while a section is
 //!   expanded). Hovering it beside a main paragraph shows a `+` button,
 //!   which adds a link to it. Its outline is coloured beside the selected
 //!   main paragraph, the main paragraphs with links and each section's
@@ -67,13 +67,10 @@ const DOT: f32 = 2.0;
 /// Length of the dashes (and gaps) of the outline beside a selected or
 /// linked-to paragraph.
 const DASH: f32 = 4.0;
-/// Width of the gutter, in columns: room for its ` + ` button.
-const GUTTER_COLUMNS: usize = 3;
-/// Width of the gutter while a section is expanded: a mark for each side,
-/// overlapping in the middle column.
-const EXPANDED_GUTTER_COLUMNS: usize = 5;
-/// Width of the gutter's mark for one side while a section is expanded.
-const SIDE_COLUMNS: usize = 3;
+/// Width of the gutter, in columns: room for its `+` button.
+const GUTTER_COLUMNS: usize = 1;
+/// Width of the gutter while a section is expanded: a half for each side.
+const EXPANDED_GUTTER_COLUMNS: usize = 3;
 /// Columns of an empty label box, and the most before its text wraps.
 pub const LABEL_MIN_COLUMNS: usize = 20;
 pub const LABEL_MAX_COLUMNS: usize = 40;
@@ -388,9 +385,10 @@ fn gutter_edge(m: &Metrics) -> f32 {
     info_line(m) + m.px(INFO_LINE_GAP).round()
 }
 
-/// The part of the gutter that marks paragraphs of `side`: its left
-/// [`SIDE_COLUMNS`] for the main note, its right ones for the expanded
-/// section; all of it for `None` (nothing expanded).
+/// The part of the gutter that marks paragraphs of `side`, inside the
+/// edge strips: its left half for the main note, its right half for the
+/// expanded section (split where the pointer picks a side); all of it for
+/// `None` (nothing expanded).
 fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
     let edge = gutter_edge(m).min(gutter.w / 2.0);
     let inner = Rect {
@@ -398,13 +396,16 @@ fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
         w: gutter.w - 2.0 * edge,
         ..gutter
     };
-    let w = (SIDE_COLUMNS as f32 * m.advance).round().min(inner.w);
+    let middle = (gutter.x + gutter.w / 2.0).round();
     match side {
         None => inner,
-        Some(Side::Main) => Rect { w, ..inner },
+        Some(Side::Main) => Rect {
+            w: middle - inner.x,
+            ..inner
+        },
         Some(Side::Section) => Rect {
-            x: inner.right() - w,
-            w,
+            x: middle,
+            w: inner.right() - middle,
             ..inner
         },
     }
@@ -1631,7 +1632,7 @@ impl Screen {
     /// The gutter beside a paragraph that is not empty: on the main side,
     /// or with a section expanded, on the side under the pointer.
     fn gutter_hit(&self, scene: &Scene, layout: &Layout, x: f32, y: f32) -> Hit {
-        let middle = layout.gutter.x + layout.gutter.w / 2.0;
+        let middle = (layout.gutter.x + layout.gutter.w / 2.0).round();
         let side = if scene.expanded.is_some() && x >= middle {
             Side::Section
         } else {
@@ -2423,16 +2424,16 @@ mod tests {
     }
 
     #[test]
-    fn layout_has_a_three_column_gutter_with_the_scrollbars_against_it() {
+    fn layout_has_a_one_column_gutter_with_the_scrollbars_against_it() {
         let m = test_metrics();
         let one = Layout::new(1000.0, 500.0, false, 0.0, GUTTER_COLUMNS, &m);
         assert_eq!(one.main.x, 0.0);
         assert_eq!(one.main_bar.x, one.main.right());
         assert_eq!(one.gutter.x, one.main_bar.right());
         assert_eq!(one.gutter.right(), 1000.0);
-        // Three columns, and a strip for the outline (2) and its gap (4)
-        // on each side.
-        assert_eq!(one.gutter.w, 30.0 + 2.0 * 6.0);
+        // One column, and a strip for the outline (2) and its gap (4) on
+        // each side.
+        assert_eq!(one.gutter.w, 10.0 + 2.0 * 6.0);
         assert_eq!((one.right, one.right_bar, one.top), (None, None, None));
 
         let two = Layout::new(1000.0, 500.0, true, 0.0, GUTTER_COLUMNS, &m);
@@ -2799,7 +2800,7 @@ mod tests {
         let right = at(gutter.right() - 1.0, top);
         assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
 
-        // Hovering a side marks its three columns, bounded by dotted lines.
+        // Hovering a side marks its half, bounded by dotted lines.
         let hover = Hit::Band {
             side: Side::Main,
             line: 2,
@@ -2809,13 +2810,12 @@ mod tests {
         assert_eq!(marks.len(), 1);
         let mark = &marks[0];
         let part = |side| gutter_part(gutter, Some(side), &m);
-        let side = SIDE_COLUMNS as f32 * m.advance();
-        // The edges are left for the info lines.
+        // The halves meet in the middle, inside the edge strips.
         let edge = gutter_edge(&m);
-        assert_eq!(
-            (part(Side::Main).x, part(Side::Main).w),
-            (gutter.x + edge, side)
-        );
+        let middle = (gutter.x + gutter.w / 2.0).round();
+        assert_eq!(part(Side::Main).x, gutter.x + edge);
+        assert_eq!(part(Side::Main).right(), middle);
+        assert_eq!(part(Side::Section).x, middle);
         assert_eq!(part(Side::Section).right(), gutter.right() - edge);
         let y = mark.top + 2.0;
         assert!(any_in(
