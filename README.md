@@ -5,10 +5,10 @@ features — built for the absolute minimum RAM and disk usage.
 
 - Launch into a blinking cursor; paragraphs wrap at ~90 columns with a live
   markdown preview.
-- Enter finalizes a paragraph; paragraphs link directionally to pages, and
-  pages carry tag-like **subjects**.
+- Paragraphs link to paragraphs or whole pages of other notes, and links
+  can carry short labels.
 - Storage is [JSON Canvas](https://jsoncanvas.org/spec/1.0/) with extensions
-  for paragraph→page links and subjects.
+  for paragraph links.
 - The core is frontend-agnostic: GUI first (Linux/KDE), TUI and other GUI
   frontends plug into the same core.
 
@@ -38,19 +38,34 @@ file, created if missing), by default
 `$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
-- Click a finished (faded) paragraph to open a new page linked from it; the
-  page you were on moves to the right. Ctrl+click edits a paragraph instead.
-- With three or more pages, the rightmost column lists the rest; click one
-  to open it.
-- Ctrl+V pastes, Ctrl+S saves immediately.
-- Right-click for the menu: Copy, Paste, Add subject…, Open… (another
-  canvas file), Settings, and the page's subjects (click one to open its
-  page). Add subject… suggests subjects used elsewhere: type to search,
-  Tab to complete, Enter to add.
-- Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
-  you type in the Settings editor: `font_size`, `font` (empty for the
-  system font; the button at the end of the line lists installed fonts)
-  and every color.
+  Editing works like any text editor: click, drag or Shift+arrows to
+  select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
+- Hover the gutter beside a paragraph and click `+` to link it: pick
+  a page (Tab completes) and it opens expanded, linked as a whole; or type
+  a new title (or nothing) and press Enter to create a new page linked to
+  it. Esc on a still-empty page deletes it; empty pages are also
+  discarded when you leave them.
+- The right panel lists the pages linked to the current paragraph (or to
+  the whole page), each centred on its linked paragraph, with its label
+  box after the title. Click a section to edit it in place: its label
+  moves to a bar at the top, and the gutter's border on each side marks
+  its end of the link. Paragraphs of the main note that have links get a
+  solid blue border beside the gutter. Click beside a paragraph on either side to move that end
+  there (the title links the whole note), or beside the linked end to
+  remove the link. Clicking the main panel or Esc collapses the section.
+- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
+  New note, Index… (pages by last edit), Open… (another canvas file) and
+  Settings.
+- Settings are saved in the notes file (its `settings` object, holding
+  only what differs from your defaults) and apply as you type in the
+  Settings view. Lines like `font_size: 16` are settings (only the value
+  is editable); everything else is a comment.
+  There are `font_size`, `font` (click the name to pick an installed
+  font), `info_font`, `info_size`, `info_style` (click it for a dialog),
+  `dim_others` (click the line to switch it), `border_width` and eight
+  colors. The header links edit your default settings (kept in
+  `~/.config/notegraph/defaults.json`, for every notes file), reset to
+  defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
   from fontconfig, as set by KDE) and is drawn at the display's physical
   resolution, including fractional scales.

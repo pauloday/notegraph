@@ -115,6 +115,17 @@ impl<'a> Canvas<'a> {
         self.fill_rect(x + w - 1, y, 1, h, color);
     }
 
+    /// A horizontal dotted line `h` pixels thick from `x0` up to `x1` at
+    /// `y`: dots `dot` pixels long with gaps as long.
+    pub fn dotted_hline(&mut self, x0: i32, x1: i32, y: i32, h: i32, dot: i32, color: Rgb) {
+        let dot = dot.max(1);
+        let mut x = x0;
+        while x < x1 {
+            self.fill_rect(x, y, dot.min(x1 - x), h, color);
+            x += 2 * dot;
+        }
+    }
+
     /// The part of a rectangle inside the clip rectangle, as half-open
     /// pixel ranges.
     fn clip_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
@@ -219,6 +230,16 @@ mod tests {
         canvas.stroke_rect(0, 0, 3, 3, BLACK);
         assert_eq!(pixels[4], WHITE);
         assert_eq!(pixels.iter().filter(|&&p| p == BLACK).count(), 8);
+    }
+
+    #[test]
+    fn dotted_lines_alternate_dots_and_gaps() {
+        let mut pixels = vec![WHITE; 14];
+        let mut canvas = Canvas::new(&mut pixels, 7, 2);
+        canvas.dotted_hline(0, 7, 0, 2, 2, BLACK);
+        let row = [BLACK, BLACK, WHITE, WHITE, BLACK, BLACK, WHITE];
+        assert_eq!(pixels[..7], row);
+        assert_eq!(pixels[7..], row, "two pixels thick");
     }
 
     #[test]

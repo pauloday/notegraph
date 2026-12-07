@@ -1,47 +1,79 @@
 //! A plain-text buffer with a single cursor.
 //!
 //! Text is stored as one `String` per line; in notegraph each line is a
-//! paragraph. Every line also carries an optional link to another page,
-//! which travels with the line's text through splits and joins.
+//! paragraph. Every line also has a [`ParagraphKey`] that travels with its
+//! text through splits and joins, so links can name a paragraph without
+//! breaking when lines above it are added or removed.
 //!
 //! Column positions are counted in `char`s (Unicode scalar values), never
 //! bytes, so frontends can map them to screen cells or glyphs without
 //! worrying about UTF-8 boundaries.
 
-use crate::id::NodeId;
+/// Names one paragraph of a buffer for as long as the buffer exists.
+/// When lines are joined, the keys of the removed lines resolve to the
+/// line they were joined into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ParagraphKey(u32);
 
 /// A position in the buffer: zero-based line and `char` column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Cursor {
     pub line: usize,
     pub col: usize,
+}
+
+/// A cursor movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// To the start of the previous word.
+    WordLeft,
+    /// To the end of the next word.
+    WordRight,
+    LineStart,
+    LineEnd,
+    /// To the start of the buffer.
+    Start,
+    /// To the end of the buffer.
+    End,
 }
 
 /// A frontend-independent editing action.
 ///
 /// Frontends map their native key events to these commands and hand them to
 /// [`TextBuffer::apply`] (or [`crate::Page::apply`] for wrapped text).
+/// Typing, Enter, Backspace and Delete replace the selection if there is
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditCommand {
     Insert(String),
     Newline,
     Backspace,
     Delete,
-    Left,
-    Right,
-    Up,
-    Down,
-    LineStart,
-    LineEnd,
+    /// Moves the cursor, dropping the selection.
+    Move(Motion),
+    /// Moves the cursor, extending the selection from where it started.
+    Select(Motion),
+    SelectAll,
 }
 
-/// Editable text with a cursor.
+/// Editable text with a cursor and an optional selection.
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
     lines: Vec<String>,
-    /// One entry per line: the page that line links to, if any.
-    links: Vec<Option<NodeId>>,
+    /// One key per line.
+    keys: Vec<ParagraphKey>,
+    /// The next unused key.
+    next_key: u32,
+    /// Keys of lines that were joined into another line: (gone, into).
+    merged: Vec<(ParagraphKey, ParagraphKey)>,
     cursor: Cursor,
+    /// Where the selection started; the selection runs from here to the
+    /// cursor. `None` (or equal to the cursor) means nothing is selected.
+    anchor: Option<Cursor>,
     /// Column the cursor tries to return to when moving vertically through
     /// shorter lines, like every desktop text editor does.
     preferred_col: usize,
@@ -69,20 +101,25 @@ impl TextBuffer {
         )
     }
 
-    /// A buffer holding `lines` (at least one is kept), cursor at the origin.
+    /// A buffer holding `lines` (at least one empty line). Line `i` gets
+    /// key `i`.
     pub fn from_lines(mut lines: Vec<String>) -> Self {
         if lines.is_empty() {
             lines.push(String::new());
         }
+        let count = lines.len() as u32;
         Self {
-            links: vec![None; lines.len()],
             lines,
+            keys: (0..count).map(ParagraphKey).collect(),
+            next_key: count,
+            merged: Vec::new(),
             cursor: Cursor::default(),
+            anchor: None,
             preferred_col: 0,
         }
     }
 
-    /// The whole buffer as a single string joined with `\n`.
+    /// The whole text, lines joined with `\n`.
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }
@@ -99,29 +136,149 @@ impl TextBuffer {
         self.lines.len()
     }
 
-    /// Length of `line` in `char`s.
+    /// Length of `line` in chars.
     pub fn line_len(&self, line: usize) -> usize {
         self.lines[line].chars().count()
     }
 
-    pub fn link(&self, line: usize) -> Option<&NodeId> {
-        self.links[line].as_ref()
+    /// The key of `line`.
+    pub fn key(&self, line: usize) -> ParagraphKey {
+        self.keys[line]
     }
 
-    pub fn set_link(&mut self, line: usize, link: Option<NodeId>) {
-        self.links[line] = link;
+    /// The line `key` names now: its own line, or the line it was joined
+    /// into. `None` for a key this buffer never had.
+    pub fn line_of(&self, key: ParagraphKey) -> Option<usize> {
+        let mut key = key;
+        // Each join is recorded once, so this follows a finite chain.
+        while let Some(&(_, into)) = self.merged.iter().rev().find(|(gone, _)| *gone == key) {
+            key = into;
+        }
+        self.keys.iter().position(|k| *k == key)
+    }
+
+    fn fresh_key(&mut self) -> ParagraphKey {
+        let key = ParagraphKey(self.next_key);
+        self.next_key += 1;
+        key
+    }
+
+    /// Records that the lines with `gone` keys were joined into `into`.
+    fn merge_keys(&mut self, gone: Vec<ParagraphKey>, into: ParagraphKey) {
+        self.merged.extend(gone.into_iter().map(|key| (key, into)));
     }
 
     pub fn cursor(&self) -> Cursor {
         self.cursor
     }
 
-    /// Moves the cursor to `pos`, clamped to the buffer contents.
+    /// Moves the cursor to `pos`, clamped to the buffer contents, and drops
+    /// the selection.
     pub fn set_cursor(&mut self, pos: Cursor) {
+        self.move_to(pos, false);
+    }
+
+    /// Moves the cursor to `pos` (clamped). With `select`, the selection is
+    /// extended to it; otherwise it is dropped.
+    pub fn move_to(&mut self, pos: Cursor, select: bool) {
+        if select {
+            self.anchor.get_or_insert(self.cursor);
+        } else {
+            self.anchor = None;
+        }
+        self.place(pos);
+    }
+
+    /// Moves the cursor without touching the selection.
+    fn place(&mut self, pos: Cursor) {
         let line = pos.line.min(self.lines.len() - 1);
         let col = pos.col.min(self.line_len(line));
         self.cursor = Cursor { line, col };
         self.preferred_col = col;
+    }
+
+    /// The selected range, start before end, if anything is selected.
+    pub fn selection(&self) -> Option<(Cursor, Cursor)> {
+        let anchor = self.anchor.filter(|&a| a != self.cursor)?;
+        Some(if anchor < self.cursor {
+            (anchor, self.cursor)
+        } else {
+            (self.cursor, anchor)
+        })
+    }
+
+    /// The selected text, lines joined with `\n`.
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selection()?;
+        if start.line == end.line {
+            return Some(char_slice(&self.lines[start.line], start.col, end.col).to_owned());
+        }
+        let mut text = char_slice(&self.lines[start.line], start.col, usize::MAX).to_owned();
+        for line in start.line + 1..end.line {
+            text.push('\n');
+            text.push_str(&self.lines[line]);
+        }
+        text.push('\n');
+        text.push_str(char_slice(&self.lines[end.line], 0, end.col));
+        Some(text)
+    }
+
+    /// Selects everything.
+    pub fn select_all(&mut self) {
+        self.anchor = Some(Cursor::default());
+        let last = self.lines.len() - 1;
+        self.place(Cursor {
+            line: last,
+            col: usize::MAX,
+        });
+    }
+
+    /// Selects the word (or run of spaces or punctuation) around `pos`.
+    pub fn select_word(&mut self, pos: Cursor) {
+        self.set_cursor(pos);
+        let chars: Vec<char> = self.lines[self.cursor.line].chars().collect();
+        if chars.is_empty() {
+            return;
+        }
+        let col = self.cursor.col.min(chars.len() - 1);
+        let class = char_class(chars[col]);
+        let start = (0..col)
+            .rev()
+            .take_while(|&i| char_class(chars[i]) == class)
+            .last()
+            .unwrap_or(col);
+        let end = (col..chars.len())
+            .take_while(|&i| char_class(chars[i]) == class)
+            .last()
+            .map_or(col, |i| i + 1);
+        let line = self.cursor.line;
+        self.anchor = Some(Cursor { line, col: start });
+        self.place(Cursor { line, col: end });
+    }
+
+    /// Deletes the selection, if any. Returns whether anything was deleted.
+    pub fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            return false;
+        };
+        self.delete_range(start, end);
+        true
+    }
+
+    /// Deletes the text from `start` to `end` (start first). The keys of
+    /// the removed lines resolve to the joined line.
+    fn delete_range(&mut self, start: Cursor, end: Cursor) {
+        let tail = char_slice(&self.lines[end.line], end.col, usize::MAX).to_owned();
+        let head_end = byte_index(&self.lines[start.line], start.col);
+        self.lines[start.line].truncate(head_end);
+        self.lines[start.line].push_str(&tail);
+        if end.line > start.line {
+            self.lines.drain(start.line + 1..=end.line);
+            let removed = self.keys.drain(start.line + 1..=end.line).collect();
+            self.merge_keys(removed, self.keys[start.line]);
+        }
+        self.anchor = None;
+        self.place(start);
     }
 
     /// Applies one editing command. `Up`/`Down` move by whole lines; use
@@ -129,26 +286,68 @@ impl TextBuffer {
     pub fn apply(&mut self, command: EditCommand) {
         match command {
             EditCommand::Insert(text) => self.insert(&text),
-            EditCommand::Newline => self.newline(),
-            EditCommand::Backspace => self.backspace(),
-            EditCommand::Delete => self.delete(),
-            EditCommand::Left => self.move_left(),
-            EditCommand::Right => self.move_right(),
-            EditCommand::Up => self.move_vertical(-1),
-            EditCommand::Down => self.move_vertical(1),
-            EditCommand::LineStart => self.set_cursor(Cursor {
+            EditCommand::Newline => {
+                self.delete_selection();
+                self.newline();
+            }
+            EditCommand::Backspace => {
+                if !self.delete_selection() {
+                    self.backspace();
+                }
+            }
+            EditCommand::Delete => {
+                if !self.delete_selection() {
+                    self.delete();
+                }
+            }
+            EditCommand::Move(motion) => {
+                // With a selection, Left and Right go to its edges.
+                match (self.selection(), motion) {
+                    (Some((start, _)), Motion::Left) => self.set_cursor(start),
+                    (Some((_, end)), Motion::Right) => self.set_cursor(end),
+                    _ => {
+                        self.anchor = None;
+                        self.motion(motion);
+                    }
+                }
+            }
+            EditCommand::Select(motion) => {
+                self.anchor.get_or_insert(self.cursor);
+                self.motion(motion);
+            }
+            EditCommand::SelectAll => self.select_all(),
+        }
+    }
+
+    /// Moves the cursor by `motion`, leaving the selection anchor alone.
+    fn motion(&mut self, motion: Motion) {
+        match motion {
+            Motion::Left => self.move_left(),
+            Motion::Right => self.move_right(),
+            Motion::Up => self.move_vertical(-1),
+            Motion::Down => self.move_vertical(1),
+            Motion::WordLeft => self.place(self.word_left()),
+            Motion::WordRight => self.place(self.word_right()),
+            Motion::LineStart => self.place(Cursor {
                 col: 0,
                 ..self.cursor
             }),
-            EditCommand::LineEnd => self.set_cursor(Cursor {
+            Motion::LineEnd => self.place(Cursor {
                 col: usize::MAX,
                 ..self.cursor
+            }),
+            Motion::Start => self.place(Cursor::default()),
+            Motion::End => self.place(Cursor {
+                line: self.lines.len() - 1,
+                col: usize::MAX,
             }),
         }
     }
 
-    /// Inserts `text` at the cursor. Embedded newlines split lines.
+    /// Inserts `text` at the cursor, replacing the selection. Embedded
+    /// newlines split lines.
     pub fn insert(&mut self, text: &str) {
+        self.delete_selection();
         let mut pieces = text.split('\n');
         if let Some(first) = pieces.next() {
             self.insert_inline(first.strip_suffix('\r').unwrap_or(first));
@@ -159,20 +358,22 @@ impl TextBuffer {
         }
     }
 
-    /// Splits the current line at the cursor. The line's link stays with
-    /// the text before the cursor, unless the cursor is at column 0, in
-    /// which case the whole paragraph (and its link) moves down.
+    /// Splits the current line at the cursor. The line's key stays with
+    /// the text before the cursor, unless the cursor is at column 0 of a
+    /// paragraph, in which case the whole paragraph (and its key) moves
+    /// down. The title (line 0) always keeps its key.
     pub fn newline(&mut self) {
         let Cursor { line, col } = self.cursor;
         let at = byte_index(&self.lines[line], col);
         let rest = self.lines[line].split_off(at);
-        let link = if col == 0 {
-            self.links[line].take()
+        let fresh = self.fresh_key();
+        let key = if col == 0 && line > 0 {
+            std::mem::replace(&mut self.keys[line], fresh)
         } else {
-            None
+            fresh
         };
         self.lines.insert(line + 1, rest);
-        self.links.insert(line + 1, link);
+        self.keys.insert(line + 1, key);
         self.set_cursor(Cursor {
             line: line + 1,
             col: 0,
@@ -183,10 +384,7 @@ impl TextBuffer {
     pub fn backspace(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col > 0 {
-            let start = byte_index(&self.lines[line], col - 1);
-            let end = byte_index(&self.lines[line], col);
-            self.lines[line].replace_range(start..end, "");
-            self.set_cursor(Cursor { line, col: col - 1 });
+            self.delete_range(Cursor { line, col: col - 1 }, self.cursor);
         } else if line > 0 {
             let join_col = self.line_len(line - 1);
             self.join_with_next(line - 1);
@@ -201,23 +399,19 @@ impl TextBuffer {
     pub fn delete(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col < self.line_len(line) {
-            let start = byte_index(&self.lines[line], col);
-            let end = byte_index(&self.lines[line], col + 1);
-            self.lines[line].replace_range(start..end, "");
+            self.delete_range(self.cursor, Cursor { line, col: col + 1 });
         } else if line + 1 < self.lines.len() {
             self.join_with_next(line);
         }
     }
 
-    /// Appends line `line + 1` to `line`. The joined line keeps the first
-    /// line's link, or inherits the second's if the first had none.
+    /// Appends line `line + 1` to `line`; the next line's key resolves to
+    /// `line` from then on.
     fn join_with_next(&mut self, line: usize) {
         let next = self.lines.remove(line + 1);
-        let next_link = self.links.remove(line + 1);
+        let next_key = self.keys.remove(line + 1);
         self.lines[line].push_str(&next);
-        if self.links[line].is_none() {
-            self.links[line] = next_link;
-        }
+        self.merge_keys(vec![next_key], self.keys[line]);
     }
 
     fn insert_inline(&mut self, text: &str) {
@@ -236,9 +430,9 @@ impl TextBuffer {
     fn move_left(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col > 0 {
-            self.set_cursor(Cursor { line, col: col - 1 });
+            self.place(Cursor { line, col: col - 1 });
         } else if line > 0 {
-            self.set_cursor(Cursor {
+            self.place(Cursor {
                 line: line - 1,
                 col: self.line_len(line - 1),
             });
@@ -248,13 +442,63 @@ impl TextBuffer {
     fn move_right(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col < self.line_len(line) {
-            self.set_cursor(Cursor { line, col: col + 1 });
+            self.place(Cursor { line, col: col + 1 });
         } else if line + 1 < self.lines.len() {
-            self.set_cursor(Cursor {
+            self.place(Cursor {
                 line: line + 1,
                 col: 0,
             });
         }
+    }
+
+    /// Start of the word before the cursor (or the end of the previous
+    /// line, from column 0).
+    fn word_left(&self) -> Cursor {
+        let Cursor { line, col } = self.cursor;
+        if col == 0 {
+            return if line > 0 {
+                Cursor {
+                    line: line - 1,
+                    col: self.line_len(line - 1),
+                }
+            } else {
+                self.cursor
+            };
+        }
+        let chars: Vec<char> = self.lines[line].chars().collect();
+        let mut i = col;
+        while i > 0 && !is_word(chars[i - 1]) {
+            i -= 1;
+        }
+        while i > 0 && is_word(chars[i - 1]) {
+            i -= 1;
+        }
+        Cursor { line, col: i }
+    }
+
+    /// End of the word after the cursor (or the start of the next line,
+    /// from the end of a line).
+    fn word_right(&self) -> Cursor {
+        let Cursor { line, col } = self.cursor;
+        let chars: Vec<char> = self.lines[line].chars().collect();
+        if col >= chars.len() {
+            return if line + 1 < self.lines.len() {
+                Cursor {
+                    line: line + 1,
+                    col: 0,
+                }
+            } else {
+                self.cursor
+            };
+        }
+        let mut i = col;
+        while i < chars.len() && !is_word(chars[i]) {
+            i += 1;
+        }
+        while i < chars.len() && is_word(chars[i]) {
+            i += 1;
+        }
+        Cursor { line, col: i }
     }
 
     fn move_vertical(&mut self, delta: isize) {
@@ -272,6 +516,26 @@ impl TextBuffer {
     }
 }
 
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Words, spaces and other characters, for double-click selection.
+fn char_class(c: char) -> u8 {
+    if is_word(c) {
+        0
+    } else if c.is_whitespace() {
+        1
+    } else {
+        2
+    }
+}
+
+/// The chars of `s` from column `start` to `end` (clamped).
+fn char_slice(s: &str, start: usize, end: usize) -> &str {
+    &s[byte_index(s, start)..byte_index(s, end.max(start))]
+}
+
 /// Byte offset of the `col`-th char in `s` (or `s.len()` past the end).
 fn byte_index(s: &str, col: usize) -> usize {
     s.char_indices().nth(col).map_or(s.len(), |(i, _)| i)
@@ -283,10 +547,6 @@ mod tests {
 
     fn at(line: usize, col: usize) -> Cursor {
         Cursor { line, col }
-    }
-
-    fn id(s: &str) -> NodeId {
-        NodeId::from(s)
     }
 
     #[test]
@@ -302,7 +562,7 @@ mod tests {
     fn typing_inserts_at_cursor() {
         let mut buf = TextBuffer::new();
         buf.apply(EditCommand::Insert("helo".into()));
-        buf.apply(EditCommand::Left);
+        buf.apply(EditCommand::Move(Motion::Left));
         buf.apply(EditCommand::Insert("l".into()));
         assert_eq!(buf.text(), "hello");
         assert_eq!(buf.cursor(), at(0, 4));
@@ -360,7 +620,7 @@ mod tests {
     #[test]
     fn delete_at_end_is_noop() {
         let mut buf = TextBuffer::from_text("x");
-        buf.apply(EditCommand::LineEnd);
+        buf.apply(EditCommand::Move(Motion::LineEnd));
         buf.apply(EditCommand::Delete);
         assert_eq!(buf.text(), "x");
     }
@@ -369,21 +629,21 @@ mod tests {
     fn horizontal_movement_wraps_across_lines() {
         let mut buf = TextBuffer::from_text("ab\ncd");
         buf.set_cursor(at(0, 2));
-        buf.apply(EditCommand::Right);
+        buf.apply(EditCommand::Move(Motion::Right));
         assert_eq!(buf.cursor(), at(1, 0));
-        buf.apply(EditCommand::Left);
+        buf.apply(EditCommand::Move(Motion::Left));
         assert_eq!(buf.cursor(), at(0, 2));
     }
 
     #[test]
     fn movement_stops_at_buffer_edges() {
         let mut buf = TextBuffer::from_text("ab");
-        buf.apply(EditCommand::Left);
-        buf.apply(EditCommand::Up);
+        buf.apply(EditCommand::Move(Motion::Left));
+        buf.apply(EditCommand::Move(Motion::Up));
         assert_eq!(buf.cursor(), at(0, 0));
-        buf.apply(EditCommand::LineEnd);
-        buf.apply(EditCommand::Right);
-        buf.apply(EditCommand::Down);
+        buf.apply(EditCommand::Move(Motion::LineEnd));
+        buf.apply(EditCommand::Move(Motion::Right));
+        buf.apply(EditCommand::Move(Motion::Down));
         assert_eq!(buf.cursor(), at(0, 2));
     }
 
@@ -391,9 +651,9 @@ mod tests {
     fn vertical_movement_remembers_preferred_column() {
         let mut buf = TextBuffer::from_text("long line\nab\nanother line");
         buf.set_cursor(at(0, 7));
-        buf.apply(EditCommand::Down);
+        buf.apply(EditCommand::Move(Motion::Down));
         assert_eq!(buf.cursor(), at(1, 2));
-        buf.apply(EditCommand::Down);
+        buf.apply(EditCommand::Move(Motion::Down));
         assert_eq!(buf.cursor(), at(2, 7));
     }
 
@@ -401,9 +661,9 @@ mod tests {
     fn home_and_end() {
         let mut buf = TextBuffer::from_text("hello");
         buf.set_cursor(at(0, 2));
-        buf.apply(EditCommand::LineEnd);
+        buf.apply(EditCommand::Move(Motion::LineEnd));
         assert_eq!(buf.cursor(), at(0, 5));
-        buf.apply(EditCommand::LineStart);
+        buf.apply(EditCommand::Move(Motion::LineStart));
         assert_eq!(buf.cursor(), at(0, 0));
     }
 
@@ -427,40 +687,126 @@ mod tests {
     }
 
     #[test]
-    fn link_stays_with_text_before_a_split() {
+    fn keys_stay_with_text_before_a_split() {
         let mut buf = TextBuffer::from_text("title\nparagraph");
-        buf.set_link(1, Some(id("p")));
+        let key = buf.key(1);
         buf.set_cursor(at(1, 4));
         buf.apply(EditCommand::Newline);
         assert_eq!(buf.lines(), ["title", "para", "graph"]);
-        assert_eq!(buf.link(1), Some(&id("p")));
-        assert_eq!(buf.link(2), None);
+        assert_eq!(buf.line_of(key), Some(1));
+        assert_ne!(buf.key(2), key);
     }
 
     #[test]
-    fn link_moves_down_when_splitting_at_line_start() {
+    fn keys_move_down_when_splitting_at_line_start() {
         let mut buf = TextBuffer::from_text("title\nparagraph");
-        buf.set_link(1, Some(id("p")));
+        let (title, key) = (buf.key(0), buf.key(1));
         buf.set_cursor(at(1, 0));
         buf.apply(EditCommand::Newline);
         assert_eq!(buf.lines(), ["title", "", "paragraph"]);
-        assert_eq!(buf.link(1), None);
-        assert_eq!(buf.link(2), Some(&id("p")));
+        assert_eq!(buf.line_of(key), Some(2));
+        buf.set_cursor(at(0, 0));
+        buf.apply(EditCommand::Newline);
+        assert_eq!(buf.line_of(title), Some(0), "the title keeps its key");
     }
 
     #[test]
-    fn joining_keeps_first_link_or_inherits_second() {
+    fn joined_keys_resolve_to_the_joined_line() {
         let mut buf = TextBuffer::from_text("a\nb\nc");
-        buf.set_link(1, Some(id("b")));
-        buf.set_link(2, Some(id("c")));
+        let (b, c) = (buf.key(1), buf.key(2));
         buf.set_cursor(at(2, 0));
         buf.apply(EditCommand::Backspace);
         assert_eq!(buf.lines(), ["a", "bc"]);
-        assert_eq!(buf.link(1), Some(&id("b")));
+        assert_eq!(buf.line_of(c), Some(1));
 
         buf.set_cursor(at(0, 1));
         buf.apply(EditCommand::Delete);
         assert_eq!(buf.lines(), ["abc"]);
-        assert_eq!(buf.link(0), Some(&id("b")));
+        assert_eq!((buf.line_of(b), buf.line_of(c)), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn shift_movement_selects_and_typing_replaces() {
+        let mut buf = TextBuffer::from_text("hello world");
+        buf.apply(EditCommand::Select(Motion::WordRight));
+        assert_eq!(buf.selected_text().as_deref(), Some("hello"));
+        buf.apply(EditCommand::Insert("goodbye".into()));
+        assert_eq!(buf.text(), "goodbye world");
+        assert_eq!(buf.selection(), None);
+    }
+
+    #[test]
+    fn selection_spans_lines_and_deletes_with_backspace() {
+        let mut buf = TextBuffer::from_text("ab\ncd\nef");
+        let e = buf.key(2);
+        buf.set_cursor(at(0, 1));
+        buf.apply(EditCommand::Select(Motion::Down));
+        buf.apply(EditCommand::Select(Motion::Down));
+        assert_eq!(buf.selected_text().as_deref(), Some("b\ncd\ne"));
+        buf.apply(EditCommand::Backspace);
+        assert_eq!(buf.text(), "af");
+        assert_eq!(buf.cursor(), at(0, 1));
+        assert_eq!(buf.line_of(e), Some(0), "joined lines keep their keys");
+    }
+
+    #[test]
+    fn selecting_backwards_orders_the_range() {
+        let mut buf = TextBuffer::from_text("abcd");
+        buf.set_cursor(at(0, 3));
+        buf.apply(EditCommand::Select(Motion::Left));
+        buf.apply(EditCommand::Select(Motion::Left));
+        assert_eq!(buf.selection(), Some((at(0, 1), at(0, 3))));
+        buf.apply(EditCommand::Delete);
+        assert_eq!(buf.text(), "ad");
+    }
+
+    #[test]
+    fn plain_movement_collapses_the_selection_to_its_edge() {
+        let mut buf = TextBuffer::from_text("abcd");
+        buf.set_cursor(at(0, 1));
+        buf.apply(EditCommand::Select(Motion::Right));
+        buf.apply(EditCommand::Select(Motion::Right));
+        buf.apply(EditCommand::Move(Motion::Left));
+        assert_eq!((buf.cursor(), buf.selection()), (at(0, 1), None));
+        buf.apply(EditCommand::Select(Motion::LineEnd));
+        buf.apply(EditCommand::Move(Motion::Right));
+        assert_eq!((buf.cursor(), buf.selection()), (at(0, 4), None));
+    }
+
+    #[test]
+    fn select_all_and_newline_replace_everything() {
+        let mut buf = TextBuffer::from_text("a\nb");
+        buf.apply(EditCommand::SelectAll);
+        assert_eq!(buf.selected_text().as_deref(), Some("a\nb"));
+        buf.apply(EditCommand::Newline);
+        assert_eq!(buf.lines(), ["", ""]);
+    }
+
+    #[test]
+    fn word_motions_skip_punctuation_and_cross_lines() {
+        let mut buf = TextBuffer::from_text("one, two\nthree");
+        buf.apply(EditCommand::Move(Motion::WordRight));
+        assert_eq!(buf.cursor(), at(0, 3));
+        buf.apply(EditCommand::Move(Motion::WordRight));
+        assert_eq!(buf.cursor(), at(0, 8));
+        buf.apply(EditCommand::Move(Motion::WordRight));
+        assert_eq!(buf.cursor(), at(1, 0));
+        buf.apply(EditCommand::Move(Motion::WordLeft));
+        assert_eq!(buf.cursor(), at(0, 8));
+        buf.apply(EditCommand::Move(Motion::WordLeft));
+        assert_eq!(buf.cursor(), at(0, 5));
+        buf.apply(EditCommand::Move(Motion::End));
+        assert_eq!(buf.cursor(), at(1, 5));
+        buf.apply(EditCommand::Move(Motion::Start));
+        assert_eq!(buf.cursor(), at(0, 0));
+    }
+
+    #[test]
+    fn double_click_selects_a_word() {
+        let mut buf = TextBuffer::from_text("say héllo, world");
+        buf.select_word(at(0, 6));
+        assert_eq!(buf.selected_text().as_deref(), Some("héllo"));
+        buf.select_word(at(0, 9));
+        assert_eq!(buf.selected_text().as_deref(), Some(","));
     }
 }

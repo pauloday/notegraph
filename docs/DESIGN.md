@@ -33,21 +33,22 @@ prompt, verbatim). This document summarizes the design derived from it.
 ```
 
 - **Core library** (`crates/notegraph-core`): pure document model, paragraph/page
-  graph, subject links, JSON Canvas serialization, markdown parsing, text
+  graph, labelled links, JSON Canvas serialization, markdown parsing, text
   wrapping/layout math. No UI types, no windowing, no GPU. Fully unit-tested.
 - **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): no widget
   toolkit. winit provides the window and input, softbuffer presents a
   CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
   the fontconfig `monospace` font (bold for titles), and smithay-clipboard
   reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
-  glyph-mask blending), `text` (font loading, glyph cache), `view` (panel
+  glyph-mask blending), `text` (font loading, glyph cache), `view` (column
   layout, painting and hit testing; no winit types), `keymap` (winit keys →
   commands), `blink`, `storage` (file location, atomic saves) and `app`
   (event loop).
-- **Core modules**: `buffer` (text + per-line links + cursor), `page`
-  (title + paragraphs, wrapped cursor movement), `document` (pages, links,
-  subjects), `workspace` (panel order and focus), `wrap` (word wrap in
-  columns), `jsoncanvas` (file format and node layout).
+- **Core modules**: `buffer` (text + stable per-line paragraph keys +
+  cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
+  (pages and undirected, labelled paragraph links), `workspace`
+  (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
+  in columns), `jsoncanvas` (file format and node layout).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.
@@ -58,99 +59,264 @@ prompt, verbatim). This document summarizes the design derived from it.
   these extensions (see `crates/notegraph-core/src/jsoncanvas.rs`):
   - text node `title`: the page title; `text` holds the paragraphs, one
     per line;
-  - text node `subjects`: array of subject strings;
-  - edge `fromParagraph`: zero-based paragraph index of `fromNode` that
-    links to `toNode` (edges also carry `fromSide: right`, `toSide: left`
-    so other viewers draw them sensibly);
-  - top-level `notegraph.open`: page ids in most-recently-opened order.
+  - every edge between two pages is a link. Edge `fromParagraph` and
+    `toParagraph` give the zero-based paragraph (below the title) at each
+    end; a missing one means the whole page. The standard `label` field
+    holds the link's label. Edges also carry `fromSide: right`,
+    `toSide: left` so other viewers draw them sensibly, and have ids
+    `{from}-p{line}-{to}-p{line}` (line 0 is the title);
+  - top-level `notegraph.open` and `notegraph.edited`: page ids in
+    most-recently-opened and most-recently-edited order.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
-- A **paragraph** is a block of text separated by Enter. Each paragraph can
-  link directionally to another page (paragraph → page, never
-  paragraph → paragraph).
-- A **subject** is a tag-like string on a page. If another page's title
-  matches that string, the two pages become linked.
+- A **paragraph** is a block of text separated by Enter. A **link**
+  joins two paragraphs of different pages and has no direction; a link to
+  a page's title is a link to the whole page. A paragraph can have any
+  number of links, but at most one to each other page: linking it to a
+  second paragraph of a page links that page's title (the whole page)
+  instead, replacing the paragraph link and keeping its label. A link to
+  the title covers every paragraph, so linking one of them again keeps
+  it. A page never links to itself (an edge from a node to itself in the
+  file is kept as is but is not a link). A link can carry a short text
+  **label**.
+- A page that is only a title works like a tag (what earlier versions
+  called a subject): it is listed first among a paragraph's links.
 - Node `x`/`y` coordinates are computed on every save: pages form a
-  left-to-right tree along paragraph links (linked pages one column to the
+  left-to-right tree along links (linked pages one column to the
   right, starting level with their source), unlinked pages start new trees
   below. There is no
   drag-and-drop editor (a node viewer may come later).
 
 ## UI behavior (GUI)
 
-- 1 page: single blank editor, like notepad.
-- 2 pages: two editor panels.
-- 3+ pages: two editor panels + an index column listing remaining pages in
-  opened order.
-- Left editor = most recently created/opened page; right = second most
-  recent. Focus switching does not swap panels; only creating/opening a page
-  shifts them. A page pushed out of focus goes to the top of the index.
-- Typing wraps at ~90 columns regardless of window width; a border appears
-  around the paragraph block once wrapping is active.
-- Enter finalizes the current paragraph: it is de-emphasized (faded
-  background) and becomes clickable. Clicking it shifts the current panel
-  right and opens a new linked page editor on the left.
-- The "current" paragraph is the one holding the page's cursor; every other
-  non-empty paragraph is faded and clickable. Hovering highlights it and
-  shows a hand pointer. Clicking a paragraph that already links somewhere
-  reopens that page instead of creating one. Linked paragraphs carry a blue
-  bar on their left edge.
-- **Ctrl+click** places the cursor in any paragraph (to edit a finished
-  one) without following its link. Arrow keys also move into finished
-  paragraphs.
+- **Layout**, left to right: the **main panel** (the primary page), the
+  **gutter** and the **right panel** (the current paragraph's links). With
+  a single page only the main panel and the gutter are shown, like
+  notepad. Each panel, the expanded section and the settings view has a
+  blocky scrollbar, 16 pixels wide, shown only when there is something
+  to scroll to. Both panels' scrollbars sit against the gutter: the main
+  panel's on its right edge, the right panel's (and the expanded
+  section's, in the same column) on its left edge; the settings view's
+  is on its right edge. It is a `surface` thumb on a `background` track,
+  never highlighted, hovered or dragged. The main panel scrolls until
+  its text is gone.
+- **Borders.** The gutter, the top bar, the section headers (which run
+  across the right scrollbar's column from the gutter) and the scrollbar
+  thumbs are drawn as one surface shape.
+  It is outlined once, `border_width` pixels thick (default 2) in
+  `border`, wherever it meets the `background`, so parts that touch join
+  without a seam or a doubled line: stacked headers, a header and the
+  gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
+  outer corners are cut back to an arc and inner corners filled to one,
+  in whole pixels of the theme's colors. A thumb within a corner's reach
+  of its track's end is drawn reaching it, and a section stack that
+  nearly fills the panel starts at its top, so no sliver of background
+  is left too thin to outline. Menus, pickers and dialogs are framed in
+  `border` too; label boxes are not (see *Labels*).
+- The editor behaves like a regular text editor: clicking places the
+  cursor, dragging or Shift+click selects, a double-click selects a word,
+  Shift+arrows extend the selection, Ctrl+arrows move by word and
+  Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
+  Delete, Enter and paste replace the selection. Ctrl+A selects all,
+  Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
+- **The gutter** between the panels is one column wide (room for its
+  `+`), three while a section is expanded (a half for each side), plus a
+  strip at each side for the outline, kept clear of the marks and buttons by a
+  small gap. The outline down each side of the gutter is coloured beside
+  the paragraphs it concerns (around a scrollbar thumb, where that joins
+  the gutter):
+  - left side: the main note's selected paragraph (the cursor's, or the
+    expanded link's main end) in dashes of `selection` and `border`, and
+    every other paragraph with links in solid `info`;
+  - right side: each section's linked paragraph in dashes of `selection`
+    and `border`, whether collapsed or expanded. A link to a title runs beside the whole note,
+    bridging blank lines in it but stopping at its last line of text.
+
+  Hovering the gutter beside a main paragraph marks that paragraph in the
+  gutter and shows an info `+` button there; clicking adds a link from
+  that paragraph (see *Add link* below). A mark fills the gutter from
+  border to border (from its side's border to the middle while a section
+  is expanded), and a scrollbar thumb joined to the gutter there along
+  the same rows. Marks go no further: dotted `border` lines, as thick as
+  the border, run from the gutter's edge across the empty scrollbar
+  track (not over a thumb) and the editor above and below a marked
+  paragraph instead. Esc on a page
+  that is still empty closes and deletes it, links and all.
+- **Text links, not buttons or icons.** Every clickable command drawn in
+  the window (dialog choices, the settings header, font and style values
+  in settings) is a text link in the info face (`info_font`,
+  `info_size`, `info_style`; italic by default) and info color,
+  underlined while hovered. Every other italic (hints, "not linked") is
+  drawn in the info face too, never a separate italic face. Destructive ones use the important color.
+  There are no image icons: text needs no extra assets, scales with the
+  font and says what it does. Menus and pickers are lists of plain
+  entries.
+- **Right panel.** One section per page linked to the main page's current
+  paragraph or to the page as a whole (a whole-page link shows for every
+  paragraph). Order: title-only pages linked to the paragraph, then those
+  linked to the page, then other pages linked to the paragraph, then to
+  the page. Two links that would show the same paragraph share one
+  section, the first in that order. A section is as tall as its note
+  (below the title) as the panel allows: space a short section does not
+  need goes to the taller ones, so together they fill as much of the
+  panel as they can. A section is never shorter than its linked
+  paragraph: the panel scrolls instead. The sections are
+  stacked in the middle of the panel, so a single one sits in its centre.
+  A section shows a header with the linked page's title, then its linked
+  paragraph centred, with as much of the surrounding page in dim text as
+  fits.
+- **Labels.** A section's label box follows its title in the header. It
+  is `surface` with no frame, and its text is in the info face, size and
+  color; while empty it shows a `+label` hint the same way. It starts 20
+  info columns wide and one line tall, grows to 40 (or half the header,
+  but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
+  stops). Longer labels are allowed, just not designed for: they belong
+  in a paragraph.
+- Clicking a section **expands** it into an editor for that page with the
+  cursor at the end of its linked paragraph. The main panel is left as it
+  is. The expanded section loses its header; the other sections shrink to
+  their headers. A bar appears across the top of the window with the
+  link's label box in the middle, over the gutter, bridging the two notes.
+  The right panel keeps following the link's main paragraph rather than
+  the main cursor. The expanded section moves to the top of the right
+  panel and the other sections' headers to the bottom, without their pin
+  links.
+  - Both ends of the link are marked on the outline in `selection` dashes (see
+    *The gutter*). Nothing in the gutter is highlighted until hovered.
+    The other sections' label boxes are hidden; only the expanded
+    link's shows, in the top bar.
+  - Hovering either side of the gutter beside a paragraph marks it in
+    that side's half of the gutter (the left half for the main note, the
+    right half for the section), with dotted lines across that editor and
+    a `+` in the middle; clicking moves the link's end
+    on that side there, keeping its label. The whole note is chosen only
+    by the title's gutter. Over the linked end itself the button is `-`:
+    clicking removes the link (after confirmation if it has a label). The
+    note stays open, the top bar says "not linked", and a click on either
+    side links it again.
+  - Clicking the main panel (leaving the section), Esc or opening another
+    page collapses the section.
+  - **Pinning.** Each collapsed section's header ends in a `pin` link:
+    it expands the section exactly like clicking it, but pinned, so
+    clicking the main panel and Esc leave it open (the main note can be
+    edited beside it). The top bar has the same link at its right end,
+    `pin` to pin the open section or `unpin` to close a pinned one.
+    Expanding another section keeps the pin; opening another page still
+    closes it.
+- **The title stands for the whole note.** Wherever a title is hovered
+  or marked in the gutter, the whole note is marked.
+- **Index…** (in the right-click menu) lists every other page, most
+  recently edited first, in a picker; choosing one opens it.
+- **Add link** (the gutter `+`) keeps the paragraph marked, then asks
+  for a page in a picker (most recently edited first). The field has no
+  prompt; while empty it shows a dim hint in the info face, "Enter: new note, titled
+  as typed · Tab completes". Enter on text matching no page (or on an
+  empty field) creates a new page with that title, linked as a whole to
+  the paragraph, and opens it. Otherwise the paragraph is linked to the
+  whole chosen page (or keeps its link if it already has one into it),
+  and that section opens expanded, as above: a click in the gutter beside
+  one of its paragraphs moves the link there.
+- **Empty notes are not kept.** A page with no text is
+  deleted (with any link to it) when another page replaces it in the
+  editor, and is never written to the file.
+- Typing wraps at ~90 columns regardless of window width, or narrower when
+  a column is too small for that.
 - The `# ` title prefix appears once the page has any text, so a brand new
   notepad shows nothing but the cursor.
-- Clicking a page in the index opens it in the left editor (everything else
-  shifts right). Clicking in an editor focuses it without moving pages.
-- Up/Down move by wrapped row and keep the screen column. Paragraphs wrap at
-  90 columns, or narrower when a panel is too small for that.
+- Up/Down move by wrapped row and keep the screen column.
 - Notes autosave one second after the last change, on Ctrl+S and on exit,
   to `notegraph [FILE]` or by default
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
-- **Right-click menu** holds every command for now: Copy (the paragraph
-  under the pointer, until there is a text selection), Paste, Add subject…,
-  Open…, Settings, and a "Subjects" list of the focused page's subjects.
-  Clicking a subject opens that subject's page (a page titled with the
-  subject), creating it if none exists. The menu is drawn inside the window
+- **Right-click menu** holds every command for now: Cut, Copy (the
+  selection), Paste, Delete "title"…, New note (an empty page, opened in
+  the main panel), Index…, Open…, Settings.
+  The page and paragraph are the ones under the pointer (main panel or a
+  section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
-- **Pickers.** Add subject… and the font setting share one control: a
+- **Delete "title"…** asks for confirmation in a centred dialog (the links
+  Cancel, and Delete in the important color; Enter confirms, Esc
+  cancels). The page and
+  every link to it are removed; the next most recently opened page takes
+  its place in the editor.
+- **Pickers.** Add link, Index… and the font settings share one control: a
   search field at the top of the window over a scrollable list. Typing
   filters the list fuzzily (characters in order, word starts and runs rank
   first), Up/Down move the selection, Tab fills in the top (or selected)
   suggestion, Enter chooses, a click on an entry chooses it, the wheel
   scrolls, Esc or a click outside cancels.
-- **Add subject…** lists every subject used on other pages that the focused
-  page does not have yet. Enter adds the typed text, so new subjects need
-  no extra step; picking a suggestion (arrows or Tab) reuses its spelling.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
-- **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` in a
-  full-window editor. The file is created with every setting at its
-  default; settings added in later versions are appended when it is opened.
-  Every keypress saves the file and applies it; Esc closes it.
-  - Each line is a comment (`# ...`), a setting (`name = value`, the value
-    running to the end of the line) or ignored. Only the first line for a
-    name counts. Invalid or out-of-range values are ignored, keeping the
-    last valid one, so half-typed values never break the view.
-  - The `name = ` part of each setting cannot be deleted and the cursor
-    never enters it. It is drawn dimmer than values; comments are dimmer
-    still.
+- **Settings** belong to the notes file: they are saved in it as the
+  top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
+  holding only the settings that differ from the user's defaults. A file
+  need not have any; each missing setting takes the user's default, and
+  opening another file switches to its settings.
+- **Default settings** are the user's own, for every notes file: kept in
+  `$XDG_CONFIG_HOME/notegraph/defaults.json` (`~/.config/...`), holding
+  only what differs from the built-in defaults. A setting a file leaves
+  out takes its default from there, else the built-in one.
+- **The settings view** is a full-window editor built on the same text
+  editor as pages (layout, drawing, clicks, drag selection). Its text is
+  fixed by the app: comments, then one `name: value` line per setting,
+  filled in from the file or with the default. Every keypress stores the
+  values in the file (saved with the notes, by autosave) and applies them;
+  Esc closes it. The header holds four links: Edit defaults (switches
+  the view to the default settings, titled "Default settings"; there the
+  link reads Edit file settings and switches back), Reset to defaults
+  (asks for confirmation first; a file's settings go back to the user's
+  defaults, the defaults to the built-in ones), Close without saving
+  (puts back the settings as they were when opened) and Close (esc).
+  Edits to the defaults are saved to their file as you type and apply to
+  whatever the open file leaves out.
+  - Invalid or out-of-range values are ignored, keeping the last valid
+    one, so half-typed values never break the view.
+  - Only values can be edited: comments and `name: ` are drawn dim (the
+    name in bold), and
+    clicks, drags and selections stay inside one value. Enter, Up and Down
+    move between values; Home/End go to the ends of the value.
   - `font_size`: the em size in pixels before display scaling (6–96,
     default 16), the same unit as font sizes in KDE, FreeType and CSS.
   - `font`: a font family. Empty means the system's monospace font: KDE's
     "Fixed width" font (`fixed=` in `kdeglobals`), else fontconfig's
-    `monospace`. A button at the end of the line opens a picker of the
-    installed monospace families. A name that is not installed keeps the
-    current font.
-  - Colors (`#rrggbb` or `#rgb`) for everything the app draws, each with a
-    swatch that shows the value as you type (crossed out while invalid).
+    `monospace`. The value is drawn as a link (the family name, or "System
+    default (family)"); clicking it opens a picker of the installed
+    monospace families with the current one filled in and selected, so
+    typing replaces it. A name that is not installed keeps the current
+    font.
+  - `info_font` (empty: the text font, picked the same way), `info_size`
+    (empty: the text size) and `info_style`: any of `bold`, `italic` and
+    `underline`, or `plain` (default `italic`). The style is drawn as a
+    link that opens a small dialog of toggles with a sample link. A family
+    without an italic face gets slanted glyphs instead.
+  - `dim_others` (`true` or `false`, default `true`): dim the main note's
+    paragraphs other than the cursor's. A true/false setting is not typed:
+    its value is drawn as a link and a click anywhere on its line switches
+    it.
+  - `border_width` (1–8 pixels, default 2): thickness of the outline and
+    of the dotted lines beside a gutter mark.
+  - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
+    of its line that shows it as you type (crossed out while invalid):
+    `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
+    `dim` (secondary text, comments, setting names, hints), `border`
+    (borders, frames, rules and dotted lines; a light grey with a slight
+    cream tint, between `surface` and `dim`), `info` (links, link marks,
+    the edge beside linked paragraphs), `selection` (selected text,
+    anything hovered such as a gutter mark, and the outline beside the
+    selected and linked paragraphs; it absorbed the former
+    `highlight`) and `important` (destructive actions). Everything is drawn in exactly
+    these colors, with no tints or transparency; only glyph edges are
+    antialiased. The former `control` and `highlight` colors are gone;
+    stored values for them are ignored. Colors are reused
+    across roles where contrast allows; `dim` replaced the former `faint`.
+  - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
+    longer read.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 

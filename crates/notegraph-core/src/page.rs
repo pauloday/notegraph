@@ -1,8 +1,8 @@
-//! A page: a title followed by paragraphs, plus subjects.
+//! A page: a title followed by paragraphs.
 
 use std::ops::Range;
 
-use crate::buffer::{Cursor, EditCommand, TextBuffer};
+use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
 use crate::id::NodeId;
 use crate::wrap::{column_in_row, locate, wrap};
 
@@ -14,12 +14,11 @@ pub const TITLE_PREFIX: &str = "# ";
 pub const WRAP_COLUMNS: usize = 90;
 
 /// A page of notes. Line 0 of its buffer is the title; every later line is
-/// a paragraph, which may link to another page.
+/// a paragraph. Links to the title are links to the whole page.
 #[derive(Debug, Clone)]
 pub struct Page {
     id: NodeId,
     buffer: TextBuffer,
-    subjects: Vec<String>,
     /// Screen column kept while moving up and down through wrapped rows.
     preferred_column: Option<usize>,
 }
@@ -30,21 +29,12 @@ impl Page {
         Self::from_parts(id, String::new(), Vec::new())
     }
 
-    /// A page with `title` and `paragraphs`, each with an optional link.
-    pub fn from_parts(
-        id: NodeId,
-        title: String,
-        paragraphs: Vec<(String, Option<NodeId>)>,
-    ) -> Self {
-        let (texts, links): (Vec<_>, Vec<_>) = paragraphs.into_iter().unzip();
-        let mut buffer = TextBuffer::from_lines(std::iter::once(title).chain(texts).collect());
-        for (i, link) in links.into_iter().enumerate() {
-            buffer.set_link(i + 1, link);
-        }
+    /// A page with `title` and `paragraphs`.
+    pub fn from_parts(id: NodeId, title: String, paragraphs: Vec<String>) -> Self {
+        let lines = std::iter::once(title).chain(paragraphs).collect();
         Self {
             id,
-            buffer,
-            subjects: Vec::new(),
+            buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
         }
     }
@@ -66,41 +56,46 @@ impl Page {
     }
 
     pub fn set_cursor(&mut self, cursor: Cursor) {
-        self.buffer.set_cursor(cursor);
+        self.move_to(cursor, false);
+    }
+
+    /// Moves the cursor to `cursor`, extending the selection with `select`
+    /// (Shift+click and dragging) or dropping it.
+    pub fn move_to(&mut self, cursor: Cursor, select: bool) {
+        self.buffer.move_to(cursor, select);
         self.preferred_column = None;
     }
 
-    /// Paragraph texts with their links, in order (the title excluded).
-    pub fn paragraphs(&self) -> impl Iterator<Item = (&str, Option<&NodeId>)> {
-        (1..self.buffer.line_count()).map(|line| (self.buffer.line(line), self.buffer.link(line)))
+    /// Selects the word at `cursor` (double-click).
+    pub fn select_word(&mut self, cursor: Cursor) {
+        self.buffer.select_word(cursor);
+        self.preferred_column = None;
     }
 
-    pub fn link(&self, line: usize) -> Option<&NodeId> {
-        self.buffer.link(line)
+    /// Whether the page has no text: such a page is never saved.
+    pub fn is_empty(&self) -> bool {
+        self.buffer.lines().iter().all(|l| l.trim().is_empty())
     }
 
-    /// Links paragraph `line` to `target`. The title (line 0) never links.
-    pub fn set_link(&mut self, line: usize, target: Option<NodeId>) {
-        if line > 0 {
-            self.buffer.set_link(line, target);
-        }
+    /// Whether the page is just a title, like a tag: no paragraph has
+    /// text.
+    pub fn is_title_only(&self) -> bool {
+        self.paragraphs().all(|p| p.trim().is_empty())
     }
 
-    pub fn subjects(&self) -> &[String] {
-        &self.subjects
+    /// Paragraph texts in order (the title excluded).
+    pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
+        (1..self.buffer.line_count()).map(|line| self.buffer.line(line))
     }
 
-    /// Tags the page with `subject` (trimmed; empty and duplicate subjects
-    /// are ignored).
-    pub fn add_subject(&mut self, subject: &str) {
-        let subject = subject.trim();
-        if !subject.is_empty() && !self.subjects.iter().any(|s| s == subject) {
-            self.subjects.push(subject.to_owned());
-        }
+    /// The key of `line`, which links use to name it.
+    pub fn key(&self, line: usize) -> ParagraphKey {
+        self.buffer.key(line)
     }
 
-    pub fn remove_subject(&mut self, subject: &str) {
-        self.subjects.retain(|s| s != subject);
+    /// The line `key` names now (see [`TextBuffer::line_of`]).
+    pub fn line_of(&self, key: ParagraphKey) -> Option<usize> {
+        self.buffer.line_of(key)
     }
 
     /// Columns taken by decoration before the text of `line`: the title
@@ -126,11 +121,12 @@ impl Page {
     /// `Down` move by wrapped rows, keeping the screen column.
     pub fn apply(&mut self, command: EditCommand, width: usize) {
         match command {
-            EditCommand::Up => self.move_vertical(-1, width),
-            EditCommand::Down => self.move_vertical(1, width),
+            EditCommand::Move(Motion::Up) => self.move_vertical(-1, width, false),
+            EditCommand::Move(Motion::Down) => self.move_vertical(1, width, false),
+            EditCommand::Select(Motion::Up) => self.move_vertical(-1, width, true),
+            EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             other => {
                 self.buffer.apply(other);
-                self.buffer.set_link(0, None);
                 self.preferred_column = None;
             }
         }
@@ -138,11 +134,10 @@ impl Page {
 
     pub fn insert(&mut self, text: &str) {
         self.buffer.insert(text);
-        self.buffer.set_link(0, None);
         self.preferred_column = None;
     }
 
-    fn move_vertical(&mut self, delta: isize, width: usize) {
+    fn move_vertical(&mut self, delta: isize, width: usize, select: bool) {
         let Cursor { line, col } = self.buffer.cursor();
         let rows = self.rows(line, width);
         let (row, vcol) = locate(&rows, col);
@@ -170,7 +165,9 @@ impl Page {
             let rows = self.rows(line, width);
             let vcol = screen_col.saturating_sub(Self::indent(line));
             let col = column_in_row(&rows, row, vcol);
-            self.buffer.set_cursor(Cursor { line, col });
+            self.buffer.move_to(Cursor { line, col }, select);
+        } else if !select {
+            self.buffer.move_to(self.buffer.cursor(), false);
         }
     }
 }
@@ -183,7 +180,7 @@ mod tests {
         Page::from_parts(
             NodeId::from("p"),
             title.into(),
-            paragraphs.iter().map(|p| (p.to_string(), None)).collect(),
+            paragraphs.iter().map(|p| p.to_string()).collect(),
         )
     }
 
@@ -195,7 +192,7 @@ mod tests {
     fn first_line_is_the_title() {
         let page = page("Groceries", &["milk", "eggs"]);
         assert_eq!(page.title(), "Groceries");
-        let paragraphs: Vec<_> = page.paragraphs().map(|(t, _)| t).collect();
+        let paragraphs: Vec<_> = page.paragraphs().collect();
         assert_eq!(paragraphs, ["milk", "eggs"]);
     }
 
@@ -210,19 +207,6 @@ mod tests {
     }
 
     #[test]
-    fn title_never_links() {
-        let mut page = page("t", &["a"]);
-        page.set_link(0, Some(NodeId::from("x")));
-        assert_eq!(page.link(0), None);
-
-        page.set_link(1, Some(NodeId::from("x")));
-        page.set_cursor(at(1, 0));
-        page.apply(EditCommand::Backspace, 90);
-        assert_eq!(page.title(), "ta");
-        assert_eq!(page.link(0), None);
-    }
-
-    #[test]
     fn title_rows_leave_room_for_the_prefix() {
         let page = page("abcdefgh", &["abcdefgh"]);
         assert_eq!(page.rows(0, 6), [0..4, 4..8]);
@@ -234,14 +218,14 @@ mod tests {
         // Paragraph wraps as "aaa ", "bbb ", "ccc" at width 4.
         let mut page = page("t", &["aaa bbb ccc", "dd"]);
         page.set_cursor(at(1, 1));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(1, 5));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(1, 9));
-        page.apply(EditCommand::Down, 4);
+        page.apply(EditCommand::Move(Motion::Down), 4);
         assert_eq!(page.cursor(), at(2, 1));
-        page.apply(EditCommand::Up, 4);
-        page.apply(EditCommand::Up, 4);
+        page.apply(EditCommand::Move(Motion::Up), 4);
+        page.apply(EditCommand::Move(Motion::Up), 4);
         assert_eq!(page.cursor(), at(1, 5));
     }
 
@@ -249,32 +233,40 @@ mod tests {
     fn vertical_movement_keeps_screen_column_across_title_prefix() {
         let mut page = page("title", &["paragraph"]);
         page.set_cursor(at(1, 6));
-        page.apply(EditCommand::Up, 90);
+        page.apply(EditCommand::Move(Motion::Up), 90);
         // Screen column 6 is title column 4, after the "# " prefix.
         assert_eq!(page.cursor(), at(0, 4));
-        page.apply(EditCommand::Down, 90);
+        page.apply(EditCommand::Move(Motion::Down), 90);
         assert_eq!(page.cursor(), at(1, 6));
     }
 
     #[test]
     fn vertical_movement_stops_at_edges() {
         let mut page = page("t", &["x"]);
-        page.apply(EditCommand::Up, 90);
+        page.apply(EditCommand::Move(Motion::Up), 90);
         assert_eq!(page.cursor(), at(0, 0));
         page.set_cursor(at(1, 1));
-        page.apply(EditCommand::Down, 90);
+        page.apply(EditCommand::Move(Motion::Down), 90);
         assert_eq!(page.cursor(), at(1, 1));
     }
 
     #[test]
-    fn subjects_are_trimmed_and_deduplicated() {
-        let mut page = page("t", &[]);
-        page.add_subject(" rust ");
-        page.add_subject("rust");
-        page.add_subject("  ");
-        page.add_subject("notes");
-        assert_eq!(page.subjects(), ["rust", "notes"]);
-        page.remove_subject("rust");
-        assert_eq!(page.subjects(), ["notes"]);
+    fn shift_down_selects_by_wrapped_row() {
+        let mut page = page("t", &["aaa bbb ccc"]);
+        page.set_cursor(at(1, 1));
+        page.apply(EditCommand::Select(Motion::Down), 4);
+        assert_eq!(page.buffer().selected_text().as_deref(), Some("aa b"));
+        page.apply(EditCommand::Move(Motion::Up), 4);
+        assert_eq!(page.buffer().selection(), None);
+        assert_eq!(page.cursor(), at(1, 1));
+    }
+
+    #[test]
+    fn empty_and_title_only_pages() {
+        assert!(page("", &["", "  "]).is_empty());
+        let title = page("t", &[" "]);
+        assert!(!title.is_empty());
+        assert!(title.is_title_only());
+        assert!(!page("t", &["text"]).is_title_only());
     }
 }

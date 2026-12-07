@@ -1,13 +1,12 @@
 //! What is drawn over (or instead of) the editors: the right-click menu,
 //! the searchable picker, the settings editor and the status message.
 
-use std::path::{Path, PathBuf};
-
 use notegraph_core::fuzzy;
-use notegraph_core::settings::{Kind, Line, SettingLine};
-use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextBuffer, Theme, Viewport};
+use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 
-use crate::canvas::{Canvas, Rgb};
+use crate::canvas::Canvas;
+use crate::editor::{LineStyle, TextArea, TextLayout};
+use crate::link::draw_link;
 use crate::view::{draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
 
 // Logical pixels.
@@ -22,19 +21,37 @@ const SCROLLBAR_WIDTH: f32 = 4.0;
 const STATUS_PAD: f32 = 8.0;
 /// Rows of the picker list shown at once.
 const PICKER_ROWS: usize = 8;
-/// Width of a color swatch, in columns.
-const SWATCH_COLUMNS: usize = 4;
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
+    Cut,
     Copy,
     Paste,
-    AddSubject,
+    /// Make an empty note and open it.
+    NewNote,
+    /// Pick a note to open, most recently edited first.
+    Index,
     Open,
     Settings,
-    /// Open the page for this subject (creating it if needed).
-    OpenSubject(String),
+    /// Delete the page the menu was opened on, after confirmation.
+    DeleteNote,
+}
+
+/// "Delete “title”…", naming the note it deletes.
+fn delete_item(title: Option<&str>) -> Entry {
+    const MAX_TITLE: usize = 24;
+    let label = match title.map(str::trim) {
+        Some("") => "Delete untitled note…".to_owned(),
+        Some(title) => format!("Delete \u{201c}{}\u{201d}…", truncate(title, MAX_TITLE)),
+        None => "Delete note…".to_owned(),
+    };
+    Entry::Item {
+        label,
+        hint: "",
+        action: MenuAction::DeleteNote,
+        enabled: title.is_some(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,21 +63,21 @@ enum Entry {
         enabled: bool,
     },
     Separator,
-    Heading(String),
 }
 
 /// What the menu offers, from where it was opened.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSpec {
-    /// Whether there is a paragraph (or title) under the pointer to copy.
+    /// Whether there is selected text to copy or cut.
     pub can_copy: bool,
     /// Whether there is a page to paste into.
     pub can_paste: bool,
-    /// Subjects of the page the menu was opened on.
-    pub subjects: Vec<String>,
+    /// The title of the page the menu was opened on, offered for
+    /// deletion; `None` if there is no such page.
+    pub delete: Option<String>,
 }
 
-/// The right-click menu: application commands and the page's subjects.
+/// The right-click menu: every application command.
 #[derive(Debug, Clone)]
 pub struct Menu {
     entries: Vec<Entry>,
@@ -78,26 +95,18 @@ impl Menu {
             action,
             enabled,
         };
-        let mut entries = vec![
-            item("Copy", "", MenuAction::Copy, spec.can_copy),
+        let entries = vec![
+            item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
+            item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
-            item("Add subject…", "", MenuAction::AddSubject, spec.can_paste),
+            delete_item(spec.delete.as_deref()),
+            Entry::Separator,
+            item("New note", "", MenuAction::NewNote, true),
+            item("Index…", "", MenuAction::Index, true),
             item("Open…", "", MenuAction::Open, true),
             item("Settings", "", MenuAction::Settings, true),
         ];
-        if !spec.subjects.is_empty() {
-            entries.push(Entry::Separator);
-            entries.push(Entry::Heading("Subjects".into()));
-            for subject in &spec.subjects {
-                entries.push(item(
-                    subject,
-                    "",
-                    MenuAction::OpenSubject(subject.clone()),
-                    true,
-                ));
-            }
-        }
 
         let widest = entries
             .iter()
@@ -106,7 +115,6 @@ impl Menu {
                     let gap = if hint.is_empty() { 0 } else { 4 };
                     label.chars().count() + gap + hint.chars().count()
                 }
-                Entry::Heading(text) => text.chars().count(),
                 Entry::Separator => 0,
             })
             .max()
@@ -182,20 +190,7 @@ impl Menu {
             match entry {
                 Entry::Separator => {
                     let mid = (top + height / 2.0) as i32;
-                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.separator.0);
-                }
-                Entry::Heading(text) => {
-                    let text = truncate(text, max_chars);
-                    let color = theme.muted_text.0;
-                    draw_chars(
-                        canvas,
-                        &mut fonts.regular,
-                        m,
-                        &text,
-                        r.x + pad_x,
-                        text_top,
-                        color,
-                    );
+                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.border.0);
                 }
                 Entry::Item {
                     label,
@@ -204,13 +199,15 @@ impl Menu {
                     ..
                 } => {
                     if self.hover == Some(i) {
-                        canvas.fill_rect(x + 1, top as i32, w - 2, height as i32, theme.hover.0);
+                        canvas.fill_rect(
+                            x + 1,
+                            top as i32,
+                            w - 2,
+                            height as i32,
+                            theme.selection.0,
+                        );
                     }
-                    let color = if *enabled {
-                        theme.text.0
-                    } else {
-                        theme.muted_text.0
-                    };
+                    let color = if *enabled { theme.text.0 } else { theme.dim.0 };
                     let label = truncate(label, max_chars);
                     draw_chars(
                         canvas,
@@ -223,7 +220,7 @@ impl Menu {
                     );
                     if !hint.is_empty() {
                         let hint_x = r.x + r.w - pad_x - hint.chars().count() as f32 * m.advance();
-                        let color = theme.muted_text.0;
+                        let color = theme.dim.0;
                         draw_chars(canvas, &mut fonts.regular, m, hint, hint_x, text_top, color);
                     }
                 }
@@ -278,6 +275,46 @@ pub struct Picker {
     free_text: bool,
     /// Shown instead of the list when nothing matches.
     no_match: &'static str,
+    /// Shown, dim in the info face, in the empty field (instead of a label).
+    placeholder: Option<&'static str>,
+    /// Before the typed text when it matches nothing: what Enter does.
+    new_text: &'static str,
+}
+
+/// What Enter or a click chose in a [`Picker`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// The value of a list entry.
+    Item(String),
+    /// Free text that is not in the list, as typed (possibly empty).
+    New(String),
+}
+
+impl Choice {
+    /// The chosen value, or the typed text.
+    pub fn into_text(self) -> String {
+        match self {
+            Choice::Item(text) | Choice::New(text) => text,
+        }
+    }
+}
+
+impl Picker {
+    /// This picker with `value` typed in and selected, so typing replaces
+    /// it. The whole list stays shown, with `value`'s entry selected, until
+    /// the text is edited.
+    pub fn with_value(mut self, value: &str) -> Self {
+        let Some(item) = self.items.iter().position(|i| i.value == value) else {
+            return self;
+        };
+        self.input = TextBuffer::from_text(&self.items[item].label);
+        self.input.apply(EditCommand::SelectAll);
+        self.matches = (0..self.items.len()).collect();
+        self.selected = Some(item);
+        self.scroll = item.saturating_sub(PICKER_ROWS / 2);
+        self.scroll_by(0);
+        self
+    }
 }
 
 impl Picker {
@@ -297,9 +334,23 @@ impl Picker {
             scroll: 0,
             free_text,
             no_match,
+            placeholder: None,
+            new_text: "Enter adds",
         };
         picker.refilter();
         picker
+    }
+
+    /// This picker with `text` shown in the empty field.
+    pub fn with_placeholder(mut self, text: &'static str) -> Self {
+        self.placeholder = Some(text);
+        self
+    }
+
+    /// This picker saying `text` before typed text that matches nothing.
+    pub fn with_new_text(mut self, text: &'static str) -> Self {
+        self.new_text = text;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -325,8 +376,8 @@ impl Picker {
     /// selection instead, and Enter is the caller's "choose".
     pub fn apply(&mut self, command: EditCommand) {
         match command {
-            EditCommand::Up => self.move_selection(-1),
-            EditCommand::Down => self.move_selection(1),
+            EditCommand::Move(Motion::Up) => self.move_selection(-1),
+            EditCommand::Move(Motion::Down) => self.move_selection(1),
             EditCommand::Newline => {}
             command => {
                 let before = self.text().to_owned();
@@ -374,25 +425,39 @@ impl Picker {
         };
         let label = self.items[item].label.clone();
         self.input = TextBuffer::from_text(&label);
-        self.input.apply(EditCommand::LineEnd);
+        self.input.apply(EditCommand::Move(Motion::LineEnd));
         self.refilter();
     }
 
     /// What Enter chooses: the selected item, or for free text the typed
     /// text (as the list spells it if it is in the list).
+    #[cfg(test)]
     pub fn choice(&self) -> Option<String> {
-        if let Some(&item) = self.selected.and_then(|i| self.matches.get(i)) {
-            return Some(self.items[item].value.clone());
+        match self.pick()? {
+            Choice::New(typed) if typed.is_empty() => None,
+            choice => Some(choice.into_text()),
         }
-        let typed = self.text().trim();
-        if !self.free_text || typed.is_empty() {
+    }
+
+    /// What Enter chooses: the selected item, or for free text the typed
+    /// text, which is an item if the list spells it the same way. Empty
+    /// free text is a choice too.
+    pub fn pick(&self) -> Option<Choice> {
+        if let Some(&item) = self.selected.and_then(|i| self.matches.get(i)) {
+            return Some(Choice::Item(self.items[item].value.clone()));
+        }
+        if !self.free_text {
             return None;
         }
+        let typed = self.text().trim();
         let known = self
             .items
             .iter()
-            .find(|item| item.label.eq_ignore_ascii_case(typed));
-        Some(known.map_or_else(|| typed.to_owned(), |item| item.value.clone()))
+            .find(|item| !typed.is_empty() && item.label.eq_ignore_ascii_case(typed));
+        Some(match known {
+            Some(item) => Choice::Item(item.value.clone()),
+            None => Choice::New(typed.to_owned()),
+        })
     }
 
     /// The value of the list entry at `index` (a position in the list).
@@ -485,13 +550,13 @@ impl Picker {
         if self.matches.is_empty() {
             let typed = self.text().trim();
             let message = if self.free_text && !typed.is_empty() {
-                format!("Enter adds \u{201c}{typed}\u{201d}")
+                format!("{} \u{201c}{typed}\u{201d}", self.new_text)
             } else {
                 self.no_match.to_owned()
             };
             let message = truncate(&message, max_chars);
             let top = list_top + m.px(MENU_PAD_Y);
-            let color = theme.muted_text.0;
+            let color = theme.dim.0;
             draw_chars(
                 canvas,
                 &mut fonts.regular,
@@ -506,7 +571,7 @@ impl Picker {
         for (row, (index, &item)) in shown.take(PICKER_ROWS).enumerate() {
             let top = list_top + row as f32 * row_h;
             if self.selected == Some(index) || self.hover == Some(index) {
-                canvas.fill_rect(x + 1, top as i32, w - 2, row_h as i32, theme.hover.0);
+                canvas.fill_rect(x + 1, top as i32, w - 2, row_h as i32, theme.selection.0);
             }
             let label = truncate(&self.items[item].label, max_chars);
             let text_top = top + m.px(MENU_PAD_Y);
@@ -549,7 +614,7 @@ impl Picker {
         canvas.stroke_rect(x, y, w, h, theme.border.0);
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
-        let color = theme.muted_text.0;
+        let color = theme.dim.0;
         draw_chars(
             canvas,
             &mut fonts.regular,
@@ -559,305 +624,146 @@ impl Picker {
             text_top,
             color,
         );
-        let text_x = field.x + pad + (self.label.chars().count() + 1) as f32 * m.advance();
-        let color = theme.text.0;
-        draw_chars(
-            canvas,
-            &mut fonts.regular,
-            m,
-            self.text(),
-            text_x,
-            text_top,
-            color,
-        );
-        if cursor {
-            let cx = text_x + self.input.cursor().col as f32 * m.advance();
-            let cw = m.px(2.0).max(1.0) as i32;
-            let (cy, ch) = (text_top as i32, m.line_height() as i32);
-            canvas.fill_rect(cx as i32, cy, cw, ch, theme.cursor.0);
+        let text_x = match self.label.chars().count() {
+            0 => field.x + pad,
+            n => field.x + pad + (n + 1) as f32 * m.advance(),
+        };
+        if let Some(placeholder) = self.placeholder.filter(|_| self.text().is_empty()) {
+            let max = ((field.right() - pad - text_x) / m.advance()).max(1.0) as usize;
+            let text = truncate(placeholder, max);
+            // Just after the cursor, so the cursor stays visible.
+            let x = text_x + m.px(3.0);
+            draw_link(
+                canvas,
+                &mut fonts.info,
+                m,
+                &text,
+                x,
+                text_top,
+                theme.dim.0,
+                false,
+            );
         }
         canvas.reset_clip();
+        // The field is a one-line editor: no wrapping.
+        let layout = TextLayout::new(&self.input, usize::MAX / 2, m, |_| Default::default());
+        let area = TextArea {
+            layout: &layout,
+            x: text_x,
+            origin: text_top,
+            clip: field,
+        };
+        let style = |_| LineStyle::plain(theme.text.0);
+        area.draw_text(canvas, fonts, m, &self.input, theme.selection.0, style);
+        if cursor {
+            area.draw_cursor(canvas, m, &self.input, theme.text.0);
+        }
     }
 }
 
-/// What a click in the settings editor hit.
+/// The choices of a [`Confirm`] dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsClick {
-    /// The text: the cursor moved there.
-    Text,
-    /// The button that picks a font.
-    FontButton,
+pub enum ConfirmButton {
+    Cancel,
+    Confirm,
 }
 
-/// The settings file in a full-window editor: setting names are dimmed
-/// and cannot be deleted, colors show a swatch, and the font setting has a
-/// button that opens a font picker.
+/// A centred yes/no question, such as "Delete this note?", answered with
+/// two links: Cancel, and the confirming action in the important color.
 #[derive(Debug, Clone)]
-pub struct SettingsEditor {
-    path: PathBuf,
-    text: SettingsText,
-    viewport: Viewport,
-    /// The font picker, while open.
-    pub picker: Option<Picker>,
+pub struct Confirm {
+    lines: Vec<String>,
+    confirm_label: &'static str,
+    pub hover: Option<ConfirmButton>,
+    /// Where the links were last drawn.
+    links: Vec<(ConfirmButton, Rect)>,
 }
 
-impl SettingsEditor {
-    pub fn new(path: PathBuf, text: &str) -> Self {
+impl Confirm {
+    pub fn new(lines: Vec<String>, confirm_label: &'static str) -> Self {
         Self {
-            path,
-            text: SettingsText::new(text),
-            viewport: Viewport::default(),
-            picker: None,
+            lines,
+            confirm_label,
+            hover: None,
+            links: Vec::new(),
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn text(&self) -> String {
-        self.text.text()
-    }
-
-    pub fn apply(&mut self, command: EditCommand) {
-        self.text.apply(command);
-    }
-
-    pub fn insert(&mut self, text: &str) {
-        self.text.insert(text);
-    }
-
-    /// Sets the value of setting `name`, as if typed.
-    pub fn set_value(&mut self, name: &str, value: &str) {
-        self.text.set_value(name, value);
-    }
-
-    /// Top of the first text row and the left edge of the text.
-    fn origin(m: &Metrics) -> (f32, f32) {
-        let pad = m.px(PADDING);
-        (pad + m.line_height() + m.px(12.0), pad + m.px(8.0))
-    }
-
-    /// Where line `line` of the file is drawn, if it is on screen.
-    fn row_top(&self, line: usize, m: &Metrics) -> Option<f32> {
-        let (top, _) = Self::origin(m);
-        let row = line.checked_sub(self.viewport.top)?;
-        Some(top + row as f32 * m.line_height())
-    }
-
-    /// Text shown in place of an empty font value.
-    fn font_placeholder(system_font: &str) -> String {
-        format!("system ({system_font})")
-    }
-
-    /// The font button: square, after the font line's text.
-    fn font_button(&self, m: &Metrics, system_font: &str) -> Option<Rect> {
-        let lines = self.text.lines();
-        let (line, setting) = lines.iter().enumerate().find_map(|(i, l)| match l {
-            Line::Setting(s) if s.kind == Kind::Font => Some((i, *s)),
-            _ => None,
-        })?;
-        let top = self.row_top(line, m)?;
-        let (_, left) = Self::origin(m);
-        let mut columns = self.text.buffer().line_len(line);
-        if setting.value.is_empty() {
-            columns = setting.value_start + Self::font_placeholder(system_font).chars().count();
+    /// The dialog box, sized for its text.
+    fn frame(&self, width: f32, height: f32, m: &Metrics) -> Rect {
+        let pad = 2.0 * m.px(PICKER_PAD);
+        let columns = self
+            .lines
+            .iter()
+            .map(|l| l.chars().count())
+            .chain(["Cancel  ".len() + self.confirm_label.len()])
+            .max()
+            .unwrap_or(0);
+        let w = (columns as f32 * m.advance() + 2.0 * pad).min(width);
+        let rows = self.lines.len() as f32 + 2.0;
+        let h = rows * m.line_height() + 2.0 * pad;
+        Rect {
+            x: ((width - w) / 2.0).round(),
+            y: ((height - h) / 2.0).round(),
+            w,
+            h,
         }
-        let size = m.line_height();
-        Some(Rect {
-            x: left + (columns + 2) as f32 * m.advance(),
-            y: top,
-            w: size,
-            h: size,
-        })
     }
 
-    /// Handles a click at (`x`, `y`): presses the font button or moves the
-    /// cursor.
-    pub fn click(&mut self, x: f32, y: f32, m: &Metrics, system_font: &str) -> SettingsClick {
-        if self.over_button(x, y, m, system_font) {
-            return SettingsClick::FontButton;
-        }
-        let (top, left) = Self::origin(m);
-        let row = ((y - top) / m.line_height()).floor().max(0.0) as usize;
-        let col = ((x - left) / m.advance()).round().max(0.0) as usize;
-        self.text.set_cursor(Cursor {
-            line: self.viewport.top + row,
-            col,
-        });
-        SettingsClick::Text
+    /// The link at (`x`, `y`), as last drawn.
+    pub fn button_at(&self, x: f32, y: f32) -> Option<ConfirmButton> {
+        self.links
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(button, _)| *button)
     }
 
-    /// Whether (`x`, `y`) is over the font button.
-    pub fn over_button(&self, x: f32, y: f32, m: &Metrics, system_font: &str) -> bool {
-        self.font_button(m, system_font)
-            .is_some_and(|r| r.contains(x, y))
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
         m: &Metrics,
         theme: &Theme,
-        height: f32,
-        cursor_visible: bool,
-        system_font: &str,
+        (width, height): (f32, f32),
     ) {
-        canvas.clear(theme.background.0);
-        let pad = m.px(PADDING);
-        let (top, left) = Self::origin(m);
-        let header = format!("Settings · {} · Esc to close", self.path.display());
-        draw_chars(
-            canvas,
-            &mut fonts.regular,
-            m,
-            &header,
-            pad,
-            pad,
-            theme.muted_text.0,
-        );
-        let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
-        canvas.fill_rect(0, rule_y, i32::MAX / 2, 1, theme.separator.0);
-
-        let rows = ((height - top - pad) / m.line_height()).max(1.0) as usize;
-        self.viewport
-            .scroll_to(self.text.buffer().cursor().line, rows);
-        let lines = self.text.lines();
-        // Color swatches line up two columns past the longest color line.
-        let swatch_column = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| matches!(l, Line::Setting(s) if s.kind == Kind::Color))
-            .map(|(i, _)| self.text.buffer().line_len(i))
-            .max()
-            .unwrap_or(0)
-            + 2;
-        let shown = self.text.buffer().lines().iter().zip(&lines).enumerate();
-        for (line, (content, kind)) in shown.skip(self.viewport.top).take(rows + 1) {
-            let Some(row_top) = self.row_top(line, m) else {
-                continue;
-            };
-            match kind {
-                Line::Comment => {
-                    let color = theme.comment.0;
-                    draw_chars(canvas, &mut fonts.regular, m, content, left, row_top, color);
-                }
-                Line::Other => {
-                    let color = theme.text.0;
-                    draw_chars(canvas, &mut fonts.regular, m, content, left, row_top, color);
-                }
-                Line::Setting(setting) => {
-                    draw_setting(canvas, fonts, m, theme, content, setting, (left, row_top));
-                    match setting.kind {
-                        Kind::Color => {
-                            let x = left + swatch_column as f32 * m.advance();
-                            let color = Color::parse(setting.value);
-                            draw_swatch(canvas, m, theme, color, (x, row_top));
-                        }
-                        Kind::Font if setting.value.is_empty() => {
-                            let x = left + setting.value_start as f32 * m.advance();
-                            let text = Self::font_placeholder(system_font);
-                            let color = theme.comment.0;
-                            draw_chars(canvas, &mut fonts.regular, m, &text, x, row_top, color);
-                        }
-                        Kind::Font | Kind::Number => {}
-                    }
-                }
-            }
+        let r = self.frame(width, height, m);
+        r.fill(canvas, theme.background.0);
+        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        canvas.stroke_rect(x, y, w, h, theme.border.0);
+        let pad = 2.0 * m.px(PICKER_PAD);
+        let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
+        for (i, line) in self.lines.iter().enumerate() {
+            let top = r.y + pad + i as f32 * m.line_height();
+            let text = truncate(line, max);
+            draw_chars(
+                canvas,
+                &mut fonts.regular,
+                m,
+                &text,
+                r.x + pad,
+                top,
+                theme.text.0,
+            );
         }
-        if let Some(button) = self.font_button(m, system_font) {
-            draw_font_button(canvas, m, theme, button);
-        }
-        if cursor_visible && self.picker.is_none() {
-            let cursor = self.text.buffer().cursor();
-            if let Some(y) = self.row_top(cursor.line, m) {
-                let x = left + cursor.col as f32 * m.advance();
-                let w = m.px(2.0).max(1.0) as i32;
-                let h = m.line_height() as i32;
-                canvas.fill_rect(x as i32, y as i32, w, h, theme.cursor.0);
-            }
-        }
-    }
-}
-
-/// A setting line: the protected `name = ` dimmed, the value in full text
-/// color.
-fn draw_setting(
-    canvas: &mut Canvas,
-    fonts: &mut Fonts,
-    m: &Metrics,
-    theme: &Theme,
-    content: &str,
-    setting: &SettingLine,
-    (left, top): (f32, f32),
-) {
-    let name: String = content.chars().take(setting.value_start).collect();
-    let value: String = content.chars().skip(setting.value_start).collect();
-    let font = &mut fonts.regular;
-    draw_chars(canvas, font, m, &name, left, top, theme.setting_name.0);
-    let value_x = left + setting.value_start as f32 * m.advance();
-    draw_chars(canvas, font, m, &value, value_x, top, theme.text.0);
-}
-
-/// A bordered box filled with `color`, or crossed out if the value is
-/// not a valid color.
-fn draw_swatch(
-    canvas: &mut Canvas,
-    m: &Metrics,
-    theme: &Theme,
-    color: Option<Color>,
-    (x, top): (f32, f32),
-) {
-    let inset = m.px(2.0);
-    let (x, y) = (x as i32, (top + inset) as i32);
-    let w = (SWATCH_COLUMNS as f32 * m.advance()) as i32;
-    let h = (m.line_height() - 2.0 * inset).max(1.0) as i32;
-    match color {
-        Some(color) => canvas.fill_rect(x, y, w, h, color.0),
-        None => {
-            canvas.fill_rect(x, y, w, h, theme.background.0);
-            draw_line(canvas, x, y + h - 1, x + w - 1, y, theme.muted_text.0);
-        }
-    }
-    canvas.stroke_rect(x, y, w, h, theme.border.0);
-}
-
-/// A button with a downward chevron, which opens a list.
-fn draw_font_button(canvas: &mut Canvas, m: &Metrics, theme: &Theme, r: Rect) {
-    let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-    canvas.fill_rect(x, y, w, h, theme.finished_paragraph.0);
-    canvas.stroke_rect(x, y, w, h, theme.border.0);
-    // A "v" of two strokes, centred.
-    let half = (r.w * 0.2).round() as i32;
-    let (cx, cy) = (x + w / 2, y + h / 2 + half / 2);
-    let thickness = m.px(1.5).max(1.0) as i32;
-    for t in 0..thickness {
-        draw_line(canvas, cx - half, cy - half + t, cx, cy + t, theme.text.0);
-        draw_line(canvas, cx, cy + t, cx + half, cy - half + t, theme.text.0);
-    }
-}
-
-/// A one-pixel line between two points (Bresenham).
-fn draw_line(canvas: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgb) {
-    let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
-    let sx = if x0 < x1 { 1 } else { -1 };
-    let sy = if y0 < y1 { 1 } else { -1 };
-    let (mut x, mut y, mut err) = (x0, y0, dx + dy);
-    loop {
-        canvas.fill_rect(x, y, 1, 1, color);
-        if x == x1 && y == y1 {
-            break;
-        }
-        let e2 = 2 * err;
-        if e2 >= dy {
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y += sy;
+        // The links share the last row, right-aligned, confirm last.
+        let top = r.bottom() - pad - m.line_height();
+        let gap = 2.0 * m.advance();
+        let mut right = r.right() - pad;
+        self.links.clear();
+        let links = [
+            (
+                ConfirmButton::Confirm,
+                self.confirm_label,
+                theme.important.0,
+            ),
+            (ConfirmButton::Cancel, "Cancel", theme.info.0),
+        ];
+        for (button, label, color) in links {
+            let x = right - fonts.info.width(label);
+            let hovered = self.hover == Some(button);
+            let rect = draw_link(canvas, &mut fonts.info, m, label, x, top, color, hovered);
+            self.links.push((button, rect));
+            right = x - gap;
         }
     }
 }
@@ -878,14 +784,8 @@ pub fn draw_status(
     let w = text.chars().count() as f32 * m.advance() + 2.0 * pad;
     let h = m.line_height() + 2.0 * pad;
     let (x, y) = (margin, height - margin - h);
-    canvas.fill_rect(
-        x as i32,
-        y as i32,
-        w as i32,
-        h as i32,
-        theme.status_background.0,
-    );
-    let color = theme.status_text.0;
+    canvas.fill_rect(x as i32, y as i32, w as i32, h as i32, theme.text.0);
+    let color = theme.background.0;
     draw_chars(
         canvas,
         &mut fonts.regular,
@@ -901,7 +801,6 @@ pub fn draw_status(
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::default_settings;
 
     fn fonts() -> Fonts {
         Fonts::load("", FONT_SIZE).expect("a monospace font must be installed")
@@ -915,7 +814,7 @@ mod tests {
         MenuSpec {
             can_copy: true,
             can_paste: true,
-            subjects: vec!["Rust".into(), "Notes".into()],
+            delete: Some("Notes".into()),
         }
     }
 
@@ -929,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_lists_commands_then_subjects() {
+    fn menu_lists_every_command() {
         let m = metrics();
         let menu = Menu::new(&spec(), 10.0, 10.0, 800.0, 600.0, &m);
         let actions: Vec<_> = (0..menu.entries.len())
@@ -938,22 +837,16 @@ mod tests {
         assert_eq!(
             actions,
             [
+                MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
-                MenuAction::AddSubject,
+                MenuAction::DeleteNote,
+                MenuAction::NewNote,
+                MenuAction::Index,
                 MenuAction::Open,
                 MenuAction::Settings,
-                MenuAction::OpenSubject("Rust".into()),
-                MenuAction::OpenSubject("Notes".into()),
             ]
         );
-    }
-
-    #[test]
-    fn menu_without_subjects_has_no_subject_heading() {
-        let m = metrics();
-        let menu = Menu::new(&MenuSpec::default(), 0.0, 0.0, 800.0, 600.0, &m);
-        assert!(!menu.entries.iter().any(|e| matches!(e, Entry::Heading(_))));
     }
 
     #[test]
@@ -966,13 +859,13 @@ mod tests {
         let menu = Menu::new(&spec, 0.0, 0.0, 800.0, 600.0, &m);
         let x = menu.rect.x + 20.0;
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 0, &m), &m),
+            menu.item_at(x, entry_y(&menu, 1, &m), &m),
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 1, &m), &m), Some(1));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 2, &m), &m), Some(2));
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 2, &m), &m),
+            menu.item_at(x, entry_y(&menu, 3, &m), &m),
             None,
             "separator"
         );
@@ -1022,10 +915,10 @@ mod tests {
         picker.insert("mono");
         let ranked = labels(&picker);
         assert_eq!(picker.choice(), Some(ranked[0].clone()), "top by default");
-        picker.apply(EditCommand::Down);
+        picker.apply(EditCommand::Move(Motion::Down));
         assert_eq!(picker.choice(), Some(ranked[1].clone()));
-        picker.apply(EditCommand::Up);
-        picker.apply(EditCommand::Up);
+        picker.apply(EditCommand::Move(Motion::Up));
+        picker.apply(EditCommand::Move(Motion::Up));
         assert_eq!(picker.choice(), Some(ranked[0].clone()));
         picker.insert("zzz");
         assert_eq!(picker.choice(), None, "nothing matches");
@@ -1034,19 +927,37 @@ mod tests {
     #[test]
     fn free_text_picker_takes_typed_text_unless_a_suggestion_is_picked() {
         let items = vec![PickItem::plain("Rust"), PickItem::plain("Rustaceans")];
-        let mut picker = Picker::new("Subject:", items, true, "");
+        let mut picker = Picker::new("Note:", items, true, "");
         picker.insert("rus");
         assert_eq!(picker.choice().as_deref(), Some("rus"));
-        picker.apply(EditCommand::Down);
+        picker.apply(EditCommand::Move(Motion::Down));
         assert_eq!(picker.choice().as_deref(), Some("Rust"));
-        picker.apply(EditCommand::Up);
+        picker.apply(EditCommand::Move(Motion::Up));
         assert_eq!(picker.choice().as_deref(), Some("rus"));
         picker.insert("t");
         assert_eq!(picker.choice().as_deref(), Some("Rust"), "list's spelling");
-        let mut empty = Picker::new("Subject:", Vec::new(), true, "");
+        let mut empty = Picker::new("Note:", Vec::new(), true, "");
         assert_eq!(empty.choice(), None);
+        assert_eq!(
+            empty.pick(),
+            Some(Choice::New(String::new())),
+            "Enter alone"
+        );
         empty.insert("New one\nignored");
         assert_eq!(empty.choice().as_deref(), Some("New one"));
+    }
+
+    #[test]
+    fn picks_tell_list_entries_from_new_text() {
+        let items = vec![PickItem {
+            label: "Rust".into(),
+            value: "id-1".into(),
+        }];
+        let mut picker = Picker::new("", items, true, "");
+        picker.insert("rust");
+        assert_eq!(picker.pick(), Some(Choice::Item("id-1".into())));
+        picker.insert("acean");
+        assert_eq!(picker.pick(), Some(Choice::New("rustacean".into())));
     }
 
     #[test]
@@ -1072,49 +983,22 @@ mod tests {
         // Moving the selection keeps it in view.
         let mut picker = Picker::new("Pick:", items, false, "");
         for _ in 0..12 {
-            picker.apply(EditCommand::Down);
+            picker.apply(EditCommand::Move(Motion::Down));
         }
         assert_eq!(picker.scroll, 12 + 1 - PICKER_ROWS);
     }
 
     #[test]
-    fn settings_editor_shows_swatches_and_finds_the_font_button() {
-        let m = metrics();
-        let mut editor = SettingsEditor::new(PathBuf::from("s.toml"), &default_settings());
-        let mut fonts = fonts();
-        let (w, h) = (900, 1200);
-        let mut pixels = vec![0; w * h];
-        let theme = Theme::default();
-        let mut canvas = Canvas::new(&mut pixels, w, h);
-        editor.draw(&mut canvas, &mut fonts, &m, &theme, h as f32, true, "Mono");
-        assert!(pixels.contains(&theme.link_marker.0), "swatch drawn");
-        let button = editor
-            .font_button(&m, "Mono")
-            .expect("font line is visible");
-        let (cx, cy) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        assert_eq!(editor.click(cx, cy, &m, "Mono"), SettingsClick::FontButton);
-    }
-
-    #[test]
-    fn settings_editor_edits_values_but_not_names() {
-        let m = metrics();
-        let mut editor = SettingsEditor::new(PathBuf::from("s.toml"), &default_settings());
-        editor.set_value("font", "Hack");
-        assert!(editor.text().contains("\nfont = Hack\n"));
-        // Clicking on a name puts the cursor at the start of the value.
-        let (top, left) = SettingsEditor::origin(&m);
-        let line = editor
-            .text()
-            .lines()
-            .position(|l| l.starts_with("font_size"))
-            .unwrap();
-        let y = top + (line as f32 + 0.5) * m.line_height();
-        assert_eq!(editor.click(left, y, &m, "Mono"), SettingsClick::Text);
-        editor.apply(EditCommand::Backspace);
-        editor.apply(EditCommand::Delete);
-        editor.apply(EditCommand::Delete);
-        editor.insert("24");
-        assert!(editor.text().contains("\nfont_size = 24\n"));
+    fn a_prefilled_picker_lists_everything_and_typing_replaces_the_value() {
+        let mut picker = fonts_picker().with_value("Hack");
+        assert_eq!(picker.text(), "Hack");
+        assert_eq!(labels(&picker).len(), 4, "not filtered yet");
+        assert_eq!(picker.choice().as_deref(), Some("Hack"));
+        picker.apply(EditCommand::Insert("lib".into()));
+        assert_eq!(picker.text(), "lib");
+        assert_eq!(labels(&picker), ["Liberation Mono"]);
+        let unknown = fonts_picker().with_value("Nope");
+        assert_eq!(unknown.text(), "");
     }
 
     #[test]
@@ -1137,8 +1021,45 @@ mod tests {
             "a long status message",
             size,
         );
-        let mut editor = SettingsEditor::new(PathBuf::from("s"), &default_settings());
-        editor.draw(&mut canvas, &mut fonts, &m, &theme, size.1, true, "Mono");
+        let mut dialog = Confirm::new(vec!["A question?".into()], "Yes");
+        dialog.draw(&mut canvas, &mut fonts, &m, &theme, size);
         assert!(pixels.contains(&theme.background.0));
+    }
+
+    #[test]
+    fn confirm_dialog_answers_with_links() {
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let mut dialog = Confirm::new(vec!["Delete “Notes”?".into()], "Delete");
+        assert_eq!(dialog.button_at(400.0, 300.0), None, "nothing drawn yet");
+        let mut pixels = vec![0; 800 * 600];
+        let theme = Theme::default();
+        let mut canvas = Canvas::new(&mut pixels, 800, 600);
+        dialog.draw(&mut canvas, &mut fonts, &m, &theme, (800.0, 600.0));
+        assert!(pixels.contains(&theme.important.0), "Delete link");
+        let centre = |button| {
+            let (_, r) = dialog.links.iter().find(|(b, _)| *b == button).unwrap();
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let (cx, cy) = centre(ConfirmButton::Confirm);
+        assert_eq!(dialog.button_at(cx, cy), Some(ConfirmButton::Confirm));
+        let (kx, ky) = centre(ConfirmButton::Cancel);
+        assert_eq!(dialog.button_at(kx, ky), Some(ConfirmButton::Cancel));
+        assert!(kx < cx, "Cancel comes first");
+        assert_eq!(dialog.button_at(1.0, 1.0), None);
+    }
+
+    #[test]
+    fn delete_item_names_the_note() {
+        let label = |title: Option<&str>| match delete_item(title) {
+            Entry::Item { label, enabled, .. } => (label, enabled),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            label(Some("Rust")),
+            ("Delete \u{201c}Rust\u{201d}…".into(), true)
+        );
+        assert_eq!(label(Some(" ")), ("Delete untitled note…".into(), true));
+        assert_eq!(label(None), ("Delete note…".into(), false));
     }
 }

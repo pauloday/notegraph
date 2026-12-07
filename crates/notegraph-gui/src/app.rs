@@ -1,4 +1,10 @@
 //! The winit application: window, input routing, menus, autosave.
+//!
+//! Links, labels and the menu are in [`links`]; the settings editor's
+//! handling is in [`settings_mode`].
+
+mod links;
+mod settings_mode;
 
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -6,8 +12,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::settings::{complete, default_settings, FONT};
-use notegraph_core::{Canvas as CanvasFile, EditCommand, NodeId, Settings, Workspace};
+use notegraph_core::settings::Values;
+use notegraph_core::{
+    Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
+    Workspace,
+};
 use smithay_clipboard::Clipboard;
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
@@ -22,14 +31,15 @@ use winit::window::{CursorIcon, Window, WindowId};
 use crate::blink::Blink;
 use crate::canvas::Canvas;
 use crate::dialog;
-use crate::fonts;
-use crate::keymap::{command_for, shortcut_for, Shortcut};
-use crate::overlay::{
-    draw_status, Menu, MenuAction, MenuSpec, PickItem, Picker, SettingsClick, SettingsEditor,
-};
+use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
+use crate::link::LinkFont;
+use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
+use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
-use crate::view::{Fonts, Hit, Metrics, Scene, Screen};
+use crate::view::{
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen,
+};
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 /// How long after the last change the file is saved.
@@ -38,6 +48,10 @@ const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 const STATUS_DURATION: Duration = Duration::from_secs(4);
 /// Lines scrolled per mouse-wheel notch.
 const WHEEL_LINES: f32 = 3.0;
+/// Longest gap between the clicks of a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// How much of a panel a click on its scrollbar track scrolls.
+pub(super) const PAGE_FRACTION: f32 = 0.9;
 
 /// Events sent to the event loop from other threads.
 #[derive(Debug)]
@@ -54,22 +68,39 @@ struct Gui {
     clipboard: Option<Clipboard>,
 }
 
-/// What the window is showing on top of (or instead of) the editors.
+/// What a note picker is for.
+#[derive(Debug, Clone)]
+enum Purpose {
+    /// Open the chosen note (the index).
+    Open,
+    /// Link this paragraph (page, line) to the chosen note.
+    Link((NodeId, usize)),
+}
+
+/// What the window is showing on top of (or instead of) the panels.
 enum Mode {
     Normal,
-    /// The right-click menu, with the text it would copy and the page it
-    /// was opened on.
+    /// The right-click menu, with the page it was opened on.
     Menu {
         menu: Menu,
-        copy_text: Option<String>,
         page: Option<NodeId>,
     },
-    /// Picking a subject to add to `page`.
-    Subject {
-        picker: Picker,
+    /// Asking whether to delete `page`.
+    ConfirmDelete {
+        dialog: Confirm,
         page: NodeId,
     },
-    Settings(SettingsEditor),
+    /// Asking whether to remove a link that has a label.
+    ConfirmUnlink {
+        dialog: Confirm,
+        link: LinkId,
+    },
+    /// Picking a note from a list.
+    PickNote {
+        picker: Box<Picker>,
+        purpose: Purpose,
+    },
+    Settings(Box<SettingsEditor>),
 }
 
 /// What a key press does in a [`Picker`].
@@ -77,8 +108,23 @@ enum PickerKey {
     /// Keep the picker open.
     Stay,
     Close,
-    /// Enter chose this value.
-    Chosen(String),
+    /// Enter chose this.
+    Chosen(Choice),
+}
+
+/// What a left-button drag acts on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Target {
+    /// Selects text in an editor.
+    Pane(Pane),
+    /// Selects text in the settings editor.
+    Settings,
+    /// Selects text in a label box.
+    Label(LinkId),
+    /// Moves a scrollbar thumb held this far below its top.
+    Scrollbar(Panel, f32),
+    /// Moves the settings scrollbar's thumb, held this far below its top.
+    SettingsBar(f32),
 }
 
 pub struct App {
@@ -88,7 +134,10 @@ pub struct App {
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
-    settings_path: PathBuf,
+    /// The user's default settings, for whatever the notes file leaves
+    /// out, and where they are kept.
+    defaults: Values,
+    defaults_path: PathBuf,
     fonts: Fonts,
     /// The family used when the font setting is empty.
     system_font: String,
@@ -96,6 +145,16 @@ pub struct App {
     metrics: Metrics,
     screen: Screen,
     mode: Mode,
+    /// The expanded section, if any.
+    expanded: Option<Expanded>,
+    focus: Focus,
+    /// The label being edited, and its text.
+    label: Option<(LinkId, TextBuffer)>,
+    /// What the left button is dragging, while it is held.
+    drag: Option<Target>,
+    /// When and where the last left click placed the cursor, to detect
+    /// double-clicks.
+    last_click: Option<(Instant, Target, Cursor)>,
     blink: Blink,
     modifiers: ModifiersState,
     pointer: PhysicalPosition<f64>,
@@ -112,17 +171,11 @@ impl App {
         path: PathBuf,
         file: CanvasFile,
     ) -> Result<Self, FontError> {
-        let settings_path = storage::settings_path();
         let mut status = None;
-        let mut settings = match storage::read_settings(&settings_path) {
-            Ok(text) => Settings::parse(text.as_deref().unwrap_or(""), &Settings::default()),
-            Err(err) => {
-                let message = format!("Could not read {}: {err}", settings_path.display());
-                status = Some((message, Instant::now()));
-                Settings::default()
-            }
-        };
-        let fonts = match Fonts::load(&settings.font, settings.font_size) {
+        let defaults_path = storage::defaults_path();
+        let defaults = storage::load_defaults(&defaults_path);
+        let mut settings = Settings::from_values(&file.settings, &defaults);
+        let mut fonts = match Fonts::load(&settings.font, settings.font_size) {
             Ok(fonts) => fonts,
             Err(err) => {
                 status = Some((format!("{err}; using the system font"), Instant::now()));
@@ -130,8 +183,19 @@ impl App {
                 Fonts::load("", settings.font_size)?
             }
         };
-        let system_font = fonts::locate("").map_or_else(|| fonts.family.clone(), |f| f.family);
-        let workspace = Workspace::new(&file.document, &file.open);
+        match load_info_font(&settings, &fonts.family, settings.font_size) {
+            Ok(link) => fonts.info = link,
+            Err(err) => {
+                status = Some((
+                    format!("{err}; using the text font for links"),
+                    Instant::now(),
+                ));
+                settings.info_font.clear();
+            }
+        }
+        let system_font =
+            crate::fonts::locate("").map_or_else(|| fonts.family.clone(), |f| f.family);
+        let workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let mut app = Self {
             gui: None,
             proxy,
@@ -139,13 +203,19 @@ impl App {
             file,
             workspace,
             settings,
-            settings_path,
+            defaults,
+            defaults_path,
             fonts,
             system_font,
             scale: 1.0,
             metrics: Metrics::default(),
             screen: Screen::default(),
             mode: Mode::Normal,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            label: None,
+            drag: None,
+            last_click: None,
             blink: Blink::new(Instant::now()),
             modifiers: ModifiersState::empty(),
             pointer: PhysicalPosition::new(0.0, 0.0),
@@ -161,8 +231,11 @@ impl App {
     /// Re-derives font sizes from the display scale and the settings.
     fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
-        self.fonts.set_size(self.settings.font_size * scale as f32);
-        self.metrics = Metrics::new(&mut self.fonts, scale as f32);
+        let size = self.settings.font_size;
+        let info_size = self.settings.info_size.unwrap_or(size);
+        let scale = scale as f32;
+        self.fonts.set_size(size * scale, info_size * scale);
+        self.metrics = Metrics::new(&mut self.fonts, scale).with_border(self.settings.border_width);
     }
 
     /// Switches to new settings. A font that is not installed (yet: it
@@ -171,10 +244,23 @@ impl App {
         if settings == self.settings {
             return;
         }
-        if settings.font != self.settings.font {
-            match Fonts::load(&settings.font, settings.font_size * self.scale as f32) {
+        let px = settings.font_size * self.scale as f32;
+        let font_changed = settings.font != self.settings.font;
+        if font_changed {
+            match Fonts::load(&settings.font, px) {
                 Ok(fonts) => self.fonts = fonts,
                 Err(_) => settings.font = self.settings.font.clone(),
+            }
+        }
+        let link_changed = settings.info_font != self.settings.info_font
+            || settings.info_style != self.settings.info_style;
+        if font_changed || link_changed {
+            match load_info_font(&settings, &self.fonts.family, px) {
+                Ok(link) => self.fonts.info = link,
+                Err(_) => {
+                    settings.info_font = self.settings.info_font.clone();
+                    settings.info_style = self.settings.info_style;
+                }
             }
         }
         self.settings = settings;
@@ -197,15 +283,25 @@ impl App {
     }
 
     fn scene(&self) -> Scene<'_> {
-        let (width, height) = self.window_size();
-        Scene {
-            document: &self.file.document,
-            theme: &self.settings.theme,
+        build_scene(SceneParts {
+            file: &self.file,
+            settings: &self.settings,
             workspace: &self.workspace,
             metrics: &self.metrics,
-            width,
-            height,
-        }
+            size: self.window_size(),
+            mode: &self.mode,
+            expanded: self.expanded.as_ref(),
+            focus: self.focus,
+            label: &self.label,
+        })
+    }
+
+    /// Runs `f` with the screen taken out of `self`, so it can change
+    /// while a scene borrows the rest.
+    fn with_screen(&mut self, f: impl FnOnce(&mut Screen, &Scene)) {
+        let mut screen = std::mem::take(&mut self.screen);
+        f(&mut screen, &self.scene());
+        self.screen = screen;
     }
 
     fn request_redraw(&self) {
@@ -220,58 +316,68 @@ impl App {
     }
 
     fn redraw(&mut self) {
-        let Some(gui) = &mut self.gui else { return };
-        let size = gui.window.inner_size();
-        let (Some(width), Some(height)) =
-            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+        let (w, h) = self.window_size();
+        let (Some(width), Some(height)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32))
         else {
             return;
         };
-        let (w, h) = (size.width as f32, size.height as f32);
-        let scene = Scene {
-            document: &self.file.document,
-            theme: &self.settings.theme,
+        let size = self.window_size();
+        let Some(gui) = &mut self.gui else { return };
+        let scene = build_scene(SceneParts {
+            file: &self.file,
+            settings: &self.settings,
             workspace: &self.workspace,
             metrics: &self.metrics,
-            width: w,
-            height: h,
-        };
+            size,
+            mode: &self.mode,
+            expanded: self.expanded.as_ref(),
+            focus: self.focus,
+            label: &self.label,
+        });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
         let cursor = self.blink.visible();
-        let system_font = &self.system_font;
-        let result = (|| {
-            gui.surface.resize(width, height)?;
-            let mut buffer = gui.surface.buffer_mut()?;
-            let mut canvas = Canvas::new(&mut buffer, size.width as usize, size.height as usize);
-            match &mut self.mode {
-                Mode::Settings(editor) => {
-                    editor.draw(&mut canvas, fonts, m, theme, h, cursor, system_font);
-                    if let Some(picker) = &editor.picker {
-                        picker.draw(&mut canvas, fonts, m, theme, w, h, cursor);
-                    }
-                }
-                mode => {
-                    // The picker owns the cursor while it is open.
-                    let editor_cursor = cursor && matches!(mode, Mode::Normal | Mode::Menu { .. });
-                    self.screen
-                        .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
-                    match mode {
-                        Mode::Subject { picker, .. } => {
-                            picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
-                        }
-                        Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
-                        _ => {}
-                    }
-                }
+        let fail = |err: softbuffer::SoftBufferError| eprintln!("notegraph: failed to draw: {err}");
+        if let Err(err) = gui.surface.resize(width, height) {
+            return fail(err);
+        }
+        let mut buffer = match gui.surface.buffer_mut() {
+            Ok(buffer) => buffer,
+            Err(err) => return fail(err),
+        };
+        let mut canvas = Canvas::new(&mut buffer, w as usize, h as usize);
+        if !matches!(self.mode, Mode::Settings(_)) {
+            // Pickers and dialogs own the cursor while open.
+            let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
+            self.screen
+                .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
+        }
+        match &mut self.mode {
+            Mode::Settings(editor) => {
+                editor.draw(
+                    &mut canvas,
+                    fonts,
+                    m,
+                    theme,
+                    (w, h),
+                    cursor,
+                    &self.system_font,
+                );
             }
-            if let Some((message, _)) = &self.status {
-                draw_status(&mut canvas, fonts, m, theme, message, (w, h));
+            Mode::PickNote { picker, .. } => {
+                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
             }
-            buffer.present()
-        })();
-        if let Err(err) = result {
-            eprintln!("notegraph: failed to draw: {err}");
+            Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
+            Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
+                dialog.draw(&mut canvas, fonts, m, theme, (w, h))
+            }
+            Mode::Normal => {}
+        }
+        if let Some((message, _)) = &self.status {
+            draw_status(&mut canvas, fonts, m, theme, message, (w, h));
+        }
+        if let Err(err) = buffer.present() {
+            fail(err);
         }
     }
 
@@ -291,6 +397,7 @@ impl App {
 
     fn save(&mut self) {
         self.file.open = self.workspace.order().to_vec();
+        self.file.edited = self.workspace.edited().to_vec();
         match storage::save(&self.path, &self.file) {
             Ok(()) => self.unsaved_since = None,
             Err(err) => self.set_status(format!("Could not save {}: {err}", self.path.display())),
@@ -314,28 +421,57 @@ impl App {
         }
     }
 
+    /// The editor pane with keyboard focus, if an editor has it.
+    fn focused_pane(&self) -> Option<Pane> {
+        match self.focus {
+            Focus::Pane(pane) => Some(pane),
+            Focus::Label(_) => None,
+        }
+    }
+
+    /// The page in the focused editor.
+    fn focused_page(&self) -> Option<NodeId> {
+        let pane = self.focused_pane()?;
+        self.scene().page_in(pane).map(|p| p.id().clone())
+    }
+
+    /// The selected text in the focused editor.
+    fn selected_text(&self) -> Option<String> {
+        let id = self.focused_page()?;
+        let text = self.file.document.page(&id)?.buffer().selected_text()?;
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Copies the focused editor's selection; with `cut`, also deletes it.
+    fn copy_selection(&mut self, cut: bool, now: Instant) {
+        let Some(text) = self.selected_text() else {
+            return;
+        };
+        self.copy(&text);
+        if cut {
+            self.edit(EditCommand::Delete, now);
+        }
+    }
+
     /// Applies an editing command to the page in the focused editor.
     fn edit(&mut self, command: EditCommand, now: Instant) {
-        let columns = self.scene().columns(self.workspace.focus());
-        let Some(id) = self.workspace.focused_page().cloned() else {
+        let Some(pane) = self.focused_pane() else {
+            return;
+        };
+        let columns = self.screen.columns(&self.scene(), pane);
+        let Some(id) = self.focused_page() else {
             return;
         };
         let Some(page) = self.file.document.page_mut(&id) else {
             return;
         };
-        let moves_only = matches!(
-            command,
-            EditCommand::Left
-                | EditCommand::Right
-                | EditCommand::Up
-                | EditCommand::Down
-                | EditCommand::LineStart
-                | EditCommand::LineEnd
-        );
+        let before = page.buffer().lines().to_vec();
         page.apply(command, columns);
-        if moves_only {
+        if page.buffer().lines() == before.as_slice() {
             self.after_input(now);
         } else {
+            self.workspace.touch(&id);
+            self.settle();
             self.changed(now);
         }
     }
@@ -344,227 +480,282 @@ impl App {
         let Some(text) = self.clipboard_text() else {
             return;
         };
-        let Some(id) = self.workspace.focused_page().cloned() else {
+        let Some(id) = self.focused_page() else {
             return;
         };
         if let Some(page) = self.file.document.page_mut(&id) {
             page.insert(&text);
+            self.workspace.touch(&id);
+            self.settle();
             self.changed(now);
         }
     }
 
-    /// Opens `page` in the left editor (everything else shifts right).
-    fn open_page(&mut self, page: &NodeId, from: Option<&NodeId>, now: Instant) {
+    /// Collapses the expanded section if its note is gone (removing its
+    /// links keeps it open until Esc), and stops editing a label whose
+    /// link is gone.
+    fn settle(&mut self) {
+        if let Some((link, _)) = &self.label {
+            if self.file.document.link(*link).is_none() {
+                self.leave_label();
+            }
+        }
+        if self.expanded.is_some() && self.scene().page_in(Pane::Section).is_none() {
+            self.collapse();
+        }
+    }
+
+    /// Opens `page` in the main panel. The page it replaces is deleted if
+    /// it is empty: empty notes are not kept.
+    fn open_page(&mut self, page: &NodeId, now: Instant) {
+        self.collapse();
+        let previous = self.workspace.primary().cloned();
         self.workspace.sync(&self.file.document);
-        self.workspace.open(page, from);
+        self.workspace.open(page);
+        if let Some(previous) = previous.filter(|p| p != page) {
+            if self
+                .file
+                .document
+                .page(&previous)
+                .is_some_and(|p| p.is_empty())
+            {
+                self.file.document.delete_page(&previous);
+                self.workspace.sync(&self.file.document);
+            }
+        }
         self.changed(now);
+    }
+
+    /// Asks whether to delete `page`.
+    fn ask_delete(&mut self, page: NodeId) {
+        let title = self
+            .file
+            .document
+            .page(&page)
+            .map_or("", |p| p.title().trim());
+        let question = if title.is_empty() {
+            "Delete this untitled note?".to_owned()
+        } else {
+            format!("Delete \u{201c}{title}\u{201d}?")
+        };
+        let lines = vec![question, "Its links are removed too.".to_owned()];
+        let dialog = Confirm::new(lines, "Delete");
+        self.mode = Mode::ConfirmDelete { dialog, page };
+    }
+
+    /// Deletes `page`; the next most recently opened page takes its place.
+    fn delete_page(&mut self, page: &NodeId, now: Instant) {
+        let title = self
+            .file
+            .document
+            .page(page)
+            .map(|p| p.title().trim().to_owned())
+            .unwrap_or_default();
+        if !self.file.document.delete_page(page) {
+            return;
+        }
+        if self.file.document.pages().is_empty() {
+            self.file.document = Document::new();
+        }
+        self.workspace.sync(&self.file.document);
+        self.settle();
+        let message = if title.is_empty() {
+            "Deleted the note".to_owned()
+        } else {
+            format!("Deleted \u{201c}{title}\u{201d}")
+        };
+        self.set_status(message);
+        self.changed(now);
+    }
+
+    /// Esc with nothing open: stops editing a label, collapses the
+    /// expanded section (unless it is pinned), or closes the main note if
+    /// it is empty, deleting it with its links. Otherwise it does nothing.
+    fn escape(&mut self, now: Instant) {
+        if self.label.is_some() {
+            self.leave_label();
+        } else if self.expanded.is_some() {
+            if !self.pinned() {
+                self.collapse();
+            }
+        } else {
+            let primary = self.workspace.primary().cloned();
+            let empty = primary
+                .as_ref()
+                .and_then(|id| self.file.document.page(id))
+                .is_some_and(|p| p.is_empty());
+            if let (true, Some(id)) = (empty && self.file.document.pages().len() > 1, primary) {
+                self.file.document.delete_page(&id);
+                self.workspace.sync(&self.file.document);
+                self.settle();
+                self.changed(now);
+                return;
+            }
+        }
+        self.after_input(now);
+    }
+
+    /// Places the cursor for a click on text: Shift extends the selection,
+    /// a double-click selects a word.
+    fn click_text(&mut self, pane: Pane, cursor: Cursor, now: Instant) {
+        self.leave_label();
+        // Leaving the expanded section collapses it, unless it is pinned.
+        if pane == Pane::Primary && self.expanded.is_some() && !self.pinned() {
+            self.collapse();
+        }
+        self.focus = Focus::Pane(pane);
+        let double = self.is_double_click(Target::Pane(pane), cursor, now);
+        let shift = self.modifiers.shift_key();
+        if let Some(id) = self.focused_page() {
+            if let Some(page) = self.file.document.page_mut(&id) {
+                if double {
+                    page.select_word(cursor);
+                } else {
+                    page.move_to(cursor, shift);
+                }
+            }
+        }
+        self.press(Target::Pane(pane), cursor, double, now);
+        self.after_input(now);
+    }
+
+    /// Whether a click at `cursor` in `target` completes a double-click.
+    fn is_double_click(&self, target: Target, cursor: Cursor, now: Instant) -> bool {
+        self.last_click
+            .is_some_and(|(at, t, c)| now - at < DOUBLE_CLICK && t == target && c == cursor)
+    }
+
+    /// Records a text click: a single click may start a drag or a
+    /// double-click; a double-click ends both.
+    fn press(&mut self, target: Target, cursor: Cursor, double: bool, now: Instant) {
+        self.last_click = (!double).then_some((now, target, cursor));
+        self.drag = (!double).then_some(target);
+    }
+
+    /// Follows the pointer with whatever is being dragged.
+    fn drag_to_pointer(&mut self) {
+        match self.drag {
+            Some(Target::Pane(pane)) => self.drag_to(pane),
+            Some(Target::Settings) => self.drag_settings(),
+            Some(Target::Label(link)) => self.drag_label(link),
+            Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
+            Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
+            None => {}
+        }
+    }
+
+    /// Extends the selection to the pointer while dragging.
+    fn drag_to(&mut self, pane: Pane) {
+        let (x, y) = self.pointer_xy();
+        let Some(cursor) = self.screen.text_at(&self.scene(), pane, x, y) else {
+            return;
+        };
+        let Some(id) = self.scene().page_in(pane).map(|p| p.id().clone()) else {
+            return;
+        };
+        if let Some(page) = self.file.document.page_mut(&id) {
+            if page.cursor() != cursor {
+                page.move_to(cursor, true);
+                self.screen.follow_cursor = true;
+                self.blink.restart(Instant::now());
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// Moves a scrollbar thumb held `grab` pixels below its top to the
+    /// pointer.
+    fn drag_thumb(&mut self, panel: Panel, grab: f32) {
+        let (_, y) = self.pointer_xy();
+        let scene = self.scene();
+        let Some(bar) = self.screen.scrollbar(&scene, panel) else {
+            return;
+        };
+        let scroll = bar.scroll_for(y - grab);
+        self.with_screen(|screen, scene| screen.set_scroll(scene, panel, scroll));
+        self.request_redraw();
+    }
+
+    /// A press on a scrollbar: the thumb starts a drag; the track above or
+    /// below it scrolls by most of a panel.
+    fn scrollbar_press(&mut self, panel: Panel, part: BarPart) {
+        let (_, y) = self.pointer_xy();
+        let scene = self.scene();
+        let Some(bar) = self.screen.scrollbar(&scene, panel) else {
+            return;
+        };
+        let page = bar.track.h * PAGE_FRACTION;
+        let scroll = self.screen.scroll(&scene, panel);
+        let target = match part {
+            BarPart::Thumb => {
+                self.drag = Some(Target::Scrollbar(panel, y - bar.thumb.y));
+                return;
+            }
+            BarPart::Before => scroll - page,
+            BarPart::After => scroll + page,
+        };
+        self.with_screen(|screen, scene| screen.set_scroll(scene, panel, target));
+        self.request_redraw();
     }
 
     fn click(&mut self, now: Instant) {
         let (x, y) = self.pointer_xy();
-        let edit = self.modifiers.control_key();
-        match self.screen.hit(&self.scene(), x, y, edit) {
-            Hit::Text { panel, cursor } => {
-                self.workspace.set_focus(panel);
-                if let Some(id) = self.workspace.page_in(panel).cloned() {
-                    if let Some(page) = self.file.document.page_mut(&id) {
-                        page.set_cursor(cursor);
-                    }
-                }
-                self.after_input(now);
+        let hit = self.screen.hit(&self.scene(), x, y);
+        if !matches!(hit, Hit::Label { .. } | Hit::Scrollbar(..)) {
+            self.leave_label();
+        }
+        match hit {
+            Hit::Text { pane, cursor } => self.click_text(pane, cursor, now),
+            Hit::Band { side, line } if self.expanded.is_some() => {
+                self.move_link_end(side, line, now)
             }
-            Hit::Paragraph { panel, line } => {
-                let Some(from) = self.workspace.page_in(panel).cloned() else {
-                    return;
-                };
-                if let Some(target) = self.file.document.follow_or_create_link(&from, line) {
-                    self.open_page(&target, Some(&from), now);
-                }
-            }
-            Hit::IndexEntry(entry) => {
-                if let Some(id) = self.workspace.index().get(entry).cloned() {
-                    self.open_page(&id, None, now);
-                }
-            }
-            Hit::Nothing => {}
+            Hit::Band { line, .. } => self.start_add_link(line, now),
+            Hit::Section(index) => self.expand(index, now),
+            Hit::Pin(index) => self.pin(index, now),
+            Hit::TogglePin => self.toggle_pin(now),
+            Hit::Label { link, cursor } => self.start_label(link, cursor, now),
+            Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
+            Hit::Nothing => self.after_input(now),
         }
     }
 
-    /// Opens the right-click menu at the pointer.
-    fn open_menu(&mut self) {
-        let (x, y) = self.pointer_xy();
-        let hit = self.screen.hit(&self.scene(), x, y, true);
-        let mut copy_text = None;
-        if let Hit::Text { panel, cursor } = &hit {
-            self.workspace.set_focus(*panel);
-            copy_text = self
-                .workspace
-                .page_in(*panel)
-                .and_then(|id| self.file.document.page(id))
-                .map(|page| page.buffer().line(cursor.line).to_owned())
-                .filter(|text| !text.is_empty());
+    fn mods(&self) -> Mods {
+        let m = self.modifiers;
+        Mods {
+            ctrl: m.control_key(),
+            shift: m.shift_key(),
+            other: m.alt_key() || m.super_key(),
         }
-        let page = self.workspace.focused_page().cloned();
-        let subjects = page
-            .as_ref()
-            .and_then(|id| self.file.document.page(id))
-            .map(|p| p.subjects().to_vec())
-            .unwrap_or_default();
-        let spec = MenuSpec {
-            can_copy: copy_text.is_some(),
-            can_paste: page.is_some(),
-            subjects,
-        };
-        self.hover = Hit::Nothing;
-        let (width, height) = self.window_size();
-        let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
-        self.mode = Mode::Menu {
-            menu,
-            copy_text,
-            page,
-        };
-        self.set_cursor_icon(CursorIcon::Default);
-        self.request_redraw();
     }
 
-    fn run_menu_action(
-        &mut self,
-        action: MenuAction,
-        copy_text: Option<String>,
-        page: Option<NodeId>,
-        now: Instant,
-    ) {
-        match action {
-            MenuAction::Copy => {
-                if let Some(text) = copy_text {
-                    self.copy(&text);
-                }
-            }
-            MenuAction::Paste => self.paste(now),
-            MenuAction::AddSubject => {
-                if let Some(page) = page {
-                    let own = self
-                        .file
-                        .document
-                        .page(&page)
-                        .map(|p| p.subjects().to_vec())
-                        .unwrap_or_default();
-                    let items = self
-                        .file
-                        .document
-                        .all_subjects()
-                        .into_iter()
-                        .filter(|s| !own.contains(s))
-                        .map(PickItem::plain)
-                        .collect();
-                    let picker = Picker::new("Add subject:", items, true, "Type a new subject");
-                    self.mode = Mode::Subject { picker, page };
-                    self.blink.restart(now);
-                }
-            }
-            MenuAction::Open => self.choose_file(),
-            MenuAction::Settings => self.open_settings(now),
-            MenuAction::OpenSubject(subject) => {
-                let target = self.file.document.subject_page_or_create(&subject);
-                self.open_page(&target, None, now);
-            }
-        }
-        self.request_redraw();
+    fn shortcut(&self, event: &KeyEvent) -> Option<Shortcut> {
+        shortcut_for(&event.logical_key, self.modifiers.control_key())
     }
 
-    fn add_subject(&mut self, page: &NodeId, subject: &str, now: Instant) {
-        let subject = subject.trim();
-        if subject.is_empty() {
-            return;
-        }
-        if let Some(page) = self.file.document.page_mut(page) {
-            page.add_subject(subject);
-            self.set_status(format!("Added subject \u{201c}{subject}\u{201d}"));
-            self.changed(now);
-        }
+    fn command(&self, event: &KeyEvent) -> Option<EditCommand> {
+        command_for(&event.logical_key, event.text.as_deref(), self.mods())
     }
 
     /// Handles a key press in a picker.
     fn picker_key(&mut self, picker: &mut Picker, event: &KeyEvent) -> PickerKey {
-        let key = &event.logical_key;
-        let mods = self.modifiers;
-        match key {
+        match &event.logical_key {
             Key::Named(NamedKey::Escape) => return PickerKey::Close,
             Key::Named(NamedKey::Enter) => {
-                return picker.choice().map_or(PickerKey::Stay, PickerKey::Chosen)
+                return picker.pick().map_or(PickerKey::Stay, PickerKey::Chosen)
             }
             Key::Named(NamedKey::Tab) => picker.complete(),
-            _ if shortcut_for(key, mods.control_key()) == Some(Shortcut::Paste) => {
+            _ if self.shortcut(event) == Some(Shortcut::Paste) => {
                 if let Some(text) = self.clipboard_text() {
                     picker.insert(&text);
                 }
             }
             _ => {
-                let modified = mods.control_key() || mods.alt_key() || mods.super_key();
-                if let Some(command) = command_for(key, event.text.as_deref(), modified) {
+                if let Some(command) = self.command(event) {
                     picker.apply(command);
                 }
             }
         }
         PickerKey::Stay
-    }
-
-    /// The font picker: the system default, then every installed
-    /// monospace family.
-    fn font_picker(&self) -> Picker {
-        let system = PickItem {
-            label: format!("System default ({})", self.system_font),
-            value: String::new(),
-        };
-        let families = fonts::monospace_families().into_iter().map(PickItem::plain);
-        let items = std::iter::once(system).chain(families).collect();
-        Picker::new("Font:", items, false, "No matching fonts")
-    }
-
-    /// Puts `value` into setting `name` in the settings editor.
-    fn set_setting(&mut self, editor: &mut SettingsEditor, name: &str, value: &str) {
-        editor.set_value(name, value);
-        let path = editor.path().to_path_buf();
-        self.settings_changed(&editor.text(), &path);
-    }
-
-    /// Opens the settings file in the settings editor, creating it with
-    /// the defaults if it does not exist.
-    fn open_settings(&mut self, now: Instant) {
-        let path = self.settings_path.clone();
-        let text = match storage::read_settings(&path) {
-            // Settings added since the file was written show up too.
-            Ok(Some(text)) => {
-                let completed = complete(&text);
-                if completed != text {
-                    if let Err(err) = storage::write_atomic(&path, &completed) {
-                        self.set_status(format!("Could not update {}: {err}", path.display()));
-                    }
-                }
-                completed
-            }
-            Ok(None) => {
-                let text = default_settings();
-                if let Err(err) = storage::write_atomic(&path, &text) {
-                    self.set_status(format!("Could not create {}: {err}", path.display()));
-                }
-                text
-            }
-            Err(err) => {
-                self.set_status(format!("Could not read {}: {err}", path.display()));
-                return;
-            }
-        };
-        self.mode = Mode::Settings(SettingsEditor::new(path, &text));
-        self.blink.restart(now);
-    }
-
-    /// Saves the settings editor's text and applies it, after every edit.
-    fn settings_changed(&mut self, text: &str, path: &Path) {
-        if let Err(err) = storage::write_atomic(path, text) {
-            self.set_status(format!("Could not save settings: {err}"));
-        }
-        self.apply_settings(Settings::parse(text, &self.settings));
     }
 
     /// Shows the desktop's file dialog on a background thread.
@@ -592,11 +783,14 @@ impl App {
         }
         match storage::load(&path) {
             Ok(file) => {
-                self.workspace = Workspace::new(&file.document, &file.open);
+                self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
+                let settings = Settings::from_values(&file.settings, &self.defaults);
                 self.file = file;
+                self.apply_settings(settings);
                 self.path = path;
                 self.screen = Screen::default();
                 self.mode = Mode::Normal;
+                self.collapse();
                 self.unsaved_since = None;
                 if let Some(gui) = &self.gui {
                     gui.window.set_title(&window_title(&self.path));
@@ -617,51 +811,35 @@ impl App {
     fn update_hover(&mut self) {
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
-        match &mut self.mode {
+        let icon = match &mut self.mode {
             Mode::Menu { menu, .. } => {
                 let item = menu.item_at(x, y, &self.metrics);
-                if menu.set_hover(item) {
-                    self.request_redraw();
-                }
-                return;
+                menu.set_hover(item);
+                CursorIcon::Default
             }
-            Mode::Subject { picker, .. } => {
+            Mode::PickNote { picker, .. } => {
                 let item = picker.item_at(x, y, width, height, &self.metrics);
-                if picker.set_hover(item) {
-                    self.request_redraw();
-                }
-                return;
+                picker.set_hover(item);
+                CursorIcon::Default
             }
-            Mode::Settings(editor) => {
-                let over_button = editor.over_button(x, y, &self.metrics, &self.system_font);
-                let icon = match &mut editor.picker {
-                    Some(picker) => {
-                        let item = picker.item_at(x, y, width, height, &self.metrics);
-                        if picker.set_hover(item) {
-                            self.request_redraw();
-                        }
-                        CursorIcon::Default
-                    }
-                    None if over_button => CursorIcon::Pointer,
-                    None => CursorIcon::Text,
+            Mode::Settings(_) => self.settings_hover(x, y),
+            Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
+                let button = dialog.button_at(x, y);
+                dialog.hover = button;
+                button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
+            }
+            Mode::Normal => {
+                let hover = self.screen.hit(&self.scene(), x, y);
+                let icon = match hover {
+                    Hit::Text { .. } | Hit::Label { .. } => CursorIcon::Text,
+                    Hit::Nothing => CursorIcon::Default,
+                    _ => CursorIcon::Pointer,
                 };
-                self.set_cursor_icon(icon);
-                return;
+                self.hover = hover;
+                icon
             }
-            Mode::Normal => {}
-        }
-        let hover = self
-            .screen
-            .hit(&self.scene(), x, y, self.modifiers.control_key());
-        if hover == self.hover {
-            return;
-        }
-        self.set_cursor_icon(match hover {
-            Hit::Paragraph { .. } | Hit::IndexEntry(_) => CursorIcon::Pointer,
-            Hit::Text { .. } => CursorIcon::Text,
-            Hit::Nothing => CursorIcon::Default,
-        });
-        self.hover = hover;
+        };
+        self.set_cursor_icon(icon);
         self.request_redraw();
     }
 
@@ -674,178 +852,185 @@ impl App {
         };
         let picker = match &mut self.mode {
             Mode::Normal => None,
-            Mode::Subject { picker, .. } => Some(picker),
-            Mode::Settings(editor) => editor.picker.as_mut(),
-            Mode::Menu { .. } => return,
+            Mode::PickNote { picker, .. } => Some(&mut **picker),
+            Mode::Settings(editor) => match &mut editor.picker {
+                Some((_, picker)) => Some(picker),
+                None if editor.confirm.is_some() || editor.style_dialog.is_some() => return,
+                None => {
+                    editor.scroll_by(dy);
+                    self.drag_to_pointer();
+                    self.update_hover();
+                    return;
+                }
+            },
+            Mode::Menu { .. } | Mode::ConfirmDelete { .. } | Mode::ConfirmUnlink { .. } => return,
         };
         if let Some(picker) = picker {
             let rows = (dy / self.metrics.line_height()).round() as i32;
             picker.scroll_by(if rows == 0 { dy.signum() as i32 } else { rows });
             self.update_hover();
-            self.request_redraw();
             return;
         }
-        if !matches!(self.mode, Mode::Normal) {
-            return;
-        }
-        let (width, height) = self.window_size();
-        let scene = Scene {
-            document: &self.file.document,
-            theme: &self.settings.theme,
-            workspace: &self.workspace,
-            metrics: &self.metrics,
-            width,
-            height,
-        };
-        let (x, y) = (self.pointer.x as f32, self.pointer.y as f32);
-        self.screen.scroll_by(&scene, x, y, dy);
+        let (x, y) = self.pointer_xy();
+        self.with_screen(|screen, scene| screen.scroll_by(scene, x, y, dy));
+        self.drag_to_pointer();
         self.update_hover();
-        self.request_redraw();
     }
 
     fn left_click(&mut self, now: Instant) {
         let (x, y) = self.pointer_xy();
+        let (width, height) = self.window_size();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.click(now),
-            Mode::Menu {
-                menu,
-                copy_text,
-                page,
-            } => {
+            Mode::Menu { menu, page } => {
                 let action = menu
                     .item_at(x, y, &self.metrics)
                     .and_then(|item| menu.action(item));
                 match action {
-                    Some(action) => self.run_menu_action(action, copy_text, page, now),
+                    Some(action) => self.run_menu_action(action, page, now),
                     // A click on a disabled item keeps the menu open; any
                     // click outside closes it without doing anything else.
-                    None if menu.contains(x, y) => {
-                        self.mode = Mode::Menu {
-                            menu,
-                            copy_text,
-                            page,
-                        }
-                    }
+                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page },
                     None => {}
                 }
-                self.update_hover();
-                self.request_redraw();
             }
-            Mode::Subject { picker, page } => {
-                let (width, height) = self.window_size();
+            Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
+                Some(ConfirmButton::Cancel) => {}
+                // The dialog is modal: other clicks do nothing.
+                None => self.mode = Mode::ConfirmDelete { dialog, page },
+            },
+            Mode::ConfirmUnlink { dialog, link } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.unlink(link, now),
+                Some(ConfirmButton::Cancel) => {}
+                None => self.mode = Mode::ConfirmUnlink { dialog, link },
+            },
+            Mode::PickNote { picker, purpose } => {
                 let m = &self.metrics;
                 match picker.item_at(x, y, width, height, m) {
                     Some(index) => {
-                        if let Some(subject) = picker.value_at(index) {
-                            self.add_subject(&page, &subject, now);
+                        if let Some(id) = picker.value_at(index) {
+                            self.note_chosen(purpose, Choice::Item(id), now);
                         }
                     }
                     None if picker.contains(x, y, width, height, m) => {
-                        self.mode = Mode::Subject { picker, page };
+                        self.mode = Mode::PickNote { picker, purpose };
                     }
-                    // Clicking elsewhere cancels the picker and acts normally.
-                    None => self.click(now),
+                    // A click outside cancels the picker.
+                    None => {}
                 }
-                self.request_redraw();
             }
-            Mode::Settings(mut editor) => {
-                let (width, height) = self.window_size();
-                match editor.picker.take() {
-                    Some(picker) => match picker.item_at(x, y, width, height, &self.metrics) {
-                        Some(index) => {
-                            if let Some(font) = picker.value_at(index) {
-                                self.set_setting(&mut editor, FONT, &font);
-                            }
-                        }
-                        None if picker.contains(x, y, width, height, &self.metrics) => {
-                            editor.picker = Some(picker);
-                        }
-                        // A click outside closes the picker.
-                        None => {}
-                    },
-                    None => {
-                        let clicked = editor.click(x, y, &self.metrics, &self.system_font);
-                        if clicked == SettingsClick::FontButton {
-                            editor.picker = Some(self.font_picker());
-                        }
-                    }
-                }
-                self.mode = Mode::Settings(editor);
-                self.blink.restart(now);
-                self.update_hover();
-                self.request_redraw();
-            }
+            Mode::Settings(editor) => self.settings_click(editor, x, y, now),
         }
+        self.blink.restart(now);
+        self.update_hover();
     }
 
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
-        let mods = self.modifiers;
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
-        let shortcut = shortcut_for(&event.logical_key, mods.control_key());
-        let modified = mods.control_key() || mods.alt_key() || mods.super_key();
-        let command = command_for(&event.logical_key, event.text.as_deref(), modified);
-
+        let enter = event.logical_key == Key::Named(NamedKey::Enter);
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Normal => match shortcut {
+            Mode::Normal if escape => self.escape(now),
+            Mode::Normal if self.label.is_some() => self.label_key(event, now),
+            Mode::Normal => match self.shortcut(event) {
+                Some(Shortcut::Copy) => self.copy_selection(false, now),
+                Some(Shortcut::Cut) => self.copy_selection(true, now),
                 Some(Shortcut::Paste) => self.paste(now),
+                Some(Shortcut::SelectAll) => self.edit(EditCommand::SelectAll, now),
                 Some(Shortcut::Save) => self.save(),
                 None => {
-                    if let Some(command) = command {
+                    if let Some(command) = self.command(event) {
                         self.edit(command, now);
                     }
                 }
             },
+            Mode::ConfirmDelete { dialog, page } => {
+                if enter {
+                    self.delete_page(&page, now);
+                } else if !escape {
+                    self.mode = Mode::ConfirmDelete { dialog, page };
+                }
+            }
+            Mode::ConfirmUnlink { dialog, link } => {
+                if enter {
+                    self.unlink(link, now);
+                } else if !escape {
+                    self.mode = Mode::ConfirmUnlink { dialog, link };
+                }
+            }
             menu @ Mode::Menu { .. } => {
                 // Escape closes the menu; other keys are ignored.
                 if !escape {
                     self.mode = menu;
                 }
             }
-            Mode::Subject { mut picker, page } => {
-                match self.picker_key(&mut picker, event) {
-                    PickerKey::Stay => self.mode = Mode::Subject { picker, page },
-                    PickerKey::Close => {}
-                    PickerKey::Chosen(subject) => self.add_subject(&page, &subject, now),
-                }
-                self.blink.restart(now);
-            }
-            Mode::Settings(mut editor) => {
-                let keep_open = match editor.picker.take() {
-                    Some(mut picker) => {
-                        match self.picker_key(&mut picker, event) {
-                            PickerKey::Stay => editor.picker = Some(picker),
-                            PickerKey::Close => {}
-                            PickerKey::Chosen(font) => self.set_setting(&mut editor, FONT, &font),
-                        }
-                        true
-                    }
-                    None if escape => false,
-                    None => {
-                        let before = editor.text();
-                        if shortcut == Some(Shortcut::Paste) {
-                            if let Some(text) = self.clipboard_text() {
-                                editor.insert(&text);
-                            }
-                        } else if let Some(command) = command {
-                            editor.apply(command);
-                        }
-                        let after = editor.text();
-                        if after != before {
-                            let path = editor.path().to_path_buf();
-                            self.settings_changed(&after, &path);
-                        }
-                        true
-                    }
-                };
-                if keep_open {
-                    self.mode = Mode::Settings(editor);
-                }
-                self.blink.restart(now);
-            }
+            Mode::PickNote {
+                mut picker,
+                purpose,
+            } => match self.picker_key(&mut picker, event) {
+                PickerKey::Stay => self.mode = Mode::PickNote { picker, purpose },
+                PickerKey::Close => {}
+                PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
+            },
+            Mode::Settings(editor) => self.settings_key(editor, event),
         }
+        self.blink.restart(now);
         self.update_hover();
-        self.request_redraw();
     }
+}
+
+/// The parts of the app a [`Scene`] is built from.
+struct SceneParts<'a> {
+    file: &'a CanvasFile,
+    settings: &'a Settings,
+    workspace: &'a Workspace,
+    metrics: &'a Metrics,
+    size: (f32, f32),
+    mode: &'a Mode,
+    expanded: Option<&'a Expanded>,
+    focus: Focus,
+    label: &'a Option<(LinkId, TextBuffer)>,
+}
+
+/// What the panels show, from the app's state.
+fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
+    let primary = parts.workspace.primary();
+    let highlight = match parts.mode {
+        // The paragraph being linked stays marked while its note is chosen.
+        Mode::PickNote {
+            purpose: Purpose::Link((page, line)),
+            ..
+        } if Some(page) == primary => Some(*line),
+        _ => None,
+    };
+    let (width, height) = parts.size;
+    Scene {
+        document: &parts.file.document,
+        theme: &parts.settings.theme,
+        workspace: parts.workspace,
+        metrics: parts.metrics,
+        width,
+        height,
+        expanded: parts.expanded,
+        focus: parts.focus,
+        highlight,
+        label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
+            link: *link,
+            buffer,
+        }),
+        dim_others: parts.settings.dim_others,
+    }
+}
+
+/// The link font the settings ask for: `info_font`, or the text
+/// `family` when empty, in `info_style`, at `px`.
+fn load_info_font(settings: &Settings, family: &str, px: f32) -> Result<LinkFont, FontError> {
+    let link_family = if settings.info_font.is_empty() {
+        family
+    } else {
+        &settings.info_font
+    };
+    LinkFont::load(link_family, px, settings.info_style)
 }
 
 fn window_title(path: &Path) -> String {
@@ -939,6 +1124,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = position;
+                self.drag_to_pointer();
                 self.update_hover();
             }
             WindowEvent::CursorLeft { .. } => {
@@ -946,12 +1132,17 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_hover();
             }
             WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.drag = None,
+            WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
                 ..
             } => match button {
                 MouseButton::Left => self.left_click(now),
-                MouseButton::Right if !matches!(self.mode, Mode::Settings(_)) => {
+                MouseButton::Right if matches!(self.mode, Mode::Normal | Mode::Menu { .. }) => {
                     self.mode = Mode::Normal;
                     self.open_menu();
                 }

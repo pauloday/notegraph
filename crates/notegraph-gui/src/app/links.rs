@@ -1,0 +1,463 @@
+//! Links in the app: adding a link from the gutter (pick a note, or make
+//! a new one), moving and removing an expanded section's link from the
+//! gutter, editing labels, and the right-click menu and the note pickers.
+
+use std::time::Instant;
+
+use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, TextBuffer};
+use winit::event::KeyEvent;
+use winit::window::CursorIcon;
+
+use super::{App, Mode, Purpose, Target};
+use crate::keymap::Shortcut;
+use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+
+use crate::view::{Expanded, Focus, Hit, Pane, Side};
+
+/// The reminder in the empty field of the picker the gutter opens.
+const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
+
+impl App {
+    /// The paragraph under the pointer (`hit`), as (page, line): what the
+    /// menu acts on. The primary cursor's paragraph if there is none.
+    fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
+        let scene = self.scene();
+        let primary = scene.primary()?.id().clone();
+        match hit {
+            Hit::Text { pane, cursor } => {
+                let page = scene.page_in(*pane)?.id().clone();
+                Some((page, cursor.line))
+            }
+            Hit::Band {
+                side: Side::Main,
+                line,
+            } => Some((primary, *line)),
+            Hit::Band {
+                side: Side::Section,
+                line,
+            } => Some((scene.page_in(Pane::Section)?.id().clone(), *line)),
+            Hit::Section(index) => {
+                let c = self.screen.section(&scene, *index)?;
+                Some((c.page, c.line))
+            }
+            _ => Some((primary, scene.current_line())),
+        }
+    }
+
+    /// Opens the right-click menu at the pointer.
+    pub(super) fn open_menu(&mut self) {
+        let (x, y) = self.pointer_xy();
+        let hit = self.screen.hit(&self.scene(), x, y);
+        self.leave_label();
+        if let Hit::Text { pane, .. } = hit {
+            self.focus = Focus::Pane(pane);
+        }
+        let page = self.paragraph_at(&hit).map(|(page, _)| page);
+        let document = &self.file.document;
+        let spec = MenuSpec {
+            can_copy: self.selected_text().is_some(),
+            can_paste: self.focused_page().is_some(),
+            delete: page
+                .as_ref()
+                .and_then(|id| document.page(id))
+                .map(|p| p.title().to_owned()),
+        };
+        self.hover = Hit::Nothing;
+        let (width, height) = self.window_size();
+        let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
+        self.mode = Mode::Menu { menu, page };
+        self.set_cursor_icon(CursorIcon::Default);
+        self.request_redraw();
+    }
+
+    pub(super) fn run_menu_action(
+        &mut self,
+        action: MenuAction,
+        page: Option<NodeId>,
+        now: Instant,
+    ) {
+        match action {
+            MenuAction::Cut => self.copy_selection(true, now),
+            MenuAction::Copy => self.copy_selection(false, now),
+            MenuAction::Paste => self.paste(now),
+            MenuAction::NewNote => {
+                let page = self.file.document.create_page();
+                self.open_page(&page, now);
+            }
+            MenuAction::Index => {
+                let primary = self.workspace.primary().cloned();
+                let picker = self.note_picker("Open:", primary.as_ref(), false);
+                self.mode = Mode::PickNote {
+                    picker: Box::new(picker),
+                    purpose: Purpose::Open,
+                };
+                self.blink.restart(now);
+            }
+            MenuAction::DeleteNote => {
+                if let Some(page) = page {
+                    self.ask_delete(page);
+                }
+            }
+            MenuAction::Open => self.choose_file(),
+            MenuAction::Settings => self.open_settings(now),
+        }
+        self.request_redraw();
+    }
+
+    /// A picker of every note but `except`, most recently edited first;
+    /// with `free_text`, Enter may also take a new title.
+    fn note_picker(&self, label: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
+        let items = self
+            .workspace
+            .recent()
+            .into_iter()
+            .filter(|id| Some(id) != except)
+            .filter_map(|id| {
+                let page = self.file.document.page(&id)?;
+                let title = page.title().trim();
+                let label = if title.is_empty() { "Untitled" } else { title };
+                Some(PickItem {
+                    label: label.to_owned(),
+                    value: id.as_str().to_owned(),
+                })
+            })
+            .collect();
+        Picker::new(label, items, free_text, "No matching notes")
+    }
+
+    /// A click on the gutter beside main paragraph `line`: asks which note
+    /// to link it to, or the title of a new one.
+    pub(super) fn start_add_link(&mut self, line: usize, now: Instant) {
+        let Some(primary) = self.workspace.primary().cloned() else {
+            return;
+        };
+        let picker = self
+            .note_picker("", Some(&primary), true)
+            .with_placeholder(ADD_LINK_HINT)
+            .with_new_text("Enter makes a new note");
+        self.mode = Mode::PickNote {
+            picker: Box::new(picker),
+            purpose: Purpose::Link((primary, line)),
+        };
+        self.blink.restart(now);
+        self.request_redraw();
+    }
+
+    /// A note was chosen in a note picker: a listed one, or a new title.
+    pub(super) fn note_chosen(&mut self, purpose: Purpose, choice: Choice, now: Instant) {
+        match (purpose, choice) {
+            (purpose, Choice::Item(id)) => {
+                let page = NodeId::from(id.as_str());
+                if self.file.document.page(&page).is_none() {
+                    return;
+                }
+                match purpose {
+                    Purpose::Open => self.open_page(&page, now),
+                    Purpose::Link(from) => self.link_whole(from, &page, now),
+                }
+            }
+            (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
+            (Purpose::Open, Choice::New(_)) => {}
+        }
+    }
+
+    /// Links main paragraph `from` to the whole of `page` and expands that
+    /// section: a click in the gutter beside one of its paragraphs then
+    /// moves the link there. A paragraph already linked into `page` keeps
+    /// that link, which is expanded instead.
+    fn link_whole(&mut self, from: (NodeId, usize), page: &NodeId, now: Instant) {
+        let document = &mut self.file.document;
+        let existing = document
+            .connections(&from.0, from.1)
+            .into_iter()
+            .find(|c| c.page == *page);
+        let (link, line) = match existing {
+            Some(c) => (c.link, c.line),
+            None => match document.add_link((&from.0, from.1), (page, 0), "") {
+                Some(link) => (link, 0),
+                None => return,
+            },
+        };
+        self.leave_label();
+        self.expanded = Some(Expanded {
+            page: page.clone(),
+            link: Some(link),
+            main_line: from.1,
+            line,
+            pinned: false,
+        });
+        self.sync_expanded();
+        if let Some(p) = self.file.document.page_mut(page) {
+            let col = p.buffer().line_len(line);
+            p.set_cursor(Cursor { line, col });
+        }
+        self.focus = Focus::Pane(Pane::Section);
+        self.screen.reveal = Some(link);
+        self.changed(now);
+    }
+
+    /// Reads the expanded link's ends back from the document: linking can
+    /// widen an end to its whole note.
+    fn sync_expanded(&mut self) {
+        let Some(primary) = self.workspace.primary().cloned() else {
+            return;
+        };
+        let document = &self.file.document;
+        let Some(expanded) = &mut self.expanded else {
+            return;
+        };
+        let Some(link) = expanded.link.and_then(|l| document.link(l)) else {
+            return;
+        };
+        for end in &link.ends {
+            let Some(line) = document.line_of(end) else {
+                continue;
+            };
+            if end.page == primary {
+                expanded.main_line = line;
+            } else if end.page == expanded.page {
+                expanded.line = line;
+            }
+        }
+    }
+
+    /// A new note titled `title` (possibly empty), linked as a whole to
+    /// paragraph `from`, opens in the main panel.
+    fn new_linked_note(&mut self, from: (NodeId, usize), title: &str, now: Instant) {
+        let document = &mut self.file.document;
+        let Some(target) = document.create_linked_page(&from.0, from.1) else {
+            return;
+        };
+        if let Some(page) = document.page_mut(&target) {
+            page.insert(title);
+        }
+        self.workspace.touch(&target);
+        self.open_page(&target, now);
+    }
+
+    /// A click in the gutter beside paragraph `line` of `side` while a
+    /// section is expanded: moves the expanded link's end on that side
+    /// there (its title: the whole note), keeping its label. If the link
+    /// already ends there, removes it instead (asking first if it has a
+    /// label); the section stays open, and a later click links it again.
+    pub(super) fn move_link_end(&mut self, side: Side, line: usize, now: Instant) {
+        let (Some(primary), Some(expanded)) =
+            (self.workspace.primary().cloned(), self.expanded.clone())
+        else {
+            return;
+        };
+        let document = &mut self.file.document;
+        let link = expanded.link.filter(|&l| document.link(l).is_some());
+        let (mut main_line, mut other_line) = (expanded.main_line, expanded.line);
+        let end = match side {
+            Side::Main => &mut main_line,
+            Side::Section => &mut other_line,
+        };
+        if let Some(link) = link.filter(|_| *end == line) {
+            self.remove_link(link, now);
+            return;
+        }
+        *end = line;
+        let label = link
+            .and_then(|l| document.remove_link(l))
+            .map(|l| l.label)
+            .unwrap_or_default();
+        let moved = document.add_link((&primary, main_line), (&expanded.page, other_line), &label);
+        self.expanded = Some(Expanded {
+            link: moved,
+            main_line,
+            line: other_line,
+            ..expanded
+        });
+        self.sync_expanded();
+        self.screen.reveal = moved;
+        self.settle();
+        self.changed(now);
+    }
+
+    /// Removes `link`, asking first if it has a label.
+    fn remove_link(&mut self, link: LinkId, now: Instant) {
+        let label = self
+            .file
+            .document
+            .link(link)
+            .map_or(String::new(), |l| l.label.trim().to_owned());
+        if label.is_empty() {
+            self.unlink(link, now);
+        } else {
+            let lines = vec![
+                "Remove this link?".to_owned(),
+                format!("Its label \u{201c}{label}\u{201d} goes too."),
+            ];
+            let dialog = Confirm::new(lines, "Remove");
+            self.mode = Mode::ConfirmUnlink { dialog, link };
+            self.request_redraw();
+        }
+    }
+
+    /// Removes `link`, after confirmation.
+    pub(super) fn unlink(&mut self, link: LinkId, now: Instant) {
+        self.file.document.remove_link(link);
+        // The expanded note stays open, ready to be linked again.
+        if let Some(expanded) = self.expanded.as_mut().filter(|e| e.link == Some(link)) {
+            expanded.link = None;
+        }
+        self.settle();
+        self.changed(now);
+    }
+
+    /// Expands section `index` into an editor, with the cursor at the end
+    /// of its linked paragraph. The main panel is left as it is.
+    pub(super) fn expand(&mut self, index: usize, now: Instant) {
+        self.leave_label();
+        let scene = self.scene();
+        let main_line = scene.current_line();
+        let Some(shown) = self.screen.section(&scene, index) else {
+            return;
+        };
+        if let Some(p) = self.file.document.page_mut(&shown.page) {
+            let col = p.buffer().line_len(shown.line);
+            p.set_cursor(Cursor {
+                line: shown.line,
+                col,
+            });
+        }
+        // Switching sections keeps a pin.
+        let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
+        self.expanded = Some(Expanded {
+            page: shown.page,
+            link: shown.link,
+            main_line,
+            line: shown.line,
+            pinned,
+        });
+        self.focus = Focus::Pane(Pane::Section);
+        self.after_input(now);
+    }
+
+    /// Expands section `index` pinned: it stays open until unpinned.
+    pub(super) fn pin(&mut self, index: usize, now: Instant) {
+        self.expand(index, now);
+        if let Some(expanded) = &mut self.expanded {
+            expanded.pinned = true;
+        }
+    }
+
+    /// The top bar's pin link: pins the expanded section, or closes it if
+    /// it is pinned.
+    pub(super) fn toggle_pin(&mut self, now: Instant) {
+        match &mut self.expanded {
+            Some(expanded) if expanded.pinned => self.collapse(),
+            Some(expanded) => expanded.pinned = true,
+            None => {}
+        }
+        self.after_input(now);
+    }
+
+    /// Whether the expanded section is pinned open.
+    pub(super) fn pinned(&self) -> bool {
+        self.expanded.as_ref().is_some_and(|e| e.pinned)
+    }
+
+    pub(super) fn collapse(&mut self) {
+        self.leave_label();
+        self.expanded = None;
+        self.focus = Focus::Pane(Pane::Primary);
+    }
+
+    /// Starts editing `link`'s label with the cursor at `cursor`.
+    pub(super) fn start_label(&mut self, link: LinkId, cursor: Cursor, now: Instant) {
+        let double = self.is_double_click(Target::Label(link), cursor, now);
+        let editing = matches!(self.label, Some((l, _)) if l == link);
+        if !editing {
+            self.leave_label();
+            let text = self.file.document.link(link).map_or("", |l| &l.label);
+            self.label = Some((link, TextBuffer::from_text(text)));
+        }
+        if let Some((_, buffer)) = &mut self.label {
+            if double {
+                buffer.select_word(cursor);
+            } else {
+                buffer.move_to(cursor, self.modifiers.shift_key() && editing);
+            }
+        }
+        self.focus = Focus::Label(link);
+        self.press(Target::Label(link), cursor, double, now);
+        self.after_input(now);
+    }
+
+    /// Stops editing a label; the focus goes back to the editor.
+    pub(super) fn leave_label(&mut self) {
+        if self.label.take().is_some() {
+            self.focus = Focus::Pane(if self.expanded.is_some() {
+                Pane::Section
+            } else {
+                Pane::Primary
+            });
+        }
+    }
+
+    /// A key press while editing a label. Enter finishes; the label is
+    /// one line.
+    pub(super) fn label_key(&mut self, event: &KeyEvent, now: Instant) {
+        let shortcut = self.shortcut(event);
+        let command = self.command(event);
+        let paste = match shortcut {
+            Some(Shortcut::Paste) => self.clipboard_text(),
+            _ => None,
+        };
+        let Some((link, buffer)) = &mut self.label else {
+            return;
+        };
+        let link = *link;
+        let before = buffer.text();
+        let mut copied = None;
+        match (shortcut, command) {
+            (Some(Shortcut::Paste), _) => {
+                if let Some(text) = paste {
+                    buffer.insert(&text.replace(['\r', '\n'], " "));
+                }
+            }
+            (Some(Shortcut::Copy | Shortcut::Cut), _) => {
+                copied = buffer.selected_text();
+                if shortcut == Some(Shortcut::Cut) {
+                    buffer.delete_selection();
+                }
+            }
+            (Some(Shortcut::SelectAll), _) => buffer.select_all(),
+            (Some(Shortcut::Save), _) => {}
+            (None, Some(EditCommand::Newline)) => {
+                self.leave_label();
+                self.after_input(now);
+                return;
+            }
+            (None, Some(command)) => buffer.apply(command),
+            (None, None) => {}
+        }
+        let after = buffer.text();
+        if let Some(text) = copied.filter(|t| !t.is_empty()) {
+            self.copy(&text);
+        }
+        if after != before {
+            self.file.document.set_label(link, &after);
+            self.changed(now);
+        } else {
+            self.after_input(now);
+        }
+    }
+
+    /// Extends the label selection to the pointer while dragging.
+    pub(super) fn drag_label(&mut self, link: LinkId) {
+        let (x, y) = self.pointer_xy();
+        let Some(cursor) = self.screen.label_text_at(&self.scene(), link, x, y) else {
+            return;
+        };
+        if let Some((_, buffer)) = &mut self.label {
+            if buffer.cursor() != cursor {
+                buffer.move_to(cursor, true);
+                self.blink.restart(Instant::now());
+                self.request_redraw();
+            }
+        }
+    }
+}

@@ -4,23 +4,29 @@
 //!
 //! - node `title` (string): the page title; `text` holds the paragraphs,
 //!   one per line;
-//! - node `subjects` (array of strings): the page's subjects;
-//! - edge `fromParagraph` (number): the zero-based paragraph of `fromNode`
-//!   that links to `toNode`;
-//! - top-level `notegraph.open` (array of node ids): the panel order.
+//! - edge `fromParagraph` / `toParagraph` (number): the zero-based
+//!   paragraph of `fromNode` / `toNode` the link joins; absent means the
+//!   whole node (its title). The standard edge `label` is the link label.
+//!   Links have no direction: `from` and `to` are just its two ends;
+//! - top-level `notegraph.open` (array of node ids): most recently opened
+//!   first; `notegraph.edited`: most recently edited first;
+//! - top-level `settings` (object): the user settings that differ from
+//!   their defaults (see [`crate::settings`]). Optional.
 //!
-//! Anything else — other node types, other edges, unknown fields — is kept
-//! and written back unchanged. Node positions are recomputed on save by
+//! Every edge between two pages is read as a link. Anything else — other
+//! node types, other edges, unknown fields — is kept and written back
+//! unchanged. Node positions are recomputed on save by
 //! [`layout`], so the file looks sensible in other canvas viewers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 use serde_json::{json, Map, Value};
 
-use crate::document::Document;
+use crate::document::{Document, End, Link, LinkId};
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::settings::Values;
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 const NODE_WIDTH: i64 = 400;
@@ -32,19 +38,30 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 9] = [
-    "id", "type", "x", "y", "width", "height", "text", "title", "subjects",
+const PAGE_FIELDS: [&str; 8] = ["id", "type", "x", "y", "width", "height", "text", "title"];
+/// Fields notegraph writes on link edges; other fields are passed through.
+const LINK_FIELDS: [&str; 5] = [
+    "fromNode",
+    "toNode",
+    "fromParagraph",
+    "toParagraph",
+    "label",
 ];
 
 /// A loaded canvas: the document plus everything notegraph does not model.
 #[derive(Debug, Clone, Default)]
 pub struct Canvas {
     pub document: Document,
-    /// Panel order, most recently opened first.
+    /// Pages, most recently opened first.
     pub open: Vec<NodeId>,
+    /// Pages, most recently edited first.
+    pub edited: Vec<NodeId>,
+    /// The file's `settings` object; missing settings take their defaults.
+    pub settings: Values,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     extra_page_fields: HashMap<NodeId, Map<String, Value>>,
+    extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
 }
 
@@ -80,21 +97,30 @@ impl Canvas {
         };
         let nodes = take_array(&mut top, "nodes")?;
         let edges = take_array(&mut top, "edges")?;
-        let open = top
-            .get("notegraph")
-            .and_then(|n| n.get("open"))
-            .and_then(Value::as_array)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(Value::as_str)
-                    .map(NodeId::from)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let ids = |key: &str| -> Vec<NodeId> {
+            top.get("notegraph")
+                .and_then(|n| n.get(key))
+                .and_then(Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(NodeId::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (open, edited) = (ids("open"), ids("edited"));
         top.remove("notegraph");
+        let settings = match top.remove("settings") {
+            Some(Value::Object(settings)) => settings,
+            Some(_) => return Err(CanvasError::Format("settings is not an object")),
+            None => Values::new(),
+        };
 
         let mut canvas = Self {
             open,
+            edited,
+            settings,
             extra_top_level: top,
             ..Self::default()
         };
@@ -110,7 +136,7 @@ impl Canvas {
         }
         canvas.document = Document::from_pages(pages);
         for edge in edges {
-            if !canvas.apply_paragraph_edge(&edge) {
+            if !canvas.apply_link_edge(&edge) {
                 canvas.extra_edges.push(edge);
             }
         }
@@ -118,24 +144,40 @@ impl Canvas {
     }
 
     /// Serializes to pretty-printed JSON Canvas.
+    /// Empty pages are left out (see [`Page::is_empty`]).
     pub fn to_json(&self) -> String {
-        let positions = layout(&self.document);
-        let mut nodes: Vec<Value> = self
-            .document
+        let document = self.document.without_empty_pages();
+        let positions = layout(&document);
+        let mut nodes: Vec<Value> = document
             .pages()
             .iter()
             .map(|page| self.page_node(page, positions[page.id()]))
             .collect();
         nodes.extend(self.extra_nodes.iter().cloned());
 
-        let mut edges = paragraph_edges(&self.document);
+        let mut edges: Vec<Value> = document
+            .links()
+            .iter()
+            .filter_map(|link| self.link_edge(&document, link))
+            .collect();
         edges.extend(self.extra_edges.iter().cloned());
 
         let mut top = self.extra_top_level.clone();
         top.insert("nodes".into(), Value::Array(nodes));
         top.insert("edges".into(), Value::Array(edges));
-        let open: Vec<&str> = self.open.iter().map(NodeId::as_str).collect();
-        top.insert("notegraph".into(), json!({ "open": open }));
+        let existing = |ids: &[NodeId]| -> Vec<String> {
+            ids.iter()
+                .filter(|id| document.page(id).is_some())
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        };
+        top.insert(
+            "notegraph".into(),
+            json!({ "open": existing(&self.open), "edited": existing(&self.edited) }),
+        );
+        if !self.settings.is_empty() {
+            top.insert("settings".into(), Value::Object(self.settings.clone()));
+        }
         serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
     }
 
@@ -145,7 +187,7 @@ impl Canvas {
             .get(page.id())
             .cloned()
             .unwrap_or_default();
-        let text: Vec<&str> = page.paragraphs().map(|(text, _)| text).collect();
+        let text: Vec<&str> = page.paragraphs().collect();
         node.insert("id".into(), json!(page.id().as_str()));
         node.insert("type".into(), json!("text"));
         node.insert("x".into(), json!(rect.x));
@@ -156,34 +198,77 @@ impl Canvas {
         if !page.title().is_empty() {
             node.insert("title".into(), json!(page.title()));
         }
-        if !page.subjects().is_empty() {
-            node.insert("subjects".into(), json!(page.subjects()));
-        }
         Value::Object(node)
     }
 
-    /// Applies a paragraph-link edge to its page. Returns false if `edge`
-    /// is not one (or does not fit the document), so it is kept verbatim.
-    fn apply_paragraph_edge(&mut self, edge: &Value) -> bool {
-        let (Some(from), Some(to), Some(paragraph)) = (
-            edge.get("fromNode").and_then(Value::as_str),
-            edge.get("toNode").and_then(Value::as_str),
-            edge.get("fromParagraph").and_then(Value::as_u64),
+    /// The edge for `link`, or `None` if one of its pages is gone.
+    fn link_edge(&self, document: &Document, link: &Link) -> Option<Value> {
+        let [a, b] = &link.ends;
+        let (from, to) = (document.line_of(a)?, document.line_of(b)?);
+        let mut edge = self
+            .extra_link_fields
+            .get(&link.id)
+            .cloned()
+            .unwrap_or_default();
+        if !edge.contains_key("id") {
+            edge.insert(
+                "id".into(),
+                json!(format!("{}-p{from}-{}-p{to}", a.page, b.page)),
+            );
+        }
+        edge.entry("fromSide").or_insert(json!("right"));
+        edge.entry("toSide").or_insert(json!("left"));
+        edge.insert("fromNode".into(), json!(a.page.as_str()));
+        edge.insert("toNode".into(), json!(b.page.as_str()));
+        // Paragraph indices count from the first paragraph after the title.
+        if from > 0 {
+            edge.insert("fromParagraph".into(), json!(from - 1));
+        }
+        if to > 0 {
+            edge.insert("toParagraph".into(), json!(to - 1));
+        }
+        if !link.label.is_empty() {
+            edge.insert("label".into(), json!(link.label));
+        }
+        Some(Value::Object(edge))
+    }
+
+    /// Adds the link an edge between two pages describes. Returns false
+    /// if `edge` is not one (or repeats a link), so it is kept verbatim.
+    fn apply_link_edge(&mut self, edge: &Value) -> bool {
+        let Some(fields) = edge.as_object() else {
+            return false;
+        };
+        let end = |node: &str, paragraph: &str| -> Option<(NodeId, usize)> {
+            let page = NodeId::from(fields.get(node)?.as_str()?);
+            let line = match fields.get(paragraph) {
+                None => 0,
+                Some(index) => index.as_u64()? as usize + 1,
+            };
+            let lines = self.document.page(&page)?.buffer().line_count();
+            (line < lines).then_some((page, line))
+        };
+        let (Some(a), Some(b)) = (
+            end("fromNode", "fromParagraph"),
+            end("toNode", "toParagraph"),
         ) else {
             return false;
         };
-        let to = NodeId::from(to);
-        let line = paragraph as usize + 1;
-        if self.document.page(&to).is_none() {
+        let (a, b) = ((&a.0, a.1), (&b.0, b.1));
+        if self.document.link_between(a, b).is_some() {
             return false;
         }
-        match self.document.page_mut(&NodeId::from(from)) {
-            Some(page) if line < page.buffer().line_count() => {
-                page.set_link(line, Some(to));
-                true
-            }
-            _ => false,
-        }
+        let label = fields.get("label").and_then(Value::as_str).unwrap_or("");
+        let Some(id) = self.document.add_link(a, b, label) else {
+            return false;
+        };
+        let extra = fields
+            .iter()
+            .filter(|(key, _)| !LINK_FIELDS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        self.extra_link_fields.insert(id, extra);
+        true
     }
 }
 
@@ -208,45 +293,16 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
         Vec::new()
     } else {
         text.split('\n')
-            .map(|p| (p.strip_suffix('\r').unwrap_or(p).to_owned(), None))
+            .map(|p| p.strip_suffix('\r').unwrap_or(p).to_owned())
             .collect()
     };
-    let mut page = Page::from_parts(id, title.to_owned(), paragraphs);
-    for subject in fields
-        .get("subjects")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        page.add_subject(subject);
-    }
+    let page = Page::from_parts(id, title.to_owned(), paragraphs);
     let extra = fields
         .iter()
         .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     Some((page, extra))
-}
-
-fn paragraph_edges(document: &Document) -> Vec<Value> {
-    let mut edges = Vec::new();
-    for page in document.pages() {
-        for (index, (_, link)) in page.paragraphs().enumerate() {
-            let Some(target) = link.filter(|t| document.page(t).is_some()) else {
-                continue;
-            };
-            edges.push(json!({
-                "id": format!("{}-p{index}", page.id()),
-                "fromNode": page.id().as_str(),
-                "fromSide": "right",
-                "toNode": target.as_str(),
-                "toSide": "left",
-                "fromParagraph": index,
-            }));
-        }
-    }
-    edges
 }
 
 /// A node's position and size on the canvas.
@@ -258,27 +314,34 @@ pub struct Rect {
     pub height: i64,
 }
 
-/// Places pages as a left-to-right tree following paragraph links: each
-/// page's linked pages sit in the next column, starting level with it.
-/// Pages not linked from anywhere start new trees below the previous one.
+/// Places pages as left-to-right trees following links: each page's
+/// linked pages not placed yet sit in the next column, starting level with
+/// it. Each page not reached from an earlier one starts a new tree below
+/// the previous one.
 pub fn layout(document: &Document) -> HashMap<NodeId, Rect> {
-    let linked: HashSet<&NodeId> = document
-        .pages()
-        .iter()
-        .flat_map(|p| p.paragraphs().filter_map(|(_, link)| link))
-        .collect();
-    let roots = document.pages().iter().filter(|p| !linked.contains(p.id()));
-    // Pages only reachable through a cycle are placed as roots afterwards.
-    let all = document.pages().iter();
-
     let mut placed = HashMap::new();
     let mut next_y = 0;
-    for page in roots.chain(all) {
+    for page in document.pages() {
         if !placed.contains_key(page.id()) {
             next_y = place(document, page, 0, next_y, &mut placed);
         }
     }
     placed
+}
+
+/// The pages linked to `page`, in link order.
+fn neighbours<'d>(document: &'d Document, page: &'d NodeId) -> impl Iterator<Item = &'d Page> {
+    document.links().iter().filter_map(move |link| {
+        let [a, b]: &[End; 2] = &link.ends;
+        let other = if a.page == *page {
+            b
+        } else if b.page == *page {
+            a
+        } else {
+            return None;
+        };
+        document.page(&other.page)
+    })
 }
 
 /// Places `page` at `depth`, `y` and its unplaced children to the right.
@@ -301,10 +364,7 @@ fn place(
         },
     );
     let mut child_y = y;
-    for (_, link) in page.paragraphs() {
-        let Some(child) = link.and_then(|id| document.page(id)) else {
-            continue;
-        };
+    for child in neighbours(document, page.id()) {
         if !placed.contains_key(child.id()) {
             child_y = place(document, child, depth + 1, child_y, placed);
         }
@@ -314,7 +374,7 @@ fn place(
 
 fn node_height(page: &Page) -> i64 {
     let rows: usize = std::iter::once(page.title())
-        .chain(page.paragraphs().map(|(text, _)| text))
+        .chain(page.paragraphs())
         .map(|line| line.chars().count().div_ceil(ROW_CHARS).max(1))
         .sum();
     NODE_BASE_HEIGHT + ROW_HEIGHT * rows as i64
@@ -329,30 +389,77 @@ mod tests {
         let root = document.pages()[0].id().clone();
         let page = document.page_mut(&root).unwrap();
         page.insert("Root\nfirst thought\nsecond thought");
-        page.add_subject("ideas");
-        let child = document.follow_or_create_link(&root, 2).unwrap();
-        document.page_mut(&child).unwrap().insert("Child");
-        let open = vec![child, root];
+        let child = document.create_linked_page(&root, 2).unwrap();
+        document.page_mut(&child).unwrap().insert("Child\nbody");
+        let second = document.create_linked_page(&root, 2).unwrap();
+        document.page_mut(&second).unwrap().insert("Second child");
+        let link = document.add_link((&root, 1), (&child, 1), "").unwrap();
+        document.set_label(link, "because");
         Canvas {
-            open,
+            open: vec![child.clone(), root],
+            edited: vec![child],
             ..Canvas::new(document)
         }
     }
 
+    fn titles<'d>(doc: &'d Document, page: &NodeId, line: usize) -> Vec<(&'d str, usize)> {
+        doc.connections(page, line)
+            .iter()
+            .map(|c| (doc.page(&c.page).unwrap().title(), c.line))
+            .collect()
+    }
+
     #[test]
-    fn round_trips_pages_links_subjects_and_order() {
+    fn settings_are_optional_and_round_trip() {
+        let json = sample().to_json();
+        assert!(!json.contains("\"settings\""), "no settings, no object");
+        assert!(Canvas::from_json(&json).unwrap().settings.is_empty());
+
+        let mut canvas = sample();
+        canvas.settings = serde_json::from_value(json!({"font_size": 20, "font": "Hack"})).unwrap();
+        let loaded = Canvas::from_json(&canvas.to_json()).unwrap();
+        assert_eq!(loaded.settings, canvas.settings);
+        let mut top: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        assert_eq!(top["settings"]["font_size"], 20);
+        top["settings"] = json!(3);
+        assert!(Canvas::from_json(&top.to_string()).is_err());
+    }
+
+    #[test]
+    fn round_trips_pages_links_labels_and_order() {
         let original = sample();
         let loaded = Canvas::from_json(&original.to_json()).unwrap();
 
         assert_eq!(loaded.open, original.open);
-        let root = &loaded.document.pages()[0];
+        assert_eq!(loaded.edited, original.edited);
+        let doc = &loaded.document;
+        let root = &doc.pages()[0];
         assert_eq!(root.title(), "Root");
-        let paragraphs: Vec<_> = root.paragraphs().map(|(t, _)| t).collect();
+        let paragraphs: Vec<_> = root.paragraphs().collect();
         assert_eq!(paragraphs, ["first thought", "second thought"]);
-        assert_eq!(root.link(1), None);
-        let child = root.link(2).expect("link survives");
-        assert_eq!(loaded.document.page(child).unwrap().title(), "Child");
-        assert_eq!(root.subjects(), ["ideas"]);
+        assert_eq!(titles(doc, root.id(), 1), [("Child", 1)]);
+        assert_eq!(
+            titles(doc, root.id(), 2),
+            [("Second child", 0), ("Child", 0)],
+            "title-only pages first"
+        );
+        let labels: Vec<&str> = doc.links().iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(labels, ["", "", "because"]);
+    }
+
+    #[test]
+    fn an_edge_from_a_page_to_itself_is_not_a_link() {
+        let mut json: Value = serde_json::from_str(&sample().to_json()).unwrap();
+        let id = json["nodes"][0]["id"].clone();
+        let edge = serde_json::json!({
+            "id": "self", "fromNode": id, "toNode": id, "toParagraph": 1,
+        });
+        json["edges"].as_array_mut().unwrap().push(edge);
+        let loaded = Canvas::from_json(&json.to_string()).unwrap();
+        assert_eq!(loaded.document.links().len(), 3);
+        let saved: Value = serde_json::from_str(&loaded.to_json()).unwrap();
+        let kept = saved["edges"].as_array().unwrap();
+        assert!(kept.iter().any(|e| e["id"] == "self"), "kept verbatim");
     }
 
     #[test]
@@ -364,12 +471,15 @@ mod tests {
         }
         assert_eq!(node["title"], "Root");
         assert_eq!(node["text"], "first thought\nsecond thought");
-        assert_eq!(node["subjects"], json!(["ideas"]));
 
         let edge = &json["edges"][0];
         assert_eq!(edge["fromNode"], node["id"]);
         assert_eq!(edge["fromParagraph"], 1);
+        assert!(edge.get("toParagraph").is_none(), "a whole-page end");
         assert_eq!(edge["fromSide"], "right");
+        let labelled = &json["edges"][2];
+        assert_eq!(labelled["toParagraph"], 0);
+        assert_eq!(labelled["label"], "because");
     }
 
     #[test]
@@ -377,23 +487,33 @@ mod tests {
         let json = r#"{
             "nodes": [
                 {"id": "a", "type": "text", "x": 5, "y": 5, "width": 10, "height": 10,
-                 "text": "line one\nline two", "color": "4"},
+                 "text": "line one\nline two", "color": "4", "subjects": ["s"]},
+                {"id": "b", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1,
+                 "title": "B"},
                 {"id": "g", "type": "group", "x": 0, "y": 0, "width": 1, "height": 1}
             ],
-            "edges": [{"id": "e", "fromNode": "a", "toNode": "g"}],
+            "edges": [
+                {"id": "e", "fromNode": "a", "toNode": "g"},
+                {"id": "x", "fromNode": "a", "toNode": "b", "color": "1"}
+            ],
             "custom": true
         }"#;
         let canvas = Canvas::from_json(json).unwrap();
         let page = &canvas.document.pages()[0];
         assert_eq!(page.title(), "");
         assert_eq!(page.paragraphs().count(), 2);
+        assert_eq!(canvas.document.links().len(), 1, "a page-to-page edge");
 
         let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
         assert_eq!(saved["nodes"][0]["color"], "4");
+        assert_eq!(saved["nodes"][0]["subjects"], json!(["s"]));
         assert_eq!(saved["nodes"][0]["text"], "line one\nline two");
         assert!(saved["nodes"][0].get("title").is_none());
-        assert_eq!(saved["nodes"][1]["type"], "group");
-        assert_eq!(saved["edges"][0]["id"], "e");
+        assert_eq!(saved["nodes"][2]["type"], "group");
+        let link = &saved["edges"][0];
+        assert_eq!((&link["id"], &link["color"]), (&json!("x"), &json!("1")));
+        assert!(link.get("fromParagraph").is_none());
+        assert_eq!(saved["edges"][1]["id"], "e");
         assert_eq!(saved["custom"], true);
     }
 
@@ -426,9 +546,9 @@ mod tests {
         let mut document = Document::new();
         let a = document.pages()[0].id().clone();
         document.page_mut(&a).unwrap().insert("A\nto b");
-        let b = document.follow_or_create_link(&a, 1).unwrap();
+        let b = document.create_linked_page(&a, 1).unwrap();
         document.page_mut(&b).unwrap().insert("B\nback to a");
-        document.page_mut(&b).unwrap().set_link(1, Some(a.clone()));
+        document.add_link((&b, 1), (&a, 0), "");
         let lone = document.create_page();
 
         let positions = layout(&document);
@@ -443,5 +563,18 @@ mod tests {
                 assert!(apart, "{r:?} overlaps {s:?}");
             }
         }
+    }
+
+    #[test]
+    fn empty_pages_and_links_to_them_are_not_written() {
+        let mut canvas = sample();
+        let root = canvas.document.pages()[0].id().clone();
+        let empty = canvas.document.create_linked_page(&root, 1).unwrap();
+        canvas.open.insert(0, empty.clone());
+        let json = canvas.to_json();
+        assert!(!json.contains(empty.as_str()));
+        let loaded = Canvas::from_json(&json).unwrap();
+        assert_eq!(loaded.document.pages().len(), 3);
+        assert_eq!(loaded.document.links().len(), 3);
     }
 }

@@ -5,12 +5,14 @@
 //! drive it by translating its own input events into [`EditCommand`]s and
 //! drawing the resulting state.
 //!
-//! - [`Document`]: all [`Page`]s; a page's first line is its title, every
-//!   other line a paragraph that may link to another page.
-//! - [`Workspace`]: which pages are in the two editors and the index.
+//! - [`Document`]: all [`Page`]s and the [`Link`]s between their
+//!   paragraphs; a page's first line is its title, which stands for the
+//!   whole page in links.
+//! - [`Workspace`]: which page is in the primary editor, and which pages
+//!   were opened and edited most recently.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
-//! - [`settings`]: the user settings file and its editor rules.
+//! - [`settings`]: the user settings, their text view and its editor rules.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 
 pub mod buffer;
@@ -24,11 +26,11 @@ pub mod viewport;
 pub mod workspace;
 pub mod wrap;
 
-pub use buffer::{Cursor, EditCommand, TextBuffer};
-pub use document::Document;
+pub use buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
+pub use document::{Connection, Document, End, Link, LinkId};
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};
-pub use settings::{Color, Settings, SettingsText, Theme};
+pub use settings::{Color, Settings, SettingsText, TextStyle, Theme};
 pub use viewport::{column_at_x, Viewport};
-pub use workspace::{Panel, Workspace};
+pub use workspace::Workspace;
