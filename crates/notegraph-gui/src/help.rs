@@ -24,7 +24,7 @@ Keys:
   Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.
   Ctrl+C X V A S: copy, cut, paste, select all, save.
   Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.
-Vim keys (vim: true in Settings; the gutter's foot shows N, I or V):
+Vim keys (vim: true in Settings; the gutter's top shows N, I or V):
   h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).
   i a I A o O: insert; Esc back to normal.
   x X, D C s, p P, u Ctrl+R: delete, change, put, undo, redo.

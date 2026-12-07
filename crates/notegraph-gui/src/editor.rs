@@ -522,6 +522,19 @@ impl TextArea<'_> {
 
     /// Draws the text cursor of `buffer`.
     pub fn draw_cursor(&self, canvas: &mut Canvas, m: &Metrics, buffer: &TextBuffer, color: Rgb) {
+        self.draw_cursor_shaped(canvas, m, buffer, color, false);
+    }
+
+    /// The cursor as a bar before its character, or with `block` (vim's
+    /// normal and visual modes) as a frame around the character cell.
+    pub fn draw_cursor_shaped(
+        &self,
+        canvas: &mut Canvas,
+        m: &Metrics,
+        buffer: &TextBuffer,
+        color: Rgb,
+        block: bool,
+    ) {
         let c = self.clip;
         canvas.set_clip(c.x as i32, c.y as i32, c.w as i32, c.h as i32);
         let (top, vcol) = self.layout.cursor_position(buffer.cursor(), m);
@@ -529,7 +542,13 @@ impl TextArea<'_> {
         let x = self.column_x(vcol, lm).round() as i32;
         let width = m.px(CURSOR_WIDTH).max(1.0) as i32;
         let y = (self.origin + top) as i32;
-        canvas.fill_rect(x, y, width, lm.line_height() as i32, color);
+        let h = lm.line_height() as i32;
+        if block {
+            let w = (self.column_x(vcol + 1, lm).round() as i32 - x).max(width * 2);
+            canvas.stroke_rect(x, y, w, h, width, color);
+        } else {
+            canvas.fill_rect(x, y, width, h, color);
+        }
         canvas.reset_clip();
     }
 }
@@ -563,6 +582,36 @@ mod tests {
             gap: 5.0,
             ..LineSpec::default()
         })
+    }
+
+    #[test]
+    fn the_block_cursor_frames_its_character_cell() {
+        let buffer = TextBuffer::from_text("abc");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 40, &m, |_| LineSpec::default());
+        let clip = crate::view::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 40.0,
+        };
+        let area = TextArea {
+            layout: &layout,
+            x: 0.0,
+            origin: 0.0,
+            clip,
+        };
+        let drawn = |block| {
+            let mut pixels = vec![0u32; 100 * 40];
+            let mut canvas = Canvas::new(&mut pixels, 100, 40);
+            area.draw_cursor_shaped(&mut canvas, &m, &buffer, 1, block);
+            (0..100).filter(|&x| pixels[x] == 1).count()
+        };
+        // The cursor is at column 0: a bar is only its width across, a
+        // block spans the cell along its top.
+        let bar = drawn(false);
+        assert_eq!(bar, m.px(CURSOR_WIDTH) as usize);
+        assert_eq!(drawn(true), m.advance() as usize);
     }
 
     #[test]

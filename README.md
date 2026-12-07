@@ -78,7 +78,7 @@ file, created if missing), by default
   of the six canvas colors: a note's shows as its border, a link's as
   its dashes beside its section and its line on the map.
 - Vim keys are on by default (setting `vim`): the editors start in
-  normal mode, shown by an N (I, V) at the foot of the gutter. Motions,
+  normal mode, shown by an N (I, V) at the top of the gutter (the cursor is a block outside insert mode). Motions,
   counts, operators, visual mode and `/` search (a small regex) work in
   the main panel and the expanded section. Ctrl+H/L move between the
   panels and Ctrl+J/K between sections, vim or not.
