@@ -3,11 +3,11 @@
 //!
 //! Notes are placed by the core's tree layout, the same arrangement the
 //! file is saved with, one canvas unit to a logical pixel at full size.
-//! Zooming out first shrinks the canvas but not the text: a note shows
-//! less of itself instead, its whole title and the first row of each
-//! paragraph. Once the narrowest note just fits the longest word of any
-//! title, the text shrinks too, down to [`MIN_FONT_SIZE`]. The view zooms
-//! with the wheel and pans by dragging; Esc leaves it.
+//! Zooming out first shrinks the text with the canvas, to 60%; then notes
+//! narrow and show less of themselves, their whole title and the first
+//! row of each paragraph; once the narrowest just fits the longest word
+//! of any title, the text shrinks again, down to [`MIN_FONT_SIZE`]. The
+//! view zooms with the wheel and pans by dragging; Esc leaves it.
 
 use std::collections::HashMap;
 
@@ -27,14 +27,18 @@ const NODE_PAD: f32 = 12.0;
 /// The fewest text columns a note is ever narrowed to.
 const MIN_NODE_COLUMNS: usize = 12;
 
-/// The part of the window, on each side, notes may not be panned past.
-const FRAME_MARGIN: f32 = 0.1;
+/// How much of a note, across and down, panning keeps in the window.
+const MIN_VISIBLE: f32 = 0.1;
+
+/// The zoom down to which text shrinks with the canvas and notes keep all
+/// their text; zoomed out further, they show a summary.
+const REFLOW_ZOOM: f32 = 0.6;
 
 /// The smallest text the canvas view zooms out to, in logical pixels.
 const MIN_FONT_SIZE: f32 = 4.0;
 
 /// Side of the square cell each stipple dot sits in, in logical pixels.
-const STIPPLE_CELL: f32 = 6.0;
+const STIPPLE_CELL: f32 = 4.0;
 
 /// Side of a stipple dot, in logical pixels.
 const STIPPLE_DOT: f32 = 1.0;
@@ -119,31 +123,29 @@ impl GraphView {
         self.keep_in_frame(scene);
     }
 
-    /// Moves the canvas the least needed to keep the notes in frame, with
-    /// [`FRAME_MARGIN`] of the window to spare on each side: notes that
-    /// fit stay inside that margin; notes that do not cannot leave more
-    /// than it empty.
+    /// Moves the canvas the least needed to keep a note in frame: at
+    /// least [`MIN_VISIBLE`] of some note's width and of its height stays
+    /// inside the window.
     pub fn keep_in_frame(&mut self, scene: &Scene) {
         let nodes = self.nodes(scene);
-        let Some(first) = nodes.first() else {
-            return;
+        // For each note, the moves that would show enough of it; the
+        // nearest such move to staying put wins.
+        let range = |start: f32, size: f32, window: f32| {
+            let min = (size * MIN_VISIBLE).min(window);
+            (min - start - size, window - min - start)
         };
-        let bounds = nodes.iter().fold(first.rect, |b, n| {
-            let (x, y) = (b.x.min(n.rect.x), b.y.min(n.rect.y));
-            Rect {
-                x,
-                y,
-                w: b.right().max(n.rect.right()) - x,
-                h: b.bottom().max(n.rect.bottom()) - y,
-            }
-        });
-        let shift = |start: f32, end: f32, size: f32| {
-            let margin = (size * FRAME_MARGIN).round();
-            let (a, b) = (margin - start, size - margin - end);
-            0.0f32.clamp(a.min(b), a.max(b))
-        };
-        self.origin.0 += shift(bounds.x, bounds.right(), scene.width);
-        self.origin.1 += shift(bounds.y, bounds.bottom(), scene.height);
+        let best = nodes
+            .iter()
+            .map(|n| {
+                let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
+                let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
+                (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
+            })
+            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+        if let Some((dx, dy)) = best {
+            self.origin.0 += dx;
+            self.origin.1 += dy;
+        }
         // Whole pixels, so notes land exactly where they were kept.
         self.origin = (self.origin.0.round(), self.origin.1.round());
     }
@@ -166,7 +168,7 @@ impl GraphView {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
-        let w = (NODE_WIDTH as f32 * scale).ceil();
+        let w = self.node_width(scene);
         let columns = text_columns(w, pad, m);
         let mut texts: HashMap<&NodeId, TextLayout> = scene
             .document
@@ -202,16 +204,39 @@ impl GraphView {
             .collect()
     }
 
-    /// How big text is drawn at this zoom, against its usual size: 1 down
-    /// to [`text_zoom`], then smaller with the canvas, in steps of half a
-    /// pixel.
+    /// How big text is drawn at this zoom, against its usual size, in
+    /// steps of half a pixel: with the canvas down to [`REFLOW_ZOOM`],
+    /// then that size while notes narrow to [`text_zoom`], then smaller
+    /// with the canvas again.
     pub fn text_scale(&self, scene: &Scene) -> f32 {
-        let t = self.zoom / text_zoom(scene);
+        let z = self.zoom;
+        let t = if z >= REFLOW_ZOOM {
+            z
+        } else {
+            REFLOW_ZOOM * (z / text_zoom(scene)).min(1.0)
+        };
         if t >= 1.0 {
             return 1.0;
         }
         let px = scene.metrics.font_px();
         ((px * t * 2.0).round() / 2.0).max(0.5) / px
+    }
+
+    /// Whether notes show a summary rather than all their text: once
+    /// zoomed out past [`REFLOW_ZOOM`].
+    pub fn reflowed(&self) -> bool {
+        self.zoom < REFLOW_ZOOM
+    }
+
+    /// The width of a note frame on screen. Until it reflows, a note is
+    /// as wide as its text scaled, so the text wraps as at full size.
+    fn node_width(&self, scene: &Scene) -> f32 {
+        let scale = if self.reflowed() {
+            self.zoom
+        } else {
+            self.text_scale(scene)
+        };
+        (NODE_WIDTH as f32 * unit(scene.metrics) * scale).ceil()
     }
 
     /// Metrics for the text as drawn at this zoom.
@@ -222,13 +247,13 @@ impl GraphView {
         }
     }
 
-    /// What a note shows at this zoom: all of it at full size, else a
+    /// What a note shows at this zoom: all of it until reflowed, then a
     /// summary.
     fn content(&self, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-        if self.zoom >= 1.0 {
-            page_layout(page, columns, m)
-        } else {
+        if self.reflowed() {
             summary_layout(page, columns, m)
+        } else {
+            page_layout(page, columns, m)
         }
     }
 
@@ -336,7 +361,7 @@ impl GraphView {
                 clip: inner.intersect(&window),
             };
             draw_page(canvas, fonts, &text_scene, page, &area, false, None);
-            if self.zoom < 1.0 {
+            if self.reflowed() {
                 let width = rect.w - 2.0 * pad;
                 draw_separators(canvas, page, &area, width, &tm, bw, theme.border.0);
             }
@@ -379,15 +404,17 @@ fn unit(m: &Metrics) -> f32 {
 /// until text is [`MIN_FONT_SIZE`].
 pub fn min_zoom(scene: &Scene) -> f32 {
     let m = scene.metrics;
-    let t = (m.px(MIN_FONT_SIZE) / m.font_px()).min(1.0);
+    let t = (m.px(MIN_FONT_SIZE) / (m.font_px() * REFLOW_ZOOM)).min(1.0);
     text_zoom(scene) * t
 }
 
-/// The smallest zoom with text at its usual size: every note keeps room
-/// for [`MIN_NODE_COLUMNS`] and for the longest word of any title after
-/// its `# `. Below it the text shrinks with the canvas.
+/// The smallest zoom with text at [`REFLOW_ZOOM`] times its usual size:
+/// every note keeps room for [`MIN_NODE_COLUMNS`] and for the longest
+/// word of any title after its `# `. Below it the text shrinks with the
+/// canvas.
 pub fn text_zoom(scene: &Scene) -> f32 {
-    let m = scene.metrics;
+    let m = &scene.metrics.scaled(REFLOW_ZOOM);
+    let unit = unit(scene.metrics);
     let longest = scene
         .document
         .pages()
@@ -399,7 +426,7 @@ pub fn text_zoom(scene: &Scene) -> f32 {
         .max(MIN_NODE_COLUMNS);
     let needed = longest as f32 * m.advance() + 2.0 * m.px(NODE_PAD);
     // A hair more, so rounding never takes a column away.
-    ((needed + 0.5) / (NODE_WIDTH as f32 * unit(m))).min(1.0)
+    ((needed + 0.5) / (NODE_WIDTH as f32 * unit)).min(REFLOW_ZOOM)
 }
 
 /// Dotted lines `width` long across the gaps between `page`'s shown
@@ -514,7 +541,7 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, color: Rgb, window: 
     }
 }
 
-/// Dots of the background and border colors scattered over the window,
+/// Dots of the background, border and selection colors scattered over the window,
 /// a layer per color: in each, about every other cell of a grid fixed to
 /// the canvas holds a dot, somewhere in it, the same each time.
 fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
@@ -522,7 +549,7 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
     let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0);
     let t = scene.theme;
-    let colors = [t.background, t.border];
+    let colors = [t.background, t.border, t.selection];
     let first = |o: f32| (-o / cell).floor() as i64;
     let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
     let spread = cell - dot;

@@ -2665,19 +2665,17 @@ mod tests {
         view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
         let frame = moved[0].rect;
         let edge = Rect { w: 2.0, ..frame };
-        // Too far, and the notes stop a tenth of the window from its
-        // edge: the left edge of notes wider than the window, the bottom
-        // of notes shorter than it.
+        // Panning stops with a tenth of a note, across and down, still
+        // in the window: here the main note at the bottom right corner.
         let mut far = view;
         far.pan(&scene, 5000.0, 5000.0);
-        let nodes = far.nodes(&scene);
-        assert_eq!(nodes[0].rect.x, 100.0);
-        let bottom = nodes.iter().map(|n| n.rect.bottom()).fold(0.0, f32::max);
-        assert_eq!(bottom, 540.0);
-        far.pan(&scene, -5000.0, -5000.0);
-        let nodes = far.nodes(&scene);
-        assert_eq!(nodes[1].rect.right(), 900.0);
-        assert_eq!(nodes[0].rect.y, 60.0);
+        let main = far.nodes(&scene).remove(0).rect;
+        assert!((main.x - (1000.0 - main.w * 0.1)).abs() <= 1.0, "{main:?}");
+        assert!((main.y - (600.0 - main.h * 0.1)).abs() <= 1.0, "{main:?}");
+        // And the linked note, rightmost, at the left.
+        far.pan(&scene, -10000.0, 0.0);
+        let linked = far.nodes(&scene).remove(1).rect;
+        assert!((linked.right() - linked.w * 0.1).abs() <= 1.0, "{linked:?}");
         assert!(
             any_in(&pixels, scene.width, edge, theme.selection.0),
             "main framed"
@@ -2689,7 +2687,7 @@ mod tests {
     }
 
     #[test]
-    fn zooming_out_narrows_notes_to_their_title_and_first_rows() {
+    fn zooming_out_shrinks_text_then_narrows_notes_to_titles_and_first_rows() {
         let long = "a paragraph long enough to wrap over several rows at full size \
                     and then some more words to be sure it wraps";
         let (mut doc, root, _) = linked_document(&[long, "", "second"]);
@@ -2704,13 +2702,28 @@ mod tests {
         let full = view.nodes(&scene);
         assert!(full[0].text.lines[1].rows.len() > 1, "wrapped at full size");
 
+        // First the text shrinks with the canvas, wrapped as at full size.
+        view.zoom = 0.75;
+        assert!(!view.reflowed());
+        assert_eq!(view.text_scale(&scene), 12.0 / m.font_px());
+        let shrunk = view.nodes(&scene);
+        assert!(shrunk[0].rect.w < full[0].rect.w);
+        for (a, b) in shrunk[0].text.lines.iter().zip(&full[0].text.lines) {
+            assert_eq!(a.rows, b.rows, "no reflow");
+        }
+
+        // Past 60% the text holds its size and notes narrow to summaries.
         view.zoom = text_zoom(&scene);
-        assert_eq!(view.text_scale(&scene), 1.0, "text still full size");
+        assert!(view.reflowed());
+        let t = view.text_scale(&scene);
+        assert!((t - 0.6).abs() < 0.04, "{t}");
         let small = view.nodes(&scene);
         let (main, text) = (small[0].rect, &small[0].text);
-        assert!(main.w < full[0].rect.w && main.h < full[0].rect.h);
+        assert!(main.w < shrunk[0].rect.w && main.h < shrunk[0].rect.h);
         // The title's longest word still fits after its "# ".
-        let columns = ((main.w - 24.0) / 10.0).floor() as usize;
+        let tm = view.text_metrics(&scene);
+        let pad = tm.px(12.0);
+        let columns = ((main.w - 2.0 * pad) / tm.advance()).floor() as usize;
         assert!(columns >= "# Extraordinarily".len());
         let title = &text.lines[0];
         assert_eq!(
@@ -2730,7 +2743,7 @@ mod tests {
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
         assert_eq!(view.text_scale(&scene), 4.0 / m.font_px());
         let tiny = view.nodes(&scene);
-        assert!(tiny[0].rect.w < main.w / 3.0);
+        assert!(tiny[0].rect.w < main.w / 2.0);
         assert_eq!(tiny[0].text.lines[1].rows, text.lines[1].rows, "same text");
         // Zooming back in stops at full size.
         view.zoom_at(&scene, 1000.0, (0.0, 0.0));
@@ -2793,17 +2806,20 @@ mod tests {
             let mut pixels = vec![0; w * h];
             view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, &scene);
             let main = view.nodes(&scene).remove(0);
+            let pad = view.text_metrics(&scene).px(12.0);
             let (one, two) = (&main.text.lines[1], &main.text.lines[2]);
             let gap = Rect {
-                x: main.rect.x + 14.0,
-                y: main.rect.y + 12.0 + one.bottom,
-                w: main.rect.w - 28.0,
+                x: main.rect.x + pad + 2.0,
+                y: main.rect.y + pad + one.bottom,
+                w: main.rect.w - 2.0 * pad - 4.0,
                 h: two.top - one.bottom,
             };
             any_in(&pixels, scene.width, gap, theme.border.0)
         };
         assert!(!draw(&view, &mut fonts), "not at full size");
-        view.zoom_at(&scene, 0.9, (0.0, 0.0));
+        view.zoom_at(&scene, 0.7, (0.0, 0.0));
+        assert!(!draw(&view, &mut fonts), "nor while only the text shrinks");
+        view.zoom_at(&scene, 0.8, (0.0, 0.0));
         assert!(draw(&view, &mut fonts), "once reflowed");
     }
 
@@ -2820,7 +2836,7 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_is_surface_stippled_with_background_and_border_dots() {
+    fn the_canvas_is_surface_stippled_with_background_border_and_selection_dots() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2839,7 +2855,7 @@ mod tests {
             .collect();
         let count = |color: u32| top.iter().filter(|&&p| p == color).count();
         let surface = count(theme.surface.0);
-        let layers = [theme.background, theme.border];
+        let layers = [theme.background, theme.border, theme.selection];
         for color in layers {
             let dots = count(color.0);
             assert!(dots > 0 && surface > 4 * dots, "{dots} dots on {surface}");
