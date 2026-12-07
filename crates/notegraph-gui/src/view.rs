@@ -594,7 +594,10 @@ fn draw_vim_mode(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, gutter: 
 
 /// `page`'s canvas color, if it has one.
 fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
-    scene.theme.canvas_color(page.color()?).map(|c| c.0)
+    scene
+        .theme
+        .canvas_color(scene.page_color(page)?)
+        .map(|c| c.0)
 }
 
 /// The canvas color of the first colored link at `line` of `page`.
@@ -607,7 +610,7 @@ pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) ->
 
 /// `link`'s canvas color, if it has one.
 fn link_color(scene: &Scene, link: Option<LinkId>) -> Option<Rgb> {
-    let color = scene.document.link(link?)?.color.as_deref()?;
+    let color = scene.link_color(link?)?;
     scene.theme.canvas_color(color).map(|c| c.0)
 }
 
@@ -943,9 +946,40 @@ pub struct Scene<'a> {
     pub vim: Option<char>,
     /// The map's background texture.
     pub wallpaper: notegraph_core::settings::Wallpaper,
+    /// A color shown in place of a note's or link's own while it is
+    /// hovered in the right-click menu.
+    pub recolor: Option<Recolor<'a>>,
 }
 
+/// A note's or link's color as previewed: `color` (a canvas preset, or
+/// none) in place of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Recolor<'a> {
+    pub page: Option<&'a NodeId>,
+    pub link: Option<LinkId>,
+    pub color: Option<&'static str>,
+}
+
+/// The canvas presets' names, for [`Recolor::color`].
+pub const PRESETS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+
 impl Scene<'_> {
+    /// `page`'s color as shown: its own, or the one previewed for it.
+    pub fn page_color<'s>(&'s self, page: &'s Page) -> Option<&'s str> {
+        match self.recolor {
+            Some(r) if r.page == Some(page.id()) => r.color,
+            _ => page.color(),
+        }
+    }
+
+    /// `link`'s color as shown: its own, or the one previewed for it.
+    pub fn link_color(&self, link: LinkId) -> Option<&str> {
+        match self.recolor {
+            Some(r) if r.page.is_none() && r.link == Some(link) => r.color,
+            _ => self.document.link(link)?.color.as_deref(),
+        }
+    }
+
     pub fn primary(&self) -> Option<&Page> {
         self.workspace
             .primary()
@@ -2711,6 +2745,7 @@ mod tests {
             dim_others: false,
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            recolor: None,
         }
     }
 
@@ -3213,6 +3248,50 @@ mod tests {
             "link in its own color"
         );
         let _ = child;
+    }
+
+    #[test]
+    fn a_previewed_color_shows_in_place_of_the_notes_or_links_own() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+        let link = doc.connections(&root, 1)[0].link;
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let root_page = doc.page(&root).unwrap();
+        let child_page = doc.page(&child).unwrap();
+        assert_eq!(scene.page_color(root_page), Some("2"));
+        let preview = Scene {
+            recolor: Some(Recolor {
+                page: Some(&root),
+                link: None,
+                color: Some(PRESETS[4]),
+            }),
+            ..scene
+        };
+        assert_eq!(preview.page_color(root_page), Some("5"));
+        assert_eq!(preview.page_color(child_page), None, "others keep theirs");
+        assert_eq!(note_color(&preview, root_page), Some(theme.canvas[4].0));
+        let cleared = Scene {
+            recolor: Some(Recolor {
+                page: None,
+                link: Some(link),
+                color: None,
+            }),
+            ..scene
+        };
+        assert_eq!(cleared.page_color(root_page), Some("2"));
+        assert_eq!(cleared.link_color(link), None);
+        let linked = Scene {
+            recolor: Some(Recolor {
+                page: None,
+                link: Some(link),
+                color: Some(PRESETS[0]),
+            }),
+            ..scene
+        };
+        assert_eq!(link_color(&linked, Some(link)), Some(theme.canvas[0].0));
     }
 
     #[test]

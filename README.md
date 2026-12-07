@@ -55,7 +55,8 @@ file, created if missing), by default
   text (over the note you're typing in, it scrolls); click into a note to
   type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
-  edit it in the main panel.
+  edit it in the main panel. Right-click the background for your recent
+  notes. Hovering a color in a right-click menu previews it.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to

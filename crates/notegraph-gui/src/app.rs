@@ -38,12 +38,13 @@ use crate::graph::{Editing, GraphView, MapHit};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
-use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
+use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, MenuAction, Picker};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
 use crate::view::{
-    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen, Side,
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
+    Side, PRESETS,
 };
 use crate::wallpaper;
 
@@ -1448,6 +1449,31 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         dim_others: parts.settings.dim_others,
         vim: parts.vim,
         wallpaper: parts.settings.wallpaper,
+        recolor: menu_recolor(parts.mode),
+    }
+}
+
+/// The color hovered in the right-click menu, previewed on the note or
+/// link it was opened on.
+fn menu_recolor(mode: &Mode) -> Option<Recolor<'_>> {
+    let Mode::Menu { menu, page, link } = mode else {
+        return None;
+    };
+    let name = |preset: Option<u8>| {
+        preset.and_then(|n| PRESETS.get(usize::from(n).checked_sub(1)?).copied())
+    };
+    match menu.hovered()? {
+        MenuAction::NoteColor(preset) => Some(Recolor {
+            page: Some(page.as_ref()?),
+            link: None,
+            color: name(preset),
+        }),
+        MenuAction::LinkColor(preset) => Some(Recolor {
+            page: None,
+            link: Some((*link)?),
+            color: name(preset),
+        }),
+        _ => None,
     }
 }
 
