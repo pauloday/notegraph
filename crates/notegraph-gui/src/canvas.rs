@@ -107,22 +107,25 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Draws a one-pixel outline just inside the rectangle.
-    pub fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgb) {
-        self.fill_rect(x, y, w, 1, color);
-        self.fill_rect(x, y + h - 1, w, 1, color);
-        self.fill_rect(x, y, 1, h, color);
-        self.fill_rect(x + w - 1, y, 1, h, color);
+    /// Draws an outline `t` pixels thick just inside the rectangle.
+    pub fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, t: i32, color: Rgb) {
+        let t = t.max(1);
+        self.fill_rect(x, y, w, t, color);
+        self.fill_rect(x, y + h - t, w, t, color);
+        self.fill_rect(x, y, t, h, color);
+        self.fill_rect(x + w - t, y, t, h, color);
     }
 
-    /// A horizontal dotted line `h` pixels thick from `x0` up to `x1` at
-    /// `y`: dots `dot` pixels long with gaps as long.
-    pub fn dotted_hline(&mut self, x0: i32, x1: i32, y: i32, h: i32, dot: i32, color: Rgb) {
-        let dot = dot.max(1);
-        let mut x = x0;
+    /// A horizontal dashed line `h` pixels thick from `x0` up to `x1` at
+    /// `y`: dashes `dash` pixels long with gaps as long, placed by the
+    /// window's columns so every dashed line shares one pattern.
+    pub fn dashed_hline(&mut self, x0: i32, x1: i32, y: i32, h: i32, dash: i32, color: Rgb) {
+        let dash = dash.max(1);
+        let mut x = x0.div_euclid(2 * dash) * 2 * dash;
         while x < x1 {
-            self.fill_rect(x, y, dot.min(x1 - x), h, color);
-            x += 2 * dot;
+            let start = x.max(x0);
+            self.fill_rect(start, y, (x + dash).min(x1) - start, h, color);
+            x += 2 * dash;
         }
     }
 
@@ -227,19 +230,29 @@ mod tests {
     fn stroke_rect_outlines() {
         let mut pixels = vec![WHITE; 9];
         let mut canvas = Canvas::new(&mut pixels, 3, 3);
-        canvas.stroke_rect(0, 0, 3, 3, BLACK);
+        canvas.stroke_rect(0, 0, 3, 3, 1, BLACK);
         assert_eq!(pixels[4], WHITE);
         assert_eq!(pixels.iter().filter(|&&p| p == BLACK).count(), 8);
+        // Thicker, it fills in from the edges.
+        let mut pixels = vec![WHITE; 25];
+        let mut canvas = Canvas::new(&mut pixels, 5, 5);
+        canvas.stroke_rect(0, 0, 5, 5, 2, BLACK);
+        assert_eq!(pixels.iter().filter(|&&p| p == WHITE).count(), 1);
     }
 
     #[test]
-    fn dotted_lines_alternate_dots_and_gaps() {
+    fn dashed_lines_alternate_dashes_and_gaps_on_one_grid() {
         let mut pixels = vec![WHITE; 14];
         let mut canvas = Canvas::new(&mut pixels, 7, 2);
-        canvas.dotted_hline(0, 7, 0, 2, 2, BLACK);
+        canvas.dashed_hline(0, 7, 0, 2, 2, BLACK);
         let row = [BLACK, BLACK, WHITE, WHITE, BLACK, BLACK, WHITE];
         assert_eq!(pixels[..7], row);
         assert_eq!(pixels[7..], row, "two pixels thick");
+        // Started mid-pattern, it keeps the window's phase.
+        let mut pixels = vec![WHITE; 7];
+        let mut canvas = Canvas::new(&mut pixels, 7, 1);
+        canvas.dashed_hline(1, 7, 0, 1, 2, BLACK);
+        assert_eq!(pixels, [WHITE, BLACK, WHITE, WHITE, BLACK, BLACK, WHITE]);
     }
 
     #[test]

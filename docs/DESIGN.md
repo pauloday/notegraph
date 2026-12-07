@@ -115,7 +115,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
-  `border` too; label boxes are not (see *Labels*).
+  `border` too, as thick as `border_width`; label boxes are not (see
+  *Labels*). Every dashed line in the app shares one pattern: 4-pixel
+  dashes and gaps, aligned to the window so lines that meet line up.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -156,10 +158,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   that paragraph (see *Add link* below). A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
-  the same rows. Marks go no further: dotted `border` lines, as thick as
-  the border, run from the gutter's edge across the empty scrollbar
-  track (not over a thumb) and the editor above and below a marked
-  paragraph instead. Esc on a page
+  the same rows. Marks go no further: dashed `selection` lines, as thick
+  as the border, run through the mark, across the empty scrollbar track
+  (not over a thumb) and the editor above and below a marked paragraph
+  instead, and the gutter's border beside the mark is dashed in
+  `selection` too. Esc on a page
   that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
@@ -207,7 +210,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
     that side's half of the gutter (the left half for the main note, the
-    right half for the section), with dotted lines across that editor and
+    right half for the section), with dashed lines across that editor and
     a `+` in the middle; clicking moves the link's end
     on that side there, keeping its label. The whole note is chosen only
     by the title's gutter. Over the linked end itself the button is `-`:
@@ -316,16 +319,18 @@ prompt, verbatim). This document summarizes the design derived from it.
     link that opens a small dialog of toggles with a sample link. A family
     without an italic face gets slanted glyphs instead.
   - `dim_others` (`true` or `false`, default `true`): dim the main note's
-    paragraphs other than the cursor's. A true/false setting is not typed:
+    paragraphs other than the cursor's; while a section is expanded, the
+    section's instead, and the main note is not dimmed. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
-    of the dotted lines beside a gutter mark.
+    of the dashed lines beside a gutter mark, and of menu, picker and
+    dialog frames.
   - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
     of its line that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
     `dim` (secondary text, comments, setting names, hints), `border`
-    (borders, frames, rules and dotted lines; a light grey with a slight
+    (borders, frames, rules and the gaps of dashed lines; a light grey with a slight
     cream tint, between `surface` and `dim`), `info` (links, link marks,
     the edge beside linked paragraphs), `selection` (selected text,
     anything hovered such as a gutter mark, and the outline beside the
@@ -446,7 +451,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
-    A paragraph with a link has dotted `info` lines across the note
+    A paragraph with a link has dashed `info` lines across the note
     above and below it, and the frame beside it is solid `info`.
     Links of the main note are `info`, those of the note being typed
     into `selection`, the rest `dim`. They are drawn under the notes; a

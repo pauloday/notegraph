@@ -18,7 +18,7 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_page, page_layout, summary_layout, truncate, Fonts, Metrics,
-    Rect, Scene, DOT, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
+    Rect, Scene, DASH, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
 };
 
 /// Width of a note at full size, in logical pixels: wider than the file
@@ -537,9 +537,9 @@ impl GraphView {
             }
             let cursor = edited && editing.cursor;
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
-            let dot = tm.px(DOT).max(bw);
+            let dash = m.px(DASH).max(1.0);
             let marks = (&rect, &inner);
-            draw_link_marks(canvas, scene, page, &area, marks, (bw, dot), theme.info.0);
+            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), theme.info.0);
         }
         let labelled = edges
             .iter()
@@ -680,7 +680,7 @@ fn draw_link_marks(
     page: &Page,
     area: &TextArea,
     (frame, inside): (&Rect, &Rect),
-    (thickness, dot): (f32, f32),
+    (thickness, dash): (f32, f32),
     color: Rgb,
 ) {
     let linked = scene.document.linked_lines(page.id());
@@ -691,8 +691,8 @@ fn draw_link_marks(
         .filter(|(line, _, _)| linked.contains(line))
     {
         area.clip.clip(canvas);
-        canvas.dotted_hline(x0, x1, top as i32 - t / 2, t, dot as i32, color);
-        canvas.dotted_hline(x0, x1, bottom as i32 - t / 2, t, dot as i32, color);
+        canvas.dashed_hline(x0, x1, top as i32 - t / 2, t, dash as i32, color);
+        canvas.dashed_hline(x0, x1, bottom as i32 - t / 2, t, dash as i32, color);
         canvas.reset_clip();
         for x in [frame.x, frame.right() - thickness] {
             Rect {

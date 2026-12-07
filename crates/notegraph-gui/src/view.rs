@@ -10,7 +10,7 @@
 //!   expanded). Hovering it beside a main paragraph shows a `+` button,
 //!   which adds a link to it. Its outline is coloured beside the selected
 //!   main paragraph, the main paragraphs with links and each section's
-//!   linked text. Marked paragraphs get dotted lines above and below them
+//!   linked text. Marked paragraphs get dashed selection lines above and below them
 //!   across their editor;
 //! - the **right panel**, with its own scrollbar against the gutter: one section per note
 //!   connected to the current paragraph or to the whole note, centred on
@@ -72,11 +72,10 @@ const BORDER_WIDTH: f32 = 2.0;
 const CORNER_RADIUS: f32 = 6.0;
 /// Space between an info line and the marks inside the gutter.
 const INFO_LINE_GAP: f32 = 4.0;
-/// Length of the dots (and gaps) of the lines above and below a mark.
-pub(crate) const DOT: f32 = 2.0;
-/// Length of the dashes (and gaps) of the outline beside a selected or
-/// linked-to paragraph.
-const DASH: f32 = 4.0;
+/// Length of the dashes (and gaps) of every dashed line: across the
+/// editors above and below a mark, along the outline beside a selected
+/// paragraph, and in the canvas view.
+pub(crate) const DASH: f32 = 4.0;
 /// Width of the gutter, in columns: room for its `+` button.
 const GUTTER_COLUMNS: usize = 1;
 /// Width of the gutter while a section is expanded: a half for each side.
@@ -1852,7 +1851,7 @@ impl Screen {
         self.pins = pins;
         // Labels sit in the surface, so the outline goes over them.
         self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
-        self.draw_outline(canvas, scene, &layout);
+        self.draw_outline(canvas, scene, &layout, &marks);
         self.follow_cursor = false;
     }
 
@@ -1861,7 +1860,7 @@ impl Screen {
     /// the background (see [`Outline`]); along a linked end's span the
     /// outline beside the gutter is the info line, so it wraps around the
     /// main scrollbar's thumb where that joins the gutter.
-    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout) {
+    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout, marks: &[Mark]) {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut rects = vec![layout.gutter];
         rects.extend(layout.top);
@@ -1887,12 +1886,20 @@ impl Screen {
         let (bw, radius) = (border_width(m), m.px(CORNER_RADIUS).round());
         let gutter = layout.gutter;
         let mid = gutter.x + gutter.w / 2.0;
-        let left = (
-            layout.main_bar.x - reach,
-            self.main_edge_spans(scene, layout),
-        );
+        // A mark's stretch of either edge it touches is dashed too.
+        let marked = |side: Side| {
+            marks
+                .iter()
+                .filter(move |k| k.side.is_none_or(|s| s == side))
+                .map(|k| EdgeSpan::selected((k.top, k.bottom)))
+        };
+        let mut left_spans = self.main_edge_spans(scene, layout);
+        left_spans.extend(marked(Side::Main));
+        let mut right_spans = self.section_edge_spans(scene, layout);
+        right_spans.extend(marked(Side::Section));
+        let left = (layout.main_bar.x - reach, left_spans);
         let right_edge = layout.right_bar.map_or(gutter.right(), |b| b.right());
-        let right = (right_edge + reach, self.section_edge_spans(scene, layout));
+        let right = (right_edge + reach, right_spans);
         let dash = m.px(DASH).max(1.0);
         let color = |x: i32, y: i32| {
             let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -1935,13 +1942,15 @@ impl Screen {
         if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
             let area = self.area(&frame, page, &text);
             let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
-            let current = scene.dim_others.then(|| page.cursor().line);
+            // With a section expanded, dimming moves to it.
+            let dim = scene.dim_others && scene.expanded.is_none();
+            let current = dim.then(|| page.cursor().line);
             draw_page(canvas, fonts, scene, page, &area, cursor, current);
         }
     }
 
     /// The gutter: its marks with their buttons, the info line beside
-    /// each section's linked text, and dotted lines across the editors
+    /// each section's linked text, and dashed lines across the editors
     /// above and below each mark.
     fn draw_gutter(
         &self,
@@ -1980,11 +1989,11 @@ impl Screen {
             }
         }
         canvas.reset_clip();
-        // Dotted lines as thick as the border, from the gutter's edge
-        // across the scrollbar column (where no thumb is) and the editor on
-        // the mark's side.
+        // Dashed selection lines as thick as the border, across the gutter,
+        // the scrollbar column (where no thumb is) and the editor on the
+        // mark's side.
         let bw = border_width(m);
-        let dot = m.px(DOT).max(bw) as i32;
+        let dash = m.px(DASH).max(1.0) as i32;
         for mark in marks {
             let main_side = mark.side != Some(Side::Section);
             let (bar, across) = if main_side {
@@ -2004,7 +2013,12 @@ impl Screen {
             let thumbs = self.thumbs_beside(scene, mark.side, reach);
             for y in [mark.top, mark.bottom - bw] {
                 let line = Rect { y, h: bw, ..across };
-                let mut pieces = vec![line];
+                let in_gutter = Rect {
+                    y,
+                    h: bw,
+                    ..mark_rect(layout, mark, m)
+                };
+                let mut pieces = vec![line, in_gutter];
                 if let Some(bar) = bar {
                     let in_bar = Rect { y, h: bw, ..bar };
                     if !thumbs.iter().any(|t| t.intersect(&in_bar).h > 0.0) {
@@ -2014,7 +2028,8 @@ impl Screen {
                 for piece in pieces {
                     piece.clip(canvas);
                     let (x0, x1) = (piece.x as i32, piece.right() as i32);
-                    canvas.dotted_hline(x0, x1, y as i32, bw as i32, dot, theme.border.0);
+                    let color = theme.selection.0;
+                    canvas.dashed_hline(x0, x1, y as i32, bw as i32, dash, color);
                     canvas.reset_clip();
                 }
             }
@@ -2108,7 +2123,8 @@ impl Screen {
                     let clip = area.clip.intersect(&panel);
                     let area = TextArea { clip, ..area };
                     let cursor = scene.focus == Focus::Pane(Pane::Section) && cursor_visible;
-                    draw_page(canvas, fonts, scene, page, &area, cursor, None);
+                    let current = scene.dim_others.then(|| page.cursor().line);
+                    draw_page(canvas, fonts, scene, page, &area, cursor, current);
                 }
             } else if section.body.h > 0.0 {
                 draw_context(canvas, fonts, scene, page, section, panel);
@@ -3603,7 +3619,7 @@ mod tests {
         let right = at(gutter.right() - 1.0, top);
         assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
 
-        // Hovering a side marks its half, bounded by dotted lines.
+        // Hovering a side marks its half, bounded by dashed lines.
         let hover = Hit::Band {
             side: Side::Main,
             line: 2,
@@ -3636,12 +3652,22 @@ mod tests {
             at(gutter.x + bw + 1.0, y),
             theme.selection.0
         ));
+        // (Between the dashed lines that cross it.)
         let bar = Rect {
-            y: mark.top,
-            h: mark.bottom - mark.top,
+            y: mark.top + bw,
+            h: mark.bottom - mark.top - 2.0 * bw,
             ..layout.main_bar
         };
         assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
+        // The gutter's border beside the mark is dashed in selection.
+        let border = Rect {
+            x: gutter.x,
+            y: mark.top + bw,
+            w: 1.0,
+            h: (2.0 * DASH).min(mark.bottom - mark.top - 2.0 * bw),
+        };
+        assert!(any_in(&pixels, w, border, theme.selection.0), "dashes");
+        assert!(any_in(&pixels, w, border, theme.border.0), "and gaps");
         assert_eq!(
             gutter.w,
             gutter_width(EXPANDED_GUTTER_COLUMNS, &m),
@@ -3653,7 +3679,8 @@ mod tests {
             at(gutter.right() - 2.0, y),
             theme.selection.0
         ));
-        // Dotted lines bound them instead, out to the gutter's edge.
+        // Dashed selection lines bound them instead, out through the
+        // gutter.
         let inside = Rect {
             y: mark.top + 2.0,
             h: mark.bottom - mark.top - 4.0,
@@ -3665,14 +3692,14 @@ mod tests {
             h: 1.0,
             ..layout.main
         };
-        assert!(any_in(&pixels, w, edge, theme.border.0), "dotted line");
+        assert!(any_in(&pixels, w, edge, theme.selection.0), "dashed line");
         let across_bar = Rect {
             y: mark.top,
             h: 1.0,
             ..layout.main_bar
         };
         assert!(
-            any_in(&pixels, w, across_bar, theme.border.0),
+            any_in(&pixels, w, across_bar, theme.selection.0),
             "across the scrollbar column"
         );
         assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
@@ -3870,7 +3897,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_colours_the_thumb_beside_it_and_its_dotted_lines_skip_it() {
+    fn a_mark_colours_the_thumb_beside_it_and_its_dashed_lines_skip_it() {
         let (mut doc, root, _) = linked_document(&["first"]);
         let page = doc.page_mut(&root).unwrap();
         page.set_cursor(Cursor { line: 1, col: 5 });
@@ -3909,13 +3936,13 @@ mod tests {
             row(gutter.right() - 3.0, y),
             theme.selection.0
         ));
-        // The dotted line crosses the editor but not the thumb.
+        // The dashed line crosses the editor but not the thumb.
         let line = Rect {
             y: mark.top,
             h: 1.0,
             ..layout.main
         };
-        assert!(any_in(&pixels, w, line, theme.border.0));
+        assert!(any_in(&pixels, w, line, theme.selection.0));
         assert!(!any_in(&pixels, w, row(middle, mark.top), theme.border.0));
     }
 
@@ -4171,7 +4198,7 @@ mod tests {
 
     #[test]
     fn other_main_paragraphs_can_be_dimmed() {
-        let (doc, root, _) = linked_document(&["first"]);
+        let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
@@ -4192,6 +4219,29 @@ mod tests {
         assert!(title_in_text_color(&scene, &mut fonts));
         scene.dim_others = true;
         assert!(!title_in_text_color(&scene, &mut fonts), "dimmed");
+        // With a section expanded, the main note is not dimmed: the
+        // section is.
+        let expanded = expanded(&doc, &child);
+        scene.expanded = Some(&expanded);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let title_of = |pane: Pane| {
+            let clip = screen.frame(&scene, pane).unwrap().clip;
+            let row = screen.bands(&scene, pane)[0].row;
+            Rect {
+                y: row,
+                h: m.line_height,
+                ..clip
+            }
+        };
+        let main_title = title_of(Pane::Primary);
+        let undimmed = any_in(&pixels, scene.width, main_title, theme.text.0);
+        assert!(undimmed, "main undimmed");
+        let title = title_of(Pane::Section);
+        assert!(
+            !any_in(&pixels, scene.width, title, theme.text.0),
+            "section dimmed"
+        );
     }
 
     #[test]
