@@ -1,12 +1,10 @@
-//! The settings editor: the settings file in a full-window editor built on
+//! The settings editor: the settings view text in a full-window editor built on
 //! the same [`TextArea`] as the note editors. Comments and setting names
 //! are dim and cannot be edited; values are in the text color. Colors show
 //! a swatch at the start of their line. A font value is a link that opens a
 //! font picker, and the link style a link that opens a dialog of options.
 //! The header has links to reset everything to the defaults, to close
 //! without saving and to close.
-
-use std::path::{Path, PathBuf};
 
 use notegraph_core::settings::{default_settings, Kind, Line, LINK_FONT, LINK_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
@@ -36,7 +34,8 @@ pub enum SettingsHit {
     /// The line of a true/false setting, which a click switches.
     Toggle(&'static str),
     Reset,
-    /// Close without saving: put back the file as it was when opened.
+    /// Close without saving: put back the settings as they were when
+    /// opened.
     Discard,
     Close,
     Nothing,
@@ -54,9 +53,8 @@ struct Drawn {
 
 #[derive(Debug, Clone)]
 pub struct SettingsEditor {
-    path: PathBuf,
     text: SettingsText,
-    /// The file as it was when opened, for "Close without saving".
+    /// The text as it was when opened, for "Close without saving".
     original: String,
     scroll: f32,
     /// Set after editing or moving the cursor: the next draw scrolls the
@@ -73,9 +71,8 @@ pub struct SettingsEditor {
 }
 
 impl SettingsEditor {
-    pub fn new(path: PathBuf, text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         Self {
-            path,
             text: SettingsText::new(text),
             original: text.to_owned(),
             scroll: 0.0,
@@ -88,15 +85,11 @@ impl SettingsEditor {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn text(&self) -> String {
         self.text.text()
     }
 
-    /// The file as it was when the editor opened.
+    /// The text as it was when the editor opened.
     pub fn original(&self) -> &str {
         &self.original
     }
@@ -362,9 +355,9 @@ impl SettingsEditor {
             self.drawn.links.push((hit, rect));
             right = x - gap;
         }
-        let title = format!("Settings · {}", self.path.display());
+        let title = "Settings";
         let max = ((right - pad) / m.advance()).max(0.0) as usize;
-        let title = truncate(&title, max);
+        let title = truncate(title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
         canvas.fill_rect(0, rule_y, width as i32, 1, theme.control.0);
@@ -569,7 +562,7 @@ mod tests {
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
         let m = Metrics::new(&mut fonts, 1.0);
-        let editor = SettingsEditor::new(PathBuf::from("s"), &default_settings());
+        let editor = SettingsEditor::new(&default_settings());
         (editor, fonts, m)
     }
 
@@ -643,11 +636,11 @@ mod tests {
         let (mut editor, mut fonts, m) = setup();
         draw(&mut editor, &mut fonts, &m);
         let text = editor.text();
-        let line = text.lines().position(|l| l.starts_with("$accent")).unwrap();
+        let line = text.lines().position(|l| l.starts_with("accent:")).unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);
         let row = &layout.lines[line];
-        let value_start = "$accent = ".len();
+        let value_start = "accent: ".len();
         let y = area.row_top(row, 0, &m) + 2.0;
         assert_eq!(row.locate(0).1, SWATCH_COLUMNS + 1, "the name after it");
         // Clicking the value lands in it, past the swatch.
@@ -688,7 +681,7 @@ mod tests {
         let text = editor.text();
         let line = text
             .lines()
-            .position(|l| l.starts_with("$link_size"))
+            .position(|l| l.starts_with("link_size:"))
             .unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);

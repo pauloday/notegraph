@@ -627,8 +627,8 @@ struct LabelBox {
     rect: Rect,
     layout: TextLayout,
     buffer: TextBuffer,
-    /// The top and bottom of the linked paragraph (or header row) on
-    /// screen, which the accent bar runs beside.
+    /// The top and bottom of the linked paragraph (or whole note, or
+    /// header row) on screen, which the accent bar runs beside.
     mark: (f32, f32),
 }
 
@@ -906,14 +906,20 @@ impl Screen {
     }
 
     /// Where a section's linked paragraph is on screen, top and bottom:
-    /// its rows, or the header row for a whole-note link or a collapsed
-    /// section. The label sits level with its first row.
-    fn linked_span(&self, scene: &Scene, section: &SectionBox) -> (f32, f32) {
+    /// its rows, the whole section for a whole-note link, or the header
+    /// row for a collapsed section.
+    fn linked_span(&self, scene: &Scene, layout: &Layout, section: &SectionBox) -> (f32, f32) {
         let m = scene.metrics;
         let header_row = section.header.y + (section.header.h - m.line_height) / 2.0;
         let header = (header_row, header_row + m.line_height);
         let line = section.shown.line;
-        if line == 0 || section.body.h <= 0.0 {
+        if line == 0 {
+            // The whole note, as far as it is on screen.
+            let top = section.rect.y.max(layout.gutter.y);
+            let bottom = section.rect.bottom().min(layout.gutter.bottom());
+            return (top, bottom.max(top));
+        }
+        if section.body.h <= 0.0 {
             return header;
         }
         if section.expanded {
@@ -947,12 +953,20 @@ impl Screen {
                 let buffer = scene.label_buffer(link);
                 let (text, columns) = label_layout(&buffer, m);
                 let w = label_width(columns, m);
-                let mark = self.linked_span(scene, section);
+                let mark = self.linked_span(scene, layout, section);
+                let h = (text.height + 2.0 * pad).round();
+                // Level with the linked paragraph's first row; in the
+                // middle of a whole linked note.
+                let y = if section.shown.line == 0 {
+                    (mark.0 + mark.1) / 2.0 - h / 2.0
+                } else {
+                    mark.0 - pad
+                };
                 let rect = Rect {
                     x: (layout.gutter.right() - label_tie(m) - w).round(),
-                    y: (mark.0 - pad).round(),
+                    y: y.round(),
                     w,
-                    h: (text.height + 2.0 * pad).round(),
+                    h,
                 };
                 Some(LabelBox {
                     link,
@@ -1914,6 +1928,22 @@ mod tests {
                 cursor: Cursor { line: 0, col: 0 }
             }
         );
+    }
+
+    #[test]
+    fn a_whole_note_sections_bar_spans_it_with_the_label_in_the_middle() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        let section = &screen.sections(&scene, &layout)[0];
+        assert_eq!(section.shown.line, 0, "linked to the child's title");
+        let label = &screen.labels(&scene, &layout)[0];
+        assert_eq!(label.mark, (section.rect.y, section.rect.bottom()));
+        let middle = (section.rect.y + section.rect.bottom()) / 2.0;
+        assert!((label.rect.y + label.rect.h / 2.0 - middle).abs() <= 1.0);
     }
 
     #[test]

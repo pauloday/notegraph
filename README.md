@@ -52,9 +52,10 @@ file, created if missing), by default
   collapses the section.
 - Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation), Index…
   (pages by last edit), Open… (another canvas file) and Settings.
-- Settings live in `$XDG_CONFIG_HOME/notegraph/settings.toml` and apply as
-  you type in the Settings editor. Lines like `$font_size = 16` are
-  settings (only the value is editable); everything else is a comment.
+- Settings are saved in the notes file (its `settings` object, holding
+  only what differs from the defaults) and apply as you type in the
+  Settings view. Lines like `font_size: 16` are settings (only the value
+  is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `link_font`, `link_size`, `link_style` (click it for a dialog),
   `dim_others` (click the line to switch it) and nine colors. The header links reset to defaults (with

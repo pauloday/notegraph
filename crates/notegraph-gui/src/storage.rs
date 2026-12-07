@@ -15,14 +15,6 @@ pub fn default_path() -> PathBuf {
         .join("notes.canvas")
 }
 
-/// `$XDG_CONFIG_HOME/notegraph/settings.toml`, falling back to
-/// `~/.config/notegraph/settings.toml`.
-pub fn settings_path() -> PathBuf {
-    xdg_dir("XDG_CONFIG_HOME", ".config")
-        .join("notegraph")
-        .join("settings.toml")
-}
-
 /// An XDG base directory: `$var` if set to an absolute path, else
 /// `$HOME/fallback`.
 fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
@@ -31,15 +23,6 @@ fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(fallback)))
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Reads the settings file, or `None` if it does not exist yet.
-pub fn read_settings(path: &Path) -> io::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }
 }
 
 /// Writes `text` to `path` atomically, creating its directory.
@@ -117,19 +100,6 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.document.pages()[0].title(), "Saved title");
         assert!(!path.with_extension("canvas.tmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn settings_file_reads_none_until_written() {
-        let dir = temp_dir("settings");
-        let path = dir.join("cfg/settings.toml");
-        assert_eq!(read_settings(&path).unwrap(), None);
-        write_atomic(&path, "font_size = 20\n").unwrap();
-        assert_eq!(
-            read_settings(&path).unwrap().as_deref(),
-            Some("font_size = 20\n")
-        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

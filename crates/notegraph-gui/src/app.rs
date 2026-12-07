@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::settings::complete;
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
     Workspace,
@@ -138,7 +137,6 @@ pub struct App {
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
-    settings_path: PathBuf,
     fonts: Fonts,
     /// The family used when the font setting is empty.
     system_font: String,
@@ -172,20 +170,8 @@ impl App {
         path: PathBuf,
         file: CanvasFile,
     ) -> Result<Self, FontError> {
-        let settings_path = storage::settings_path();
         let mut status = None;
-        let mut settings = match storage::read_settings(&settings_path) {
-            // `complete` also upgrades a file from before `$` settings.
-            Ok(text) => {
-                let text = complete(text.as_deref().unwrap_or(""));
-                Settings::parse(&text, &Settings::default())
-            }
-            Err(err) => {
-                let message = format!("Could not read {}: {err}", settings_path.display());
-                status = Some((message, Instant::now()));
-                Settings::default()
-            }
-        };
+        let mut settings = Settings::from_values(&file.settings);
         let mut fonts = match Fonts::load(&settings.font, settings.font_size) {
             Ok(fonts) => fonts,
             Err(err) => {
@@ -214,7 +200,6 @@ impl App {
             file,
             workspace,
             settings,
-            settings_path,
             fonts,
             system_font,
             scale: 1.0,
@@ -783,7 +768,9 @@ impl App {
         match storage::load(&path) {
             Ok(file) => {
                 self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
+                let settings = Settings::from_values(&file.settings);
                 self.file = file;
+                self.apply_settings(settings);
                 self.path = path;
                 self.screen = Screen::default();
                 self.mode = Mode::Normal;

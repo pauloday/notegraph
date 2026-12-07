@@ -1,12 +1,15 @@
-//! User settings, stored as a small text file that the user edits directly
-//! in the app.
+//! User settings, saved in the notes file as the top-level `settings`
+//! object, and shown in the app as a fixed text: comments and
+//! `name: value` lines.
 //!
-//! A line that starts with `$` and a known name is a setting:
-//! `$name = value`, the value running to the end of the line. Every other
-//! line is a comment. Only the first line for each name counts. While
-//! editing, [`SettingsText`] lets only the values change.
+//! A file need not hold any settings: each one it lacks takes its
+//! default. The text shown is always [`view_text`], with the file's values
+//! (or the defaults) filled in. While editing, [`SettingsText`] lets only
+//! the values change, and [`store`] writes them back to the file.
 
 use std::ops::Range;
+
+use serde_json::{Map, Value};
 
 use crate::buffer::{Cursor, EditCommand, Motion, TextBuffer};
 
@@ -21,9 +24,12 @@ pub const LINK_STYLE: &str = "link_style";
 pub const DIM_OTHERS: &str = "dim_others";
 
 const HEADER: &str = "\
-notegraph settings. Changes apply as you type and save automatically.
-Lines starting with $ are settings; only their values can be edited.
+notegraph settings, saved in the notes file. Changes apply as you type;
+settings the file leaves out use their defaults.
 ";
+
+/// The `settings` object of a notes file: setting names to values.
+pub type Values = Map<String, Value>;
 
 /// A color packed as `0x00RRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,13 +124,6 @@ comments. control: borders and scrollbars. accent: links. highlight:
 hovered items. important: destructive actions.
 ";
 
-/// The colors comment from before `line` became `control`.
-const OLD_COLORS_COMMENT: &str = "\
-Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
-comments. line: borders. accent: links. highlight: hovered items.
-important: destructive actions.
-";
-
 /// What a known setting holds, which decides how the editor shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -213,130 +212,77 @@ fn default_value(name: &str) -> String {
     }
 }
 
-/// The text of a new settings file: every setting at its default.
-pub fn default_settings() -> String {
+/// The settings text: every setting with its value from `values`, or
+/// its default where `values` has none.
+pub fn view_text(values: &Values) -> String {
     let mut text = HEADER.to_owned();
-    let mut previous = None;
-    for (name, kind, comment) in known_keys() {
+    let mut first = true;
+    for (name, _, comment) in known_keys() {
         // A blank line before each commented group of settings.
-        if !comment.is_empty() || previous.is_none() {
+        if !comment.is_empty() || first {
             text.push('\n');
         }
+        first = false;
         text.push_str(comment);
-        text.push_str(&setting_line(name, &default_value(name)));
-        previous = Some(kind);
+        let value = values
+            .get(name)
+            .and_then(value_text)
+            .unwrap_or_else(|| default_value(name));
+        text.push_str(&setting_line(name, &value));
     }
     text
 }
 
+/// The settings text with every setting at its default.
+pub fn default_settings() -> String {
+    view_text(&Values::new())
+}
+
 fn setting_line(name: &str, value: &str) -> String {
-    format!("${name} = {value}\n")
+    format!("{name}: {value}\n")
 }
 
-/// `text` with any settings it lacks appended at their defaults, so the
-/// editor always shows every setting. A file from an earlier version
-/// (without `$` settings) is rewritten as a new file keeping its values;
-/// settings that no longer exist are dropped.
-pub fn complete(text: &str) -> String {
-    if is_old_format(text) {
-        return upgrade(text);
+/// A stored value as text; `None` for values no setting can hold.
+fn value_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(on) => Some(on.to_string()),
+        _ => None,
     }
-    let out = drop_retired(&rename_line(text));
-    let present: Vec<&str> = classify(out.lines())
-        .iter()
-        .filter_map(|l| match l {
-            Line::Setting(s) => Some(s.name),
-            Line::Comment => None,
+}
+
+/// How the text of a `kind` setting is stored: numbers and booleans as
+/// JSON numbers and booleans when they parse, everything else as text.
+fn json_value(kind: Kind, text: &str) -> Value {
+    let number = || {
+        text.parse::<i64>().map(Value::from).ok().or_else(|| {
+            text.parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map(Value::Number)
         })
-        .collect();
-    let mut out = out.clone();
-    let mut previous: Option<Kind> = None;
-    for (name, kind, comment) in known_keys().filter(|(n, ..)| !present.contains(n)) {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        let comment = if kind == Kind::Color && previous == Some(Kind::Color) {
-            ""
-        } else if kind == Kind::Color {
-            COLORS_COMMENT
+    };
+    let typed = match kind {
+        Kind::Number | Kind::OptionalNumber => number(),
+        Kind::Bool => text.parse::<bool>().ok().map(Value::Bool),
+        _ => None,
+    };
+    typed.unwrap_or_else(|| Value::String(text.to_owned()))
+}
+
+/// Writes the settings of `text` (the settings view) into `values`: a
+/// setting at its default is left out, so files only hold what differs.
+/// Entries that are not settings are kept.
+pub fn store(text: &str, values: &mut Values) {
+    for line in classify(text.lines()) {
+        let Line::Setting(s) = line else { continue };
+        if s.value == default_value(s.name) {
+            values.remove(s.name);
         } else {
-            comment
-        };
-        if !comment.is_empty() || previous.is_none() {
-            out.push('\n');
-        }
-        out.push_str(comment);
-        out.push_str(&setting_line(name, &default_value(name)));
-        previous = Some(kind);
-    }
-    out
-}
-
-/// A new settings file carrying over the values of an old-style file,
-/// whose settings were `name = value` lines without the `$`.
-/// Whether `text` predates `$` settings (`name = value` lines).
-fn is_old_format(text: &str) -> bool {
-    !text.lines().any(|l| l.starts_with('$'))
-}
-
-fn upgrade(old: &str) -> String {
-    let mut text = TextBuffer::from_text(&default_settings());
-    let mut editor = SettingsText {
-        buffer: std::mem::take(&mut text),
-    };
-    for line in old.lines() {
-        let Some((name, value)) = line.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        if known_keys().any(|(n, ..)| n == name) {
-            editor.set_value(name, value.trim());
+            values.insert(s.name.to_owned(), json_value(s.kind, s.value));
         }
     }
-    editor.text()
-}
-
-/// Settings from earlier versions that no longer exist.
-const RETIRED: &[&str] = &["faint"];
-
-/// The default of `line`, which became `control`.
-const OLD_LINE_DEFAULT: &str = "#d6d6d2";
-
-/// `text` with `$line` renamed to `$control` and its comment updated. A
-/// value left at the old default takes the new default.
-fn rename_line(text: &str) -> String {
-    let text = text.replace(OLD_COLORS_COMMENT, COLORS_COMMENT);
-    let renamed: Vec<String> = text
-        .split('\n')
-        .map(|line| match setting_named(line, "line") {
-            Some(value) if value.eq_ignore_ascii_case(OLD_LINE_DEFAULT) => {
-                setting_line("control", &default_value("control"))
-                    .trim_end()
-                    .to_owned()
-            }
-            Some(value) => setting_line("control", value).trim_end().to_owned(),
-            None => line.to_owned(),
-        })
-        .collect();
-    renamed.join("\n")
-}
-
-/// The value of `line` if it sets `name`.
-fn setting_named<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix('$')?.strip_prefix(name)?;
-    let rest = rest.trim_start().strip_prefix('=')?;
-    Some(rest.trim())
-}
-
-/// `text` without the lines of retired settings.
-fn drop_retired(text: &str) -> String {
-    let retired = |line: &str| {
-        line.strip_prefix('$')
-            .map(|rest| rest.split(|c: char| c.is_whitespace() || c == '=').next())
-            .is_some_and(|name| name.is_some_and(|n| RETIRED.contains(&n)))
-    };
-    let kept: Vec<&str> = text.split('\n').filter(|l| !retired(l)).collect();
-    kept.join("\n")
 }
 
 /// A setting line, split into its parts. Positions are `char` columns.
@@ -345,7 +291,7 @@ pub struct SettingLine<'a> {
     pub name: &'static str,
     pub kind: Kind,
     /// Where the value starts: everything before it is the protected
-    /// `$name = ` part.
+    /// `name: ` part.
     pub value_start: usize,
     pub value: &'a str,
 }
@@ -359,18 +305,13 @@ pub enum Line<'a> {
     Setting(SettingLine<'a>),
 }
 
-/// Parses `line` as `$name = value` (the `=` is optional) for a known
-/// name.
+/// Parses `line` as `name: value` for a known name.
 fn setting(line: &str) -> Option<SettingLine<'_>> {
-    let rest = line.strip_prefix('$')?;
-    let name_len = rest
-        .find(|c: char| c.is_whitespace() || c == '=')
-        .unwrap_or(rest.len());
+    let (name, rest) = line.split_once(':')?;
     let (name, kind) = known_keys()
-        .find(|(n, ..)| *n == &rest[..name_len])
+        .find(|(n, ..)| *n == name)
         .map(|(n, kind, _)| (n, kind))?;
-    let after = rest[name_len..].trim_start();
-    let after = after.strip_prefix('=').unwrap_or(after).trim_start();
+    let after = rest.trim_start();
     let value_byte = line.len() - after.len();
     Some(SettingLine {
         name,
@@ -479,6 +420,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The settings a notes file's `settings` object asks for.
+    pub fn from_values(values: &Values) -> Settings {
+        Settings::parse(&view_text(values), &Settings::default())
+    }
+
     /// Reads settings from `text`, starting from `base`: settings that are
     /// missing or invalid keep `base`'s value, so a half typed value never
     /// resets anything.
@@ -759,34 +705,27 @@ mod tests {
         let text = default_settings();
         assert_eq!(Settings::parse(&text, &base), Settings::default());
         for (name, ..) in known_keys() {
-            assert!(text.contains(&format!("\n${name} = ")), "{name} missing");
+            assert!(text.contains(&format!("\n{name}: ")), "{name} missing");
         }
-        assert!(text.contains("$link_style = italic\n"));
+        assert!(text.contains("link_style: italic\n"));
     }
 
     #[test]
     fn reads_font_size_and_fonts() {
-        assert_eq!(parse("$font_size = 20").font_size, 20.0);
-        assert_eq!(parse("$font_size=13.5").font_size, 13.5);
-        assert_eq!(parse("$font_size 22").font_size, 22.0);
-        assert_eq!(parse("$font = JetBrains Mono  ").font, "JetBrains Mono");
-        assert_eq!(parse("$font = ").font, "");
-        assert_eq!(parse("$link_font = Hack").link_font, "Hack");
+        assert_eq!(parse("font_size: 20").font_size, 20.0);
+        assert_eq!(parse("font_size: 13.5").font_size, 13.5);
+        assert_eq!(parse("font: JetBrains Mono  ").font, "JetBrains Mono");
+        assert_eq!(parse("font: ").font, "");
+        assert_eq!(parse("link_font: Hack").link_font, "Hack");
     }
 
     #[test]
-    fn lines_without_a_dollar_are_comments() {
+    fn only_name_colon_lines_for_known_names_are_settings() {
         assert_eq!(parse("font_size = 20").font_size, 16.0);
-        assert_eq!(parse(" $font_size = 20").font_size, 16.0);
-        let lines = classify([
-            "text",
-            "$font_size = 2",
-            "$unknown = 1",
-            "",
-            "$font_size = 3",
-        ]);
+        assert_eq!(parse(" font_size: 20").font_size, 16.0);
+        let lines = classify(["text", "font_size: 2", "unknown: 1", "", "font_size: 3"]);
         assert_eq!(lines[0], Line::Comment);
-        assert!(matches!(lines[1], Line::Setting(s) if s.value == "2" && s.value_start == 13));
+        assert!(matches!(lines[1], Line::Setting(s) if s.value == "2" && s.value_start == 11));
         assert_eq!(lines[2], Line::Comment);
         assert_eq!(lines[3], Line::Comment);
         assert_eq!(lines[4], Line::Comment, "repeats are comments");
@@ -799,11 +738,11 @@ mod tests {
             ..Settings::default()
         };
         for text in [
-            "$font_size = ",
-            "$font_size = 2",
-            "$font_size = 1e9",
-            "$font_size = big",
-            "$font_size",
+            "font_size: ",
+            "font_size: 2",
+            "font_size: 1e9",
+            "font_size: big",
+            "font_size",
             "",
         ] {
             assert_eq!(Settings::parse(text, &base).font_size, 18.0, "{text:?}");
@@ -812,17 +751,17 @@ mod tests {
 
     #[test]
     fn only_the_first_line_for_a_setting_counts() {
-        assert_eq!(parse("$font_size = 20\n$font_size = 30").font_size, 20.0);
+        assert_eq!(parse("font_size: 20\nfont_size: 30").font_size, 20.0);
     }
 
     #[test]
     fn reads_colors() {
-        let theme = parse("$background = #000000\n$text = #abc\n$accent = 00ff00").theme;
+        let theme = parse("background: #000000\ntext: #abc\naccent: 00ff00").theme;
         assert_eq!(theme.background, Color(0));
         assert_eq!(theme.text, Color(0xaabbcc));
         assert_eq!(theme.accent, Color(0x00ff00));
-        assert_eq!(parse("$text = #12345").theme.text, Theme::default().text);
-        assert_eq!(parse("$text = #zzzzzz").theme.text, Theme::default().text);
+        assert_eq!(parse("text: #12345").theme.text, Theme::default().text);
+        assert_eq!(parse("text: #zzzzzz").theme.text, Theme::default().text);
     }
 
     #[test]
@@ -832,17 +771,14 @@ mod tests {
 
     #[test]
     fn reads_link_size_and_style() {
-        assert_eq!(parse("$link_size = 12").link_size, Some(12.0));
-        assert_eq!(parse("$link_size = ").link_size, None);
+        assert_eq!(parse("link_size: 12").link_size, Some(12.0));
+        assert_eq!(parse("link_size: ").link_size, None);
         let base = Settings {
             link_size: Some(20.0),
             ..Settings::default()
         };
-        assert_eq!(
-            Settings::parse("$link_size = 1", &base).link_size,
-            Some(20.0)
-        );
-        let style = parse("$link_style = Bold, underline").link_style;
+        assert_eq!(Settings::parse("link_size: 1", &base).link_size, Some(20.0));
+        let style = parse("link_style: Bold, underline").link_style;
         assert_eq!(
             style,
             TextStyle {
@@ -851,70 +787,82 @@ mod tests {
                 underline: true
             }
         );
-        assert_eq!(
-            parse("$link_style = plain").link_style,
-            TextStyle::default()
-        );
+        assert_eq!(parse("link_style: plain").link_style, TextStyle::default());
         let default = Settings::default().link_style;
-        assert_eq!(parse("$link_style = bol").link_style, default);
-        assert_eq!(parse("$link_style = ").link_style, default);
+        assert_eq!(parse("link_style: bol").link_style, default);
+        assert_eq!(parse("link_style: ").link_style, default);
         assert_eq!(TextStyle::parse(&style.to_string()), Some(style));
+    }
+
+    #[test]
+    fn comments_in_the_view_are_never_settings() {
+        let text = default_settings();
+        let settings = classify(text.lines())
+            .iter()
+            .filter(|l| matches!(l, Line::Setting(_)))
+            .count();
+        assert_eq!(settings, known_keys().count());
+        assert!(!text.contains('$'));
+    }
+
+    #[test]
+    fn the_view_shows_stored_values_and_defaults_for_the_rest() {
+        let values: Values = serde_json::from_value(serde_json::json!({
+            "font_size": 20,
+            "dim_others": false,
+            "accent": "#123456",
+            "link_size": 12.5,
+            "unknown": [1],
+        }))
+        .unwrap();
+        let text = view_text(&values);
+        assert!(text.contains("\nfont_size: 20\n"));
+        assert!(text.contains("\ndim_others: false\n"));
+        assert!(text.contains("\nlink_size: 12.5\n"));
+        assert!(text.contains("\nfont: \n"), "a default");
+        let settings = Settings::from_values(&values);
+        assert_eq!(settings.font_size, 20.0);
+        assert!(!settings.dim_others);
+        assert_eq!(settings.theme.accent, Color(0x123456));
+        assert_eq!(Settings::from_values(&Values::new()), Settings::default());
+    }
+
+    #[test]
+    fn store_keeps_only_what_differs_from_the_defaults() {
+        let mut values: Values = serde_json::from_value(serde_json::json!({
+            "font_size": 20,
+            "other": "kept",
+        }))
+        .unwrap();
+        let text = default_settings()
+            .replace("font_size: 16", "font_size: 13.5")
+            .replace("dim_others: true", "dim_others: false")
+            .replace("\nfont: \n", "\nfont: Hack\n")
+            .replace("link_size: \n", "link_size: 1x\n");
+        store(&text, &mut values);
+        let expected = serde_json::json!({
+            "font_size": 13.5,
+            "dim_others": false,
+            "font": "Hack",
+            "link_size": "1x",
+            "other": "kept",
+        });
+        assert_eq!(serde_json::Value::Object(values.clone()), expected);
+        store(&default_settings(), &mut values);
+        assert_eq!(
+            serde_json::Value::Object(values),
+            serde_json::json!({"other": "kept"})
+        );
     }
 
     #[test]
     fn booleans_are_true_or_false() {
         assert!(parse(&default_settings()).dim_others, "on by default");
-        let off = default_settings().replace("$dim_others = true", "$dim_others = false");
+        let off = default_settings().replace("dim_others: true", "dim_others: false");
         assert!(!parse(&off).dim_others);
-        let junk = default_settings().replace("$dim_others = true", "$dim_others = yes");
+        let junk = default_settings().replace("dim_others: true", "dim_others: yes");
         assert!(parse(&junk).dim_others, "anything else is ignored");
         assert!(!Kind::Bool.is_typed());
-    }
-
-    #[test]
-    fn complete_appends_missing_settings_only() {
-        let text = complete("mine\n$font_size = 20");
-        assert!(text.starts_with("mine\n$font_size = 20\n"));
-        assert_eq!(text.matches("$font_size").count(), 1);
-        assert!(text.contains("\n$font = \n"));
-        assert!(text.contains("\n$background = #ffffff\n"));
-        assert!(text.contains(&format!("{COLORS_COMMENT}$background")));
-        assert_eq!(complete(&text), text, "nothing more to add");
-        assert_eq!(parse(&text).font_size, 20.0);
-    }
-
-    #[test]
-    fn complete_renames_line_to_control() {
-        let old = default_settings()
-            .replace(COLORS_COMMENT, OLD_COLORS_COMMENT)
-            .replace("$control = #c6c1d6", "$line = #d6d6d2");
-        assert_eq!(complete(&old), default_settings());
-        let custom = old.replace("$line = #d6d6d2", "$line = #123456");
-        let text = complete(&custom);
-        assert!(text.contains("\n$control = #123456\n"));
-        assert!(!text.contains("$line"));
-        assert_eq!(text.matches("Colors, as").count(), 1);
-    }
-
-    #[test]
-    fn complete_drops_retired_settings() {
-        let text = complete(&default_settings().replace("$dim", "$faint = #123456\n$dim"));
-        assert!(!text.contains("faint"));
-        assert_eq!(text, default_settings());
-    }
-
-    #[test]
-    fn old_files_are_upgraded_keeping_their_values() {
-        let old =
-            "# my settings\nfont_size = 20\nfont = Hack\ntext = #a03030\nlink_marker = #123456\n";
-        let text = complete(old);
-        let settings = parse(&text);
-        assert_eq!(settings.font_size, 20.0);
-        assert_eq!(settings.font, "Hack");
-        assert_eq!(settings.theme.text, Color(0xa03030));
-        assert!(!text.contains("link_marker"));
-        assert!(text.starts_with(HEADER));
-        assert_eq!(complete(&text), text);
     }
 
     fn at(text: &mut SettingsText, line: usize, col: usize) -> bool {
@@ -925,15 +873,15 @@ mod tests {
         text.buffer().cursor()
     }
 
-    const SAMPLE: &str = "comment\n$font_size = 16\n$font = Hack\n$text = #abc";
+    const SAMPLE: &str = "comment\nfont_size: 16\nfont: Hack\ntext: #abc";
 
     #[test]
     fn only_typed_values_are_fields() {
         let text = SettingsText::new(SAMPLE);
-        assert_eq!(text.fields(), [(1, 13..15), (3, 8..12)]);
+        assert_eq!(text.fields(), [(1, 11..13), (3, 6..10)]);
         assert_eq!(
             cursor(&text),
-            Cursor { line: 1, col: 15 },
+            Cursor { line: 1, col: 13 },
             "starts in a field"
         );
     }
@@ -942,28 +890,28 @@ mod tests {
     fn clicks_land_in_fields_only() {
         let mut text = SettingsText::new(SAMPLE);
         assert!(at(&mut text, 3, 0));
-        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 6 });
         assert!(!at(&mut text, 0, 2), "comment");
         assert!(!at(&mut text, 2, 9), "fonts are picked, not typed");
-        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 6 });
     }
 
     #[test]
     fn keys_move_between_fields() {
         let mut text = SettingsText::new(SAMPLE);
         text.apply(EditCommand::Move(Motion::LineStart));
-        assert_eq!(cursor(&text).col, 13);
+        assert_eq!(cursor(&text).col, 11);
         text.apply(EditCommand::Move(Motion::Left));
         assert_eq!(
             cursor(&text),
-            Cursor { line: 1, col: 13 },
+            Cursor { line: 1, col: 11 },
             "no field before"
         );
         text.apply(EditCommand::Move(Motion::Down));
-        assert_eq!(cursor(&text), Cursor { line: 3, col: 12 });
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 10 });
         text.apply(EditCommand::Move(Motion::LineStart));
         text.apply(EditCommand::Move(Motion::Left));
-        assert_eq!(cursor(&text), Cursor { line: 1, col: 15 });
+        assert_eq!(cursor(&text), Cursor { line: 1, col: 13 });
         text.apply(EditCommand::Newline);
         assert_eq!(cursor(&text).line, 3, "Enter goes to the next field");
     }
@@ -974,10 +922,10 @@ mod tests {
         for _ in 0..5 {
             text.apply(EditCommand::Backspace);
         }
-        assert_eq!(text.text(), SAMPLE.replace("= 16", "= "));
+        assert_eq!(text.text(), SAMPLE.replace(": 16", ": "));
         text.apply(EditCommand::Delete);
         text.insert("2\n4");
-        assert_eq!(text.text(), SAMPLE.replace("= 16", "= 2"));
+        assert_eq!(text.text(), SAMPLE.replace(": 16", ": 2"));
         text.apply(EditCommand::SelectAll);
         assert_eq!(text.buffer().selected_text().as_deref(), Some("2"));
         text.insert("30");
@@ -987,7 +935,7 @@ mod tests {
     #[test]
     fn selections_stay_inside_one_field() {
         let mut text = SettingsText::new(SAMPLE);
-        at(&mut text, 3, 9);
+        at(&mut text, 3, 7);
         text.move_to(Cursor { line: 0, col: 0 }, true);
         assert_eq!(text.buffer().selected_text().as_deref(), Some("#"));
         text.move_to(Cursor { line: 9, col: 0 }, true);
@@ -995,24 +943,24 @@ mod tests {
         text.apply(EditCommand::Select(Motion::WordLeft));
         text.apply(EditCommand::Select(Motion::WordLeft));
         text.apply(EditCommand::Select(Motion::WordLeft));
-        assert_eq!(cursor(&text), Cursor { line: 3, col: 8 });
+        assert_eq!(cursor(&text), Cursor { line: 3, col: 6 });
         text.apply(EditCommand::Backspace);
         assert_eq!(
             text.text(),
-            SAMPLE.replace("= #abc", "= abc"),
+            SAMPLE.replace(": #abc", ": abc"),
             "the anchor stays"
         );
         assert!(text.select_word(Cursor { line: 1, col: 2 }));
         assert_eq!(text.buffer().selection(), None, "names are not selected");
-        assert!(text.select_word(Cursor { line: 1, col: 14 }));
+        assert!(text.select_word(Cursor { line: 1, col: 12 }));
         assert_eq!(text.buffer().selected_text().as_deref(), Some("16"));
     }
 
     #[test]
     fn set_value_replaces_only_the_value() {
-        let mut text = SettingsText::new("c\n$font =   old\n$font_size = 3");
+        let mut text = SettingsText::new("c\nfont:   old\nfont_size: 3");
         assert!(text.set_value(FONT, "Hack"));
-        assert_eq!(text.text(), "c\n$font =   Hack\n$font_size = 3");
+        assert_eq!(text.text(), "c\nfont:   Hack\nfont_size: 3");
         assert!(!text.set_value("missing", "x"));
     }
 }

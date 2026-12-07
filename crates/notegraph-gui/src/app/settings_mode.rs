@@ -1,10 +1,9 @@
-//! The settings editor's part of the app: opening the file, keys, clicks
+//! The settings editor's part of the app: opening it, keys, clicks
 //! and drags in it, its font pickers and dialogs, and applying changes.
 
-use std::path::Path;
 use std::time::Instant;
 
-use notegraph_core::settings::{complete, default_settings, LINK_FONT, LINK_STYLE};
+use notegraph_core::settings::{store, view_text, LINK_FONT, LINK_STYLE};
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -15,44 +14,23 @@ use crate::fonts;
 use crate::keymap::Shortcut;
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit, StyleChoice};
-use crate::storage;
 
 impl App {
-    /// Opens the settings file in the settings editor, creating it with
-    /// the defaults if it does not exist.
+    /// Opens the settings editor on the notes file's settings, with the
+    /// defaults for any it does not set.
     pub(super) fn open_settings(&mut self, now: Instant) {
-        let path = self.settings_path.clone();
-        let text = match storage::read_settings(&path) {
-            // Settings added since the file was written show up too.
-            Ok(Some(text)) => {
-                let completed = complete(&text);
-                if completed != text {
-                    if let Err(err) = storage::write_atomic(&path, &completed) {
-                        self.set_status(format!("Could not update {}: {err}", path.display()));
-                    }
-                }
-                completed
-            }
-            Ok(None) => {
-                let text = default_settings();
-                if let Err(err) = storage::write_atomic(&path, &text) {
-                    self.set_status(format!("Could not create {}: {err}", path.display()));
-                }
-                text
-            }
-            Err(err) => {
-                self.set_status(format!("Could not read {}: {err}", path.display()));
-                return;
-            }
-        };
-        self.mode = Mode::Settings(Box::new(SettingsEditor::new(path, &text)));
+        let text = view_text(&self.file.settings);
+        self.mode = Mode::Settings(Box::new(SettingsEditor::new(&text)));
         self.blink.restart(now);
     }
 
-    /// Saves the settings editor's text and applies it, after every edit.
-    pub(super) fn settings_changed(&mut self, text: &str, path: &Path) {
-        if let Err(err) = storage::write_atomic(path, text) {
-            self.set_status(format!("Could not save settings: {err}"));
+    /// Stores the settings editor's text in the notes file (saved with
+    /// it) and applies it, after every edit.
+    pub(super) fn settings_changed(&mut self, text: &str) {
+        let before = self.file.settings.clone();
+        store(text, &mut self.file.settings);
+        if self.file.settings != before {
+            self.unsaved_since.get_or_insert(Instant::now());
         }
         self.apply_settings(Settings::parse(text, &self.settings));
     }
@@ -60,15 +38,13 @@ impl App {
     /// Puts `value` into setting `name` in the settings editor.
     fn set_setting(&mut self, editor: &mut SettingsEditor, name: &str, value: &str) {
         editor.set_value(name, value);
-        let path = editor.path().to_path_buf();
-        self.settings_changed(&editor.text(), &path);
+        self.settings_changed(&editor.text());
     }
 
     /// Puts every setting back to its default, after confirmation.
     fn reset_settings(&mut self, editor: &mut SettingsEditor) {
         editor.reset();
-        let path = editor.path().to_path_buf();
-        self.settings_changed(&editor.text(), &path);
+        self.settings_changed(&editor.text());
     }
 
     /// The picker for font setting `name`: its default, then every
@@ -154,8 +130,7 @@ impl App {
         }
         let after = editor.text();
         if after != before {
-            let path = editor.path().to_path_buf();
-            self.settings_changed(&after, &path);
+            self.settings_changed(&after);
         }
     }
 
@@ -230,8 +205,7 @@ impl App {
                 }
                 SettingsHit::Discard => {
                     let original = editor.original().to_owned();
-                    let path = editor.path().to_path_buf();
-                    self.settings_changed(&original, &path);
+                    self.settings_changed(&original);
                     return;
                 }
                 SettingsHit::Close => return,

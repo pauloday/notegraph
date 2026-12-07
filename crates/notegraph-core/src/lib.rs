@@ -12,7 +12,7 @@
 //!   were opened and edited most recently.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
-//! - [`settings`]: the user settings file and its editor rules.
+//! - [`settings`]: the user settings, their text view and its editor rules.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 
 pub mod buffer;

@@ -126,9 +126,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   the surrounding page in dim text as fits.
 - **Labels.** Each section has a label box in the gutter, level with its
   linked paragraph, with an even `control` border. An accent bar runs
-  down the gutter's edge beside the linked paragraph (or the header, for a
-  whole-note link) and turns under the box at a right angle, tying the
-  label to its section. It starts 4 characters wide and one line tall, grows to
+  down the gutter's edge beside the linked paragraph and turns under the
+  box at a right angle, tying the label to its section. When the section
+  shows a whole note (a link to its title), the bar runs the full height
+  of the section and the box sits in its middle. It starts 4 characters wide and one line tall, grows to
   30 characters, then wraps; the gutter is as wide as the widest label.
   Clicking the box edits the label (Enter or Esc stops). While a section
   is expanded only its label is shown. Longer labels
@@ -191,20 +192,22 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
-- **Settings** opens `$XDG_CONFIG_HOME/notegraph/settings.toml` in a
-  full-window editor built on the same text editor as pages (layout,
-  drawing, clicks, drag selection). The file is created with every setting
-  at its default; settings added in later versions are appended when it is
-  opened, and settings no longer used are dropped. Every keypress saves the
-  file and applies it; Esc closes it. The header holds three links: Reset
-  to defaults (asks for confirmation first), Close without saving (puts
-  back the file as it was when opened) and Close (esc).
-  - A line starting with `$` followed by a name is a setting:
-    `$name = value`, the value running to the end of the line. Every other
-    line is a comment; no `#` is needed. Only the first line for a name
-    counts. Invalid or out-of-range values are ignored, keeping the last
-    valid one, so half-typed values never break the view.
-  - Only values can be edited: comments and `$name = ` are drawn dim, and
+- **Settings** belong to the notes file: they are saved in it as the
+  top-level `settings` object (`{"font_size": 18, "accent": "#aa3377"}`),
+  holding only the settings that differ from their defaults. A file need
+  not have any; each missing setting takes its default, and opening
+  another file switches to its settings.
+- **The settings view** is a full-window editor built on the same text
+  editor as pages (layout, drawing, clicks, drag selection). Its text is
+  fixed by the app: comments, then one `name: value` line per setting,
+  filled in from the file or with the default. Every keypress stores the
+  values in the file (saved with the notes, by autosave) and applies them;
+  Esc closes it. The header holds three links: Reset to defaults (asks for
+  confirmation first), Close without saving (puts back the settings as
+  they were when opened) and Close (esc).
+  - Invalid or out-of-range values are ignored, keeping the last valid
+    one, so half-typed values never break the view.
+  - Only values can be edited: comments and `name: ` are drawn dim, and
     clicks, drags and selections stay inside one value. Enter, Up and Down
     move between values; Home/End go to the ends of the value.
   - `font_size`: the em size in pixels before display scaling (6–96,
@@ -234,8 +237,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `accent` (links, the expanded section), `highlight` (hover),
     `selection` and `important` (destructive actions). Colors are reused
     across roles where contrast allows; `dim` replaced the former `faint`.
-  - A file from before `$` settings (`name = value` lines) is read as such
-    at startup and rewritten in the new format when Settings is opened.
+  - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
+    longer read.
 - Markdown live preview in the editor. Images and math (fractions,
   exponents) are out of scope for v1 but the architecture must allow them.
 

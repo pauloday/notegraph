@@ -9,7 +9,9 @@
 //!   whole node (its title). The standard edge `label` is the link label.
 //!   Links have no direction: `from` and `to` are just its two ends;
 //! - top-level `notegraph.open` (array of node ids): most recently opened
-//!   first; `notegraph.edited`: most recently edited first.
+//!   first; `notegraph.edited`: most recently edited first;
+//! - top-level `settings` (object): the user settings that differ from
+//!   their defaults (see [`crate::settings`]). Optional.
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
@@ -24,6 +26,7 @@ use serde_json::{json, Map, Value};
 use crate::document::{Document, End, Link, LinkId};
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::settings::Values;
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 const NODE_WIDTH: i64 = 400;
@@ -53,6 +56,8 @@ pub struct Canvas {
     pub open: Vec<NodeId>,
     /// Pages, most recently edited first.
     pub edited: Vec<NodeId>,
+    /// The file's `settings` object; missing settings take their defaults.
+    pub settings: Values,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     extra_page_fields: HashMap<NodeId, Map<String, Value>>,
@@ -106,10 +111,16 @@ impl Canvas {
         };
         let (open, edited) = (ids("open"), ids("edited"));
         top.remove("notegraph");
+        let settings = match top.remove("settings") {
+            Some(Value::Object(settings)) => settings,
+            Some(_) => return Err(CanvasError::Format("settings is not an object")),
+            None => Values::new(),
+        };
 
         let mut canvas = Self {
             open,
             edited,
+            settings,
             extra_top_level: top,
             ..Self::default()
         };
@@ -164,6 +175,9 @@ impl Canvas {
             "notegraph".into(),
             json!({ "open": existing(&self.open), "edited": existing(&self.edited) }),
         );
+        if !self.settings.is_empty() {
+            top.insert("settings".into(), Value::Object(self.settings.clone()));
+        }
         serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
     }
 
@@ -393,6 +407,22 @@ mod tests {
             .iter()
             .map(|c| (doc.page(&c.page).unwrap().title(), c.line))
             .collect()
+    }
+
+    #[test]
+    fn settings_are_optional_and_round_trip() {
+        let json = sample().to_json();
+        assert!(!json.contains("\"settings\""), "no settings, no object");
+        assert!(Canvas::from_json(&json).unwrap().settings.is_empty());
+
+        let mut canvas = sample();
+        canvas.settings = serde_json::from_value(json!({"font_size": 20, "font": "Hack"})).unwrap();
+        let loaded = Canvas::from_json(&canvas.to_json()).unwrap();
+        assert_eq!(loaded.settings, canvas.settings);
+        let mut top: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        assert_eq!(top["settings"]["font_size"], 20);
+        top["settings"] = json!(3);
+        assert!(Canvas::from_json(&top.to_string()).is_err());
     }
 
     #[test]
