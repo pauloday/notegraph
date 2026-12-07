@@ -39,7 +39,8 @@ file, created if missing), by default
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
-  select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
+  select, Ctrl+A/C/X/V, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes,
+  Ctrl+S saves immediately.
 - Paragraphs are previewed as markdown while you type: `**bold**`,
   `*italic*`, headings `#` to `####`, `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.

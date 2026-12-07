@@ -16,7 +16,8 @@ pub struct Mods {
 ///
 /// `text` is the text the key produced (already composed for dead keys).
 /// Shift turns movement into selection; Ctrl moves by words, or to the
-/// start or end of the page with Home and End.
+/// start or end of the page with Home and End. Ctrl+Z undoes; Ctrl+Y and
+/// Ctrl+Shift+Z redo.
 pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditCommand> {
     let motion = match key {
         Key::Named(NamedKey::ArrowLeft) if mods.ctrl => Some(Motion::WordLeft),
@@ -42,6 +43,14 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
         Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
+        Key::Character(c) if mods.ctrl && !mods.other => {
+            return match c.to_ascii_lowercase().as_str() {
+                "z" if mods.shift => Some(EditCommand::Redo),
+                "z" => Some(EditCommand::Undo),
+                "y" => Some(EditCommand::Redo),
+                _ => None,
+            };
+        }
         _ if mods.ctrl || mods.other => return None,
         _ => EditCommand::Insert(text.filter(|t| is_printable(t))?.to_owned()),
     };
@@ -193,5 +202,28 @@ mod tests {
         assert_eq!(shortcut_for(&character("v"), false), None);
         assert_eq!(shortcut_for(&character("q"), true), None);
         assert_eq!(shortcut_for(&Key::Named(NamedKey::Enter), true), None);
+    }
+
+    #[test]
+    fn ctrl_z_undoes_and_ctrl_y_or_ctrl_shift_z_redo() {
+        let ctrl_shift = Mods {
+            ctrl: true,
+            shift: true,
+            other: false,
+        };
+        let undo = Some(EditCommand::Undo);
+        let redo = Some(EditCommand::Redo);
+        assert_eq!(command_for(&character("z"), None, CTRL), undo);
+        assert_eq!(command_for(&character("Z"), None, ctrl_shift), redo);
+        assert_eq!(command_for(&character("y"), None, CTRL), redo);
+        assert_eq!(
+            command_for(&character("z"), Some("z"), NONE),
+            Some(EditCommand::Insert("z".into()))
+        );
+        let alt = Mods {
+            other: true,
+            ..CTRL
+        };
+        assert_eq!(command_for(&character("z"), None, alt), None);
     }
 }

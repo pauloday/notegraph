@@ -122,6 +122,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
+- Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, in every editor (notes,
+  link labels, settings, pickers). Each editor keeps its own history in
+  the core `TextBuffer`: typing undoes a word (with its trailing spaces)
+  at a time, a run of Backspace or Delete undoes at once, and any cursor
+  movement starts a new step. Paragraph keys are restored with the text,
+  so links follow undone and redone edits. History is capped at 200 steps
+  and 512 KiB of text per editor. Linking, unlinking and deleting notes
+  are not undone.
 - **The gutter** between the panels is one column wide (room for its
   `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
