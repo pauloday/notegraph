@@ -340,8 +340,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     | --- | --- |
     | h1 | bold, underlined |
     | h2 | bold |
-    | h3 | bold italic |
-    | h4 | underlined |
+    | h3 | underlined |
+    | h4 | italic |
 
     Deeper levels are plain text. Emphasis adds to the heading's style.
   - List items, after optional leading spaces:

@@ -39,12 +39,14 @@ impl Style {
     }
 
     /// The style of a heading's text at `level` (1 to [`MAX_HEADING`]).
+    /// Each level has fewer or weaker cues than the one above: bold
+    /// outranks underline, which outranks italic.
     pub fn heading(level: u8) -> Style {
         let (bold, italic, underline) = match level {
             1 => (true, false, true),
             2 => (true, false, false),
-            3 => (true, true, false),
-            _ => (false, false, true),
+            3 => (false, false, true),
+            _ => (false, true, false),
         };
         Style {
             bold,
@@ -325,8 +327,8 @@ mod tests {
             )
         );
         assert_eq!(heading("## Two").2[1], run("Two", "b", false));
-        assert_eq!(heading("### Three").2[1], run("Three", "bi", false));
-        assert_eq!(heading("#### Four").2[1], run("Four", "u", false));
+        assert_eq!(heading("### Three").2[1], run("Three", "u", false));
+        assert_eq!(heading("#### Four").2[1], run("Four", "i", false));
         assert_eq!(parse("##### Five").block, Block::Plain);
         assert_eq!(parse("#tag").block, Block::Plain, "needs a space");
         assert_eq!(heading("## a *b*").2[3], run("b", "bi", false));
