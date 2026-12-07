@@ -411,7 +411,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   from the color that stands out most from the surface to the one that
   stands out least, each over the last: the boldest layer is sparsest
   (a quarter of the base density), the faintest densest (one and a half
-  times it). A dot is one pixel, two, three in an L or a 2×2 square. Notes keep the arrangement
+  times it; the two boldest a quarter sparser again). The two boldest
+  layers draw dots of one pixel, two, three in an L or a 2×2 square; the
+  third straight lines 1–20 px long at any angle, the fourth rings 1–20
+  px across, the last both — mostly small, and fewer of them than dots,
+  for about the same ink. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
   canvas unit to a logical pixel at full size. It opens at full size,

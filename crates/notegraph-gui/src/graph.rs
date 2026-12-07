@@ -43,6 +43,16 @@ const MIN_FONT_SIZE: f32 = 4.0;
 /// Side of the square cell each stipple dot sits in, in logical pixels.
 const STIPPLE_CELL: f32 = 4.0;
 
+/// The share of cells a line layer marks, against a dot layer as dense:
+/// a line is about two and a half dots' worth of pixels.
+const LINE_INK: f32 = 0.4;
+
+/// The same for a circle layer: a ring is about seven dots' worth.
+const CIRCLE_INK: f32 = 0.15;
+
+/// The longest stipple line and widest stipple circle, in logical pixels.
+const STIPPLE_MARK_MAX: f32 = 20.0;
+
 /// The share of grid cells a middling stipple layer puts a dot in.
 const STIPPLE_BASE_DENSITY: f32 = 0.5;
 
@@ -669,12 +679,23 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
         let contrast = |c: &Color| (luminance(c.0) - surface).abs();
         contrast(b).total_cmp(&contrast(a))
     });
-    let first = |o: f32| (-o / cell).floor() as i64;
-    let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64;
+    // Marks reach this far past their cell, so cells just outside the
+    // window are drawn too.
+    let reach = (m.px(STIPPLE_MARK_MAX) / cell).ceil() as i64;
+    let first = |o: f32| (-o / cell).floor() as i64 - reach;
+    let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64 + reach;
     let spread = cell - 2.0 * dot as f32;
     let layers = colors.len();
     for (layer, color) in colors.iter().enumerate() {
-        let density = stipple_density(layer, layers);
+        // Lines and circles use more pixels than a dot: fewer of them
+        // cover about as much.
+        let ink = match stipple_mark(layer, layers, 0) {
+            Mark::Dot => 1.0,
+            Mark::Line if layer + 1 < layers => LINE_INK,
+            Mark::Line | Mark::Circle if layer + 1 == layers => (LINE_INK + CIRCLE_INK) / 2.0,
+            _ => CIRCLE_INK,
+        };
+        let density = stipple_density(layer, layers) * ink;
         let threshold = (density * 65536.0) as u64;
         let seed = layer as i64 * 0x1_0000_0000;
         for j in first(origin.1)..=last(origin.1, scene.height) {
@@ -687,12 +708,81 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
                 let fy = ((h >> 24) & 0xff) as f32 / 255.0 * spread;
                 let x = (origin.0 + i as f32 * cell + fx).round() as i32;
                 let y = (origin.1 + j as f32 * cell + fy).round() as i32;
-                for (px, py) in dot_shape(h >> 32) {
-                    canvas.fill_rect(x + px * dot, y + py * dot, dot, dot, color.0);
+                let rest = h >> 32;
+                let size = || mark_size(rest >> 4, m);
+                match stipple_mark(layer, layers, rest) {
+                    Mark::Dot => {
+                        for (px, py) in dot_shape(rest) {
+                            canvas.fill_rect(x + px * dot, y + py * dot, dot, dot, color.0);
+                        }
+                    }
+                    Mark::Line => {
+                        let angle = ((rest >> 12) & 0xff) as f32 / 256.0 * std::f32::consts::PI;
+                        let (dx, dy) = (angle.cos(), angle.sin());
+                        let length = size();
+                        for step in 0..length.max(1) {
+                            let (sx, sy) = (dx * step as f32, dy * step as f32);
+                            canvas.fill_rect(
+                                x + sx.round() as i32,
+                                y + sy.round() as i32,
+                                dot,
+                                dot,
+                                color.0,
+                            );
+                        }
+                    }
+                    Mark::Circle => {
+                        let r = size() as f32 / 2.0;
+                        // About one point per pixel of circumference.
+                        let points = ((r * std::f32::consts::TAU).ceil() as i32).max(1);
+                        for k in 0..points {
+                            let a = k as f32 / points as f32 * std::f32::consts::TAU;
+                            let (px, py) = (x as f32 + r * a.cos(), y as f32 + r * a.sin());
+                            canvas.fill_rect(
+                                px.round() as i32,
+                                py.round() as i32,
+                                dot,
+                                dot,
+                                color.0,
+                            );
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// What a stipple layer draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// A dot of one to four pixels.
+    Dot,
+    /// A straight line, 1 to [`STIPPLE_MARK_MAX`] long, at any angle.
+    Line,
+    /// A ring 1 to [`STIPPLE_MARK_MAX`] across.
+    Circle,
+}
+
+/// The mark layer `layer` of `layers` draws, chosen by `bits` where it
+/// has a choice: the boldest layers dots, the middle one lines, the next
+/// circles, and the faintest lines and circles.
+fn stipple_mark(layer: usize, layers: usize, bits: u64) -> Mark {
+    match layers - 1 - layer {
+        0 if bits & 1 == 0 => Mark::Line,
+        0 => Mark::Circle,
+        1 => Mark::Circle,
+        2 => Mark::Line,
+        _ => Mark::Dot,
+    }
+}
+
+/// The length or width of a line or circle, chosen by `bits`: 1 to
+/// [`STIPPLE_MARK_MAX`] pixels, mostly small.
+fn mark_size(bits: u64, m: &Metrics) -> i32 {
+    let u = (bits & 0xff) as f32 / 255.0;
+    let max = m.px(STIPPLE_MARK_MAX);
+    (1.0 + (max - 1.0) * u * u * u).round() as i32
 }
 
 /// The share of grid cells layer `layer` of `layers` puts a dot in: a
@@ -700,7 +790,13 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32)) {
 /// to one and a half times it for the last.
 fn stipple_density(layer: usize, layers: usize) -> f32 {
     let t = layer as f32 / (layers.max(2) - 1) as f32;
-    STIPPLE_BASE_DENSITY * (0.25 + 1.25 * t)
+    let density = STIPPLE_BASE_DENSITY * (0.25 + 1.25 * t);
+    // The two boldest layers are a quarter sparser again.
+    if layer < 2 {
+        density * 0.75
+    } else {
+        density
+    }
 }
 
 /// The pixels of a stipple dot, chosen by `bits`: one, two side by side
@@ -743,9 +839,23 @@ mod tests {
     #[test]
     fn the_boldest_stipple_layer_is_sparsest_and_the_faintest_densest() {
         let base = STIPPLE_BASE_DENSITY;
-        assert_eq!(stipple_density(0, 5), base * 0.25);
+        assert_eq!(stipple_density(0, 5), base * 0.25 * 0.75);
         assert_eq!(stipple_density(4, 5), base * 1.5);
         assert!(stipple_density(1, 5) < stipple_density(2, 5));
+    }
+
+    #[test]
+    fn stipple_layers_draw_dots_then_lines_then_circles_then_both() {
+        let marks: Vec<_> = (0..5).map(|l| stipple_mark(l, 5, 0)).collect();
+        assert_eq!(
+            marks,
+            [Mark::Dot, Mark::Dot, Mark::Line, Mark::Circle, Mark::Line]
+        );
+        assert_eq!(stipple_mark(4, 5, 1), Mark::Circle);
+        let m = crate::view::test_metrics();
+        let sizes: Vec<_> = [0, 0x80, 0xff].iter().map(|&b| mark_size(b, &m)).collect();
+        assert_eq!((sizes[0], sizes[2]), (1, 20));
+        assert!(sizes[1] < 10, "mostly small");
     }
 
     #[test]
