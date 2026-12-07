@@ -12,6 +12,7 @@ mod editor;
 mod fonts;
 mod keymap;
 mod link;
+mod outline;
 mod overlay;
 mod settings_view;
 mod storage;

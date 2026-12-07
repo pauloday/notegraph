@@ -261,7 +261,7 @@ impl SettingsEditor {
         self.drawn.bar = (range > 0.0).then(|| Scrollbar::new(track, self.scroll, range, view, m));
         if let Some(bar) = &self.drawn.bar {
             let active = self.bar_held || self.hover == SettingsHit::Scrollbar(BarPart::Thumb);
-            draw_scrollbar(canvas, theme, bar, active, border_width(m));
+            draw_scrollbar(canvas, theme, bar, active, Some(border_width(m)));
         }
         self.drawn.x = x;
         self.drawn.origin = top - self.scroll;

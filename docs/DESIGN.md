@@ -100,14 +100,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   panel's scrollbar column): a `surface` thumb on a
   `background` track, in `selection` while hovered or dragged. The main
   panel scrolls until its text is gone.
-- **Borders.** Wherever a `surface` area meets the `background` there is
-  a 2-pixel `border`, the same thickness as an info line: down both
-  edges of the gutter, along the top bar's bottom, around section
-  headers and around scrollbar thumbs. Where two surfaces meet there is
-  none, so they join without a seam: a header continues the gutter, the
-  top bar meets it, and the main scrollbar's thumb, bordered on every
-  side but the gutter's, joins it like a tab. Boxes (labels, menus,
-  pickers, dialogs) are framed in `border` too.
+- **Borders.** The gutter, the top bar, the section headers (which run
+  across the right scrollbar's column to the window's edge) and the
+  scrollbar thumbs are drawn as one surface shape. It is outlined once,
+  2 pixels thick in `border`, wherever it meets the `background`, so
+  parts that touch join without a seam or a doubled line: stacked
+  headers, a header and the gutter, the top bar and the gutter, the main
+  thumb and the gutter (a tab). Its corners are rounded (6 pixels):
+  outer corners are cut back to an arc and inner corners filled to one,
+  in whole pixels of the theme's colors. A thumb within a corner's reach
+  of its track's end is drawn reaching it, and a section stack that
+  nearly fills the panel starts at its top, so no sliver of background
+  is left too thin to outline. Boxes (labels, menus, pickers, dialogs)
+  are framed in `border` too.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -116,7 +121,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** between the panels is five columns wide, plus a strip
   at each side for an info line, kept clear of the marks and buttons by a
-  small gap. Info lines are drawn over the gutter's borders. Hovering it
+  small gap. An info line is the outline itself, in `info` along the
+  linked span: on the main side it follows the outline around the main
+  scrollbar's thumb where that joins the gutter. Hovering it
   beside a main paragraph marks that paragraph in the gutter and shows
   an info `+link` button there; clicking adds a link from that paragraph
   (see *Add link* below). Marks never spill into the editors: dotted
