@@ -172,7 +172,8 @@ impl App {
 
     /// A click on main paragraph `line` while a section is expanded: links
     /// it to the section's current paragraph, or unlinks them (asking
-    /// first if the link has a label).
+    /// first if the link has a label). While the whole main note is
+    /// linked, any paragraph unlinks it.
     pub(super) fn toggle_main_link(&mut self, line: usize, now: Instant) {
         let scene = self.scene();
         let (Some(primary), Some(section)) = (scene.primary(), scene.page_in(Pane::Section)) else {
@@ -181,7 +182,13 @@ impl App {
         let (primary, other) = (primary.id().clone(), section.id().clone());
         let other_line = section.cursor().line;
         let document = &mut self.file.document;
-        match document.link_between((&primary, line), (&other, other_line)) {
+        let other_end = (&other, other_line);
+        // A link from the main title covers (and turns red) every main
+        // paragraph, so clicking any of them removes it.
+        let link = document
+            .link_between((&primary, line), other_end)
+            .or_else(|| document.link_between((&primary, 0), other_end));
+        match link {
             Some(link) => {
                 let label = document.link(link).map_or("", |l| l.label.trim());
                 if label.is_empty() {

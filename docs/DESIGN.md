@@ -135,11 +135,12 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Clicking a section **expands** it into an editor for that page with the
   cursor at the end of its linked paragraph; the other sections shrink to
   a header line. While expanded, the main panel steps back: it turns the
-  surface color with dotted lines between paragraphs, under a dim italic
+  surface color, under a dim italic
   hint, "Editing linked note, Esc to exit". Main paragraphs linked to the section's
   current paragraph are tinted red: clicking one removes that link (after
-  confirmation if it has a label); clicking any other main paragraph links
-  it. Removing every link leaves the note open (without a label) until Esc
+  confirmation if it has a label); while the main title is linked the
+  whole note is red and a click anywhere in it removes that link. Clicking
+  any other main paragraph links it. Removing every link leaves the note open (without a label) until Esc
   or opening another page collapses the section.
 - **The title stands for the whole note.** Wherever a title is hovered,
   highlighted or marked for unlinking (the main panel, the gutter, pick

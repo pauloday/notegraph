@@ -1237,7 +1237,7 @@ impl Screen {
         cursor_visible: bool,
         hover: &Hit,
     ) {
-        let (m, theme) = (scene.metrics, scene.theme);
+        let theme = scene.theme;
         let bands = self.main_bands(scene);
         let unlinkable = if scene.expanded.is_some() {
             scene.unlinkable()
@@ -1283,25 +1283,6 @@ impl Screen {
                 ..layout.main
             };
             band.fill(canvas, color);
-        }
-        if editing_linked {
-            // Dotted lines between paragraphs show what a click picks.
-            let (dot, step) = (m.px(2.0).max(1.0), m.px(5.0).max(2.0));
-            let thick = m.px(1.0).max(1.0);
-            for &(_, _, bottom) in bands.iter().rev().skip(1) {
-                let mut x = layout.main.x + m.px(PADDING);
-                while x < layout.main.right() - m.px(PADDING) {
-                    let y = bottom - (thick / 2.0).floor();
-                    canvas.fill_rect(
-                        x as i32,
-                        y as i32,
-                        dot as i32,
-                        thick as i32,
-                        theme.control.0,
-                    );
-                    x += step;
-                }
-            }
         }
         canvas.reset_clip();
         // The gutter: surface, with the hovered paragraph's band.
@@ -1404,10 +1385,7 @@ impl Screen {
         header.fill(canvas, theme.surface.0);
         let pad = m.px(SECTION_PAD);
         let max = ((header.w - 2.0 * pad) / m.advance).max(1.0) as usize;
-        let prompt = truncate(
-            "Click a paragraph to link it; the title links the note",
-            max,
-        );
+        let prompt = truncate("Click a paragraph to link it", max);
         let top = header.y + (header.h - m.line_height) / 2.0;
         draw_chars(
             canvas,
