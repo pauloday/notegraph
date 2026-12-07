@@ -42,7 +42,8 @@ file, created if missing), by default
   select, Ctrl+A/C/X/V, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes,
   Ctrl+S saves immediately.
 - Paragraphs are previewed as markdown while you type: `**bold**`,
-  `*italic*`, headings `#` to `####`, `-`/`*`/`+` bullets and `1.`
+  `*italic*`, headings `#` to `####` (the title, `#`, `##` and `###` drawn
+  larger), `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells

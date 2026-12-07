@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use ab_glyph::{point, Font, FontVec, OutlinedGlyph, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontArc, FontVec, OutlinedGlyph, PxScale, ScaleFont};
 
 use crate::fonts::{FontFile, LcdFilter, RenderOptions, Subpixel};
 
@@ -64,7 +64,8 @@ impl std::error::Error for FontError {}
 
 /// One font at one pixel size, with a cache of rasterized glyphs.
 pub struct FontFace {
-    font: FontVec,
+    /// The font's data, shared by its copies at other sizes.
+    font: FontArc,
     px: f32,
     options: RenderOptions,
     /// The scale glyphs are rasterized at: `px`, stretched vertically by
@@ -88,6 +89,7 @@ impl FontFace {
         options: RenderOptions,
     ) -> Result<Self, FontError> {
         let font = FontVec::try_from_vec_and_index(data, index).map_err(|_| FontError::Parse)?;
+        let font = FontArc::new(font);
         let raster = raster_scale(&font, px, options);
         Ok(Self {
             font,
@@ -97,6 +99,18 @@ impl FontFace {
             slant: false,
             glyphs: HashMap::new(),
         })
+    }
+
+    /// This face at `px`, sharing its font data, with no glyphs cached.
+    pub fn at_size(&self, px: f32) -> Self {
+        Self {
+            font: self.font.clone(),
+            px,
+            options: self.options,
+            raster: raster_scale(&self.font, px, self.options),
+            slant: self.slant,
+            glyphs: HashMap::new(),
+        }
     }
 
     /// This face with its glyphs slanted like italics.
@@ -158,7 +172,7 @@ impl FontFace {
 /// The scale to rasterize at for `px`: with hinting, the height is
 /// stretched slightly so the x-height is a whole number of pixels, and
 /// with subpixel rendering the width is tripled.
-fn raster_scale(font: &FontVec, px: f32, options: RenderOptions) -> PxScale {
+fn raster_scale(font: &FontArc, px: f32, options: RenderOptions) -> PxScale {
     let PxScale { x, mut y } = em_scale(font, px);
     if options.hinting {
         if let Some(x_height) = x_height(font, px).filter(|&h| h >= 1.0) {
@@ -178,24 +192,24 @@ fn raster_scale(font: &FontVec, px: f32, options: RenderOptions) -> PxScale {
 /// The ab_glyph scale for an em size of `px` pixels. Font sizes everywhere
 /// else (FreeType, KDE, CSS) give the em size; ab_glyph's scale is the
 /// height from descent to ascent, which is usually larger.
-fn em_scale(font: &FontVec, px: f32) -> PxScale {
+fn em_scale(font: &FontArc, px: f32) -> PxScale {
     let em = font.units_per_em().unwrap_or(1000.0);
     PxScale::from(px * font.height_unscaled() / em)
 }
 
 /// Height of a lowercase `x` in pixels at em size `px`.
-fn x_height(font: &FontVec, px: f32) -> Option<f32> {
+fn x_height(font: &FontArc, px: f32) -> Option<f32> {
     x_height_at(font, em_scale(font, px))
 }
 
 /// Height of a lowercase `x` in pixels when drawn at `scale`.
-fn x_height_at(font: &FontVec, scale: PxScale) -> Option<f32> {
+fn x_height_at(font: &FontArc, scale: PxScale) -> Option<f32> {
     let outline = font.outline(font.glyph_id('x'))?;
     let units = outline.bounds.max.y.abs().max(outline.bounds.min.y.abs());
     Some(units * font.as_scaled(scale).v_scale_factor())
 }
 
-fn rasterize(font: &FontVec, px: f32, raster: PxScale, options: RenderOptions, ch: char) -> Glyph {
+fn rasterize(font: &FontArc, px: f32, raster: PxScale, options: RenderOptions, ch: char) -> Glyph {
     let id = font.glyph_id(ch);
     let advance = font
         .as_scaled(em_scale(font, px))

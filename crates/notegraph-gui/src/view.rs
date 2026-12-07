@@ -117,6 +117,10 @@ pub struct Fonts {
     /// drawn: most notes never need them.
     italic: Option<FontFace>,
     bold_italic: Option<FontFace>,
+    /// Faces at a heading's larger size, made when first drawn from the
+    /// face at the current size (sharing its font data), and dropped when
+    /// the size changes.
+    sized: Vec<(Face, u32, FontFace)>,
 }
 
 impl Fonts {
@@ -144,6 +148,7 @@ impl Fonts {
             base: (px, px),
             italic: None,
             bold_italic: None,
+            sized: Vec::new(),
         })
     }
 
@@ -170,6 +175,30 @@ impl Fonts {
             face.set_size(px);
         }
         self.info.set_size(info_px);
+        self.sized.clear();
+    }
+
+    /// The font for `face` at `scale` times the current size, as a
+    /// heading is drawn.
+    pub fn face_at(&mut self, face: Face, scale: f32) -> &mut FontFace {
+        if scale == 1.0 || face == Face::Info {
+            return self.face(face);
+        }
+        let key = scale.to_bits();
+        let found = self
+            .sized
+            .iter()
+            .position(|(f, s, _)| *f == face && *s == key);
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let base = self.face(face);
+                let sized = base.at_size(base.px() * scale);
+                self.sized.push((face, key, sized));
+                self.sized.len() - 1
+            }
+        };
+        &mut self.sized[index].2
     }
 
     /// The font for `face`.
@@ -256,6 +285,18 @@ impl Metrics {
             info_advance: self.info_advance * t,
             border: self.border,
             font_px: self.font_px * t,
+        }
+    }
+
+    /// These metrics for text `t` times the size in the same layout, as a
+    /// heading's rows are: logical pixels stay as they are.
+    pub fn sized(&self, t: f32) -> Self {
+        if t == 1.0 {
+            return *self;
+        }
+        Self {
+            scale: self.scale,
+            ..self.scaled(t)
         }
     }
 
@@ -776,22 +817,41 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, rows: Option<usize>) ->
             _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
             _ => PARAGRAPH_GAP,
         };
+        let paragraph =
+            (line > 0 && unwrapped.is_none()).then(|| markdown::parse(page.buffer().line(line)));
+        // The title is the note's first heading.
+        let level = match &paragraph {
+            _ if line == 0 => 1,
+            Some(markdown::Paragraph {
+                block: markdown::Block::Heading(level),
+                ..
+            }) => *level,
+            _ => 0,
+        };
         LineSpec {
             inset: Inset {
                 at: 0,
                 columns: Page::indent(line),
             },
-            hang: match line {
-                0 => 0,
-                _ if unwrapped.is_some() => 0,
-                _ => markdown::parse(page.buffer().line(line)).hang,
-            },
+            hang: paragraph.map_or(0, |p| p.hang),
             gap: m.px(gap),
             unwrapped,
             hidden: summary && line > 0 && page.buffer().line(line).trim().is_empty(),
             max_rows: rows.filter(|_| line > 0),
+            size: heading_size(level),
         }
     })
+}
+
+/// How much larger than the text a heading of `level` is drawn (the
+/// title is a first-level one); `None` for the text's own size.
+pub(crate) fn heading_size(level: u8) -> Option<f32> {
+    match level {
+        1 => Some(1.5),
+        2 => Some(1.3),
+        3 => Some(1.15),
+        _ => None,
+    }
 }
 
 /// A link label laid out in a box: at least [`LABEL_MIN_COLUMNS`] wide,
@@ -2404,8 +2464,8 @@ pub(crate) fn draw_page(
         let top = area.row_top(title, 0, m);
         draw_chars(
             canvas,
-            &mut fonts.regular,
-            m,
+            fonts.face_at(Face::Regular, title.scale),
+            &title.metrics(m),
             TITLE_PREFIX,
             area.x,
             top,
@@ -2722,6 +2782,10 @@ mod tests {
         Fonts::load("", FONT_SIZE).expect("a monospace font must be installed")
     }
 
+    /// The title's row in [`test_metrics`]: a first-level heading's, half
+    /// as tall again as the text's 20.
+    const TITLE_H: f32 = 30.0;
+
     /// A document whose first page is "Root" with `paragraphs`, and a
     /// second page, "Child", linked as a whole to the first paragraph.
     fn linked_document(paragraphs: &[&str]) -> (Document, NodeId, NodeId) {
@@ -2944,7 +3008,9 @@ mod tests {
         let (main, linked) = (&nodes[0], &nodes[1]);
         assert_eq!(nodes[1].page, child);
         let row = |n: &crate::graph::Node, line: usize| {
-            let y = n.rect.y + m.px(12.0) + n.text.lines[line].top + m.line_height() / 2.0;
+            let shown = &n.text.lines[line];
+            let half = shown.metrics(&m).line_height() / 2.0;
+            let y = n.rect.y + m.px(12.0) + shown.top + half;
             y.floor() + 0.5
         };
         // From the main note's first paragraph on its right to the linked
@@ -3401,11 +3467,52 @@ mod tests {
         let [title, first, second] = &layout.lines[..] else {
             unreachable!()
         };
-        assert_eq!((title.top, title.bottom), (0.0, 20.0));
+        assert_eq!(
+            (title.top, title.bottom),
+            (0.0, TITLE_H),
+            "a first heading's size"
+        );
+        assert_eq!(title.scale, 1.5);
         assert_eq!(title.inset.columns, 2, "room for the # ");
-        assert_eq!(first.top, 20.0 + TITLE_GAP);
+        assert_eq!(first.top, TITLE_H + TITLE_GAP);
         assert_eq!(second.top, first.bottom + PARAGRAPH_GAP);
         assert_eq!(second.rows.len(), 2);
+    }
+
+    #[test]
+    fn headings_are_larger_and_wrap_sooner_by_level() {
+        let m = test_metrics();
+        let text = "a heading long enough to wrap";
+        let paragraphs = [
+            format!("# {text}"),
+            format!("## {text}"),
+            format!("### {text}"),
+            format!("#### {text}"),
+            text.to_owned(),
+        ];
+        let paragraphs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&paragraphs);
+        let layout = page_layout(doc.page(&root).unwrap(), 40, &m);
+        let scales: Vec<f32> = layout.lines[1..].iter().map(|l| l.scale).collect();
+        assert_eq!(scales, [1.5, 1.3, 1.15, 1.0, 1.0]);
+        let h1 = &layout.lines[1];
+        assert_eq!(h1.rows.len(), 2, "26 columns at 1.5 times");
+        assert_eq!(h1.bottom - h1.top, 2.0 * 30.0);
+        assert_eq!(layout.lines[5].rows.len(), 1);
+        // A click lands on the larger columns.
+        let area = TextArea {
+            layout: &layout,
+            x: 0.0,
+            origin: 0.0,
+            clip: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1000.0,
+                h: 1000.0,
+            },
+        };
+        let cursor = area.cursor_at(3.0 * 15.0, h1.top + 5.0, &m);
+        assert_eq!(cursor, Cursor { line: 1, col: 3 });
     }
 
     #[test]
@@ -3414,7 +3521,7 @@ mod tests {
         let ws = workspace(&doc, &root);
         let (m, theme) = (test_metrics(), Theme::default());
         let scene = scene(&doc, &ws, &m, &theme);
-        let y = PADDING + 20.0 + TITLE_GAP + 5.0;
+        let y = PADDING + TITLE_H + TITLE_GAP + 5.0;
         let x = PADDING + 2.0 * 10.0;
         assert_eq!(
             Screen::default().hit(&scene, x, y),
@@ -3433,7 +3540,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let screen = Screen::default();
         let gutter = scene.layout().gutter;
-        let first = PADDING + 20.0 + TITLE_GAP + 5.0;
+        let first = PADDING + TITLE_H + TITLE_GAP + 5.0;
         let band = |line| Hit::Band {
             side: Side::Main,
             line,
@@ -3858,7 +3965,7 @@ mod tests {
         let section = &screen.sections(&scene, &layout)[0];
         assert_eq!(section.header.h, 0.0);
         // The main panel is still a plain editor.
-        let y = top.h + PADDING + 20.0 + TITLE_GAP + 5.0;
+        let y = top.h + PADDING + TITLE_H + TITLE_GAP + 5.0;
         assert!(matches!(
             screen.hit(&scene, 30.0, y),
             Hit::Text {
@@ -4430,7 +4537,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         screen.set_scroll(&scene, Panel::Main, 1e6);
-        let height = 20.0 + TITLE_GAP + 20.0 + PARAGRAPH_GAP;
+        let height = TITLE_H + TITLE_GAP + 20.0 + PARAGRAPH_GAP;
         assert_eq!(screen.scroll(&scene, Panel::Main), height);
         let bar = screen.scrollbar(&scene, Panel::Main).unwrap();
         assert_eq!(bar.thumb.bottom(), bar.track.bottom());
