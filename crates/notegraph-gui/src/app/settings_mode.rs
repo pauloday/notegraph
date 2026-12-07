@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use notegraph_core::settings::{store, view_text, LINK_FONT, LINK_STYLE};
+use notegraph_core::settings::{store, view_text, INFO_FONT, INFO_STYLE};
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -56,8 +56,8 @@ impl App {
         };
         let families = fonts::monospace_families().into_iter().map(PickItem::plain);
         let items = std::iter::once(default).chain(families).collect();
-        let label = if name == LINK_FONT {
-            "Link font:"
+        let label = if name == INFO_FONT {
+            "Info font:"
         } else {
             "Font:"
         };
@@ -171,7 +171,7 @@ impl App {
                 Some(choice) => {
                     dialog.toggle(choice);
                     let style = dialog.style.to_string();
-                    self.set_setting(&mut editor, LINK_STYLE, &style);
+                    self.set_setting(&mut editor, INFO_STYLE, &style);
                     editor.style_dialog = Some(dialog);
                 }
                 None => editor.style_dialog = Some(dialog),

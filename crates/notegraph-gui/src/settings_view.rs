@@ -6,7 +6,7 @@
 //! The header has links to reset everything to the defaults, to close
 //! without saving and to close.
 
-use notegraph_core::settings::{default_settings, Kind, Line, LINK_FONT, LINK_STYLE};
+use notegraph_core::settings::{default_settings, Kind, Line, INFO_FONT, INFO_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
@@ -286,12 +286,12 @@ impl SettingsEditor {
             let hovered = self.hover == hit;
             let rect = draw_link(
                 canvas,
-                &mut fonts.link,
+                &mut fonts.info,
                 m,
                 &label,
                 x,
                 row_top,
-                theme.accent.0,
+                theme.info.0,
                 hovered,
             );
             // A true/false line is clickable along its whole width.
@@ -326,7 +326,7 @@ impl SettingsEditor {
 
     /// Opens the link style dialog on the current style.
     pub fn open_style_dialog(&mut self) {
-        let style = TextStyle::parse(&self.value(LINK_STYLE)).unwrap_or_default();
+        let style = TextStyle::parse(&self.value(INFO_STYLE)).unwrap_or_default();
         self.style_dialog = Some(StyleDialog::new(style));
     }
 
@@ -343,15 +343,15 @@ impl SettingsEditor {
         let pad = m.px(PADDING);
         let gap = 2.0 * m.advance();
         let links = [
-            (SettingsHit::Close, "Close (esc)", theme.accent.0),
-            (SettingsHit::Discard, "Close without saving", theme.accent.0),
+            (SettingsHit::Close, "Close (esc)", theme.info.0),
+            (SettingsHit::Discard, "Close without saving", theme.info.0),
             (SettingsHit::Reset, "Reset to defaults", theme.important.0),
         ];
         let mut right = width - pad;
         for (hit, label, color) in links {
-            let x = right - fonts.link.width(label);
+            let x = right - fonts.info.width(label);
             let hovered = self.hover == hit;
-            let rect = draw_link(canvas, &mut fonts.link, m, label, x, pad, color, hovered);
+            let rect = draw_link(canvas, &mut fonts.info, m, label, x, pad, color, hovered);
             self.drawn.links.push((hit, rect));
             right = x - gap;
         }
@@ -430,7 +430,7 @@ impl StyleDialog {
         const TITLE: &str = "Link style";
         const SAMPLE: &str = "A sample link";
         let pad = m.px(DIALOG_PAD);
-        let row = m.line_height().max(m.link_line_height());
+        let row = m.line_height().max(m.info_line_height());
         let w = (TITLE.len().max(SAMPLE.len() + 4) as f32 * m.advance() + 2.0 * pad).min(width);
         // Title, a blank row, three options, the sample, Done.
         let h = 7.0 * row + 2.0 * pad;
@@ -459,12 +459,12 @@ impl StyleDialog {
             let hovered = self.hover == Some(choice);
             let rect = draw_link(
                 canvas,
-                &mut fonts.link,
+                &mut fonts.info,
                 m,
                 label,
                 label_x,
                 top,
-                theme.accent.0,
+                theme.info.0,
                 hovered,
             );
             self.links.push((choice, rect));
@@ -473,7 +473,7 @@ impl StyleDialog {
         // The link font already has the style: changes apply as made.
         draw_link(
             canvas,
-            &mut fonts.link,
+            &mut fonts.info,
             m,
             SAMPLE,
             x,
@@ -482,16 +482,16 @@ impl StyleDialog {
             false,
         );
         top += row;
-        let done_x = r.right() - pad - fonts.link.width("Done");
+        let done_x = r.right() - pad - fonts.info.width("Done");
         let hovered = self.hover == Some(StyleChoice::Done);
         let rect = draw_link(
             canvas,
-            &mut fonts.link,
+            &mut fonts.info,
             m,
             "Done",
             done_x,
             top,
-            theme.accent.0,
+            theme.info.0,
             hovered,
         );
         self.links.push((StyleChoice::Done, rect));
@@ -546,7 +546,7 @@ fn draw_line(canvas: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgb
 
 /// The setting a font picker for `name` sets, and its "default" entry.
 pub fn font_default_label(name: &str, system_font: &str) -> String {
-    if name == LINK_FONT {
+    if name == INFO_FONT {
         "Same as text".to_owned()
     } else {
         format!("System default ({system_font})")
@@ -557,7 +557,7 @@ pub fn font_default_label(name: &str, system_font: &str) -> String {
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::{DIM_OTHERS, FONT, LINK_SIZE};
+    use notegraph_core::settings::{DIM_OTHERS, FONT, INFO_SIZE};
 
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
@@ -610,7 +610,7 @@ mod tests {
             SettingsHit::Discard,
             SettingsHit::Close,
             SettingsHit::FontLink(FONT),
-            SettingsHit::FontLink(LINK_FONT),
+            SettingsHit::FontLink(INFO_FONT),
             SettingsHit::StyleLink,
         ] {
             let (x, y) = centre(link(&editor, hit));
@@ -636,11 +636,11 @@ mod tests {
         let (mut editor, mut fonts, m) = setup();
         draw(&mut editor, &mut fonts, &m);
         let text = editor.text();
-        let line = text.lines().position(|l| l.starts_with("accent:")).unwrap();
+        let line = text.lines().position(|l| l.starts_with("info:")).unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);
         let row = &layout.lines[line];
-        let value_start = "accent: ".len();
+        let value_start = "info: ".len();
         let y = area.row_top(row, 0, &m) + 2.0;
         assert_eq!(row.locate(0).1, SWATCH_COLUMNS + 1, "the name after it");
         // Clicking the value lands in it, past the swatch.
@@ -681,7 +681,7 @@ mod tests {
         let text = editor.text();
         let line = text
             .lines()
-            .position(|l| l.starts_with("link_size:"))
+            .position(|l| l.starts_with("info_size:"))
             .unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);
@@ -691,7 +691,7 @@ mod tests {
         };
         assert!(editor.move_to(start, false));
         editor.insert("12");
-        assert_eq!(editor.value(LINK_SIZE), "12");
+        assert_eq!(editor.value(INFO_SIZE), "12");
         editor.move_to(start, false);
         let below = editor.text_at(area.x, y + 300.0, &m).unwrap();
         editor.move_to(below, true);
@@ -708,7 +708,7 @@ mod tests {
     #[test]
     fn reset_restores_defaults_and_the_original_is_kept() {
         let (mut editor, ..) = setup();
-        editor.set_value(LINK_STYLE, "bold");
+        editor.set_value(INFO_STYLE, "bold");
         editor.reset();
         assert_eq!(editor.text(), default_settings());
         assert_eq!(editor.original(), default_settings());

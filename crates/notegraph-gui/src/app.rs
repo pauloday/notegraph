@@ -180,14 +180,14 @@ impl App {
                 Fonts::load("", settings.font_size)?
             }
         };
-        match load_link_font(&settings, &fonts.family, settings.font_size) {
-            Ok(link) => fonts.link = link,
+        match load_info_font(&settings, &fonts.family, settings.font_size) {
+            Ok(link) => fonts.info = link,
             Err(err) => {
                 status = Some((
                     format!("{err}; using the text font for links"),
                     Instant::now(),
                 ));
-                settings.link_font.clear();
+                settings.info_font.clear();
             }
         }
         let system_font =
@@ -227,9 +227,9 @@ impl App {
     fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
         let size = self.settings.font_size;
-        let link_size = self.settings.link_size.unwrap_or(size);
+        let info_size = self.settings.info_size.unwrap_or(size);
         let scale = scale as f32;
-        self.fonts.set_size(size * scale, link_size * scale);
+        self.fonts.set_size(size * scale, info_size * scale);
         self.metrics = Metrics::new(&mut self.fonts, scale);
     }
 
@@ -247,14 +247,14 @@ impl App {
                 Err(_) => settings.font = self.settings.font.clone(),
             }
         }
-        let link_changed = settings.link_font != self.settings.link_font
-            || settings.link_style != self.settings.link_style;
+        let link_changed = settings.info_font != self.settings.info_font
+            || settings.info_style != self.settings.info_style;
         if font_changed || link_changed {
-            match load_link_font(&settings, &self.fonts.family, px) {
-                Ok(link) => self.fonts.link = link,
+            match load_info_font(&settings, &self.fonts.family, px) {
+                Ok(link) => self.fonts.info = link,
                 Err(_) => {
-                    settings.link_font = self.settings.link_font.clone();
-                    settings.link_style = self.settings.link_style;
+                    settings.info_font = self.settings.info_font.clone();
+                    settings.info_style = self.settings.info_style;
                 }
             }
         }
@@ -1035,15 +1035,15 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
     }
 }
 
-/// The link font the settings ask for: `link_font`, or the text
-/// `family` when empty, in `link_style`, at `px`.
-fn load_link_font(settings: &Settings, family: &str, px: f32) -> Result<LinkFont, FontError> {
-    let link_family = if settings.link_font.is_empty() {
+/// The link font the settings ask for: `info_font`, or the text
+/// `family` when empty, in `info_style`, at `px`.
+fn load_info_font(settings: &Settings, family: &str, px: f32) -> Result<LinkFont, FontError> {
+    let link_family = if settings.info_font.is_empty() {
         family
     } else {
-        &settings.link_font
+        &settings.info_font
     };
-    LinkFont::load(link_family, px, settings.link_style)
+    LinkFont::load(link_family, px, settings.info_style)
 }
 
 fn window_title(path: &Path) -> String {

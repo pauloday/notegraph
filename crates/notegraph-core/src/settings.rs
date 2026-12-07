@@ -18,9 +18,9 @@ pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.0..=96.0;
 
 pub const FONT_SIZE: &str = "font_size";
 pub const FONT: &str = "font";
-pub const LINK_FONT: &str = "link_font";
-pub const LINK_SIZE: &str = "link_size";
-pub const LINK_STYLE: &str = "link_style";
+pub const INFO_FONT: &str = "info_font";
+pub const INFO_SIZE: &str = "info_size";
+pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
 
 const HEADER: &str = "\
@@ -76,8 +76,9 @@ pub struct Theme {
     pub dim: Color,
     /// Borders, scrollbars and the frame of link labels.
     pub control: Color,
-    /// Links and the expanded backlink section.
-    pub accent: Color,
+    /// Information drawn for the user: links, the `+link` buttons and the
+    /// line beside a linked paragraph.
+    pub info: Color,
     /// Hovered items.
     pub highlight: Color,
     /// Selected text.
@@ -94,7 +95,7 @@ impl Default for Theme {
             text: Color::rgb(0x20, 0x20, 0x20),
             dim: Color::rgb(0x70, 0x70, 0x70),
             control: Color::rgb(0xc6, 0xc1, 0xd6),
-            accent: Color::rgb(0x3d, 0x6f, 0xc4),
+            info: Color::rgb(0x3d, 0x6f, 0xc4),
             highlight: Color::rgb(0xe6, 0xee, 0xf9),
             selection: Color::rgb(0xc4, 0xd7, 0xf5),
             important: Color::rgb(0xc0, 0x39, 0x2b),
@@ -116,12 +117,12 @@ macro_rules! color_keys {
 
 /// The color settings, in file order.
 pub const COLORS: &[ColorKey] =
-    color_keys![background, surface, text, dim, control, accent, highlight, selection, important,];
+    color_keys![background, surface, text, dim, control, info, highlight, selection, important,];
 
 const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
-comments. control: borders and scrollbars. accent: links. highlight:
-hovered items. important: destructive actions.
+comments. control: borders and scrollbars. info: links and link marks.
+Hovered items use highlight; destructive actions use important.
 ";
 
 /// What a known setting holds, which decides how the editor shows it.
@@ -162,13 +163,14 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
              system's monospace font.\n",
         ),
         (
-            LINK_FONT,
+            INFO_FONT,
             Kind::Font,
-            "Links: their font (empty: the text font), size in pixels (empty:\n\
-             the text size) and style; click the font or style to change it.\n",
+            "Info text (links and hints): its font (empty: the text font), size\n\
+             in pixels (empty: the text size) and style; click the font or\n\
+             style to change it.\n",
         ),
-        (LINK_SIZE, Kind::OptionalNumber, ""),
-        (LINK_STYLE, Kind::Style, ""),
+        (INFO_SIZE, Kind::OptionalNumber, ""),
+        (INFO_STYLE, Kind::Style, ""),
         (
             DIM_OTHERS,
             Kind::Bool,
@@ -194,12 +196,12 @@ fn default_value(name: &str) -> String {
     match name {
         FONT_SIZE => format!("{}", defaults.font_size),
         FONT => defaults.font,
-        LINK_FONT => defaults.link_font,
-        LINK_SIZE => defaults
-            .link_size
+        INFO_FONT => defaults.info_font,
+        INFO_SIZE => defaults
+            .info_size
             .map(|s| s.to_string())
             .unwrap_or_default(),
-        LINK_STYLE => defaults.link_style.to_string(),
+        INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
         _ => {
             let mut theme = defaults.theme;
@@ -393,10 +395,10 @@ pub struct Settings {
     /// Font family; empty for the system's monospace font.
     pub font: String,
     /// Font family for links; empty for the text font.
-    pub link_font: String,
+    pub info_font: String,
     /// Link text size; `None` for the text size.
-    pub link_size: Option<f32>,
-    pub link_style: TextStyle,
+    pub info_size: Option<f32>,
+    pub info_style: TextStyle,
     /// Dim the main note's paragraphs other than the cursor's.
     pub dim_others: bool,
     pub theme: Theme,
@@ -407,9 +409,9 @@ impl Default for Settings {
         Self {
             font_size: 16.0,
             font: String::new(),
-            link_font: String::new(),
-            link_size: None,
-            link_style: TextStyle {
+            info_font: String::new(),
+            info_size: None,
+            info_style: TextStyle {
                 italic: true,
                 ..TextStyle::default()
             },
@@ -440,16 +442,16 @@ impl Settings {
                     }
                 }
                 FONT => settings.font = value.to_owned(),
-                LINK_FONT => settings.link_font = value.to_owned(),
-                LINK_SIZE if value.is_empty() => settings.link_size = None,
-                LINK_SIZE => {
+                INFO_FONT => settings.info_font = value.to_owned(),
+                INFO_SIZE if value.is_empty() => settings.info_size = None,
+                INFO_SIZE => {
                     if let Some(size) = font_size(value) {
-                        settings.link_size = Some(size);
+                        settings.info_size = Some(size);
                     }
                 }
-                LINK_STYLE => {
+                INFO_STYLE => {
                     if let Some(style) = TextStyle::parse(value) {
-                        settings.link_style = style;
+                        settings.info_style = style;
                     }
                 }
                 DIM_OTHERS => {
@@ -695,7 +697,7 @@ mod tests {
         let base = Settings {
             font_size: 30.0,
             font: "Hack".into(),
-            link_size: Some(9.0),
+            info_size: Some(9.0),
             theme: Theme {
                 text: Color(0x123456),
                 ..Theme::default()
@@ -707,7 +709,7 @@ mod tests {
         for (name, ..) in known_keys() {
             assert!(text.contains(&format!("\n{name}: ")), "{name} missing");
         }
-        assert!(text.contains("link_style: italic\n"));
+        assert!(text.contains("info_style: italic\n"));
     }
 
     #[test]
@@ -716,7 +718,7 @@ mod tests {
         assert_eq!(parse("font_size: 13.5").font_size, 13.5);
         assert_eq!(parse("font: JetBrains Mono  ").font, "JetBrains Mono");
         assert_eq!(parse("font: ").font, "");
-        assert_eq!(parse("link_font: Hack").link_font, "Hack");
+        assert_eq!(parse("info_font: Hack").info_font, "Hack");
     }
 
     #[test]
@@ -756,10 +758,10 @@ mod tests {
 
     #[test]
     fn reads_colors() {
-        let theme = parse("background: #000000\ntext: #abc\naccent: 00ff00").theme;
+        let theme = parse("background: #000000\ntext: #abc\ninfo: 00ff00").theme;
         assert_eq!(theme.background, Color(0));
         assert_eq!(theme.text, Color(0xaabbcc));
-        assert_eq!(theme.accent, Color(0x00ff00));
+        assert_eq!(theme.info, Color(0x00ff00));
         assert_eq!(parse("text: #12345").theme.text, Theme::default().text);
         assert_eq!(parse("text: #zzzzzz").theme.text, Theme::default().text);
     }
@@ -771,14 +773,14 @@ mod tests {
 
     #[test]
     fn reads_link_size_and_style() {
-        assert_eq!(parse("link_size: 12").link_size, Some(12.0));
-        assert_eq!(parse("link_size: ").link_size, None);
+        assert_eq!(parse("info_size: 12").info_size, Some(12.0));
+        assert_eq!(parse("info_size: ").info_size, None);
         let base = Settings {
-            link_size: Some(20.0),
+            info_size: Some(20.0),
             ..Settings::default()
         };
-        assert_eq!(Settings::parse("link_size: 1", &base).link_size, Some(20.0));
-        let style = parse("link_style: Bold, underline").link_style;
+        assert_eq!(Settings::parse("info_size: 1", &base).info_size, Some(20.0));
+        let style = parse("info_style: Bold, underline").info_style;
         assert_eq!(
             style,
             TextStyle {
@@ -787,10 +789,10 @@ mod tests {
                 underline: true
             }
         );
-        assert_eq!(parse("link_style: plain").link_style, TextStyle::default());
-        let default = Settings::default().link_style;
-        assert_eq!(parse("link_style: bol").link_style, default);
-        assert_eq!(parse("link_style: ").link_style, default);
+        assert_eq!(parse("info_style: plain").info_style, TextStyle::default());
+        let default = Settings::default().info_style;
+        assert_eq!(parse("info_style: bol").info_style, default);
+        assert_eq!(parse("info_style: ").info_style, default);
         assert_eq!(TextStyle::parse(&style.to_string()), Some(style));
     }
 
@@ -803,6 +805,11 @@ mod tests {
             .count();
         assert_eq!(settings, known_keys().count());
         assert!(!text.contains('$'));
+        // A comment line that read as a setting would hide the real one.
+        for line in text.lines().filter(|l| setting(l).is_none()) {
+            let first = line.split(':').next().unwrap_or_default();
+            assert!(kind_of(first).is_none(), "comment line {line:?}");
+        }
     }
 
     #[test]
@@ -810,20 +817,20 @@ mod tests {
         let values: Values = serde_json::from_value(serde_json::json!({
             "font_size": 20,
             "dim_others": false,
-            "accent": "#123456",
-            "link_size": 12.5,
+            "info": "#123456",
+            "info_size": 12.5,
             "unknown": [1],
         }))
         .unwrap();
         let text = view_text(&values);
         assert!(text.contains("\nfont_size: 20\n"));
         assert!(text.contains("\ndim_others: false\n"));
-        assert!(text.contains("\nlink_size: 12.5\n"));
+        assert!(text.contains("\ninfo_size: 12.5\n"));
         assert!(text.contains("\nfont: \n"), "a default");
         let settings = Settings::from_values(&values);
         assert_eq!(settings.font_size, 20.0);
         assert!(!settings.dim_others);
-        assert_eq!(settings.theme.accent, Color(0x123456));
+        assert_eq!(settings.theme.info, Color(0x123456));
         assert_eq!(Settings::from_values(&Values::new()), Settings::default());
     }
 
@@ -838,13 +845,13 @@ mod tests {
             .replace("font_size: 16", "font_size: 13.5")
             .replace("dim_others: true", "dim_others: false")
             .replace("\nfont: \n", "\nfont: Hack\n")
-            .replace("link_size: \n", "link_size: 1x\n");
+            .replace("info_size: \n", "info_size: 1x\n");
         store(&text, &mut values);
         let expected = serde_json::json!({
             "font_size": 13.5,
             "dim_others": false,
             "font": "Hack",
-            "link_size": "1x",
+            "info_size": "1x",
             "other": "kept",
         });
         assert_eq!(serde_json::Value::Object(values.clone()), expected);

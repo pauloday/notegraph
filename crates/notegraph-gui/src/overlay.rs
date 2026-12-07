@@ -753,12 +753,12 @@ impl Confirm {
                 self.confirm_label,
                 theme.important.0,
             ),
-            (ConfirmButton::Cancel, "Cancel", theme.accent.0),
+            (ConfirmButton::Cancel, "Cancel", theme.info.0),
         ];
         for (button, label, color) in links {
-            let x = right - fonts.link.width(label);
+            let x = right - fonts.info.width(label);
             let hovered = self.hover == Some(button);
-            let rect = draw_link(canvas, &mut fonts.link, m, label, x, top, color, hovered);
+            let rect = draw_link(canvas, &mut fonts.info, m, label, x, top, color, hovered);
             self.links.push((button, rect));
             right = x - gap;
         }

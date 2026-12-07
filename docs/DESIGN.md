@@ -104,13 +104,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - **The gutter** beside the main panel: hovering it highlights the
-  paragraph at that height across the main panel and shows an accent `+`
+  paragraph at that height across the main panel and shows an info `+`
   in the gutter beside it. Clicking adds a link from that paragraph (see
   *Add link* below). Esc on a page that is still empty closes and deletes
   it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
-  in settings) is a text link: accent color, italic by default,
+  in settings) is a text link: info color, italic by default,
   underlined while hovered. Destructive ones use the important color.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
@@ -125,7 +125,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   linked page's title, then its linked paragraph centred, with as much of
   the surrounding page in dim text as fits.
 - **Labels.** Each section has a label box in the gutter, level with its
-  linked paragraph, with an even `control` border. An accent bar runs
+  linked paragraph, with an even `control` border. An info bar runs
   down the gutter's edge beside the linked paragraph and turns under the
   box at a right angle, tying the label to its section. When the section
   shows a whole note (a link to its title), the bar runs the full height
@@ -193,7 +193,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
 - **Settings** belong to the notes file: they are saved in it as the
-  top-level `settings` object (`{"font_size": 18, "accent": "#aa3377"}`),
+  top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from their defaults. A file need
   not have any; each missing setting takes its default, and opening
   another file switches to its settings.
@@ -219,8 +219,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     monospace families with the current one filled in and selected, so
     typing replaces it. A name that is not installed keeps the current
     font.
-  - `link_font` (empty: the text font, picked the same way), `link_size`
-    (empty: the text size) and `link_style`: any of `bold`, `italic` and
+  - `info_font` (empty: the text font, picked the same way), `info_size`
+    (empty: the text size) and `info_style`: any of `bold`, `italic` and
     `underline`, or `plain` (default `italic`). The style is drawn as a
     link that opens a small dialog of toggles with a sample link. A family
     without an italic face gets slanted glyphs instead.
@@ -234,7 +234,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     (secondary text, comments, setting names, hints), `control` (borders,
     scrollbars, label boxes; a slightly darker, lavender-tinted grey that
     replaced `line`, keeping a customised value),
-    `accent` (links, the expanded section), `highlight` (hover),
+    `info` (links, link marks), `highlight` (hover),
     `selection` and `important` (destructive actions). Colors are reused
     across roles where contrast allows; `dim` replaced the former `faint`.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no

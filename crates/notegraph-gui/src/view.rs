@@ -72,7 +72,7 @@ pub struct Fonts {
     pub regular: FontFace,
     pub bold: Option<FontFace>,
     pub italic: LinkFont,
-    pub link: LinkFont,
+    pub info: LinkFont,
 }
 
 impl Fonts {
@@ -94,18 +94,18 @@ impl Fonts {
             family: files.family,
             regular,
             bold,
-            link,
+            info: link,
         })
     }
 
     /// Sets the text size and the link size.
-    pub fn set_size(&mut self, px: f32, link_px: f32) {
+    pub fn set_size(&mut self, px: f32, info_px: f32) {
         self.regular.set_size(px);
         if let Some(bold) = &mut self.bold {
             bold.set_size(px);
         }
         self.italic.set_size(px);
-        self.link.set_size(link_px);
+        self.info.set_size(info_px);
     }
 
     pub fn title(&mut self) -> &mut FontFace {
@@ -121,8 +121,8 @@ pub struct Metrics {
     advance: f32,
     line_height: f32,
     ascent: f32,
-    link_ascent: f32,
-    link_line_height: f32,
+    info_ascent: f32,
+    info_line_height: f32,
 }
 
 impl Metrics {
@@ -133,8 +133,8 @@ impl Metrics {
             advance: font.glyph('M').advance.max(1.0),
             line_height: font.line_height().round().max(1.0),
             ascent: font.ascent().round(),
-            link_ascent: fonts.link.ascent(),
-            link_line_height: fonts.link.line_height(),
+            info_ascent: fonts.info.ascent(),
+            info_line_height: fonts.info.line_height(),
         }
     }
 
@@ -152,12 +152,12 @@ impl Metrics {
         self.ascent
     }
 
-    pub fn link_ascent(&self) -> f32 {
-        self.link_ascent
+    pub fn info_ascent(&self) -> f32 {
+        self.info_ascent
     }
 
-    pub fn link_line_height(&self) -> f32 {
-        self.link_line_height
+    pub fn info_line_height(&self) -> f32 {
+        self.info_line_height
     }
 
     /// Logical pixels to whole physical pixels.
@@ -174,8 +174,8 @@ pub fn test_metrics() -> Metrics {
         advance: 10.0,
         line_height: 20.0,
         ascent: 15.0,
-        link_ascent: 15.0,
-        link_line_height: 20.0,
+        info_ascent: 15.0,
+        info_line_height: 20.0,
     }
 }
 
@@ -321,13 +321,13 @@ fn label_width(columns: usize, m: &Metrics) -> f32 {
     columns as f32 * m.advance + 2.0 * m.px(LABEL_PAD)
 }
 
-/// Room in the gutter right of a label box: a gap, then the accent bar
+/// Room in the gutter right of a label box: a gap, then the info bar
 /// that ties the label to its section.
 fn label_tie(m: &Metrics) -> f32 {
     m.px(LABEL_GAP) + link_bar(m)
 }
 
-/// Thickness of the accent bar marking a linked paragraph.
+/// Thickness of the info bar marking a linked paragraph.
 fn link_bar(m: &Metrics) -> f32 {
     m.px(LINK_BAR_WIDTH).max(1.0).round()
 }
@@ -628,7 +628,7 @@ struct LabelBox {
     layout: TextLayout,
     buffer: TextBuffer,
     /// The top and bottom of the linked paragraph (or whole note, or
-    /// header row) on screen, which the accent bar runs beside.
+    /// header row) on screen, which the info bar runs beside.
     mark: (f32, f32),
 }
 
@@ -1319,7 +1319,7 @@ impl Screen {
                 let top = area.row_top(row, 0, m);
                 let x = gutter.x + m.px(GUTTER_PAD);
                 gutter.clip(canvas);
-                draw_chars(canvas, fonts.title(), m, "+", x, top, theme.accent.0);
+                draw_chars(canvas, fonts.title(), m, "+", x, top, theme.info.0);
                 canvas.reset_clip();
             }
             let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
@@ -1463,7 +1463,7 @@ impl Screen {
                 r.h as i32,
                 theme.control.0,
             );
-            // The accent bar beside the linked paragraph turns under the
+            // The info bar beside the linked paragraph turns under the
             // box: a right angle tying the label to its section. It runs
             // on down beside a paragraph taller than the box.
             Rect {
@@ -1472,7 +1472,7 @@ impl Screen {
                 w: visible.right() - r.x,
                 h: bar,
             }
-            .fill(canvas, theme.accent.0);
+            .fill(canvas, theme.info.0);
             let top = label.mark.0.min(r.y);
             let bottom = label.mark.1.max(r.bottom() + bar);
             Rect {
@@ -1481,7 +1481,7 @@ impl Screen {
                 w: bar,
                 h: bottom - top,
             }
-            .fill(canvas, theme.accent.0);
+            .fill(canvas, theme.info.0);
             let area = label.area(m);
             let area = TextArea {
                 clip: area.clip.intersect(&visible),
@@ -1917,7 +1917,7 @@ mod tests {
         assert_eq!(
             rect.right(),
             layout.gutter.right() - LABEL_GAP - LINK_BAR_WIDTH,
-            "leaves room for the accent bar"
+            "leaves room for the info bar"
         );
         assert_eq!(rect.w, label_width(9, &m), "the text and the cursor");
         let hit = screen.hit(&scene, rect.x + LABEL_PAD + 1.0, rect.y + LABEL_PAD + 1.0);
@@ -1947,7 +1947,7 @@ mod tests {
     }
 
     #[test]
-    fn the_accent_bar_underlines_the_label_box() {
+    fn the_info_bar_underlines_the_label_box() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -1959,19 +1959,19 @@ mod tests {
         let layout = scene.layout();
         let rect = screen.labels(&scene, &layout)[0].rect;
         let at = |x: f32, y: f32| pixels[y as usize * scene.width as usize + x as usize];
-        let accent = theme.accent.0;
+        let info = theme.info.0;
         assert_eq!(at(rect.x, rect.y), theme.control.0, "an even border");
         assert_eq!(at(rect.right() - 1.0, rect.y), theme.control.0);
-        assert_eq!(at(rect.x + 1.0, rect.bottom()), accent, "underlined");
+        assert_eq!(at(rect.x + 1.0, rect.bottom()), info, "underlined");
         let bar_x = layout.gutter.right() - 1.0;
-        assert_eq!(at(bar_x, rect.y + 2.0), accent, "beside the paragraph");
-        assert_eq!(at(bar_x, rect.bottom()), accent, "the corner");
+        assert_eq!(at(bar_x, rect.y + 2.0), info, "beside the paragraph");
+        assert_eq!(at(bar_x, rect.bottom()), info, "the corner");
         let right = layout.right.unwrap();
         let in_panel = (right.y as usize..right.bottom() as usize).any(|y| {
             (right.x as usize..right.right() as usize)
-                .any(|x| pixels[y * scene.width as usize + x] == accent)
+                .any(|x| pixels[y * scene.width as usize + x] == info)
         });
-        assert!(!in_panel, "no accent marks in the right panel");
+        assert!(!in_panel, "no info marks in the right panel");
     }
 
     #[test]
@@ -2096,7 +2096,7 @@ mod tests {
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Band(1));
-        assert!(pixels.contains(&theme.accent.0), "the whole-note link bar");
+        assert!(pixels.contains(&theme.info.0), "the whole-note link bar");
         assert!(pixels.contains(&theme.selection.0), "selection is drawn");
         assert!(
             pixels.contains(&theme.control.0),
@@ -2203,16 +2203,16 @@ mod tests {
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let gutter = scene.layout().gutter;
-        let accent_in_gutter = |hover: &Hit, fonts: &mut Fonts| {
+        let info_in_gutter = |hover: &Hit, fonts: &mut Fonts| {
             let pixels = render(&scene, fonts, &mut Screen::default(), hover);
             let w = scene.width as usize;
             (0..scene.height as usize).any(|y| {
                 (gutter.x as usize..gutter.right() as usize)
-                    .any(|x| pixels[y * w + x] == theme.accent.0)
+                    .any(|x| pixels[y * w + x] == theme.info.0)
             })
         };
-        assert!(!accent_in_gutter(&Hit::Nothing, &mut fonts));
-        assert!(accent_in_gutter(&Hit::Band(1), &mut fonts));
+        assert!(!info_in_gutter(&Hit::Nothing, &mut fonts));
+        assert!(info_in_gutter(&Hit::Band(1), &mut fonts));
     }
 
     #[test]

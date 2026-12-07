@@ -57,7 +57,7 @@ file, created if missing), by default
   Settings view. Lines like `font_size: 16` are settings (only the value
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
-  font), `link_font`, `link_size`, `link_style` (click it for a dialog),
+  font), `info_font`, `info_size`, `info_style` (click it for a dialog),
   `dim_others` (click the line to switch it) and nine colors. The header links reset to defaults (with
   confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order

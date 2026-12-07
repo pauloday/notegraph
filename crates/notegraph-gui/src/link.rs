@@ -65,9 +65,9 @@ pub fn link_rect(m: &Metrics, width: f32, x: f32, row_top: f32) -> Rect {
     let slop = m.px(HIT_SLOP);
     Rect {
         x: x - slop,
-        y: baseline - m.link_ascent() - slop,
+        y: baseline - m.info_ascent() - slop,
         w: width + 2.0 * slop,
-        h: m.link_line_height() + 2.0 * slop,
+        h: m.info_line_height() + 2.0 * slop,
     }
 }
 
