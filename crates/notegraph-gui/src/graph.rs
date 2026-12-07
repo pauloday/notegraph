@@ -481,8 +481,10 @@ impl GraphView {
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
         // The notes' text, and only that, is drawn at the zoom's size.
+        // Notes on the map are typed into with plain keys: a bar cursor.
         let text_scene = Scene {
             metrics: &tm,
+            vim: None,
             ..*scene
         };
         let m = scene.metrics;
