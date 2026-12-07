@@ -138,7 +138,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   the gutter):
   - left side: the main note's selected paragraph (the cursor's, or the
     expanded link's main end) in dashes of `selection` and `border`, and
-    every other paragraph with links in dashes of `info` and `border`;
+    every other paragraph with links in solid `info`;
   - right side: each section's linked paragraph in dashes of `selection`
     and `border`, whether collapsed or expanded.
 

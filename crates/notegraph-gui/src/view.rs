@@ -528,7 +528,7 @@ enum EdgeKind {
     /// The selected main paragraph, or a section's linked one: dashes of
     /// selection and border.
     Selected,
-    /// Another main paragraph with links: dashes of info and border.
+    /// Another main paragraph with links: solid info.
     Linked,
 }
 
@@ -1843,7 +1843,7 @@ impl Screen {
             let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| s.kind) {
                 Some(EdgeKind::Selected) if on => theme.selection.0,
-                Some(EdgeKind::Linked) if on => theme.info.0,
+                Some(EdgeKind::Linked) => theme.info.0,
                 _ => theme.border.0,
             }
         };
@@ -2957,7 +2957,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_paragraphs_get_an_info_dashed_edge_and_the_selected_one_a_selection_dashed_one() {
+    fn linked_paragraphs_get_a_solid_edge_and_the_selected_one_a_dashed_one() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -2975,19 +2975,15 @@ mod tests {
         let bands = screen.bands(&scene, Pane::Primary);
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
-        // Down the gutter's left edge: dashes of info and border beside
-        // the linked paragraph, of selection and border beside the
-        // selected.
+        // Down the gutter's left edge: solid info beside the linked
+        // paragraph, dashes of selection and border beside the selected.
         let x = layout.gutter.x as usize;
         let column = |span: &EdgeSpan| -> Vec<u32> {
             (span.top as usize..span.bottom as usize)
                 .map(|y| pixels[y * scene.width as usize + x])
                 .collect()
         };
-        let linked = column(&spans[0]);
-        assert!(linked.contains(&theme.info.0));
-        assert!(linked.contains(&theme.border.0));
-        assert!(!linked.contains(&theme.selection.0));
+        assert!(column(&spans[0]).iter().all(|&p| p == theme.info.0));
         let selected = column(&spans[1]);
         assert!(selected.contains(&theme.selection.0));
         assert!(selected.contains(&theme.border.0));
