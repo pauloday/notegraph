@@ -94,12 +94,12 @@ impl App {
     /// The list of a choice setting's values, `current` selected.
     fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
         let items = choices.iter().map(|c| PickItem::plain(*c)).collect();
-        let label = if name == WALLPAPER {
-            "Background:"
+        let hint = if name == WALLPAPER {
+            "choose a background"
         } else {
-            "Value:"
+            "choose a value"
         };
-        Picker::new(label, items, false, "No such value").with_value(current)
+        Picker::new(hint, items, false, "No such value").with_value(current)
     }
 
     /// Puts every setting back to its default, after confirmation.
@@ -117,12 +117,12 @@ impl App {
         };
         let families = fonts::monospace_families().into_iter().map(PickItem::plain);
         let items = std::iter::once(default).chain(families).collect();
-        let label = if name == INFO_FONT {
-            "Info font:"
+        let hint = if name == INFO_FONT {
+            "choose the info font"
         } else {
-            "Font:"
+            "choose the font"
         };
-        Picker::new(label, items, false, "No matching fonts").with_value(current)
+        Picker::new(hint, items, false, "No matching fonts").with_value(current)
     }
 
     /// A key press in the settings editor.

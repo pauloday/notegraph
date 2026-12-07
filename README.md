@@ -71,8 +71,9 @@ file, created if missing), by default
   solid blue border beside the gutter. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
-- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
-  New note, Index (pages by last edit), Open… (another canvas file),
+- Right-click for the menu: +Note, Map and Index (pages by last edit)
+  in its top row, Cut, Copy, Paste, Delete (with confirmation), Open…
+  (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as
   its dashes beside its section and its line on the map.
@@ -89,7 +90,8 @@ file, created if missing), by default
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
   `dim_others` and `vim` (click a value to switch it), `wallpaper` (the
   map's background, in the spirit of old tiled desktops: `starfield`
-  (the default), `weave`, `stone`, `bubbles`, `arcs`, `granite`,
+  (the default, a fresh stretch each time the map opens), `weave`,
+  `bubbles`, `arcs`, `granite`,
   `static` or the old `stipple`; click it to pick one, or use
   "Background…" in the map's right-click menu), `border_width`, eight
   theme colors and six canvas colors (`color_1` to `color_6`), related

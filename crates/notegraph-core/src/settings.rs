@@ -274,8 +274,8 @@ fn groups() -> Vec<Group> {
             vec![vec![Some(DIM_OTHERS), Some(VIM)]],
         ),
         (
-            "The map's background: stipple, weave, stone, bubbles, arcs,\n\
-             starfield, granite or static; click the value to pick one.\n",
+            "The map's background: stipple, weave, bubbles, arcs, starfield,\n\
+             granite or static; click the value to pick one.\n",
             one(WALLPAPER),
         ),
         (
@@ -652,8 +652,6 @@ pub enum Wallpaper {
     Stipple,
     /// Woven strands, each square turned its own way.
     Weave,
-    /// Cobbles of carved stone with lit and shaded edges.
-    Stone,
     /// Scattered bubbles with a highlight.
     Bubbles,
     /// Quarter-circle tiles, each turned at random, joining into
@@ -671,10 +669,9 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 8] = [
+    pub const ALL: [Wallpaper; 7] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
-        Wallpaper::Stone,
         Wallpaper::Bubbles,
         Wallpaper::Arcs,
         Wallpaper::Starfield,
@@ -685,7 +682,6 @@ impl Wallpaper {
     pub const NAMES: &'static [&'static str] = &[
         "stipple",
         "weave",
-        "stone",
         "bubbles",
         "arcs",
         "starfield",
@@ -1332,9 +1328,11 @@ mod tests {
             "unknown names are ignored"
         );
         assert_eq!(Wallpaper::default(), Wallpaper::Starfield);
-        values.insert(WALLPAPER.into(), "sandstone".into());
-        let settings = Settings::from_values(&values, &Values::new());
-        assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
+        for dropped in ["sandstone", "stone"] {
+            values.insert(WALLPAPER.into(), dropped.into());
+            let settings = Settings::from_values(&values, &Values::new());
+            assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
+        }
     }
 
     #[test]

@@ -2,10 +2,10 @@
 //! the searchable picker, the settings editor and the status message.
 
 use notegraph_core::fuzzy;
-use notegraph_core::{EditCommand, Motion, NodeId, TextBuffer, Theme};
+use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 
 use crate::canvas::Canvas;
-use crate::editor::{LineStyle, TextArea, TextLayout};
+use crate::editor::{Face, LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect, DASH, PADDING};
 
@@ -51,17 +51,9 @@ pub enum MenuAction {
     Help,
     /// The same for the link the menu was opened on.
     LinkColor(Option<u8>),
-    /// Centre the map on a note.
-    Centre(NodeId),
     /// Pick the map's background from a list.
     Background,
 }
-
-/// Notes listed in the map background's menu, most recently edited
-/// first; the rest are in the index.
-pub const MAP_MENU_NOTES: usize = 10;
-/// Characters of a note's title shown in that list.
-const MAP_MENU_TITLE: usize = 30;
 
 /// "Delete “title”…", naming the note it deletes.
 fn delete_item(title: Option<&str>) -> Entry {
@@ -209,6 +201,7 @@ impl Menu {
         };
         let mut entries = vec![
             Entry::Items(vec![
+                command("+Note", "", MenuAction::NewNote, true),
                 command("Map", "", MenuAction::Map, true),
                 command("Index", "", MenuAction::Index, true),
             ]),
@@ -235,7 +228,6 @@ impl Menu {
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
-            item("New note", "", MenuAction::NewNote, true),
             item("Open…", "", MenuAction::Open, true),
             item("Help", "", MenuAction::Help, true),
             item("Settings", "", MenuAction::Settings, true),
@@ -271,8 +263,8 @@ impl Menu {
         }
     }
 
-    /// The canvas view's menu on a note or label: find a note, recolor
-    /// the one under the pointer, start one, open a file, pick the
+    /// The canvas view's menu: start a note, find one, recolor the note
+    /// or label under the pointer, open a file, pick the
     /// background or change the settings.
     pub fn map(
         colors: &ColorChoices,
@@ -282,75 +274,31 @@ impl Menu {
         height: f32,
         m: &Metrics,
     ) -> Self {
-        let item = |label: &str, action| {
-            Entry::Items(vec![Item {
-                label: label.to_owned(),
-                hint: "",
-                action,
-                enabled: true,
-                swatch: None,
-            }])
+        let command = |label: &str, action| Item {
+            label: label.to_owned(),
+            hint: "",
+            action,
+            enabled: true,
+            swatch: None,
         };
-        let mut entries = vec![item("Index", MenuAction::Index), Entry::Separator];
+        let item = |label: &str, action| Entry::Items(vec![command(label, action)]);
+        let mut entries = vec![
+            Entry::Items(vec![
+                command("+Note", MenuAction::NewNote),
+                command("Index", MenuAction::Index),
+            ]),
+            Entry::Separator,
+        ];
         let colors = colors.rows();
         if !colors.is_empty() {
             entries.extend(colors);
             entries.push(Entry::Separator);
         }
         entries.extend([
-            item("New note", MenuAction::NewNote),
             item("Open…", MenuAction::Open),
             item("Background…", MenuAction::Background),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
-        ]);
-        Self::place(entries, x, y, width, height, m)
-    }
-
-    /// The canvas background's menu: the most recently edited `notes`
-    /// (id and title), like the index, to centre the map on, then
-    /// "Index" for the rest and the file commands.
-    pub fn map_background(
-        notes: &[(NodeId, String)],
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        m: &Metrics,
-    ) -> Self {
-        let item = |label: String, action| {
-            Entry::Items(vec![Item {
-                label,
-                hint: "",
-                action,
-                enabled: true,
-                swatch: None,
-            }])
-        };
-        let mut entries: Vec<Entry> = notes
-            .iter()
-            .take(MAP_MENU_NOTES)
-            .map(|(id, title)| {
-                let title = match title.trim() {
-                    "" => "Untitled",
-                    title => title,
-                };
-                item(
-                    truncate(title, MAP_MENU_TITLE),
-                    MenuAction::Centre(id.clone()),
-                )
-            })
-            .collect();
-        if !entries.is_empty() {
-            entries.push(Entry::Separator);
-        }
-        entries.extend([
-            item("Index".into(), MenuAction::Index),
-            item("New note".into(), MenuAction::NewNote),
-            item("Open…".into(), MenuAction::Open),
-            item("Background…".into(), MenuAction::Background),
-            item("Help".into(), MenuAction::Help),
-            item("Settings".into(), MenuAction::Settings),
         ]);
         Self::place(entries, x, y, width, height, m)
     }
@@ -584,7 +532,8 @@ impl PickItem {
 /// in the top (or selected) suggestion, Enter chooses.
 #[derive(Debug, Clone)]
 pub struct Picker {
-    label: &'static str,
+    /// What to type, in italics in the empty field.
+    hint: &'static str,
     input: TextBuffer,
     items: Vec<PickItem>,
     /// Indices into `items` that match the input, best first.
@@ -598,8 +547,6 @@ pub struct Picker {
     free_text: bool,
     /// Shown instead of the list when nothing matches.
     no_match: &'static str,
-    /// Shown, dim in the info face, in the empty field (instead of a label).
-    placeholder: Option<&'static str>,
     /// Before the typed text when it matches nothing: what Enter does.
     new_text: &'static str,
 }
@@ -642,13 +589,13 @@ impl Picker {
 
 impl Picker {
     pub fn new(
-        label: &'static str,
+        hint: &'static str,
         items: Vec<PickItem>,
         free_text: bool,
         no_match: &'static str,
     ) -> Self {
         let mut picker = Self {
-            label,
+            hint,
             input: TextBuffer::new(),
             items,
             matches: Vec::new(),
@@ -657,17 +604,10 @@ impl Picker {
             scroll: 0,
             free_text,
             no_match,
-            placeholder: None,
             new_text: "Enter adds",
         };
         picker.refilter();
         picker
-    }
-
-    /// This picker with `text` shown in the empty field.
-    pub fn with_placeholder(mut self, text: &'static str) -> Self {
-        self.placeholder = Some(text);
-        self
     }
 
     /// This picker saying `text` before typed text that matches nothing.
@@ -944,34 +884,18 @@ impl Picker {
         canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
-        let color = theme.dim.0;
-        draw_chars(
-            canvas,
-            &mut fonts.regular,
-            m,
-            self.label,
-            field.x + pad,
-            text_top,
-            color,
-        );
-        let text_x = match self.label.chars().count() {
-            0 => field.x + pad,
-            n => field.x + pad + (n + 1) as f32 * m.advance(),
-        };
-        if let Some(placeholder) = self.placeholder.filter(|_| self.text().is_empty()) {
+        let text_x = field.x + pad;
+        if !self.hint.is_empty() && self.text().is_empty() {
             let max = ((field.right() - pad - text_x) / m.advance()).max(1.0) as usize;
-            let text = truncate(placeholder, max);
             // Just after the cursor, so the cursor stays visible.
-            let x = text_x + m.px(3.0);
-            draw_link(
+            draw_chars(
                 canvas,
-                &mut fonts.info,
+                fonts.face(Face::Italic),
                 m,
-                &text,
-                x,
+                &truncate(self.hint, max),
+                text_x + m.px(3.0),
                 text_top,
                 theme.dim.0,
-                false,
             );
         }
         canvas.reset_clip();
@@ -1162,7 +1086,7 @@ mod tests {
     #[test]
     fn a_picker_previews_the_hovered_entry_else_the_selected_one() {
         let items = ["a", "b", "c"].map(PickItem::plain).to_vec();
-        let mut picker = Picker::new("Pick:", items, false, "None").with_value("b");
+        let mut picker = Picker::new("pick one", items, false, "None").with_value("b");
         assert_eq!(picker.previewed().as_deref(), Some("b"));
         picker.set_hover(Some(2));
         assert_eq!(picker.previewed().as_deref(), Some("c"));
@@ -1180,13 +1104,13 @@ mod tests {
         assert_eq!(
             actions,
             [
+                MenuAction::NewNote,
                 MenuAction::Map,
                 MenuAction::Index,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
                 MenuAction::DeleteNote,
-                MenuAction::NewNote,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -1206,7 +1130,7 @@ mod tests {
         };
         let table = actions(Some((0, 2)));
         assert_eq!(
-            table[5..9],
+            table[6..10],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -1233,7 +1157,7 @@ mod tests {
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(4));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(5));
         assert_eq!(
             menu.item_at(x, entry_y(&menu, 5, &m), &m),
             None,
@@ -1243,18 +1167,27 @@ mod tests {
     }
 
     #[test]
-    fn map_and_index_share_the_top_row() {
+    fn new_note_map_and_index_share_the_top_row() {
         let m = metrics();
         let menu = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         let y = entry_y(&menu, 0, &m);
         let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
-        let map = menu.item_at(at_col(1.0), y, &m);
-        assert_eq!(map.and_then(|i| menu.action(i)), Some(MenuAction::Map));
-        // "Map | Index": Index starts at column 6.
-        let index = menu.item_at(at_col(7.0), y, &m);
-        assert_eq!(index.and_then(|i| menu.action(i)), Some(MenuAction::Index));
-        let near_bar = menu.item_at(at_col(4.0), y, &m);
-        assert_eq!(near_bar, map, "the bar's left half is Map's");
+        let action = |col| {
+            menu.item_at(at_col(col), y, &m)
+                .and_then(|i| menu.action(i))
+        };
+        // "+Note | Map | Index": Map starts at column 8, Index at 14.
+        assert_eq!(action(1.0), Some(MenuAction::NewNote));
+        assert_eq!(action(9.0), Some(MenuAction::Map));
+        assert_eq!(action(15.0), Some(MenuAction::Index));
+        assert_eq!(
+            action(12.0),
+            Some(MenuAction::Map),
+            "the bar's left half is Map's"
+        );
+        let map = Menu::map(&ColorChoices::default(), 0.0, 0.0, 800.0, 600.0, &m);
+        let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
+        assert_eq!(first_row.len(), 2, "+Note | Index on the map");
     }
 
     #[test]
@@ -1269,39 +1202,16 @@ mod tests {
         assert_eq!(
             actions(&menu),
             [
-                MenuAction::Index,
                 MenuAction::NewNote,
+                MenuAction::Index,
                 MenuAction::Open,
                 MenuAction::Background,
                 MenuAction::Help,
                 MenuAction::Settings,
             ]
         );
-        let background = Menu::map_background(&[], 0.0, 0.0, 800.0, 600.0, &m);
-        assert_eq!(actions(&background), actions(&menu));
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
-    }
-
-    #[test]
-    fn the_map_backgrounds_menu_lists_recent_notes_to_centre_on() {
-        let m = metrics();
-        let notes: Vec<(NodeId, String)> = (0..14)
-            .map(|i| (NodeId::generate(), format!("Note {i}")))
-            .chain([(NodeId::generate(), "  ".into())])
-            .collect();
-        let menu = Menu::map_background(&notes, 0.0, 0.0, 800.0, 900.0, &m);
-        let actions: Vec<_> = (0..menu.commands().count())
-            .filter_map(|i| menu.action(i))
-            .collect();
-        assert_eq!(actions.len(), MAP_MENU_NOTES + 6);
-        assert_eq!(actions[0], MenuAction::Centre(notes[0].0.clone()));
-        assert_eq!(actions[MAP_MENU_NOTES], MenuAction::Index);
-        let (_, first, _) = menu.commands().next().unwrap();
-        assert_eq!(first.label, "Note 0");
-        let few = Menu::map_background(&notes[14..], 0.0, 0.0, 800.0, 600.0, &m);
-        let (_, blank, _) = few.commands().next().unwrap();
-        assert_eq!(blank.label, "Untitled");
     }
 
     #[test]
@@ -1375,7 +1285,7 @@ mod tests {
         .into_iter()
         .map(PickItem::plain)
         .collect();
-        Picker::new("Font:", items, false, "No matching fonts")
+        Picker::new("choose the font", items, false, "No matching fonts")
     }
 
     fn labels(picker: &Picker) -> Vec<String> {
@@ -1450,7 +1360,7 @@ mod tests {
         let items: Vec<_> = (0..30)
             .map(|i| PickItem::plain(format!("item {i:02}")))
             .collect();
-        let mut picker = Picker::new("Pick:", items.clone(), false, "");
+        let mut picker = Picker::new("pick one", items.clone(), false, "");
         let (w, h) = (800.0, 600.0);
         let (_, list) = picker.rects(w, h, &m);
         let first_row = list.y + m.px(MENU_PAD_Y) + 1.0;
@@ -1465,7 +1375,7 @@ mod tests {
             Some(30 - PICKER_ROWS)
         );
         // Moving the selection keeps it in view.
-        let mut picker = Picker::new("Pick:", items, false, "");
+        let mut picker = Picker::new("pick one", items, false, "");
         for _ in 0..12 {
             picker.apply(EditCommand::Move(Motion::Down));
         }

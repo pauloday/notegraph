@@ -156,6 +156,9 @@ pub struct App {
     map: Option<GraphView>,
     /// The note being typed into in the canvas view.
     map_note: Option<NodeId>,
+    /// The canvas view's note is only selected, not typed into, until a
+    /// click on its text or Enter: so a new note starts.
+    map_selected: bool,
     /// When the last left click on a note in the canvas view was, and
     /// the note, to detect double-clicks.
     map_last_click: Option<(Instant, NodeId)>,
@@ -252,6 +255,7 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            map_selected: false,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -405,7 +409,7 @@ impl App {
             let editing = Editing {
                 note: self.map_note.as_ref(),
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
-                cursor,
+                cursor: cursor && !self.map_selected,
                 wallpaper: Some(&self.wallpaper),
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
@@ -902,6 +906,7 @@ impl App {
         view.align(&self.scene(), &page, line, (x, y));
         self.mode = Mode::Graph(view);
         self.map_note = Some(page);
+        self.map_selected = false;
         self.drag = Some(Target::Pan(x, y));
         self.set_cursor_icon(CursorIcon::Grabbing);
         self.blink.restart(now);
@@ -1008,6 +1013,7 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        self.map_selected = false;
         let editing = self.label.as_ref().map(|(link, _)| *link);
         let (hit, clicked) = {
             let scene = self.scene();
@@ -1395,6 +1401,10 @@ impl App {
                 } else if let Some(id) = self.map_note.clone() {
                     if escape {
                         self.map_note = None;
+                        self.map_selected = false;
+                    } else if self.map_selected {
+                        // Enter starts typing into the selected note.
+                        self.map_selected = !enter;
                     } else if !view.reflowed() {
                         self.map_key(&id, view.columns(&self.scene()), event, now);
                     }
