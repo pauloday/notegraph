@@ -276,8 +276,8 @@ fn groups() -> Vec<Group> {
             vec![vec![Some(DIM_OTHERS), Some(VIM)]],
         ),
         (
-            "The map's background: stipple, sandstone, weave, stone, bubbles,\n\
-             arcs, starfield, granite or static; click the value for the next.\n",
+            "The map's background: stipple, weave, stone, bubbles, arcs,\n\
+             starfield, granite or static; click the value for the next.\n",
             one(WALLPAPER),
         ),
         (
@@ -658,9 +658,6 @@ pub fn align(lines: &[String], cursor: Option<Cursor>) -> (Vec<String>, Option<C
 pub enum Wallpaper {
     /// Scattered dots, lines and rings in five colors.
     Stipple,
-    /// Dithered, cloudy grain.
-    #[default]
-    Sandstone,
     /// Woven strands, each square turned its own way.
     Weave,
     /// Cobbles of carved stone with lit and shaded edges.
@@ -670,7 +667,9 @@ pub enum Wallpaper {
     /// Quarter-circle tiles, each turned at random, joining into
     /// meandering lines.
     Arcs,
-    /// Stars of the background color on a sky of the text color.
+    /// Stars of the background color, of many sizes, on a sky of the
+    /// text color.
+    #[default]
     Starfield,
     /// Dense speckled grains with a few flecks of the selection color.
     Granite,
@@ -680,9 +679,8 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 9] = [
+    pub const ALL: [Wallpaper; 8] = [
         Wallpaper::Stipple,
-        Wallpaper::Sandstone,
         Wallpaper::Weave,
         Wallpaper::Stone,
         Wallpaper::Bubbles,
@@ -694,7 +692,6 @@ impl Wallpaper {
     /// The setting's values, in [`Wallpaper::ALL`] order.
     pub const NAMES: &'static [&'static str] = &[
         "stipple",
-        "sandstone",
         "weave",
         "stone",
         "bubbles",
@@ -1327,7 +1324,7 @@ mod tests {
     #[test]
     fn a_choice_setting_cycles_through_its_names_by_click() {
         let kind = kind_of(WALLPAPER).unwrap();
-        assert_eq!(kind.next("stipple").as_deref(), Some("sandstone"));
+        assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(
             kind.next("static").as_deref(),
@@ -1351,6 +1348,10 @@ mod tests {
             Wallpaper::default(),
             "unknown names are ignored"
         );
+        assert_eq!(Wallpaper::default(), Wallpaper::Starfield);
+        values.insert(WALLPAPER.into(), "sandstone".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
     }
 
     #[test]

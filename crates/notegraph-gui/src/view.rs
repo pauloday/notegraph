@@ -2925,7 +2925,7 @@ mod tests {
     }
 
     #[test]
-    fn zoomed_out_notes_stripe_every_other_paragraph() {
+    fn zoomed_out_notes_are_not_striped() {
         let (doc, root, _) = linked_document(&["first", "second", "third"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2961,7 +2961,7 @@ mod tests {
         view.zoom_at(&scene, 0.7, (0.0, 0.0));
         assert_eq!(draw(&view, &mut fonts), (false, false), "text shrinks");
         view.zoom_at(&scene, 0.8, (0.0, 0.0));
-        assert_eq!(draw(&view, &mut fonts), (false, true), "reflowed");
+        assert_eq!(draw(&view, &mut fonts), (false, false), "reflowed");
     }
 
     #[test]
@@ -3147,6 +3147,26 @@ mod tests {
             h: main.h,
         };
         assert!(any_in(&pixels, scene.width, gap, theme.selection.0), "link");
+        // In dashes, between the link's own color.
+        assert!(any_in(&pixels, scene.width, gap, theme.info.0), "dashed");
+
+        // Zoomed out the note stays selected.
+        let mut view = view;
+        view.zoom_at(&scene, 0.3, (0.0, 0.0));
+        assert!(view.reflowed());
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &editing,
+        );
+        let frame = view.nodes(&scene)[1].rect;
+        let edge = Rect { w: 1.0, ..frame };
+        assert!(
+            any_in(&pixels, scene.width, edge, theme.selection.0),
+            "zoomed out"
+        );
     }
 
     #[test]
