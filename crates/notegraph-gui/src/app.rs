@@ -40,7 +40,7 @@ use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
 use crate::view::{
-    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen,
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen, Side,
 };
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
@@ -166,6 +166,9 @@ pub struct App {
     /// note, and whether it was not being typed into before, to detect
     /// double-clicks.
     map_last_click: Option<(Instant, NodeId, bool)>,
+    /// When the last left click on a note in the right panel was, and
+    /// the note, to detect double-clicks that open it.
+    note_last_click: Option<(Instant, NodeId)>,
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
@@ -259,6 +262,7 @@ impl App {
             map: None,
             map_note: None,
             map_last_click: None,
+            note_last_click: None,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -816,6 +820,9 @@ impl App {
     fn click(&mut self, now: Instant) {
         let (x, y) = self.pointer_xy();
         let hit = self.screen.hit(&self.scene(), x, y);
+        if self.double_click_section(&hit, now) {
+            return;
+        }
         if !matches!(hit, Hit::Label { .. } | Hit::Scrollbar(..)) {
             self.leave_label();
         }
@@ -842,6 +849,73 @@ impl App {
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Nothing => self.after_input(now),
         }
+    }
+
+    /// Opens the note in the right panel that `hit` is on in the main
+    /// panel, if this click completes a double-click on it. Returns
+    /// whether it did.
+    fn double_click_section(&mut self, hit: &Hit, now: Instant) -> bool {
+        let in_section = matches!(
+            hit,
+            Hit::Section(_)
+                | Hit::Text {
+                    pane: Pane::Section,
+                    ..
+                }
+                | Hit::Band {
+                    side: Side::Section,
+                    ..
+                }
+        );
+        let primary = self.workspace.primary().cloned();
+        let page = in_section
+            .then(|| self.paragraph_at(hit).map(|(page, _)| page))
+            .flatten()
+            .filter(|page| Some(page) != primary.as_ref());
+        let first = self.note_last_click.take();
+        let Some(page) = page else {
+            return false;
+        };
+        if first.is_some_and(|(at, p)| now - at < DOUBLE_CLICK && p == page) {
+            self.leave_label();
+            self.open_page(&page, now);
+            self.last_click = None;
+            self.drag = None;
+            self.request_redraw();
+            return true;
+        }
+        self.note_last_click = Some((now, page));
+        false
+    }
+
+    /// A middle-button press in the editors: switches to the canvas view
+    /// on the note under the pointer, typing into it, placed so the text
+    /// under the pointer stays there, and pans while the button is held.
+    fn middle_press(&mut self, now: Instant) {
+        let (x, y) = self.pointer_xy();
+        let hit = self.screen.hit(&self.scene(), x, y);
+        let Some((page, line)) = self.paragraph_at(&hit) else {
+            return;
+        };
+        let cursor = match hit {
+            Hit::Text { cursor, .. } => cursor,
+            _ => Cursor { line, col: 0 },
+        };
+        self.leave_label();
+        if self.workspace.primary() != Some(&page) {
+            self.open_page(&page, now);
+        }
+        if let (Hit::Text { .. }, Some(p)) = (&hit, self.file.document.page_mut(&page)) {
+            p.move_to(cursor, false);
+        }
+        let mut view = GraphView::new(&self.scene());
+        view.align(&self.scene(), &page, cursor, (x, y));
+        self.mode = Mode::Graph(view);
+        self.map_note = Some(page);
+        self.drag = Some(Target::Pan(x, y));
+        self.set_cursor_icon(CursorIcon::Grabbing);
+        self.blink.restart(now);
+        self.request_redraw();
     }
 
     fn mods(&self) -> Mods {
@@ -1496,6 +1570,9 @@ impl ApplicationHandler<UserEvent> for App {
                 MouseButton::Middle if matches!(self.mode, Mode::Graph(_)) => {
                     let (x, y) = self.pointer_xy();
                     self.drag = Some(Target::Pan(x, y));
+                }
+                MouseButton::Middle if matches!(self.mode, Mode::Normal) => {
+                    self.middle_press(now);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
                     self.open_map_menu();
