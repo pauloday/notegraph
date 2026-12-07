@@ -20,6 +20,7 @@ mod settings_view;
 mod storage;
 mod text;
 mod view;
+mod wallpaper;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

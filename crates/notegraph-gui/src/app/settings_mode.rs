@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{
-    default_settings, store, view_text, Scope, Values, INFO_FONT, INFO_STYLE,
+    default_settings, kind_of, store, view_text, Scope, Values, INFO_FONT, INFO_STYLE,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -235,8 +235,10 @@ impl App {
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
                 SettingsHit::Toggle(name) => {
-                    let on = editor.value(name).trim() == "true";
-                    self.set_setting(&mut editor, name, if on { "false" } else { "true" });
+                    let next = kind_of(name).and_then(|kind| kind.next(&editor.value(name)));
+                    if let Some(next) = next {
+                        self.set_setting(&mut editor, name, &next);
+                    }
                 }
                 SettingsHit::Reset => {
                     let lines = vec!["Reset all settings to their defaults?".to_owned()];

@@ -34,6 +34,11 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// The canvas's width and height, in pixels.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
     /// Limits drawing to the given rectangle (within the canvas).
     pub fn set_clip(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.clip = (0, 0, self.width, self.height);
@@ -57,6 +62,41 @@ impl<'a> Canvas<'a> {
         };
         for row in y0..y1 {
             self.pixels[row * self.width + x0..row * self.width + x1].fill(color);
+        }
+    }
+
+    /// Paints everything inside the clip in squares of `size` pixels laid
+    /// from `origin`: square (`tx`, `ty`), counted from the one whose
+    /// top-left corner is `origin`, takes `texel(tx, ty)`, called once per
+    /// square drawn.
+    pub fn fill_texels(
+        &mut self,
+        size: i32,
+        origin: (i32, i32),
+        mut texel: impl FnMut(i64, i64) -> Rgb,
+    ) {
+        let size = size.max(1) as i64;
+        let (x0, y0, x1, y1) = self.clip;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let index = |p: usize, o: i32| (p as i64 - o as i64).div_euclid(size);
+        let (first_tx, last_tx) = (index(x0, origin.0), index(x1 - 1, origin.0));
+        let mut colors = Vec::with_capacity((last_tx - first_tx + 1) as usize);
+        let mut y = y0;
+        while y < y1 {
+            let ty = index(y, origin.1);
+            // The pixel rows of this square's row, within the clip.
+            let end = ((origin.1 as i64 + (ty + 1) * size) as usize).min(y1);
+            colors.clear();
+            colors.extend((first_tx..=last_tx).map(|tx| texel(tx, ty)));
+            for row in y..end {
+                let line = &mut self.pixels[row * self.width..(row + 1) * self.width];
+                for (x, pixel) in line.iter_mut().enumerate().take(x1).skip(x0) {
+                    *pixel = colors[(index(x, origin.0) - first_tx) as usize];
+                }
+            }
+            y = end;
         }
     }
 
@@ -169,6 +209,24 @@ mod tests {
 
     const WHITE: Rgb = rgb(255, 255, 255);
     const BLACK: Rgb = rgb(0, 0, 0);
+
+    #[test]
+    fn texels_fill_squares_from_the_origin_within_the_clip() {
+        let mut pixels = vec![0; 5 * 3];
+        let mut canvas = Canvas::new(&mut pixels, 5, 3);
+        canvas.set_clip(0, 0, 4, 3);
+        let mut calls = 0;
+        canvas.fill_texels(2, (1, -1), |tx, ty| {
+            calls += 1;
+            (10 * (ty + 5) + tx + 5) as Rgb
+        });
+        // Columns: x 0 is square -1, x 1-2 square 0, x 3-4 square 1;
+        // rows: y 0 is square 0, y 1-2 square 1. Column 4 is clipped.
+        assert_eq!(&pixels[..5], &[54, 55, 55, 56, 0]);
+        assert_eq!(&pixels[5..10], &[64, 65, 65, 66, 0]);
+        assert_eq!(&pixels[10..], &[64, 65, 65, 66, 0]);
+        assert_eq!(calls, 6, "once per square drawn");
+    }
 
     #[test]
     fn rgb_packs_channels() {

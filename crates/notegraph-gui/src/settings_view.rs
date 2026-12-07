@@ -330,7 +330,7 @@ impl SettingsEditor {
                         value_x,
                         row_top,
                     )),
-                    Kind::Bool => value_links.push((
+                    Kind::Bool | Kind::Choice(_) => value_links.push((
                         SettingsHit::Toggle(s.name),
                         s.value.to_owned(),
                         value_x,

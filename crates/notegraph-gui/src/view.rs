@@ -932,6 +932,8 @@ pub struct Scene<'a> {
     /// The vim mode's letter, shown at the foot of the gutter; `None`
     /// without vim keys.
     pub vim: Option<char>,
+    /// The map's background texture.
+    pub wallpaper: notegraph_core::settings::Wallpaper,
 }
 
 impl Scene<'_> {
@@ -2701,6 +2703,7 @@ mod tests {
             label_edit: None,
             dim_others: false,
             vim: None,
+            wallpaper: notegraph_core::settings::Wallpaper::Stipple,
         }
     }
 

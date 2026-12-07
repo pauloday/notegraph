@@ -84,7 +84,10 @@ file, created if missing), by default
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
-  `dim_others` and `vim` (click a value to switch it), `border_width`, eight
+  `dim_others` and `vim` (click a value to switch it), `wallpaper` (the
+  map's background, in the spirit of old tiled desktops: `sandstone`,
+  `weave`, `stone`, `bubbles`, `arcs` or the old `stipple`; click it for
+  the next), `border_width`, eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
   settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to

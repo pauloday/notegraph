@@ -9,9 +9,11 @@
 //! of any title, the text shrinks again, down to [`MIN_FONT_SIZE`]. The
 //! view zooms with the wheel and pans by dragging; Esc leaves it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use notegraph_core::jsoncanvas::layout_with;
+use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
@@ -20,6 +22,7 @@ use crate::view::{
     border_width, draw_chars, draw_page, page_layout, summary_layout, truncate, Fonts, Metrics,
     Rect, Scene, DASH, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
 };
+use crate::wallpaper::{self, hash};
 
 /// Width of a note at full size, in logical pixels: wider than the file
 /// saves, so more of each paragraph fits.
@@ -122,6 +125,9 @@ pub struct Editing<'a> {
     pub label: Option<(LinkId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
     pub cursor: bool,
+    /// The background texture worked out so far, kept between frames;
+    /// without it the texture is worked out afresh.
+    pub wallpaper: Option<&'a RefCell<wallpaper::Cache>>,
 }
 
 /// What a click in the canvas view lands on.
@@ -471,7 +477,16 @@ impl GraphView {
         };
         let m = scene.metrics;
         canvas.clear(theme.surface.0);
-        draw_stipple(canvas, scene, self.origin);
+        match scene.wallpaper {
+            Wallpaper::Stipple => draw_stipple(canvas, scene, self.origin),
+            wallpaper => {
+                let texel = m.px(1.0).round().max(1.0) as i32;
+                let mut fresh = wallpaper::Cache::default();
+                let mut kept = editing.wallpaper.map(RefCell::borrow_mut);
+                let cache = kept.as_deref_mut().unwrap_or(&mut fresh);
+                wallpaper::draw(canvas, cache, wallpaper, scene.theme, texel, self.origin);
+            }
+        }
         let window = Rect {
             x: 0.0,
             y: 0.0,
@@ -952,15 +967,6 @@ fn dot_shape(bits: u64) -> &'static [(i32, i32)] {
 fn luminance(rgb: Rgb) -> f32 {
     let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-}
-
-/// A well-mixed number for grid cell (`i`, `j`).
-fn hash(i: i64, j: i64) -> u64 {
-    let mut z = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ (j as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 #[cfg(test)]
