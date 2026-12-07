@@ -7,6 +7,7 @@ mod links;
 mod settings_mode;
 mod vim_keys;
 
+use std::cell::RefCell;
 use std::error::Error;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,7 @@ use crate::text::FontError;
 use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Scene, Screen, Side,
 };
+use crate::wallpaper;
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 /// How long after the last change the file is saved.
@@ -199,6 +201,9 @@ pub struct App {
     label: Option<(LinkId, TextBuffer)>,
     /// The vim mode and half-typed command, while vim keys are on.
     vim: Vim,
+    /// The map's background texture as far as worked out, while the map
+    /// shows.
+    wallpaper: RefCell<wallpaper::Cache>,
     /// What the left button is dragging, while it is held.
     drag: Option<Target>,
     /// When and where the last left click placed the cursor, to detect
@@ -275,6 +280,7 @@ impl App {
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
+            wallpaper: RefCell::default(),
             drag: None,
             last_click: None,
             blink: Blink::new(Instant::now()),
@@ -434,15 +440,20 @@ impl App {
                 note: self.map_note.as_ref(),
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
+                wallpaper: Some(&self.wallpaper),
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
-        } else if !matches!(self.mode, Mode::Settings(_)) {
-            // Pickers and dialogs own the cursor while open.
-            let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
-            self.screen
-                .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
+        } else {
+            // The texture's memory goes with the map.
+            self.wallpaper.take();
+            if !matches!(self.mode, Mode::Settings(_)) {
+                // Pickers and dialogs own the cursor while open.
+                let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
+                self.screen
+                    .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
+            }
         }
         match &mut self.mode {
             Mode::Settings(editor) => {
@@ -1465,6 +1476,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         dim_others: parts.settings.dim_others,
         vim: parts.vim,
+        wallpaper: parts.settings.wallpaper,
     }
 }
 

@@ -346,6 +346,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
+  - `wallpaper` (`stipple`, `sandstone`, `weave`, `stone`, `bubbles` or
+    `arcs`, default `sandstone`): the map's background (see **Canvas
+    view**). Like true/false settings it is not typed: a click on its line
+    picks the next.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
@@ -445,9 +449,29 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 - **Canvas view (experimental).** "Map", first in the right-click menu
   (sharing its row with "Index", a bar between them), replaces the
-  window with the canvas: the surface color stippled with dots of
-  `important`, `info`, `border`, `selection` and `background`, a layer
-  per color on a grid fixed to the canvas (so it pans with it), drawn
+  window with the canvas, drawn on the wallpaper the `wallpaper`
+  setting picks (default `sandstone`). The textures are in the spirit of
+  old tiled desktop wallpapers: a pattern, randomized by a hash of where
+  it is, so it never visibly repeats. They are fixed to the canvas, so
+  they pan with it, and don't scale with zoom. Except stipple, each is
+  drawn in texels of one logical pixel (chunky on dense displays), only
+  in the theme's `surface`, `background` and `border` colors (never the
+  canvas colors), with 4×4 ordered dithering for the tones between:
+  - `sandstone`: smooth noise at three sizes, dithered: pale clouds and
+    grain, at most half-dithered so there are no solid blotches.
+  - `weave`: a basket weave of three-strand squares, across and down in
+    turn, each strand lit on one edge, shaded where it passes under, and
+    mottled by its own random amount.
+  - `stone`: cobbles, the cells of one random point per grid square
+    (Voronoi), grooved, with rims lit up and left and half shaded down
+    and right; some stones a dithered shade lighter or darker.
+  - `bubbles`: about half the squares of a 30-texel grid hold a bubble
+    of random size, ringed with a lit rim and a highlight.
+  - `arcs`: Truchet tiles, two quarter circles each, turned at random so
+    they join into winding grooves with a lit edge.
+  - `stipple`: the earlier texture, dots of `important`, `info`, `border`,
+  `selection` and `background`, a layer
+  per color on a grid fixed to the canvas, drawn
   from the color that stands out most from the surface to the one that
   stands out least, each over the last: the boldest layer is sparsest
   (a quarter of the base density), the faintest densest (one and a half
@@ -455,7 +479,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   layers draw dots of one pixel, two, three in an L or a 2×2 square; the
   third straight lines 1–20 px long at any angle, the fourth rings 1–20
   px across, the last both — mostly small, and fewer of them than dots,
-  for about the same ink. Notes keep the arrangement
+  for about the same ink.
+
+  The textures' tones (one byte a texel) are kept for the texels in view
+  while the map shows, so panning only works out the newly exposed ones,
+  and are dropped when it closes. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
   canvas unit to a logical pixel at full size, each note 560 wide (the

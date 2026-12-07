@@ -22,6 +22,7 @@ mod settings_view;
 mod storage;
 mod text;
 mod view;
+mod wallpaper;
 
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;

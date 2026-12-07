@@ -25,6 +25,7 @@ pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
 pub const VIM: &str = "vim";
+pub const WALLPAPER: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 
@@ -200,6 +201,8 @@ pub enum Kind {
     Style,
     /// `true` or `false`, switched by clicking the line.
     Bool,
+    /// One of these names, the next chosen by clicking the line.
+    Choice(&'static [&'static str]),
     Color,
 }
 
@@ -207,7 +210,24 @@ impl Kind {
     /// Whether the value is typed. Fonts are picked from a list, styles
     /// in a dialog and booleans switched by a click instead.
     pub fn is_typed(self) -> bool {
-        !matches!(self, Kind::Font | Kind::Style | Kind::Bool)
+        !matches!(
+            self,
+            Kind::Font | Kind::Style | Kind::Bool | Kind::Choice(_)
+        )
+    }
+
+    /// For a setting switched by a click, the value after `value`: the
+    /// other boolean, or the next choice (round to the first).
+    pub fn next(self, value: &str) -> Option<String> {
+        match self {
+            Kind::Bool => Some((value.trim() != "true").to_string()),
+            Kind::Choice(names) => {
+                let at = names.iter().position(|n| *n == value.trim());
+                let next = at.map_or(0, |i| (i + 1) % names.len());
+                names.get(next).map(|n| (*n).to_owned())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -221,6 +241,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (INFO_STYLE, Kind::Style),
         (DIM_OTHERS, Kind::Bool),
         (VIM, Kind::Bool),
+        (WALLPAPER, Kind::Choice(Wallpaper::NAMES)),
         (BORDER_WIDTH, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
     ];
@@ -255,6 +276,11 @@ fn groups() -> Vec<Group> {
             vec![vec![Some(DIM_OTHERS), Some(VIM)]],
         ),
         (
+            "The map's background: stipple, sandstone, weave, stone, bubbles or\n\
+             arcs; click the value for the next.\n",
+            one(WALLPAPER),
+        ),
+        (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
              pixels, 1 to 8.\n",
             one(BORDER_WIDTH),
@@ -285,6 +311,7 @@ fn default_value(name: &str) -> String {
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
         VIM => defaults.vim.to_string(),
+        WALLPAPER => defaults.wallpaper.name().to_owned(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
@@ -624,6 +651,51 @@ pub fn align(lines: &[String], cursor: Option<Cursor>) -> (Vec<String>, Option<C
     (out, new_cursor)
 }
 
+/// The texture the map's empty canvas is drawn with, in the theme's
+/// colors: patterns in the spirit of old tiled desktop wallpapers, each
+/// with enough randomness not to repeat visibly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Wallpaper {
+    /// Scattered dots, lines and rings in five colors.
+    Stipple,
+    /// Dithered, cloudy grain.
+    #[default]
+    Sandstone,
+    /// Woven strands, each square turned its own way.
+    Weave,
+    /// Cobbles of carved stone with lit and shaded edges.
+    Stone,
+    /// Scattered bubbles with a highlight.
+    Bubbles,
+    /// Quarter-circle tiles, each turned at random, joining into
+    /// meandering lines.
+    Arcs,
+}
+
+impl Wallpaper {
+    pub const ALL: [Wallpaper; 6] = [
+        Wallpaper::Stipple,
+        Wallpaper::Sandstone,
+        Wallpaper::Weave,
+        Wallpaper::Stone,
+        Wallpaper::Bubbles,
+        Wallpaper::Arcs,
+    ];
+    /// The setting's values, in [`Wallpaper::ALL`] order.
+    pub const NAMES: &'static [&'static str] =
+        &["stipple", "sandstone", "weave", "stone", "bubbles", "arcs"];
+
+    pub fn name(self) -> &'static str {
+        let i = Self::ALL.iter().position(|w| *w == self).unwrap_or(0);
+        Self::NAMES[i]
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let i = Self::NAMES.iter().position(|n| *n == text.trim())?;
+        Some(Self::ALL[i])
+    }
+}
+
 /// How link text is drawn, on top of the link font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextStyle {
@@ -688,6 +760,8 @@ pub struct Settings {
     pub dim_others: bool,
     /// Edit with vim keys, starting in normal mode.
     pub vim: bool,
+    /// The texture the map is drawn on.
+    pub wallpaper: Wallpaper,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
     /// Draw with the GPU instead of the CPU. The frontend reads this once
@@ -709,6 +783,7 @@ impl Default for Settings {
             },
             dim_others: true,
             vim: true,
+            wallpaper: Wallpaper::default(),
             border_width: 2.0,
             gpu_rendering: false,
             theme: Theme::default(),
@@ -766,6 +841,11 @@ impl Settings {
                 VIM => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.vim = on;
+                    }
+                }
+                WALLPAPER => {
+                    if let Some(wallpaper) = Wallpaper::parse(value) {
+                        settings.wallpaper = wallpaper;
                     }
                 }
                 BORDER_WIDTH => {
@@ -1226,6 +1306,30 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_setting_cycles_through_its_names_by_click() {
+        let kind = kind_of(WALLPAPER).unwrap();
+        assert_eq!(kind.next("stipple").as_deref(), Some("sandstone"));
+        assert_eq!(kind.next("arcs").as_deref(), Some("stipple"), "round again");
+        assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
+        assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
+        assert_eq!(Kind::Number.next("3"), None);
+        for wallpaper in Wallpaper::ALL {
+            assert_eq!(Wallpaper::parse(wallpaper.name()), Some(wallpaper));
+        }
+        let mut values = Values::new();
+        values.insert(WALLPAPER.into(), "weave".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        values.insert(WALLPAPER.into(), "plaid".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(
+            settings.wallpaper,
+            Wallpaper::default(),
+            "unknown names are ignored"
+        );
+    }
+
+    #[test]
     fn the_view_shows_stored_values_and_defaults_for_the_rest() {
         let values: Values = serde_json::from_value(serde_json::json!({
             "font_size": 20,
@@ -1323,6 +1427,7 @@ mod tests {
         let junk = default_settings(Scope::File).replace("dim_others: true", "dim_others: yes");
         assert!(parse(&junk).dim_others, "anything else is ignored");
         assert!(!Kind::Bool.is_typed());
+        assert!(!Kind::Choice(Wallpaper::NAMES).is_typed());
     }
 
     #[test]
