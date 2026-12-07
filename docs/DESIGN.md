@@ -375,9 +375,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     Enter adds a row below; Enter on an empty last row ends the table, the
     row becoming an empty paragraph. Enter before the first pipe splits
     as usual.
-  - Backspace at the start of a cell moves to the end of the previous one,
-    and Delete at the end of a cell's text to the start of the next, rather
-    than deleting pipes or padding. Up and Down step over the separator.
+  - Backspace and Delete never delete pipes or padding, nor join rows.
+    Backspace at the start of a cell moves to the end of the previous one,
+    and at the start of a row to the end of the row above, deleting the
+    row if it is empty; an empty header goes with its separator, leaving
+    an empty paragraph. So holding Backspace from the end of a table
+    deletes all of it. Delete at the end of a cell's text moves to the
+    start of the next, and does nothing at the end of a row. Up and Down
+    step over the separator.
   - Right-clicking a cell moves the cursor there (unless text is selected)
     and the menu offers Add row, Delete row, Add column and Delete column
     (not for the last column).

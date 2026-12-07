@@ -295,9 +295,13 @@ impl Page {
         self.preferred_column = None;
     }
 
-    /// Backspace at the start of a cell moves to the end of the previous
-    /// one (or before the row) rather than deleting a pipe or padding.
-    /// Returns whether it did.
+    /// Backspace in a table never deletes pipes or padding, nor joins
+    /// rows: at the start of a cell it moves to the end of the previous
+    /// cell, and at the start of a row to the end of the row above; there,
+    /// an empty row is deleted. Backspacing from the end of a table so
+    /// deletes it all: an empty header goes with its separator, leaving an
+    /// empty paragraph. Returns whether it did any of this; before the
+    /// first row, Backspace joins it to the paragraph above as usual.
     fn backspace_in_table(&mut self) -> bool {
         if self.buffer.selection().is_some() {
             return false;
@@ -306,15 +310,56 @@ impl Page {
             return false;
         };
         let line = self.cursor().line;
+        let range = self.table_at(line).expect("the cursor is in a table");
         let cells = table::cells(self.buffer.line(line));
         let col = match spot {
-            Spot::Cell(0, 0) => 0,
-            Spot::Cell(i, 0) => cells[i - 1].text.end,
+            Spot::Cell(i, 0) if i > 0 => cells[i - 1].text.end,
+            // A lone `|` has no cells yet: it is deleted as text.
+            Spot::After if cells.is_empty() => return false,
             Spot::After => cells.last().map_or(0, |c| c.text.end),
+            Spot::Before if line == range.start => return false,
+            Spot::Cell(0, 0) | Spot::Before => {
+                self.backspace_row(line, range);
+                return true;
+            }
             _ => return false,
         };
         self.set_cursor(Cursor { line, col });
         true
+    }
+
+    /// Backspace at the start of row `line` of table `range`.
+    fn backspace_row(&mut self, line: usize, range: Range<usize>) {
+        let buffer = &self.buffer;
+        let is_body = |l: usize| !table::is_separator(buffer.line(l));
+        let above = (range.start..line).rev().find(|&l| is_body(l));
+        let empty = table::cells(buffer.line(line))
+            .iter()
+            .all(|c| c.text.is_empty());
+        let others = range.clone().any(|l| l != line && is_body(l));
+        self.buffer.step(|b| match above {
+            Some(above) => {
+                if empty {
+                    b.remove_line(line);
+                }
+                let last = table::cells(b.line(above)).len().saturating_sub(1);
+                to_cell(b, above, last);
+            }
+            // The header, emptied last: the table goes.
+            None if empty && !others => {
+                // Every other line of the table goes, so the header ends
+                // up on the table's first.
+                let start = range.start;
+                for l in range.rev().filter(|&l| l != line) {
+                    b.remove_line(l);
+                }
+                let line = start;
+                b.set_line(line, String::new());
+                b.set_cursor(Cursor { line, col: 0 });
+            }
+            None => b.set_cursor(Cursor { line, col: 0 }),
+        });
+        self.preferred_column = None;
     }
 
     /// Delete at the end of a cell's text moves to the start of the next
@@ -323,9 +368,13 @@ impl Page {
         if self.buffer.selection().is_some() {
             return false;
         }
-        let Some(Spot::Cell(i, into)) = self.cell_spot() else {
-            return false;
+        let into = match self.cell_spot() {
+            Some(Spot::Cell(i, into)) => (i, into),
+            // At the end of a row: the next line is not joined to it.
+            Some(Spot::After) => return true,
+            _ => return false,
         };
+        let (i, into) = into;
         let line = self.cursor().line;
         let cells = table::cells(self.buffer.line(line));
         if into < cells[i].text.len() {
@@ -683,5 +732,42 @@ mod tests {
     fn table_rows_do_not_wrap() {
         let p = page("T", &["| a long row of text |"]);
         assert_eq!(p.rows(1, 5), vec![0..22; 1]);
+    }
+
+    #[test]
+    fn backspacing_through_a_table_deletes_it() {
+        let mut p = page("T", &["before"]);
+        p.set_cursor(at(1, 6));
+        typed(&mut p, "\n|Fruit|Qty\tApple\t3\tPear\t12");
+        let mut longest = p.buffer().text().chars().count();
+        for _ in 0..200 {
+            p.apply(EditCommand::Backspace, 90);
+            let len = p.buffer().text().chars().count();
+            assert!(len <= longest, "grew to {:?}", p.buffer().text());
+            longest = len;
+        }
+        assert_eq!(p.buffer().text(), "");
+
+        let mut lone = page("T", &[]);
+        lone.set_cursor(at(0, 1));
+        typed(&mut lone, "\n|\x08");
+        assert_eq!(lines(&lone), [""], "a lone pipe is deleted");
+    }
+
+    #[test]
+    fn backspace_at_a_row_start_goes_to_the_row_above() {
+        let mut p = page("T", &["| a   | b   |", "|-----|-----|", "| c   | d   |"]);
+        p.set_cursor(at(3, 2));
+        typed(&mut p, "\x08");
+        assert_eq!(p.cursor(), at(1, 9), "end of b, over the separator");
+        assert_eq!(lines(&p).len(), 3, "a row with text stays");
+    }
+
+    #[test]
+    fn delete_at_the_end_of_a_row_does_not_join_the_next() {
+        let mut p = page("T", &["| a   |", "| b   |"]);
+        p.set_cursor(at(1, 7));
+        p.apply(EditCommand::Delete, 90);
+        assert_eq!(lines(&p), ["| a   |", "| b   |"]);
     }
 }
