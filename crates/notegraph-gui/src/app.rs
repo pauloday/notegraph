@@ -1221,7 +1221,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        let height = self.window_size().1;
+        let size = self.window_size();
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
@@ -1242,7 +1242,7 @@ impl App {
                 } else {
                     rows
                 };
-                help.scroll(rows, height, &self.metrics);
+                help.scroll(rows, size, &self.metrics);
                 self.request_redraw();
                 return;
             }
@@ -1370,7 +1370,7 @@ impl App {
             Mode::Settings(editor) => self.settings_key(editor, event),
             Mode::Help(mut help) => {
                 // j, k and the arrows scroll it; any other key closes it.
-                let (_, height) = self.window_size();
+                let size = self.window_size();
                 let rows = match &event.logical_key {
                     Key::Named(NamedKey::ArrowDown) => 1,
                     Key::Named(NamedKey::ArrowUp) => -1,
@@ -1379,7 +1379,7 @@ impl App {
                     _ => 0,
                 };
                 if rows != 0 {
-                    help.scroll(rows, height, &self.metrics);
+                    help.scroll(rows, size, &self.metrics);
                     self.mode = Mode::Help(help);
                 }
             }
