@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use notegraph_core::jsoncanvas::{layout_with, NODE_WIDTH};
+use notegraph_core::jsoncanvas::layout_with;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
@@ -20,6 +20,10 @@ use crate::view::{
     border_width, draw_chars, draw_page, page_layout, summary_layout, truncate, Fonts, Metrics,
     Rect, Scene, DOT, LABEL_MAX_COLUMNS, LABEL_PAD, PADDING,
 };
+
+/// Width of a note at full size, in logical pixels: wider than the file
+/// saves, so more of each paragraph fits.
+const NODE_WIDTH: i64 = 560;
 
 /// Space between a note's frame and its text, in logical pixels.
 const NODE_PAD: f32 = 12.0;
@@ -83,9 +87,16 @@ pub struct Edge {
     pub label: String,
     /// Whether it touches the main note.
     pub primary: bool,
+    /// The notes at its two ends.
+    pub pages: [NodeId; 2],
 }
 
 impl Edge {
+    /// Whether one of its ends is note `page`.
+    pub fn touches(&self, page: &NodeId) -> bool {
+        self.pages.contains(page)
+    }
+
     /// The point `t` (0 to 1) along the curve.
     pub fn at(&self, t: f32) -> (f32, f32) {
         let [p0, p1, p2, p3] = self.points;
@@ -228,7 +239,7 @@ impl GraphView {
             .iter()
             .map(|(id, text)| (*id, text.height + 2.0 * pad))
             .collect();
-        let places = layout_with(scene.document, |page| {
+        let places = layout_with(scene.document, NODE_WIDTH, |page| {
             (heights[page.id()] / scale).ceil() as i64
         });
         scene
@@ -391,15 +402,17 @@ impl GraphView {
                     points: [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3],
                     label: link.label.trim().to_owned(),
                     primary: primary.is_some_and(|p| *p == a.page || *p == b.page),
+                    pages: [a.page.clone(), b.page.clone()],
                 })
             })
             .collect()
     }
 
     /// Paints the canvas over the whole window: the stippled surface, the
-    /// links, the notes over them, then the links' labels. The main note
-    /// is framed in the selection color, and its links are info; others
-    /// are dim. Zoomed out, dotted lines part a note's paragraphs.
+    /// links, the notes over them, then the links' labels. The note being
+    /// edited and its links are in the selection color, the main note and
+    /// its links info, and others dim; a label's text takes its link's
+    /// color. Zoomed out, dotted lines part a note's paragraphs.
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
         let theme = scene.theme;
         let tm = self.text_metrics(scene);
@@ -427,7 +440,15 @@ impl GraphView {
                 edge.label = buffer.text();
             }
         }
-        let edge_color = |e: &Edge| if e.primary { theme.info.0 } else { theme.dim.0 };
+        let edge_color = |e: &Edge| {
+            if editing.note.is_some_and(|n| e.touches(n)) {
+                theme.selection.0
+            } else if e.primary {
+                theme.info.0
+            } else {
+                theme.dim.0
+            }
+        };
         for edge in &edges {
             draw_curve(canvas, edge, border_width(m), edge_color(edge), &window);
         }
@@ -444,9 +465,9 @@ impl GraphView {
             };
             let edited = editing.note == Some(&node.page);
             let frame = if edited {
-                theme.info.0
-            } else if Some(&node.page) == primary.as_ref() {
                 theme.selection.0
+            } else if Some(&node.page) == primary.as_ref() {
+                theme.info.0
             } else {
                 theme.border.0
             };
@@ -497,7 +518,7 @@ impl GraphView {
                 &text,
                 x,
                 y,
-                theme.text.0,
+                edge_color(edge),
             );
             if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
                 if editing.cursor {

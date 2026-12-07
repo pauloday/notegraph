@@ -2690,7 +2690,7 @@ mod tests {
         let centre = linked.x + linked.w / 2.0;
         assert!((centre - 500.0).abs() <= 1.0, "{linked:?}");
         assert!(
-            any_in(&pixels, scene.width, edge, theme.selection.0),
+            any_in(&pixels, scene.width, edge, theme.info.0),
             "main framed"
         );
         assert!(
@@ -2807,7 +2807,7 @@ mod tests {
         };
         assert!(any_in(&pixels, scene.width, gap, theme.info.0), "curve");
         let label = label_rect(edge, &m);
-        assert!(any_in(&pixels, scene.width, label, theme.text.0), "label");
+        assert!(any_in(&pixels, scene.width, label, theme.info.0), "label");
     }
 
     #[test]
@@ -2877,7 +2877,7 @@ mod tests {
     }
 
     #[test]
-    fn the_note_typed_into_in_the_map_is_framed_in_info() {
+    fn the_note_typed_into_in_the_map_is_framed_in_the_selection_color() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2899,7 +2899,16 @@ mod tests {
         );
         let frame = view.nodes(&scene)[1].rect;
         let edge = Rect { w: 1.0, ..frame };
-        assert!(any_in(&pixels, scene.width, edge, theme.info.0));
+        assert!(any_in(&pixels, scene.width, edge, theme.selection.0));
+        // And so is its link to the main note.
+        let main = view.nodes(&scene)[0].rect;
+        let gap = Rect {
+            x: main.right() + 1.0,
+            y: main.y,
+            w: frame.x - main.right() - 2.0,
+            h: main.h,
+        };
+        assert!(any_in(&pixels, scene.width, gap, theme.selection.0), "link");
     }
 
     #[test]
