@@ -103,8 +103,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
 - **Borders.** The gutter, the top bar, the section headers (which run
-  across the right scrollbar's column from the gutter), the scrollbar
-  thumbs and a hovered gutter mark's tab are drawn as one surface shape.
+  across the right scrollbar's column from the gutter) and the scrollbar
+  thumbs are drawn as one surface shape.
   It is outlined once, `border_width` pixels thick (default 2) in
   `border`, wherever it meets the `background`, so parts that touch join
   without a seam or a doubled line: stacked headers, a header and the
@@ -134,11 +134,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     bridging blank lines in it but stopping at its last line of text.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
-  gutter, out through the edge strip and the scrollbar column as a tab,
-  and shows an info `+link` button there; clicking adds a link from that
-  paragraph (see *Add link* below). Marks never spill into the editors:
-  dotted `border` lines, as thick as the border, run from the tab across
-  the editor above and below a marked paragraph instead. Esc on a page
+  gutter and shows an info `+link` button there; clicking adds a link
+  from that paragraph (see *Add link* below). Marks stay inside the
+  gutter: dotted `border` lines, as thick as the border, run from the
+  gutter's edge across the scrollbar column and the editor above and
+  below a marked paragraph instead. Esc on a page
   that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values

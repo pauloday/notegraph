@@ -398,24 +398,13 @@ fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
     }
 }
 
-/// Where a mark is filled: its part of the gutter and the strip beside
-/// it, out through the scrollbar column on its side as a tab.
+/// Where a mark is filled: its part of the gutter, which it never
+/// leaves.
 fn mark_rect(layout: &Layout, mark: &Mark, m: &Metrics) -> Rect {
-    let part = gutter_part(layout.gutter, mark.side, m);
-    let (x0, x1) = match mark.side {
-        None | Some(Side::Main) => (layout.main_bar.x, part.right()),
-        Some(Side::Section) => (
-            part.x,
-            layout
-                .right_bar
-                .map_or(layout.gutter.right(), |b| b.right()),
-        ),
-    };
     Rect {
-        x: x0,
         y: mark.top,
-        w: x1 - x0,
         h: mark.bottom - mark.top,
+        ..gutter_part(layout.gutter, mark.side, m)
     }
 }
 
@@ -1695,7 +1684,7 @@ impl Screen {
         self.pins = pins;
         // Labels sit in the surface, so the outline goes over them.
         self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
-        self.draw_outline(canvas, scene, &layout, &marks);
+        self.draw_outline(canvas, scene, &layout);
         self.follow_cursor = false;
     }
 
@@ -1704,7 +1693,7 @@ impl Screen {
     /// the background (see [`Outline`]); along a linked end's span the
     /// outline beside the gutter is the info line, so it wraps around the
     /// main scrollbar's thumb where that joins the gutter.
-    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout, marks: &[Mark]) {
+    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout) {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut rects = vec![layout.gutter];
         rects.extend(layout.top);
@@ -1721,7 +1710,6 @@ impl Screen {
                     .map(|bar| bar.drawn_thumb(reach)),
             );
         }
-        rects.extend(marks.iter().map(|mark| mark_rect(layout, mark, m)));
         let bounds = Rect {
             x: 0.0,
             y: 0.0,
@@ -1810,23 +1798,23 @@ impl Screen {
             }
         }
         canvas.reset_clip();
-        // Dotted lines as thick as the border, from each mark's tab across
-        // its editor, level with the outline along the tab.
+        // Dotted lines as thick as the border, from the gutter's edge
+        // across the scrollbar column and the editor on the mark's side.
         let bw = border_width(m);
         let dot = m.px(DOT).max(bw) as i32;
         for mark in marks {
-            let tab = mark_rect(layout, mark, m);
             let across = match mark.side {
                 None | Some(Side::Main) => Some(Rect {
-                    w: tab.x - layout.main.x,
+                    w: gutter.x - layout.main.x,
                     ..layout.main
                 }),
                 Some(Side::Section) => self.frame(scene, Pane::Section).and_then(|f| {
                     let panel = layout.right?;
+                    let rows = f.clip.intersect(&panel);
                     Some(Rect {
-                        x: tab.right(),
-                        w: panel.right() - tab.right(),
-                        ..f.clip.intersect(&panel)
+                        x: gutter.right(),
+                        w: panel.right() - gutter.right(),
+                        ..rows
                     })
                 }),
             };
@@ -2757,20 +2745,27 @@ mod tests {
             at(gutter.x + edge + 1.0, y),
             theme.selection.0
         ));
-        // It runs out through the edge strip into the scrollbar column as a
-        // tab, inside the border there.
-        let bw = border_width(&m);
-        assert!(any_in(&pixels, w, at(gutter.x + 1.0, y), theme.selection.0));
-        // Mid-height, clear of its rounded corners.
-        let tab = at(layout.main_bar.x + bw + 1.0, (mark.top + mark.bottom) / 2.0);
-        assert!(any_in(&pixels, w, tab, theme.selection.0), "a tab");
+        // It stays inside the gutter: not in the edge strip, nor out in
+        // the scrollbar column.
+        assert!(!any_in(
+            &pixels,
+            w,
+            at(gutter.x + 1.0, y),
+            theme.selection.0
+        ));
+        let bar = Rect {
+            y: mark.top,
+            h: mark.bottom - mark.top,
+            ..layout.main_bar
+        };
+        assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
         assert!(!any_in(
             &pixels,
             w,
             at(gutter.right() - 2.0, y),
             theme.selection.0
         ));
-        // The marks stop at the tab: dotted lines bound them instead.
+        // Dotted lines bound them instead, out to the gutter's edge.
         let inside = Rect {
             y: mark.top + 2.0,
             h: mark.bottom - mark.top - 4.0,
@@ -2783,6 +2778,15 @@ mod tests {
             ..layout.main
         };
         assert!(any_in(&pixels, w, edge, theme.border.0), "dotted line");
+        let across_bar = Rect {
+            y: mark.top,
+            h: 1.0,
+            ..layout.main_bar
+        };
+        assert!(
+            any_in(&pixels, w, across_bar, theme.border.0),
+            "across the scrollbar column"
+        );
         assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
     }
 
