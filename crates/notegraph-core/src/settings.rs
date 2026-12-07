@@ -274,8 +274,8 @@ fn groups() -> Vec<Group> {
             vec![vec![Some(DIM_OTHERS), Some(VIM)]],
         ),
         (
-            "The map's background: stipple, sandstone, weave, stone, bubbles or\n\
-             arcs; click the value for the next.\n",
+            "The map's background: stipple, sandstone, weave, stone, bubbles,\n\
+             arcs, starfield, granite or static; click the value for the next.\n",
             one(WALLPAPER),
         ),
         (
@@ -662,20 +662,39 @@ pub enum Wallpaper {
     /// Quarter-circle tiles, each turned at random, joining into
     /// meandering lines.
     Arcs,
+    /// Stars of the background color on a sky of the text color.
+    Starfield,
+    /// Dense speckled grains with a few flecks of the selection color.
+    Granite,
+    /// Television snow with faint scanlines and a few streaks of the info
+    /// color.
+    Static,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 6] = [
+    pub const ALL: [Wallpaper; 9] = [
         Wallpaper::Stipple,
         Wallpaper::Sandstone,
         Wallpaper::Weave,
         Wallpaper::Stone,
         Wallpaper::Bubbles,
         Wallpaper::Arcs,
+        Wallpaper::Starfield,
+        Wallpaper::Granite,
+        Wallpaper::Static,
     ];
     /// The setting's values, in [`Wallpaper::ALL`] order.
-    pub const NAMES: &'static [&'static str] =
-        &["stipple", "sandstone", "weave", "stone", "bubbles", "arcs"];
+    pub const NAMES: &'static [&'static str] = &[
+        "stipple",
+        "sandstone",
+        "weave",
+        "stone",
+        "bubbles",
+        "arcs",
+        "starfield",
+        "granite",
+        "static",
+    ];
 
     pub fn name(self) -> &'static str {
         let i = Self::ALL.iter().position(|w| *w == self).unwrap_or(0);
@@ -1292,7 +1311,12 @@ mod tests {
     fn a_choice_setting_cycles_through_its_names_by_click() {
         let kind = kind_of(WALLPAPER).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("sandstone"));
-        assert_eq!(kind.next("arcs").as_deref(), Some("stipple"), "round again");
+        assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
+        assert_eq!(
+            kind.next("static").as_deref(),
+            Some("stipple"),
+            "round again"
+        );
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
         assert_eq!(Kind::Number.next("3"), None);

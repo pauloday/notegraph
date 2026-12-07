@@ -1,10 +1,12 @@
 //! The map's background textures, after the tiled desktop wallpapers of
-//! old: each a simple pattern (grain, weave, cobbles, bubbles, arcs) with
-//! enough randomness from a hash of where it is that it never visibly
-//! repeats. They are drawn on a grid of texels (a logical pixel each, so
-//! chunky on dense displays) fixed to the canvas, only in the theme's
-//! surface, background and border colors, with ordered dithering for the
-//! tones between.
+//! old: each a simple pattern (grain, weave, cobbles, bubbles, arcs,
+//! stars, speckles, snow) with enough randomness from a hash of where it
+//! is that it never visibly repeats. They are drawn on a grid of texels
+//! (a logical pixel each, so chunky on dense displays) fixed to the
+//! canvas, only in the theme's own colors (never the six canvas colors):
+//! mostly its surface, background and border, with ordered dithering for
+//! the tones between; the starfield's sky is the text color, and granite
+//! and static fleck in a little selection and info.
 
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::Theme;
@@ -20,24 +22,48 @@ const WEAVE_STRAND: i64 = 5;
 /// Spacing of the cobbles, in texels.
 const STONE_SPACING: f32 = 26.0;
 /// Spacing of the bubbles, in texels.
-const BUBBLE_SPACING: f32 = 30.0;
+const BUBBLE_SPACING: f32 = 13.0;
 /// Side of an arc tile, in texels.
-const ARC_TILE: i64 = 14;
+const ARC_TILE: i64 = 8;
+/// Side of the starfield's cells, each with at most one bright star.
+const STAR_CELL: i64 = 23;
 
-/// The three tones a texture is drawn in, as indices: the background,
-/// surface and border colors.
+/// The tones a texture is drawn in, as indices into [`colors`]: the
+/// background, surface and border colors, then the text, dim, info and
+/// selection colors.
 #[derive(Debug, Clone, Copy)]
 struct Tones {
     light: u8,
     base: u8,
     dark: u8,
+    ink: u8,
+    faint: u8,
+    info: u8,
+    selection: u8,
 }
 
 const TONES: Tones = Tones {
     light: 0,
     base: 1,
     dark: 2,
+    ink: 3,
+    faint: 4,
+    info: 5,
+    selection: 6,
 };
+
+/// The theme's colors for [`TONES`], in index order.
+fn colors(theme: &Theme) -> [u32; 7] {
+    [
+        theme.background.0,
+        theme.surface.0,
+        theme.border.0,
+        theme.text.0,
+        theme.dim.0,
+        theme.info.0,
+        theme.selection.0,
+    ]
+}
 
 /// A texture: the tone of texel (`x`, `y`).
 type Shade = fn(i64, i64, &Tones) -> u8;
@@ -117,9 +143,12 @@ pub fn draw(
         Wallpaper::Stone => stone,
         Wallpaper::Bubbles => bubbles,
         Wallpaper::Arcs => arcs,
+        Wallpaper::Starfield => starfield,
+        Wallpaper::Granite => granite,
+        Wallpaper::Static => snow,
         Wallpaper::Stipple => return,
     };
-    let colors = [theme.background.0, theme.surface.0, theme.border.0];
+    let colors = colors(theme);
     let origin = (origin.0.round() as i32, origin.1.round() as i32);
     let size = texel.max(1) as i64;
     let (width, height) = canvas.size();
@@ -237,7 +266,7 @@ fn stone(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Bubbles: about half the grid squares hold one, of a random size,
+/// Bubbles: most of the small grid squares hold one, of a random size,
 /// ringed in the border color with a light rim and highlight up and left.
 fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
@@ -246,10 +275,10 @@ fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
     for j in gy - 1..=gy + 1 {
         for i in gx - 1..=gx + 1 {
             let h = hash(i ^ 0x2b, j);
-            if unit(h) > 0.55 {
+            if unit(h) > 0.7 {
                 continue;
             }
-            let r = 3.0 + 10.0 * unit(h >> 16).powi(3);
+            let r = 2.0 + 4.0 * unit(h >> 16).powi(2);
             let c = (
                 (i as f32 + 0.5) * s + (unit(h >> 32) - 0.5) * (s - 2.0 * r),
                 (j as f32 + 0.5) * s + (unit(h >> 44) - 0.5) * (s - 2.0 * r),
@@ -264,7 +293,7 @@ fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
             if (d - r).abs() < 0.7 {
                 return if toward > 0.35 { t.light } else { t.dark };
             }
-            let spot = (r * 0.18).max(0.8);
+            let spot = (r * 0.2).max(0.6);
             let (sx, sy) = (dx + 0.45 * r, dy + 0.45 * r);
             if sx * sx + sy * sy < spot * spot {
                 return t.light;
@@ -300,6 +329,79 @@ fn arcs(x: i64, y: i64, t: &Tones) -> u8 {
         }
     }
     t.base
+}
+
+/// Starfield: a sky of the text color strewn with faint stars in the dim
+/// color, thicker along a winding band like the Milky Way, and in some
+/// cells one bright star in the background color, the brightest with a
+/// dim glow round it.
+fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(STAR_CELL), y.div_euclid(STAR_CELL));
+    let h = hash(cx ^ 0x5f, cy);
+    if unit(h) < 0.6 {
+        let star = (
+            cx * STAR_CELL + 2 + (unit(h >> 16) * (STAR_CELL - 4) as f32) as i64,
+            cy * STAR_CELL + 2 + (unit(h >> 32) * (STAR_CELL - 4) as f32) as i64,
+        );
+        let (dx, dy) = ((x - star.0).abs(), (y - star.1).abs());
+        let big = unit(h >> 48) < 0.25;
+        match (dx, dy) {
+            (0, 0) => return t.light,
+            (0, 1) | (1, 0) if big => return t.light,
+            (0, 2) | (2, 0) | (1, 1) if big => return t.faint,
+            _ => {}
+        }
+    }
+    let band = value_noise(x as f32 / 70.0, y as f32 / 70.0, 7);
+    let density = 0.006 + 0.03 * ((band - 0.45) / 0.3).clamp(0.0, 1.0);
+    let speck = unit(hash(x ^ 0x3c3c, y));
+    if speck < density * 0.12 {
+        t.light
+    } else if speck < density {
+        t.faint
+    } else {
+        t.ink
+    }
+}
+
+/// Granite: dense grains at two sizes, scattered fine as noise, in the
+/// surface with border and background crystals, a mottle of darker and
+/// lighter patches through it, and the odd fleck of the selection color.
+fn granite(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let grain = value_noise(fx / 1.7, fy / 1.7, 11);
+    let patch = value_noise(fx / 17.0, fy / 17.0, 12) - 0.5;
+    let white = unit(hash(x ^ 0x7a7a, y));
+    if white < 0.004 {
+        return t.selection;
+    }
+    let level = 0.55 * grain + 0.45 * white + 0.25 * patch;
+    if level < 0.24 {
+        t.dark
+    } else if level > 0.76 {
+        t.light
+    } else {
+        t.base
+    }
+}
+
+/// Static: television snow, each texel its own random shade, the rows
+/// faintly lighter or darker by turns like scanlines, and now and then a
+/// short streak of the info color across a row.
+fn snow(x: i64, y: i64, t: &Tones) -> u8 {
+    let row = (unit(hash(0x51, y)) - 0.5) * 0.12;
+    let streak = hash(x.div_euclid(9) ^ 0x6d, y);
+    if unit(streak) < 0.002 && x.rem_euclid(9) < 1 + (streak >> 20) as i64 % 4 {
+        return t.info;
+    }
+    let level = unit(hash(x ^ 0x1f1f, y)) + row;
+    if level < 0.16 {
+        t.dark
+    } else if level > 0.8 {
+        t.light
+    } else {
+        t.base
+    }
 }
 
 /// A 4×4 ordered-dither threshold for texel (`x`, `y`), 0 to 15/16.
@@ -341,8 +443,8 @@ mod tests {
     use super::*;
 
     /// The share of each tone over a `size`-texel square of `shade`.
-    fn shares(shade: Shade, size: i64) -> [f32; 3] {
-        let mut counts = [0usize; 3];
+    fn shares(shade: Shade, size: i64) -> [f32; 7] {
+        let mut counts = [0usize; 7];
         for y in 0..size {
             for x in 0..size {
                 counts[shade(x, y, &TONES) as usize] += 1;
@@ -353,21 +455,46 @@ mod tests {
 
     #[test]
     fn every_texture_is_mostly_surface_with_both_other_tones() {
-        let textures: [(&str, Shade); 5] = [
+        let textures: [(&str, Shade); 7] = [
             ("sandstone", sandstone),
             ("weave", weave),
             ("stone", stone),
             ("bubbles", bubbles),
             ("arcs", arcs),
+            ("granite", granite),
+            ("static", snow),
         ];
         for (name, shade) in textures {
-            let [light, base, dark] = shares(shade, 200);
+            let [light, base, dark, ..] = shares(shade, 200);
             assert!(base > 0.45, "{name}: surface {base}");
             assert!(
                 light > 0.01 && dark > 0.01,
                 "{name}: {light} light, {dark} dark"
             );
         }
+    }
+
+    #[test]
+    fn granite_and_static_fleck_a_little_of_one_bright_color() {
+        let granite = shares(granite, 200);
+        assert!(granite[TONES.selection as usize] > 0.001);
+        assert!(granite[TONES.selection as usize] < 0.01, "subtly");
+        assert_eq!(granite[TONES.info as usize], 0.0);
+        let snow = shares(snow, 400);
+        assert!(snow[TONES.info as usize] > 0.0005);
+        assert!(snow[TONES.info as usize] < 0.01, "subtly");
+        assert_eq!(snow[TONES.selection as usize], 0.0);
+    }
+
+    #[test]
+    fn the_starfield_is_a_sky_of_text_with_background_stars() {
+        let [light, base, dark, ink, faint, ..] = shares(starfield, 400);
+        assert!(ink > 0.9, "sky {ink}");
+        assert!(
+            light > 0.0005 && faint > 0.002,
+            "{light} bright, {faint} faint"
+        );
+        assert_eq!(base + dark, 0.0);
     }
 
     #[test]
@@ -381,14 +508,18 @@ mod tests {
         assert!(differs(arcs, ARC_TILE));
         assert!(differs(stone, STONE_SPACING as i64));
         assert!(differs(bubbles, BUBBLE_SPACING as i64));
+        assert!(differs(starfield, STAR_CELL));
     }
 
     #[test]
-    fn textures_use_only_the_surface_background_and_border_colors() {
+    fn textures_use_only_the_themes_own_colors() {
         let theme = Theme::default();
         let (w, h) = (300, 200);
         let mut pixels = vec![0; w * h];
-        let allowed = [theme.surface.0, theme.background.0, theme.border.0];
+        let allowed = colors(&theme);
+        for canvas in theme.canvas {
+            assert!(!allowed.contains(&canvas.0), "no canvas color");
+        }
         for wallpaper in Wallpaper::ALL {
             let mut canvas = Canvas::new(&mut pixels, w, h);
             canvas.clear(theme.surface.0);
@@ -433,7 +564,7 @@ mod tests {
         let (w, h) = (40, 30);
         let mut pixels = vec![0; w * h];
         let mut cache = Cache::default();
-        let colors = [theme.background.0, theme.surface.0, theme.border.0];
+        let colors = colors(&theme);
         for origin in [(0.0, 0.0), (-13.0, 7.0), (5.0, -21.0)] {
             let mut canvas = Canvas::new(&mut pixels, w, h);
             draw(&mut canvas, &mut cache, Wallpaper::Arcs, &theme, 3, origin);
