@@ -13,11 +13,23 @@ use std::ops::Range;
 ///
 /// Always returns at least one row; an empty text yields `[0..0]`.
 pub fn wrap(text: &str, width: usize) -> Vec<Range<usize>> {
-    let width = width.max(1);
+    wrap_hanging(text, width, 0)
+}
+
+/// [`wrap`], with every row after the first `hang` columns narrower, for
+/// text whose later rows are indented under its first (a list item's
+/// text under its marker).
+pub fn wrap_hanging(text: &str, width: usize, hang: usize) -> Vec<Range<usize>> {
+    let first = width.max(1);
+    let rest = width.saturating_sub(hang).max(1);
     let chars: Vec<char> = text.chars().collect();
     let mut rows = Vec::new();
     let mut start = 0;
-    while chars.len() - start > width {
+    loop {
+        let width = if rows.is_empty() { first } else { rest };
+        if chars.len() - start <= width {
+            break;
+        }
         let limit = start + width;
         let mut end = (start + 1..=limit)
             .rev()
@@ -80,6 +92,22 @@ mod tests {
             ["the quick ", "brown fox"]
         );
         assert_eq!(rows_of("aaa bbb ccc", 4), ["aaa ", "bbb ", "ccc"]);
+    }
+
+    #[test]
+    fn hanging_rows_are_narrower_than_the_first() {
+        let text = "- one two three four";
+        let chars: Vec<char> = text.chars().collect();
+        let rows: Vec<String> = wrap_hanging(text, 10, 2)
+            .into_iter()
+            .map(|r| chars[r].iter().collect())
+            .collect();
+        assert_eq!(rows, ["- one two ", "three ", "four"]);
+        assert_eq!(
+            wrap_hanging("abcd", 2, 5),
+            [0..2, 2..3, 3..4],
+            "at least a column"
+        );
     }
 
     #[test]

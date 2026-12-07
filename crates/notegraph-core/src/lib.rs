@@ -12,6 +12,8 @@
 //!   were opened and edited most recently.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`wrap`]: word wrapping in character columns.
+//! - [`markdown`]: the headings, list items and emphasis a paragraph is
+//!   drawn with.
 //! - [`settings`]: the user settings, their text view and its editor rules.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 
@@ -20,6 +22,7 @@ pub mod document;
 pub mod fuzzy;
 pub mod id;
 pub mod jsoncanvas;
+pub mod markdown;
 pub mod page;
 pub mod settings;
 pub mod viewport;
