@@ -37,6 +37,8 @@ pub struct LineSpec {
     /// scrolled sideways so this column is in view, with a `…` where the
     /// line is cut. For table rows.
     pub unwrapped: Option<usize>,
+    /// Take no space and show nothing: a line left out of a summary.
+    pub hidden: bool,
 }
 
 /// Drawn where an unwrapped line is cut off.
@@ -141,7 +143,20 @@ impl TextLayout {
                 hang,
                 gap,
                 unwrapped,
+                hidden,
             } = spec(line);
+            if hidden {
+                lines.push(LineBox {
+                    line,
+                    rows: vec![0..0; 1],
+                    inset,
+                    hang,
+                    cut: (false, false),
+                    top: y,
+                    bottom: y,
+                });
+                continue;
+            }
             let width = columns.saturating_sub(inset.columns).max(1);
             let (rows, cut) = match unwrapped {
                 Some(target) => {
@@ -339,7 +354,8 @@ impl TextArea<'_> {
         let c = self.clip;
         canvas.set_clip(c.x as i32, c.y as i32, c.w as i32, c.h as i32);
         let selection = buffer.selection();
-        for line in self.visible() {
+        // Hidden lines take no space and show nothing.
+        for line in self.visible().filter(|l| l.bottom > l.top) {
             let text: Vec<char> = buffer.line(line.line).chars().collect();
             if let Some(range) = selected_columns(selection, line.line, text.len()) {
                 self.draw_selection(canvas, m, line, range, text.len(), selection_color);
@@ -483,7 +499,7 @@ mod tests {
             inset: if line == 0 { inset } else { Inset::default() },
             hang: 0,
             gap: 5.0,
-            unwrapped: None,
+            ..LineSpec::default()
         })
     }
 
@@ -584,6 +600,19 @@ mod tests {
         assert_eq!(window(20, 10, 3), (0..9, false, true));
         assert_eq!(window(20, 10, 15), (8..16, true, true));
         assert_eq!(window(20, 10, 20), (12..20, true, false), "at the end");
+    }
+
+    #[test]
+    fn a_hidden_line_takes_no_space() {
+        let buffer = TextBuffer::from_text("one\ntwo\nthree");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 10, &m, |line| LineSpec {
+            hidden: line == 1,
+            ..LineSpec::default()
+        });
+        assert_eq!(layout.lines[1].top, layout.lines[1].bottom);
+        assert_eq!(layout.lines[2].top, m.line_height());
+        assert_eq!(layout.height, 2.0 * m.line_height());
     }
 
     #[test]

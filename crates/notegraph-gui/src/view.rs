@@ -59,7 +59,7 @@ const RULE_RIGHT: char = '┤';
 /// Shown in an empty label box.
 const LABEL_HINT: &str = "+label";
 /// Space between a label box's edge and its text.
-const LABEL_PAD: f32 = 4.0;
+pub(crate) const LABEL_PAD: f32 = 4.0;
 /// Space above and below a label box in a header or the top bar.
 const BAR_MARGIN: f32 = 2.0;
 pub(crate) const SCROLLBAR: f32 = 16.0;
@@ -636,14 +636,27 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 /// no gaps and never wrap; one too wide is scrolled sideways to keep the
 /// cursor in view while it is in the table.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
+    note_layout(page, columns, m, false)
+}
+
+/// A page laid out as a summary, as the zoomed-out canvas view shows it:
+/// the whole title, then the first row of each paragraph, cut with a `…`
+/// where it does not fit. Empty paragraphs are left out.
+pub fn summary_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
+    note_layout(page, columns, m, true)
+}
+
+fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: bool) -> TextLayout {
     let cursor = page.cursor();
     let cursor_table = page.table_at(cursor.line);
     TextLayout::new(page.buffer(), columns, m, |line| {
         let table = page.table_at(line);
-        let unwrapped = table.as_ref().map(|t| match &cursor_table {
-            Some(c) if c == t => cursor.col,
-            _ => 0,
-        });
+        let unwrapped = match &table {
+            Some(t) if !summary && cursor_table.as_ref() == Some(t) => Some(cursor.col),
+            Some(_) => Some(0),
+            None if summary && line > 0 => Some(0),
+            None => None,
+        };
         let gap = match line {
             0 => TITLE_GAP,
             _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
@@ -661,6 +674,7 @@ pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
             },
             gap: m.px(gap),
             unwrapped,
+            hidden: summary && line > 0 && page.buffer().line(line).trim().is_empty(),
         }
     })
 }
@@ -2549,7 +2563,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::GraphView;
+    use crate::graph::{label_rect, min_zoom, GraphView};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2696,6 +2710,109 @@ mod tests {
             any_in(&pixels, scene.width, frame, theme.text.0),
             "its text"
         );
+    }
+
+    #[test]
+    fn zooming_out_narrows_notes_to_their_title_and_first_rows() {
+        let long = "a paragraph long enough to wrap over several rows at full size \
+                    and then some more words to be sure it wraps";
+        let (mut doc, root, _) = linked_document(&[long, "", "second"]);
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(Cursor { line: 0, col: 0 });
+        page.insert("Extraordinarily ");
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let full = view.nodes(&scene);
+        assert!(full[0].text.lines[1].rows.len() > 1, "wrapped at full size");
+
+        view.zoom_at(&scene, 0.01, (0.0, 0.0));
+        assert_eq!(view.zoom, min_zoom(&scene), "capped");
+        let small = view.nodes(&scene);
+        let (main, text) = (small[0].rect, &small[0].text);
+        assert!(main.w < full[0].rect.w && main.h < full[0].rect.h);
+        // The title's longest word still fits after its "# ".
+        let columns = ((main.w - 24.0) / 10.0).floor() as usize;
+        assert!(columns >= "# Extraordinarily".len());
+        let title = &text.lines[0];
+        assert_eq!(
+            title.rows.last().unwrap().end,
+            "Extraordinarily Root".len(),
+            "whole"
+        );
+        let first = &text.lines[1];
+        assert_eq!(first.rows.len(), 1, "one row, cut");
+        assert!(first.cut.1);
+        let empty = &text.lines[2];
+        assert_eq!(empty.top, empty.bottom, "empty paragraphs left out");
+        assert_eq!(text.lines[3].rows, vec![0..6; 1]);
+        // Zooming back in stops at full size.
+        view.zoom_at(&scene, 1000.0, (0.0, 0.0));
+        assert_eq!(view.zoom, 1.0);
+    }
+
+    #[test]
+    fn links_are_drawn_as_curves_with_their_labels() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.set_label(link, "because");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes);
+        assert_eq!(edges.len(), 1);
+        let edge = &edges[0];
+        let (main, linked) = (&nodes[0], &nodes[1]);
+        assert_eq!(nodes[1].page, child);
+        let row = |n: &crate::graph::Node, line: usize| {
+            let y = n.rect.y + m.px(12.0) + n.text.lines[line].top + m.line_height() / 2.0;
+            y.floor() + 0.5
+        };
+        // From the main note's first paragraph on its right to the linked
+        // note's title on its left.
+        assert_eq!(edge.points[0], (main.rect.right() + 0.5, row(main, 1)));
+        assert_eq!(edge.points[3], (linked.rect.x - 0.5, row(linked, 0)));
+        assert!(edge.primary);
+        assert_eq!(edge.label, "because");
+
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        let gap = Rect {
+            x: main.rect.right() + 1.0,
+            y: main.rect.y,
+            w: linked.rect.x - main.rect.right() - 2.0,
+            h: main.rect.h,
+        };
+        assert!(any_in(&pixels, scene.width, gap, theme.info.0), "curve");
+        let label = label_rect(edge, &m);
+        assert!(any_in(&pixels, scene.width, label, theme.text.0), "label");
+    }
+
+    #[test]
+    fn the_canvas_is_surface_stippled_with_background_dots() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.pan(0.0, 400.0);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(&mut Canvas::new(&mut pixels, w, h), &mut fonts, &scene);
+        // The strip above the notes is empty canvas.
+        let top: Vec<u32> = pixels[..w * 300].to_vec();
+        let dots = top.iter().filter(|&&p| p == theme.background.0).count();
+        let surface = top.iter().filter(|&&p| p == theme.surface.0).count();
+        assert!(dots > 0 && surface > 10 * dots, "{dots} dots on {surface}");
     }
 
     #[test]

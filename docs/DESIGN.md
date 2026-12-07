@@ -397,14 +397,27 @@ prompt, verbatim). This document summarizes the design derived from it.
   nothing is expanded, a `#` button tops the gutter, level with the title
   row (it covers the title's band there, so the title cannot be linked
   from the gutter while it is at the top). Clicking it replaces the
-  window with the canvas: every note drawn as the editor draws it
-  (markdown and tables included) in a frame, at the position the file is
-  saved with (`jsoncanvas::layout`), one canvas unit to a logical pixel; a
-  frame grows to fit its text if the layout's estimate is short. It opens
-  centred on the main note, framed in `selection`; the others are framed
-  in `border`. The wheel pans (Shift for sideways) and so does dragging;
-  `#` or Esc goes back. Nothing can be edited there yet, and links are
-  not drawn.
+  window with the canvas, on the surface color stippled with dots of the
+  background color (a fixed random pattern that pans with the canvas).
+  Notes keep the arrangement the file is saved with (the tree layout of
+  `jsoncanvas::layout`, through `layout_with` so each note is as tall as
+  what it shows), one canvas unit to a logical pixel at full size. It
+  opens at full size, centred on the main note, framed in `selection`;
+  the others are framed in `border`. At full size every note is drawn
+  as the editor draws it (markdown and tables included).
+  - *Zoom.* The wheel zooms about the pointer; dragging pans. The text
+    stays the same size: zoomed out, notes are narrower and show less —
+    the whole title (wrapped), then the first row of each paragraph cut
+    with a `…`, leaving empty paragraphs out. The narrowest note still
+    fits 12 columns and the longest word of any title after its `# `,
+    which caps the zoom out; full size caps the zoom in.
+  - *Links.* Each link is a curve from the row its paragraph is shown on
+    (the title's, for a whole-note link) leaving the side of the note
+    facing the other end (both on the right for notes in one column).
+    Links of the main note are `info`, the rest `dim`. They are drawn
+    under the notes; a label sits over the middle of its curve in a
+    box framed in the link's color, in the info face and `text` color.
+  - `#` or Esc goes back. Nothing can be edited there yet.
 
 ## Text rendering
 
