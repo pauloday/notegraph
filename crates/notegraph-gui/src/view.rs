@@ -6,12 +6,13 @@
 //! - the **main panel**, an editor for the primary note, with its
 //!   scrollbar on the right. It scrolls until its text is gone, so a note
 //!   can be read from the top of the window;
-//! - the **gutter**, five columns wide. Hovering it beside a main
-//!   paragraph shows a `+` button, which adds a link to it. The info
-//!   line at its right edge runs beside each section's linked text.
-//!   Marked paragraphs get dotted lines above and below them across their
-//!   editor;
-//! - the **right panel**, with its own scrollbar: one section per note
+//! - the **gutter**, three columns wide (five while a section is
+//!   expanded). Hovering it beside a main paragraph shows a `+` button,
+//!   which adds a link to it. Its outline is coloured beside the selected
+//!   main paragraph, the main paragraphs with links and each section's
+//!   linked text. Marked paragraphs get dotted lines above and below them
+//!   across their editor;
+//! - the **right panel**, with its own scrollbar against the gutter: one section per note
 //!   connected to the current paragraph or to the whole note, centred on
 //!   the paragraph at the other end, the sections centred in the panel.
 //!   Each header holds the note's title and its link's label. A section
