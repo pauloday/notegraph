@@ -48,8 +48,8 @@ file, created if missing), by default
 - The right panel lists the pages linked to the current paragraph (or to
   the whole page), each centred on its linked paragraph, with its label
   box after the title. Click a section to edit it in place: its label
-  moves to a bar at the top, and each side of the gutter marks its end of
-  the link. Click beside a paragraph on either side to move that end
+  moves to a bar at the top, and a blue line on each side of the gutter
+  marks its end of the link. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation), Index…

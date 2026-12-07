@@ -94,9 +94,10 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Layout**, left to right: the **main panel** (the primary page), the
   **gutter** and the **right panel** (the current paragraph's links). With
   a single page only the main panel and the gutter are shown, like
-  notepad. Each panel has a blocky scrollbar on its right edge in the
-  `control` color, shown only when there is something to scroll to. The
-  main panel scrolls until its text is gone.
+  notepad. Each panel has a blocky scrollbar on its right edge, shown
+  only when there is something to scroll to: a `surface` thumb on a
+  `background` track, in `selection` while hovered or dragged. The main
+  panel scrolls until its text is gone.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
   Shift+arrows extend the selection, Ctrl+arrows move by word and
@@ -107,11 +108,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   beside a main paragraph marks that paragraph in the gutter and shows
   an info `+link` button there; clicking adds a link from that paragraph
   (see *Add link* below). Marks never spill into the editors: dotted
-  `control` lines run across the editor above and below a marked
-  paragraph instead. An info line at the gutter's right edge runs beside
-  each section's linked text: only beside rows of text (a whole-note link
-  covers its title and every paragraph that is not empty, broken at blank
-  lines). Esc on a page that is still empty closes and deletes it, links
+  `dim` lines run across the editor above and below a marked paragraph
+  instead. An info line at the gutter's right edge runs beside each
+  section's linked text, and one at its left edge beside the main
+  note's current paragraph while it has links: only beside rows of text
+  (a whole-note link covers its title and every paragraph that is not
+  empty, broken at blank lines). Esc on a page that is still empty closes and deletes it, links
   and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
@@ -133,8 +135,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
 - **Labels.** A section's label box follows its title in the header, with
-  an even `control` border. It starts 4 characters wide and one line
-  tall, grows to 30 characters (or half the header), then wraps and the
+  an even `dim` border. It starts 15 characters wide and one line
+  tall, grows to 30 characters (or half the header, but never under
+  15), then wraps and the
   header grows with it. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
   in a paragraph.
@@ -145,12 +148,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   link's label box in the middle, over the gutter, bridging the two notes.
   The right panel keeps following the link's main paragraph rather than
   the main cursor.
-  - Each side of the gutter marks its end of the link: three columns on
-    the left beside the main paragraph, three on the right beside the
-    section's (overlapping in the middle column), with dotted lines across
-    each editor. A link to a title marks the whole note.
-  - Hovering either side of the gutter beside a paragraph marks it with a
-    `+` in the middle of its three columns; clicking moves the link's end
+  - Both ends of the link get an info line: at the gutter's left edge
+    beside the main paragraph, at its right edge beside the section's. A
+    link to a title runs beside the whole note. Nothing in the gutter is
+    highlighted until hovered.
+  - Hovering either side of the gutter beside a paragraph marks it in
+    that side's three columns (the left three for the main note, the
+    right three for the section, overlapping in the middle column), with
+    dotted lines across that editor and a `+` in the middle; clicking moves the link's end
     on that side there, keeping its label. The whole note is chosen only
     by the title's gutter. Over the linked end itself the button is `-`:
     clicking removes the link (after confirmation if it has a label). The
@@ -241,14 +246,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     paragraphs other than the cursor's. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
-  - Nine colors (`#rrggbb` or `#rgb`), each with a swatch at the start of
-    its line that shows it as you type (crossed out while invalid):
-    `background`, `surface` (gutters, headers), `text`, `dim`
-    (secondary text, comments, setting names, hints), `control` (borders,
-    scrollbars, label boxes; a slightly darker, lavender-tinted grey that
-    replaced `line`, keeping a customised value),
-    `info` (links, link marks), `highlight` (hover),
-    `selection` and `important` (destructive actions). Colors are reused
+  - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
+    of its line that shows it as you type (crossed out while invalid):
+    `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
+    `dim` (secondary text, comments, setting names, hints, borders and
+    dotted lines), `info` (links, link marks, info lines), `highlight`
+    (hover), `selection` (selected text, an active scrollbar thumb) and
+    `important` (destructive actions). Everything is drawn in exactly
+    these colors, with no tints or transparency; only glyph edges are
+    antialiased. The former `control` color is gone; a stored value for
+    it is ignored. Colors are reused
     across roles where contrast allows; `dim` replaced the former `faint`.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.

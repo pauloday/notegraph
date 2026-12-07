@@ -360,7 +360,7 @@ impl SettingsEditor {
         let title = truncate(title, max);
         draw_chars(canvas, &mut fonts.regular, m, &title, pad, pad, theme.dim.0);
         let rule_y = (pad + m.line_height() + m.px(6.0)) as i32;
-        canvas.fill_rect(0, rule_y, width as i32, 1, theme.control.0);
+        canvas.fill_rect(0, rule_y, width as i32, 1, theme.dim.0);
     }
 }
 
@@ -441,13 +441,7 @@ impl StyleDialog {
             h,
         };
         r.fill(canvas, theme.background.0);
-        canvas.stroke_rect(
-            r.x as i32,
-            r.y as i32,
-            r.w as i32,
-            r.h as i32,
-            theme.control.0,
-        );
+        canvas.stroke_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32, theme.dim.0);
         let (x, mut top) = (r.x + pad, r.y + pad);
         draw_chars(canvas, &mut fonts.regular, m, TITLE, x, top, theme.text.0);
         top += 2.0 * row;
@@ -518,7 +512,7 @@ fn draw_swatch(
             draw_line(canvas, x, y + h - 1, x + w - 1, y, theme.dim.0);
         }
     }
-    canvas.stroke_rect(x, y, w, h, theme.control.0);
+    canvas.stroke_rect(x, y, w, h, theme.dim.0);
 }
 
 /// A one-pixel line between two points (Bresenham).

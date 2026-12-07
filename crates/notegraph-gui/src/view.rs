@@ -58,7 +58,7 @@ const GUTTER_COLUMNS: usize = 5;
 /// Width of the gutter's mark for one side while a section is expanded.
 const SIDE_COLUMNS: usize = 3;
 /// Columns of an empty label box, and the most before its text wraps.
-pub const LABEL_MIN_COLUMNS: usize = 4;
+pub const LABEL_MIN_COLUMNS: usize = 15;
 pub const LABEL_MAX_COLUMNS: usize = 30;
 /// Text rows an expanded section shows at least, before the panel scrolls.
 const MIN_EXPANDED_ROWS: f32 = 6.0;
@@ -318,6 +318,56 @@ fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
             ..gutter
         },
     }
+}
+
+/// The spans beside the text of `line` among `rows` (line, top, bottom):
+/// its rows, or for the title (line 0) every row of text in the note,
+/// with `header_row` standing in for the title when it is not among the
+/// rows. Rows of blank lines are left out, the gaps between paragraphs
+/// bridged, and the spans clipped to `visible`.
+fn text_spans(
+    page: Option<&Page>,
+    rows: &[(usize, f32, f32)],
+    line: usize,
+    header_row: Option<(f32, f32)>,
+    visible: Rect,
+    m: &Metrics,
+) -> Vec<(f32, f32)> {
+    let has_text = |line: usize| page.is_some_and(|p| !p.buffer().line(line).trim().is_empty());
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    if line == 0 {
+        spans.extend(header_row);
+        spans.extend(
+            rows.iter()
+                .filter(|r| has_text(r.0))
+                .map(|&(_, top, bottom)| (top, bottom)),
+        );
+    } else {
+        let own: Vec<(f32, f32)> = rows
+            .iter()
+            .filter(|r| r.0 == line)
+            .map(|&(_, top, bottom)| (top, bottom))
+            .collect();
+        if own.is_empty() {
+            spans.extend(header_row);
+        }
+        spans.extend(own);
+    }
+    let mut joined: Vec<(f32, f32)> = Vec::new();
+    for (top, bottom) in spans {
+        match joined.last_mut() {
+            // Paragraph gaps are bridged; a blank line is not.
+            Some(last) if top - last.1 < m.line_height => last.1 = last.1.max(bottom),
+            _ => joined.push((top, bottom)),
+        }
+    }
+    joined
+        .into_iter()
+        .filter_map(|(top, bottom)| {
+            let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
+            (bottom > top).then_some((top, bottom))
+        })
+        .collect()
 }
 
 /// Width of a label box `columns` wide, frame included.
@@ -965,40 +1015,34 @@ impl Screen {
         } else {
             Vec::new()
         };
-        let has_text = |line: usize| page.is_some_and(|p| !p.buffer().line(line).trim().is_empty());
-        let line = section.shown.line;
-        let mut spans: Vec<(f32, f32)> = Vec::new();
-        if line == 0 {
-            spans.extend(header_row);
-            spans.extend(
-                rows.iter()
-                    .filter(|r| has_text(r.0))
-                    .map(|&(_, top, bottom)| (top, bottom)),
-            );
-        } else {
-            match rows.iter().find(|r| r.0 == line) {
-                Some(&(_, top, bottom)) => spans.push((top, bottom)),
-                None => spans.extend(header_row),
-            }
-        }
-        let mut joined: Vec<(f32, f32)> = Vec::new();
-        for (top, bottom) in spans {
-            match joined.last_mut() {
-                // Paragraph gaps are bridged; a blank line is not.
-                Some(last) if top - last.1 < m.line_height => last.1 = bottom,
-                _ => joined.push((top, bottom)),
-            }
-        }
         let visible = layout
             .right
             .map_or(section.rect, |r| section.rect.intersect(&r));
-        joined
-            .into_iter()
-            .filter_map(|(top, bottom)| {
-                let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
-                (bottom > top).then_some((top, bottom))
-            })
-            .collect()
+        text_spans(page, &rows, section.shown.line, header_row, visible, m)
+    }
+
+    /// Where the main note's linked text is on screen, which the info
+    /// line at the gutter's left edge runs beside: the expanded link's
+    /// main end, or with nothing expanded the current paragraph if it has
+    /// links.
+    fn main_info_spans(&self, scene: &Scene, layout: &Layout) -> Vec<(f32, f32)> {
+        let line = match scene.expanded {
+            Some(expanded) if scene.expanded_link().is_some() => expanded.main_line,
+            Some(_) => return Vec::new(),
+            None if self.sections(scene, layout).is_empty() => return Vec::new(),
+            None => scene.current_line(),
+        };
+        let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
+            return Vec::new();
+        };
+        let area = self.area(&frame, page, &text);
+        let rows: Vec<(usize, f32, f32)> = text
+            .lines
+            .iter()
+            .map(|l| (l.line, area.origin + l.top, area.origin + l.bottom))
+            .collect();
+        let visible = frame.clip.intersect(&layout.main);
+        text_spans(Some(page), &rows, line, None, visible, scene.metrics)
     }
 
     /// The label boxes: the expanded link's in the middle of the top bar,
@@ -1124,17 +1168,8 @@ impl Screen {
                 (Side::Section, expanded.line),
             ]
         });
+        // The linked ends are shown by info lines; only hover marks.
         let mut marks = Vec::new();
-        for (side, line) in linked.into_iter().flatten() {
-            if let Some((top, bottom, _)) = span(bands(side), line) {
-                marks.push(Mark {
-                    side: Some(side),
-                    top,
-                    bottom,
-                    button: None,
-                });
-            }
-        }
         if let Some((side, line)) = hovered {
             // Clicking the linked end itself removes the link.
             let removes = linked.is_some_and(|ends| ends.contains(&(side, line)));
@@ -1421,6 +1456,15 @@ impl Screen {
             .fill(canvas, theme.highlight.0);
         }
         let w = info_line(m);
+        for (top, bottom) in self.main_info_spans(scene, layout) {
+            Rect {
+                x: gutter.x,
+                y: top,
+                w,
+                h: bottom - top,
+            }
+            .fill(canvas, theme.info.0);
+        }
         for section in self.sections(scene, layout) {
             for (top, bottom) in self.info_spans(scene, layout, &section) {
                 Rect {
@@ -1453,7 +1497,7 @@ impl Screen {
             across.clip(canvas);
             let (x0, x1) = (across.x as i32, across.right() as i32);
             for y in [mark.top, mark.bottom - 1.0] {
-                canvas.dotted_hline(x0, x1, y as i32, dot, theme.control.0);
+                canvas.dotted_hline(x0, x1, y as i32, dot, theme.dim.0);
             }
             canvas.reset_clip();
         }
@@ -1511,7 +1555,7 @@ impl Screen {
                 r.bottom() as i32 - 1,
                 r.w as i32,
                 1,
-                theme.control.0,
+                theme.dim.0,
             );
             canvas.reset_clip();
             if section.expanded {
@@ -1548,13 +1592,7 @@ impl Screen {
             };
             visible.clip(canvas);
             r.fill(canvas, theme.background.0);
-            canvas.stroke_rect(
-                r.x as i32,
-                r.y as i32,
-                r.w as i32,
-                r.h as i32,
-                theme.control.0,
-            );
+            canvas.stroke_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32, theme.dim.0);
             let area = label.area(m);
             let area = TextArea {
                 clip: area.clip.intersect(&visible),
@@ -1751,7 +1789,7 @@ fn draw_top_bar(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, top: Rect
         top.bottom() as i32 - 1,
         top.w as i32,
         1,
-        theme.control.0,
+        theme.dim.0,
     );
     if scene.expanded_link().is_none() {
         let text = NOT_LINKED;
@@ -1763,13 +1801,14 @@ fn draw_top_bar(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, top: Rect
     }
 }
 
-/// A blocky scrollbar: a surface track and a solid thumb.
-fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, hovered: bool) {
-    bar.track.fill(canvas, theme.surface.0);
-    let thumb = if hovered {
-        theme.dim.0
+/// A blocky scrollbar: a background track and a surface thumb, in the
+/// selection color while hovered or dragged.
+fn draw_scrollbar(canvas: &mut Canvas, theme: &Theme, bar: &Scrollbar, active: bool) {
+    bar.track.fill(canvas, theme.background.0);
+    let thumb = if active {
+        theme.selection.0
     } else {
-        theme.control.0
+        theme.surface.0
     };
     bar.thumb.fill(canvas, thumb);
 }
@@ -2035,7 +2074,11 @@ mod tests {
         let title_end = header.x + SECTION_PAD + "Child ".len() as f32 * 10.0;
         assert_eq!(rect.x, title_end, "after the title");
         assert!(rect.y >= header.y && rect.bottom() <= header.bottom());
-        assert_eq!(rect.w, label_width(9, &m), "the text and the cursor");
+        assert_eq!(
+            rect.w,
+            label_width(LABEL_MIN_COLUMNS, &m),
+            "at least 15 wide"
+        );
         let hit = screen.hit(&scene, rect.x + LABEL_PAD + 1.0, rect.y + LABEL_PAD + 1.0);
         assert_eq!(
             hit,
@@ -2076,8 +2119,8 @@ mod tests {
         assert_eq!(text.lines[0].rows.len(), 2);
         let (_, empty) = label_layout(&TextBuffer::new(), LABEL_MAX_COLUMNS, &m);
         assert_eq!(empty, LABEL_MIN_COLUMNS);
-        let (_, narrow) = label_layout(&words, 12, &m);
-        assert!(narrow <= 12, "a narrow header wraps it sooner");
+        let (_, narrow) = label_layout(&words, 20, &m);
+        assert!(narrow <= 20, "a narrow header wraps it sooner");
     }
 
     #[test]
@@ -2140,7 +2183,7 @@ mod tests {
     }
 
     #[test]
-    fn an_expanded_link_marks_three_columns_each_side() {
+    fn an_expanded_link_has_info_lines_both_sides_and_marks_only_hover() {
         let (doc, root, child) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -2152,49 +2195,120 @@ mod tests {
         scene.focus = Focus::Pane(Pane::Section);
         let mut screen = Screen::default();
         let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-        let marks = screen.marks(&scene, &Hit::Nothing);
-        let sides: Vec<_> = marks.iter().map(|m| m.side).collect();
-        assert_eq!(sides, [Some(Side::Main), Some(Side::Section)]);
+        assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
         let layout = scene.layout();
         let (gutter, w) = (layout.gutter, scene.width);
-        let side = SIDE_COLUMNS as f32 * m.advance();
-        let main = &marks[0];
-        let row = |x: f32, mark: &Mark| Rect {
+        assert!(!any_in(&pixels, w, gutter, theme.highlight.0), "no marks");
+        let first = screen.bands(&scene, Pane::Primary)[1];
+        let spans = screen.main_info_spans(&scene, &layout);
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].0 >= first.top && spans[0].1 <= first.bottom);
+        let at = |x: f32, y: f32| Rect {
             x,
-            y: mark.top + 2.0,
+            y,
             w: 1.0,
             h: 1.0,
         };
-        assert!(any_in(
-            &pixels,
-            w,
-            row(gutter.x + 1.0, main),
-            theme.highlight.0
-        ));
+        let y = spans[0].0 + 2.0;
+        assert!(
+            any_in(&pixels, w, at(gutter.x, y), theme.info.0),
+            "main side"
+        );
+        let section = &screen.sections(&scene, &layout)[0];
+        let (top, _) = screen.info_spans(&scene, &layout, section)[0];
+        let right = at(gutter.right() - 1.0, top + 2.0);
+        assert!(any_in(&pixels, w, right, theme.info.0), "section side");
+
+        // Hovering a side marks its three columns, bounded by dotted lines.
+        let hover = Hit::Band {
+            side: Side::Main,
+            line: 2,
+        };
+        let pixels = render(&scene, &mut fonts, &mut screen, &hover);
+        let marks = screen.marks(&scene, &hover);
+        assert_eq!(marks.len(), 1);
+        let mark = &marks[0];
         let part = |side| gutter_part(gutter, Some(side), &m);
+        let side = SIDE_COLUMNS as f32 * m.advance();
         assert_eq!((part(Side::Main).x, part(Side::Main).w), (gutter.x, side));
         assert_eq!(part(Side::Section).right(), gutter.right());
-        let section = &marks[1];
-        assert!(any_in(
+        let y = mark.top + 2.0;
+        assert!(any_in(&pixels, w, at(gutter.x + 4.0, y), theme.highlight.0));
+        assert!(!any_in(
             &pixels,
             w,
-            row(gutter.right() - side, section),
+            at(gutter.right() - 2.0, y),
             theme.highlight.0
         ));
         // The marks stay in the gutter: dotted lines bound them instead.
         let inside = Rect {
-            y: main.top + 2.0,
-            h: main.bottom - main.top - 4.0,
+            y: mark.top + 2.0,
+            h: mark.bottom - mark.top - 4.0,
             ..layout.main
         };
         assert!(!any_in(&pixels, w, inside, theme.highlight.0));
         let edge = Rect {
-            y: main.top,
+            y: mark.top,
             h: 1.0,
             ..layout.main
         };
-        assert!(any_in(&pixels, w, edge, theme.control.0), "dotted line");
+        assert!(any_in(&pixels, w, edge, theme.dim.0), "dotted line");
         assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
+    }
+
+    #[test]
+    fn the_current_paragraph_has_an_info_line_only_when_linked() {
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        assert_eq!(scene.current_line(), 1);
+        let band = screen.bands(&scene, Pane::Primary)[1];
+        let spans = screen.main_info_spans(&scene, &layout);
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].0 >= band.top && spans[0].1 <= band.bottom);
+
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 2, col: 0 });
+        let ws = workspace(&doc, &root);
+        let scene = super::tests::scene(&doc, &ws, &m, &theme);
+        let layout = scene.layout();
+        assert!(
+            screen.main_info_spans(&scene, &layout).is_empty(),
+            "unlinked"
+        );
+    }
+
+    #[test]
+    fn scrollbars_use_surface_on_background_and_selection_when_active() {
+        let mut pixels = vec![0; 40 * 40];
+        let theme = Theme::default();
+        let bar = Scrollbar {
+            track: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 40.0,
+            },
+            thumb: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 10.0,
+            },
+            range: 30.0,
+        };
+        let mut canvas = Canvas::new(&mut pixels, 40, 40);
+        draw_scrollbar(&mut canvas, &theme, &bar, false);
+        assert_eq!(pixels[0], theme.surface.0);
+        assert_eq!(pixels[20 * 40], theme.background.0);
+        let mut canvas = Canvas::new(&mut pixels, 40, 40);
+        draw_scrollbar(&mut canvas, &theme, &bar, true);
+        assert_eq!(pixels[0], theme.selection.0);
     }
 
     #[test]
@@ -2325,7 +2439,7 @@ mod tests {
         let pixels = render(&scene, &mut fonts, &mut Screen::default(), &hover);
         assert!(pixels.contains(&theme.info.0), "the info line and button");
         assert!(pixels.contains(&theme.selection.0), "selection is drawn");
-        assert!(pixels.contains(&theme.control.0), "label boxes, dots");
+        assert!(pixels.contains(&theme.dim.0), "label boxes, dots");
         assert!(pixels.contains(&theme.highlight.0), "the hovered band");
     }
 

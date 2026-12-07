@@ -338,8 +338,13 @@ impl App {
         if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
+            // A dragged thumb stays lit wherever the pointer goes.
+            let hover = match self.drag {
+                Some(Target::Scrollbar(panel, _)) => Hit::Scrollbar(panel, BarPart::Thumb),
+                _ => self.hover.clone(),
+            };
             self.screen
-                .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
+                .draw(&mut canvas, &scene, fonts, editor_cursor, &hover);
         }
         match &mut self.mode {
             Mode::Settings(editor) => {

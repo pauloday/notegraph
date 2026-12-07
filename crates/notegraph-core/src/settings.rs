@@ -67,21 +67,19 @@ impl Color {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
-    /// Panels, gutters and the backlink headers.
+    /// Panels, gutters, section headers and scrollbar thumbs.
     pub surface: Color,
     /// Text and the cursor.
     pub text: Color,
     /// Secondary text: context paragraphs, comments, setting names,
-    /// placeholders, separators.
+    /// placeholders; also borders, rules and dotted lines.
     pub dim: Color,
-    /// Borders, scrollbars and the frame of link labels.
-    pub control: Color,
     /// Information drawn for the user: links, the `+link` buttons and the
     /// line beside a linked paragraph.
     pub info: Color,
     /// Hovered items.
     pub highlight: Color,
-    /// Selected text.
+    /// Selected text, and a scrollbar thumb while hovered or dragged.
     pub selection: Color,
     /// Destructive actions, such as deleting a note.
     pub important: Color,
@@ -94,7 +92,6 @@ impl Default for Theme {
             surface: Color::rgb(0xf3, 0xf3, 0xf1),
             text: Color::rgb(0x20, 0x20, 0x20),
             dim: Color::rgb(0x70, 0x70, 0x70),
-            control: Color::rgb(0xc6, 0xc1, 0xd6),
             info: Color::rgb(0x3d, 0x6f, 0xc4),
             highlight: Color::rgb(0xe6, 0xee, 0xf9),
             selection: Color::rgb(0xc4, 0xd7, 0xf5),
@@ -117,11 +114,11 @@ macro_rules! color_keys {
 
 /// The color settings, in file order.
 pub const COLORS: &[ColorKey] =
-    color_keys![background, surface, text, dim, control, info, highlight, selection, important,];
+    color_keys![background, surface, text, dim, info, highlight, selection, important,];
 
 const COLORS_COMMENT: &str = "\
-Colors, as #rrggbb. surface: panels and gutters. dim: secondary text and
-comments. control: borders and scrollbars. info: links and link marks.
+Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
+secondary text, comments and borders. info: links and link marks.
 Hovered items use highlight; destructive actions use important.
 ";
 

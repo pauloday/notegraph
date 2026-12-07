@@ -175,7 +175,7 @@ impl Menu {
         let r = self.rect;
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.control.0);
+        canvas.stroke_rect(x, y, w, h, theme.dim.0);
         canvas.set_clip(x, y, w, h);
         let pad_x = m.px(MENU_PAD_X);
         let pad_y = m.px(MENU_PAD_Y);
@@ -187,7 +187,7 @@ impl Menu {
             match entry {
                 Entry::Separator => {
                     let mid = (top + height / 2.0) as i32;
-                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.control.0);
+                    canvas.fill_rect(x + 1, mid, w - 2, 1, theme.dim.0);
                 }
                 Entry::Item {
                     label,
@@ -538,7 +538,7 @@ impl Picker {
         // The list first, so the field's border is drawn over its top.
         let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.control.0);
+        canvas.stroke_rect(x, y, w, h, theme.dim.0);
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
         let pad = m.px(PICKER_PAD);
         let row_h = Self::row_height(m);
@@ -590,7 +590,7 @@ impl Picker {
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
-            let color = theme.control.0;
+            let color = theme.surface.0;
             canvas.fill_rect(
                 bar_x as i32,
                 thumb_y as i32,
@@ -608,7 +608,7 @@ impl Picker {
             field.h as i32,
         );
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.control.0);
+        canvas.stroke_rect(x, y, w, h, theme.dim.0);
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
         let color = theme.dim.0;
@@ -726,7 +726,7 @@ impl Confirm {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, theme.control.0);
+        canvas.stroke_rect(x, y, w, h, theme.dim.0);
         let pad = 2.0 * m.px(PICKER_PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         for (i, line) in self.lines.iter().enumerate() {
