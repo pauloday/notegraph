@@ -1218,7 +1218,9 @@ mod tests {
             b.insert_line(2, "c".into());
         });
         assert_eq!(buf.text(), "a\nB\nc");
-        buf.apply_and(EditCommand::Insert("x".into()), |b| b.set_line(0, "z".into()));
+        buf.apply_and(EditCommand::Insert("x".into()), |b| {
+            b.set_line(0, "z".into())
+        });
         assert_eq!(buf.text(), "z\nB\nc");
         buf.undo();
         assert_eq!(buf.text(), "a\nB\nc");
@@ -1237,7 +1239,11 @@ mod tests {
         assert!(![b, c].contains(&buf.key(1)));
         buf.remove_line(2);
         assert_eq!(buf.text(), "a\nnew\nc");
-        assert_eq!(buf.line_of(b), Some(1), "a removed line's key goes to the line before");
+        assert_eq!(
+            buf.line_of(b),
+            Some(1),
+            "a removed line's key goes to the line before"
+        );
         let mut one = TextBuffer::from_text("only");
         one.remove_line(0);
         assert_eq!(one.text(), "only");

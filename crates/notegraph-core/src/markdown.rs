@@ -114,6 +114,15 @@ pub fn parse(text: &str) -> Paragraph {
     }
 }
 
+/// The emphasis runs of columns `cols` of `text` (a table cell, say) in
+/// `style`, with no block markers.
+pub fn inline_runs(text: &str, cols: Range<usize>, style: Style) -> Vec<Run> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut runs = Vec::new();
+    inline(&chars, cols, style, &mut runs);
+    runs
+}
+
 /// The paragraph's block kind and the length of its marker (with its
 /// leading spaces and the space after it).
 fn block(chars: &[char]) -> (Block, usize) {
@@ -363,5 +372,21 @@ mod tests {
             }
             assert_eq!(at, text.chars().count(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn inline_runs_cover_only_their_columns() {
+        let text = "| *a* | - b |";
+        let bold = Style {
+            bold: true,
+            ..Style::default()
+        };
+        let runs = inline_runs(text, 2..5, bold);
+        assert_eq!(runs.len(), 3);
+        assert_eq!((runs[1].cols.clone(), runs[1].style.italic), (3..4, true));
+        assert!(runs[1].style.bold);
+        let plain = inline_runs(text, 8..11, Style::default());
+        assert_eq!(plain.len(), 1, "no bullet in a cell");
+        assert!(!plain[0].syntax);
     }
 }

@@ -408,7 +408,10 @@ fn table_range(buffer: &TextBuffer, line: usize) -> Option<Range<usize>> {
         return None;
     }
     let start = (1..=line).rev().take_while(|&l| is_row(l)).last()?;
-    let end = (line..buffer.line_count()).take_while(|&l| is_row(l)).last()? + 1;
+    let end = (line..buffer.line_count())
+        .take_while(|&l| is_row(l))
+        .last()?
+        + 1;
     Some(start..end)
 }
 
@@ -579,7 +582,10 @@ mod tests {
     }
 
     fn lines(page: &Page) -> Vec<&str> {
-        page.buffer().lines()[1..].iter().map(String::as_str).collect()
+        page.buffer().lines()[1..]
+            .iter()
+            .map(String::as_str)
+            .collect()
     }
 
     #[test]

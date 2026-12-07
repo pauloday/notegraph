@@ -359,6 +359,34 @@ prompt, verbatim). This document summarizes the design derived from it.
     runs to faces, colors and underlines.
   - Images and math (fractions, exponents) are out of scope for v1, but
     the architecture must allow them.
+- **Tables.** A run of paragraphs starting with `|` is a markdown pipe
+  table, one paragraph per row, so rows can be linked like any paragraph.
+  Typing as much as possible is automated, org-mode style (the core's
+  `table` module and `Page`):
+  - The stored text is kept aligned: after every edit in a row the whole
+    table is re-padded so its pipes line up, and every row gets the same
+    cells. The cursor stays in its cell, and a space just typed at the end
+    of a cell is kept while the cursor is there. Realigning is part of the
+    edit's undo step.
+  - `|` starts a row; typing `|name|qty` gives `| name | qty |`, and a `|`
+    typed in a row adds a column. Tab and Shift+Tab move to the next and
+    previous cell (to the end of its text); Tab past the last cell adds a
+    row, with the `|---|` separator first if the table is only a header.
+    Enter adds a row below; Enter on an empty last row ends the table, the
+    row becoming an empty paragraph. Enter before the first pipe splits
+    as usual.
+  - Backspace at the start of a cell moves to the end of the previous one,
+    and Delete at the end of a cell's text to the start of the next, rather
+    than deleting pipes or padding. Up and Down step over the separator.
+  - Right-clicking a cell moves the cursor there (unless text is selected)
+    and the menu offers Add row, Delete row, Add column and Delete column
+    (not for the last column).
+  - Drawn with dim rules over the text: `│` for pipes, `├──┼──┤` for the
+    separator; the header row (the one above a separator) is bold, and
+    cells take inline emphasis. Rows stack with no paragraph gap between
+    them and never wrap: what does not fit is cut with a `…`, and while
+    the cursor is in the table it scrolls sideways as one to keep the
+    cursor in view.
 
 ## Text rendering
 

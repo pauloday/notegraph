@@ -356,7 +356,10 @@ mod tests {
             aligned(&["| a |", "| b | c | d"]),
             ["| a   |     |     |", "| b   | c   | d   |"]
         );
-        assert_eq!(aligned(&["| a | b |", "|"]), ["| a   | b   |", "|     |     |"]);
+        assert_eq!(
+            aligned(&["| a | b |", "|"]),
+            ["| a   | b   |", "|     |     |"]
+        );
     }
 
     #[test]
@@ -389,13 +392,20 @@ mod tests {
         let (_, col) = align(&["| a | bc |"], Some((0, 7)));
         assert_eq!(col, Some(9));
         assert_eq!(align(&["| a |"], Some((0, 0))).1, Some(0), "before the row");
-        assert_eq!(align(&["|a|b|"], Some((0, 4))).1, Some(9), "on the last pipe");
+        assert_eq!(
+            align(&["|a|b|"], Some((0, 4))).1,
+            Some(9),
+            "on the last pipe"
+        );
         assert_eq!(align(&["|a|b|"], Some((0, 5))).1, Some(13), "after the row");
     }
 
     #[test]
     fn typing_a_row_from_scratch_closes_and_pads_it() {
-        assert_eq!(align(&["|a"], Some((0, 2))), (vec!["| a   |".into()], Some(3)));
+        assert_eq!(
+            align(&["|a"], Some((0, 2))),
+            (vec!["| a   |".into()], Some(3))
+        );
         // A pipe typed at the end opens a new cell: the cursor waits
         // after it until something is typed.
         assert_eq!(align(&["| a   ||"], Some((0, 8))).1, Some(8));
@@ -419,7 +429,11 @@ mod tests {
         let rows = ["| a | b |", "|---|---|", "| c |"];
         assert_eq!(
             insert_column(&rows, 1),
-            ["| a   |     | b   |", "|-----|-----|-----|", "| c   |     |     |"]
+            [
+                "| a   |     | b   |",
+                "|-----|-----|-----|",
+                "| c   |     |     |"
+            ]
         );
         assert_eq!(remove_column(&rows, 0), ["| b   |", "|-----|", "|     |"]);
     }

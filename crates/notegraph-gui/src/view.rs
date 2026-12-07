@@ -25,7 +25,8 @@
 
 use std::collections::HashMap;
 
-use notegraph_core::markdown::{self, Block};
+use notegraph_core::markdown::{self, Block, Style};
+use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
     Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
@@ -49,6 +50,12 @@ const PARAGRAPH_GAP: f32 = 9.0;
 const TITLE_GAP: f32 = 10.0;
 /// Drawn for a bulleted list item's `-`, `*` or `+`.
 const BULLET: char = '•';
+/// Table rules, drawn over the pipes and dashes of its text.
+const RULE_V: char = '│';
+const RULE_H: char = '─';
+const RULE_CROSS: char = '┼';
+const RULE_LEFT: char = '├';
+const RULE_RIGHT: char = '┤';
 /// Shown in an empty label box.
 const LABEL_HINT: &str = "+label";
 /// Space between a label box's edge and its text.
@@ -623,18 +630,36 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 
 /// A page laid out for editing: the title after room for its `# `, then
 /// the paragraphs with gaps between them, a heading's or list item's
-/// wrapped rows hanging under its text.
+/// wrapped rows hanging under its text. A table's rows are stacked with
+/// no gaps and never wrap; one too wide is scrolled sideways to keep the
+/// cursor in view while it is in the table.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-    TextLayout::new(page.buffer(), columns, m, |line| LineSpec {
-        inset: Inset {
-            at: 0,
-            columns: Page::indent(line),
-        },
-        hang: match line {
-            0 => 0,
-            _ => markdown::parse(page.buffer().line(line)).hang,
-        },
-        gap: m.px(if line == 0 { TITLE_GAP } else { PARAGRAPH_GAP }),
+    let cursor = page.cursor();
+    let cursor_table = page.table_at(cursor.line);
+    TextLayout::new(page.buffer(), columns, m, |line| {
+        let table = page.table_at(line);
+        let unwrapped = table.as_ref().map(|t| match &cursor_table {
+            Some(c) if c == t => cursor.col,
+            _ => 0,
+        });
+        let gap = match line {
+            0 => TITLE_GAP,
+            _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
+            _ => PARAGRAPH_GAP,
+        };
+        LineSpec {
+            inset: Inset {
+                at: 0,
+                columns: Page::indent(line),
+            },
+            hang: match line {
+                0 => 0,
+                _ if unwrapped.is_some() => 0,
+                _ => markdown::parse(page.buffer().line(line)).hang,
+            },
+            gap: m.px(gap),
+            unwrapped,
+        }
     })
 }
 
@@ -2176,7 +2201,7 @@ fn draw_page(
         };
         match line {
             0 => LineStyle::whole(color, Face::Bold),
-            _ => markdown_style(buffer.line(line), color, theme.dim.0),
+            _ => paragraph_style(page, line, color, theme.dim.0),
         }
     });
     if cursor {
@@ -2255,8 +2280,65 @@ fn draw_context(
             l if l == linked_line || linked_line == 0 => theme.text.0,
             _ => theme.dim.0,
         };
-        markdown_style(unselected.line(line), color, theme.dim.0)
+        paragraph_style(page, line, color, theme.dim.0)
     });
+}
+
+/// How paragraph `line` of `page` is drawn: as a table row or with its
+/// markdown.
+fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb) -> LineStyle {
+    let text = page.buffer().line(line);
+    if !page.is_table_row(line) {
+        return markdown_style(text, color, dim);
+    }
+    let next = page.buffer().lines().get(line + 1);
+    let header = next.is_some_and(|n| table::is_separator(n));
+    table_style(text, header, color, dim)
+}
+
+/// How table row `text` is drawn: pipes as dim rules, a separator row as
+/// a dim rule across, and cell text with its emphasis, bold in the
+/// `header` row.
+fn table_style(text: &str, header: bool, color: Rgb, dim: Rgb) -> LineStyle {
+    let rule = |cols: std::ops::Range<usize>, glyph| Span {
+        glyph: Some(glyph),
+        ..Span::new(cols, dim, Face::Regular)
+    };
+    let pipes = table::pipes(text);
+    let mut spans = Vec::new();
+    if table::is_separator(text) {
+        let last = pipes.len().saturating_sub(1);
+        for (i, &p) in pipes.iter().enumerate() {
+            let glyph = match i {
+                0 => RULE_LEFT,
+                i if i == last => RULE_RIGHT,
+                _ => RULE_CROSS,
+            };
+            spans.push(rule(p..p + 1, glyph));
+            let to = pipes.get(i + 1).copied().unwrap_or(text.chars().count());
+            spans.push(rule(p + 1..to, RULE_H));
+        }
+    } else {
+        spans.extend(pipes.iter().map(|&p| rule(p..p + 1, RULE_V)));
+        let base = Style {
+            bold: header,
+            ..Style::default()
+        };
+        for cell in table::cells(text) {
+            for run in markdown::inline_runs(text, cell.text, base) {
+                let face = Face::text(run.style.bold, run.style.italic);
+                spans.push(match run.syntax {
+                    true => Span::new(run.cols, dim, Face::Regular),
+                    false => Span {
+                        underline: run.style.underline,
+                        ..Span::new(run.cols, color, face)
+                    },
+                });
+            }
+        }
+    }
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
 }
 
 /// How paragraph `text` is drawn with its markdown: text in `color` with
@@ -2801,7 +2883,58 @@ mod tests {
         let title = spans.iter().find(|s| s.kind == EdgeKind::Linked).unwrap();
         let bands = screen.bands(&scene, Pane::Primary);
         let last = bands.iter().find(|b| b.line == 2).unwrap();
-        assert!(title.bottom >= last.bottom - 1.0, "down to the last paragraph");
+        assert!(
+            title.bottom >= last.bottom - 1.0,
+            "down to the last paragraph"
+        );
+    }
+
+    #[test]
+    fn tables_draw_rules_over_their_pipes_and_a_bold_header() {
+        let (text, dim): (Rgb, Rgb) = (1, 2);
+        let header = table_style("| a *b* |", true, text, dim).spans;
+        let glyphs: Vec<_> = header.iter().filter_map(|s| s.glyph).collect();
+        assert_eq!(glyphs, [RULE_V, RULE_V]);
+        let a = header.iter().find(|s| s.cols.contains(&2)).unwrap();
+        assert_eq!((a.face, a.color), (Face::Bold, text));
+        let b = header.iter().find(|s| s.cols.contains(&5)).unwrap();
+        assert_eq!(b.face, Face::BoldItalic);
+
+        let rule = table_style("|---|---|", false, text, dim).spans;
+        let glyphs: Vec<_> = rule.iter().map(|s| (s.cols.clone(), s.glyph)).collect();
+        assert_eq!(
+            glyphs,
+            [
+                (0..1, Some(RULE_LEFT)),
+                (1..4, Some(RULE_H)),
+                (4..5, Some(RULE_CROSS)),
+                (5..8, Some(RULE_H)),
+                (8..9, Some(RULE_RIGHT)),
+            ]
+        );
+        assert!(rule.iter().all(|s| s.color == dim));
+    }
+
+    #[test]
+    fn table_rows_stack_without_gaps_and_scroll_to_the_cursor() {
+        let mut doc = Document::new();
+        let id = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&id).unwrap();
+        let wide = format!("| {} |", "x".repeat(40));
+        page.insert(&format!("T\nbefore\n{wide}\n{wide}\nafter"));
+        page.set_cursor(Cursor { line: 3, col: 40 });
+        let m = test_metrics();
+        let layout = page_layout(doc.page(&id).unwrap(), 20, &m);
+        let [_, before, row1, row2, after] = &layout.lines[..] else {
+            unreachable!()
+        };
+        assert!(row1.top > before.bottom, "a gap before the table");
+        assert_eq!(row2.top, row1.bottom, "none between its rows");
+        assert!(after.top > row2.bottom);
+        assert_eq!(row1.rows.len(), 1, "not wrapped");
+        assert!(row1.cut.0 && row1.cut.1);
+        assert_eq!(row1.locate(40).1, 18, "the cursor in view");
+        assert_eq!(row2.rows, row1.rows, "the table scrolls as one");
     }
 
     #[test]

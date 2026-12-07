@@ -231,8 +231,14 @@ mod tests {
     #[test]
     fn tab_moves_between_table_cells() {
         let tab = Key::Named(NamedKey::Tab);
-        assert_eq!(command_for(&tab, Some("\t"), NONE), Some(EditCommand::NextCell));
-        assert_eq!(command_for(&tab, None, SHIFT), Some(EditCommand::PreviousCell));
+        assert_eq!(
+            command_for(&tab, Some("\t"), NONE),
+            Some(EditCommand::NextCell)
+        );
+        assert_eq!(
+            command_for(&tab, None, SHIFT),
+            Some(EditCommand::PreviousCell)
+        );
         assert_eq!(command_for(&tab, None, CTRL), None);
     }
 }
