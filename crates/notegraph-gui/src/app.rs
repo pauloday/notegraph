@@ -31,7 +31,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 use crate::blink::Blink;
 use crate::canvas::Canvas;
 use crate::dialog;
-use crate::graph::GraphView;
+use crate::graph::{Editing, GraphView, MapHit};
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
@@ -141,6 +141,8 @@ pub struct App {
     /// The canvas view under a menu or picker opened on it, to go back to
     /// once that closes.
     map: Option<GraphView>,
+    /// The note being typed into in the canvas view.
+    map_note: Option<NodeId>,
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
@@ -225,6 +227,7 @@ impl App {
             screen: Screen::default(),
             mode: Mode::Normal,
             map: None,
+            map_note: None,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -369,7 +372,12 @@ impl App {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
         } {
-            view.draw(&mut canvas, fonts, &scene);
+            let editing = Editing {
+                note: self.map_note.as_ref(),
+                label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
+                cursor,
+            };
+            view.draw(&mut canvas, fonts, &scene, &editing);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
         } else if !matches!(self.mode, Mode::Settings(_)) {
@@ -855,6 +863,88 @@ impl App {
     }
 
     /// Recomputes what the pointer is over and sets the pointer shape.
+    /// A left click in the canvas view: into a note's text or a label to
+    /// type there, while the zoom shows all the text; else it pans.
+    fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        let editing = self.label.as_ref().map(|(link, _)| *link);
+        match view.hit(&self.scene(), x, y, editing) {
+            MapHit::Note(id, cursor) => {
+                self.leave_label();
+                if let Some(page) = self.file.document.page_mut(&id) {
+                    page.move_to(
+                        cursor,
+                        self.modifiers.shift_key() && self.map_note == Some(id.clone()),
+                    );
+                }
+                self.map_note = Some(id);
+            }
+            MapHit::Label(link, col) => {
+                self.map_note = None;
+                if editing != Some(link) {
+                    self.leave_label();
+                    let text = self.file.document.link(link).map_or("", |l| &l.label);
+                    self.label = Some((link, TextBuffer::from_text(text)));
+                }
+                if let Some((_, buffer)) = &mut self.label {
+                    buffer.move_to(Cursor { line: 0, col }, false);
+                }
+                self.focus = Focus::Label(link);
+            }
+            MapHit::Nothing => {
+                self.map_note = None;
+                self.leave_label();
+                self.drag = Some(Target::Pan(x, y));
+            }
+        }
+        self.after_input(now);
+    }
+
+    /// A key press while typing into note `id` in the canvas view, whose
+    /// text wraps at `columns`.
+    fn map_key(&mut self, id: &NodeId, columns: usize, event: &KeyEvent, now: Instant) {
+        let shortcut = self.shortcut(event);
+        let command = self.command(event);
+        let paste = match shortcut {
+            Some(Shortcut::Paste) => self.clipboard_text(),
+            _ => None,
+        };
+        let Some(page) = self.file.document.page_mut(id) else {
+            return;
+        };
+        let before = page.buffer().lines().to_vec();
+        let mut copied = None;
+        match (shortcut, command) {
+            (Some(Shortcut::Paste), _) => {
+                if let Some(text) = paste {
+                    page.insert(&text);
+                }
+            }
+            (Some(Shortcut::Copy | Shortcut::Cut), _) => {
+                copied = page.buffer().selected_text();
+                if shortcut == Some(Shortcut::Cut) && copied.is_some() {
+                    page.apply(EditCommand::Backspace, columns);
+                }
+            }
+            (Some(Shortcut::SelectAll), _) => page.apply(EditCommand::SelectAll, columns),
+            (Some(Shortcut::Save), _) => self.save(),
+            (None, Some(command)) => page.apply(command, columns),
+            (None, None) => {}
+        }
+        let Some(page) = self.file.document.page(id) else {
+            return;
+        };
+        let edited = page.buffer().lines() != before.as_slice();
+        if let Some(text) = copied.filter(|t| !t.is_empty()) {
+            self.copy(&text);
+        }
+        if edited {
+            self.workspace.touch(id);
+            self.changed(now);
+        } else {
+            self.after_input(now);
+        }
+    }
+
     /// Returns to the canvas view once a menu or picker opened on it has
     /// closed.
     fn back_to_map(&mut self) {
@@ -869,6 +959,14 @@ impl App {
         self.back_to_map();
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
+        // Text can be clicked into in the canvas view; elsewhere it pans.
+        let map_icon = match &self.mode {
+            Mode::Graph(view) => match view.hit(&self.scene(), x, y, None) {
+                MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
+                MapHit::Nothing => CursorIcon::Grab,
+            },
+            _ => CursorIcon::Grab,
+        };
         let icon = match &mut self.mode {
             Mode::Menu { menu, .. } => {
                 let item = menu.item_at(x, y, &self.metrics);
@@ -881,7 +979,7 @@ impl App {
                 CursorIcon::Default
             }
             Mode::Settings(_) => self.settings_hover(x, y),
-            Mode::Graph(_) => CursorIcon::Grab,
+            Mode::Graph(_) => map_icon,
             Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
@@ -916,6 +1014,11 @@ impl App {
             let factor = ZOOM_STEP.powf(-(dx + dy) / notch);
             let mut view = *view;
             view.zoom_at(&self.scene(), factor, self.pointer_xy());
+            if view.reflowed() {
+                // Text no longer all shown is not typed into.
+                self.map_note = None;
+                self.leave_label();
+            }
             self.mode = Mode::Graph(view);
             self.request_redraw();
             return;
@@ -996,7 +1099,7 @@ impl App {
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
             Mode::Graph(view) => {
                 self.mode = Mode::Graph(view);
-                self.drag = Some(Target::Pan(x, y));
+                self.map_click(&view, x, y, now);
             }
         }
         self.blink.restart(now);
@@ -1051,8 +1154,22 @@ impl App {
             },
             Mode::Settings(editor) => self.settings_key(editor, event),
             Mode::Graph(view) => {
-                if !escape {
-                    self.mode = Mode::Graph(view);
+                // Esc stops typing first, then leaves the canvas.
+                self.mode = Mode::Graph(view);
+                if self.label.is_some() {
+                    if escape {
+                        self.leave_label();
+                    } else {
+                        self.label_key(event, now);
+                    }
+                } else if let Some(id) = self.map_note.clone() {
+                    if escape {
+                        self.map_note = None;
+                    } else {
+                        self.map_key(&id, view.columns(&self.scene()), event, now);
+                    }
+                } else if escape {
+                    self.mode = Mode::Normal;
                 }
             }
         }
@@ -1215,7 +1332,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
-                button: MouseButton::Left,
+                button: MouseButton::Left | MouseButton::Middle,
                 ..
             } => self.drag = None,
             WindowEvent::MouseInput {
@@ -1224,6 +1341,10 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => match button {
                 MouseButton::Left => self.left_click(now),
+                MouseButton::Middle if matches!(self.mode, Mode::Graph(_)) => {
+                    let (x, y) = self.pointer_xy();
+                    self.drag = Some(Target::Pan(x, y));
+                }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
                     self.open_map_menu();
                 }

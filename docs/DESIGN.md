@@ -217,9 +217,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     `pin` to pin the open section or `unpin` to close a pinned one.
     Expanding another section keeps the pin; opening another page still
     closes it.
+  - **Edit.** Before each `pin` (or `unpin`) sits an `edit` link that
+    opens that section's note in the main panel.
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
-- **Index…** (in the right-click menu) lists every other page, most
+- **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
 - **Add link** (the gutter `+`) keeps the paragraph marked, then asks
   for a page in a picker (most recently edited first). The field has no
@@ -245,7 +247,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   app refuses to start.
 - **Right-click menu** holds every command for now: Cut, Copy (the
   selection), Paste, Delete "title"…, New note (an empty page, opened in
-  the main panel), Index…, Open…, Settings.
+  the main panel), Index, Open…, Settings.
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
@@ -256,7 +258,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   cancels). The page and
   every link to it are removed; the next most recently opened page takes
   its place in the editor.
-- **Pickers.** Add link, Index… and the font settings share one control: a
+- **Pickers.** Add link, Index and the font settings share one control: a
   search field at the top of the window over a scrollable list. Typing
   filters the list fuzzily (characters in order, word starts and runs rank
   first), Up/Down move the selection, Tab fills in the top (or selected)
@@ -394,18 +396,22 @@ prompt, verbatim). This document summarizes the design derived from it.
     cursor in view.
 
 - **Canvas view (experimental).** "Map", first in the right-click menu
-  (sharing its row with "Index…", a bar between them), replaces the
-  window with the canvas: the surface color densely stippled with
-  one-pixel dots of `background`, `border`, `selection`, `info` and
-  `important`, a layer each at the same density (a
-  fixed random pattern that pans with the canvas). Notes keep the arrangement
+  (sharing its row with "Index", a bar between them), replaces the
+  window with the canvas: the surface color stippled with dots of
+  `important`, `info`, `border`, `selection` and `background`, a layer
+  per color on a grid fixed to the canvas (so it pans with it), drawn
+  from the color that stands out most from the surface to the one that
+  stands out least, each over the last: the boldest layer is sparsest
+  (a quarter of the base density), the faintest densest (one and a half
+  times it). A dot is one pixel, two, three in an L or a 2×2 square. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with` so each note is as tall as what it shows), one
   canvas unit to a logical pixel at full size. It opens at full size,
   centred on the main note, framed in `selection`; the others are framed
   in `border`. At full size every note is drawn as the editor draws it
   (markdown and tables included).
-  - *Zoom.* The wheel zooms about the pointer; dragging pans. Panning
+  - *Zoom.* The wheel zooms about the pointer; dragging the background
+    (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
     window, so the notes never leave it entirely. Zooming
@@ -428,8 +434,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     box framed in the link's color, in the info face and `text` color.
   - *Menu.* Right-click shows "Edit “title”" for the note under the
     pointer, which leaves the canvas with that note open in the main
-    panel, and "Index…", a picker whose choice is centred in the view.
+    panel, and "Index", a picker whose choice is centred in the view.
     Closing either returns to the canvas.
+  - *Editing.* While nothing has reflowed, a click in a note's text or
+    in a label puts the cursor there to type, as in the editor (the
+    note is framed in `info` meanwhile). Esc stops typing; zooming out
+    far enough to reflow stops it too.
   - Esc goes back.
 
 ## Text rendering

@@ -113,6 +113,7 @@ impl App {
             MenuAction::Edit => {
                 if let Some(page) = page {
                     self.map = None;
+                    self.map_note = None;
                     self.open_page(&page, now);
                 }
             }

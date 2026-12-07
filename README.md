@@ -67,7 +67,7 @@ file, created if missing), by default
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
-  New note, Index… (pages by last edit), Open… (another canvas file) and
+  New note, Index (pages by last edit), Open… (another canvas file) and
   Settings.
 - Settings are saved in the notes file (its `settings` object, holding
   only what differs from your defaults) and apply as you type in the
