@@ -418,6 +418,21 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_from_a_page_to_itself_is_not_a_link() {
+        let mut json: Value = serde_json::from_str(&sample().to_json()).unwrap();
+        let id = json["nodes"][0]["id"].clone();
+        let edge = serde_json::json!({
+            "id": "self", "fromNode": id, "toNode": id, "toParagraph": 1,
+        });
+        json["edges"].as_array_mut().unwrap().push(edge);
+        let loaded = Canvas::from_json(&json.to_string()).unwrap();
+        assert_eq!(loaded.document.links().len(), 3);
+        let saved: Value = serde_json::from_str(&loaded.to_json()).unwrap();
+        let kept = saved["edges"].as_array().unwrap();
+        assert!(kept.iter().any(|e| e["id"] == "self"), "kept verbatim");
+    }
+
+    #[test]
     fn writes_spec_fields_and_extensions() {
         let json: Value = serde_json::from_str(&sample().to_json()).unwrap();
         let node = &json["nodes"][0];

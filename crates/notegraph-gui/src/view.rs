@@ -30,7 +30,7 @@ use notegraph_core::{
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Inset, LineSpec, LineStyle, TextArea, TextLayout};
 use crate::fonts;
-use crate::link::LinkFont;
+use crate::link::{draw_link, LinkFont};
 use crate::text::{Bitmap, FontError, FontFace};
 
 /// Text size in logical pixels for tests.
@@ -47,7 +47,7 @@ const GUTTER_PAD: f32 = 6.0;
 /// Space between a label box's frame and its text.
 const LABEL_PAD: f32 = 4.0;
 /// Width of the thick side of a label box, which joins it to its section.
-const LABEL_JOIN: f32 = 3.0;
+const LABEL_GAP: f32 = 3.0;
 const SCROLLBAR: f32 = 14.0;
 const MIN_THUMB: f32 = 28.0;
 const LINK_BAR_WIDTH: f32 = 3.0;
@@ -65,12 +65,13 @@ const UNLINK_TINT: u32 = 48;
 const BANNER: &str = "Editing linked note, Esc to exit";
 
 /// The fonts the app draws with: a regular face for text, a bold face for
-/// titles (if installed) and the link face.
+/// titles (if installed), an italic face for hints and the link face.
 pub struct Fonts {
     /// The family the text faces belong to.
     pub family: String,
     pub regular: FontFace,
     pub bold: Option<FontFace>,
+    pub italic: LinkFont,
     pub link: LinkFont,
 }
 
@@ -89,6 +90,7 @@ impl Fonts {
         };
         let link = LinkFont::load(&files.family, px, italic)?;
         Ok(Self {
+            italic: LinkFont::load(&files.family, px, italic)?,
             family: files.family,
             regular,
             bold,
@@ -102,6 +104,7 @@ impl Fonts {
         if let Some(bold) = &mut self.bold {
             bold.set_size(px);
         }
+        self.italic.set_size(px);
         self.link.set_size(link_px);
     }
 
@@ -261,7 +264,7 @@ impl Layout {
         m: &Metrics,
     ) -> Self {
         let bar_w = m.px(SCROLLBAR);
-        let gutter_w = (m.px(GUTTER_PAD) + label_width(label_columns, m)).round();
+        let gutter_w = (m.px(GUTTER_PAD) + label_width(label_columns, m) + label_tie(m)).round();
         let column = |x: f32, w: f32| Rect {
             x,
             y: 0.0,
@@ -315,7 +318,18 @@ impl Layout {
 
 /// Width of a label box `columns` wide, frame included.
 fn label_width(columns: usize, m: &Metrics) -> f32 {
-    columns as f32 * m.advance + 2.0 * m.px(LABEL_PAD) + m.px(LABEL_JOIN)
+    columns as f32 * m.advance + 2.0 * m.px(LABEL_PAD)
+}
+
+/// Room in the gutter right of a label box: a gap, then the accent bar
+/// that ties the label to its section.
+fn label_tie(m: &Metrics) -> f32 {
+    m.px(LABEL_GAP) + link_bar(m)
+}
+
+/// Thickness of the accent bar marking a linked paragraph.
+fn link_bar(m: &Metrics) -> f32 {
+    m.px(LINK_BAR_WIDTH).max(1.0).round()
 }
 
 /// Wrap width in columns for text `pad` pixels inside `rect`: up to
@@ -562,6 +576,9 @@ struct LabelBox {
     rect: Rect,
     layout: TextLayout,
     buffer: TextBuffer,
+    /// The top and bottom of the linked paragraph (or header row) on
+    /// screen, which the accent bar runs beside.
+    mark: (f32, f32),
 }
 
 impl LabelBox {
@@ -837,29 +854,33 @@ impl Screen {
         (text, body.x + pad, body.y + pad - offset)
     }
 
-    /// The top of the row a section's label sits level with: the linked
-    /// paragraph's first row, or the header for a whole-note link or a
-    /// collapsed section.
-    fn label_top(&self, scene: &Scene, section: &SectionBox) -> f32 {
+    /// Where a section's linked paragraph is on screen, top and bottom:
+    /// its rows, or the header row for a whole-note link or a collapsed
+    /// section. The label sits level with its first row.
+    fn linked_span(&self, scene: &Scene, section: &SectionBox) -> (f32, f32) {
         let m = scene.metrics;
         let header_row = section.header.y + (section.header.h - m.line_height) / 2.0;
+        let header = (header_row, header_row + m.line_height);
         let line = section.connection.line;
         if line == 0 || section.body.h <= 0.0 {
-            return header_row;
+            return header;
         }
         if section.expanded {
             if let Some((frame, page, text)) = self.editor(scene, Pane::Section) {
                 if let Some(linked) = text.lines.get(line) {
-                    return self.area(&frame, page, &text).row_top(linked, 0, m);
+                    let top = self.area(&frame, page, &text).row_top(linked, 0, m);
+                    return (top, top + linked.bottom - linked.top);
                 }
             }
-            return header_row;
+            return header;
         }
         let Some(page) = scene.document.page(&section.connection.page) else {
-            return header_row;
+            return header;
         };
         let (text, _, origin) = Self::context(scene, page, section);
-        text.lines.get(line).map_or(header_row, |l| origin + l.top)
+        text.lines
+            .get(line)
+            .map_or(header, |l| (origin + l.top, origin + l.bottom))
     }
 
     /// The label boxes in the gutter, beside their sections.
@@ -875,9 +896,10 @@ impl Screen {
                 let buffer = scene.label_buffer(link);
                 let (text, columns) = label_layout(&buffer, m);
                 let w = label_width(columns, m);
+                let mark = self.linked_span(scene, section);
                 let rect = Rect {
-                    x: layout.gutter.right() - w,
-                    y: (self.label_top(scene, section) - pad).round(),
+                    x: (layout.gutter.right() - label_tie(m) - w).round(),
+                    y: (mark.0 - pad).round(),
                     w,
                     h: (text.height + 2.0 * pad).round(),
                 };
@@ -886,6 +908,7 @@ impl Screen {
                     rect,
                     layout: text,
                     buffer,
+                    mark,
                 }
             })
             .collect()
@@ -1363,7 +1386,7 @@ impl Screen {
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
         let visible = layout.gutter;
-        let join = m.px(LABEL_JOIN);
+        let bar = link_bar(m);
         for label in self.labels(scene, layout) {
             let r = label.rect;
             visible.clip(canvas);
@@ -1375,13 +1398,25 @@ impl Screen {
                 r.h as i32,
                 theme.control.0,
             );
-            // The thick side joins the box to its section.
+            // The accent bar beside the linked paragraph turns under the
+            // box: a right angle tying the label to its section. It runs
+            // on down beside a paragraph taller than the box.
             Rect {
-                x: r.right() - join,
-                w: join,
-                ..r
+                x: r.x,
+                y: r.bottom(),
+                w: visible.right() - r.x,
+                h: bar,
             }
-            .fill(canvas, theme.control.0);
+            .fill(canvas, theme.accent.0);
+            let top = label.mark.0.min(r.y);
+            let bottom = label.mark.1.max(r.bottom() + bar);
+            Rect {
+                x: visible.right() - bar,
+                y: top,
+                w: bar,
+                h: bottom - top,
+            }
+            .fill(canvas, theme.accent.0);
             let area = label.area(m);
             let area = TextArea {
                 clip: area.clip.intersect(&visible),
@@ -1492,8 +1527,7 @@ fn draw_page(
 }
 
 /// A section's header: the page title, and when collapsed to just the
-/// header, the linked paragraph after it. An accent bar marks the header
-/// of a collapsed link to the whole note.
+/// header, the linked paragraph after it.
 fn draw_section_header(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
@@ -1505,10 +1539,6 @@ fn draw_section_header(
 ) {
     let h = section.header;
     h.fill(canvas, theme.surface.0);
-    let bar = m.px(LINK_BAR_WIDTH).max(1.0);
-    if !section.expanded && section.connection.line == 0 {
-        Rect { w: bar, ..h }.fill(canvas, theme.accent.0);
-    }
     let pad = m.px(SECTION_PAD);
     let max = ((h.w - 2.0 * pad) / m.advance).max(1.0) as usize;
     let top = h.y + (h.h - m.line_height) / 2.0;
@@ -1549,18 +1579,6 @@ fn draw_context(
         clip: body,
     };
     let linked_line = section.connection.line;
-    if let Some(linked) = text.lines.get(linked_line).filter(|_| linked_line > 0) {
-        body.clip(canvas);
-        let bar = m.px(LINK_BAR_WIDTH).max(1.0);
-        Rect {
-            x: section.body.x,
-            y: area.origin + linked.top,
-            w: bar,
-            h: linked.bottom - linked.top,
-        }
-        .fill(canvas, theme.accent.0);
-        canvas.reset_clip();
-    }
     // Context drawn without selection: it is not being edited.
     let unselected = TextBuffer::from_lines(page.buffer().lines().to_vec());
     area.draw_text(canvas, fonts, m, &unselected, theme.selection.0, |line| {
@@ -1578,24 +1596,18 @@ fn draw_context(
     });
 }
 
-/// The bar above the main panel while a linked note is edited.
+/// The hint above the main panel while a linked note is edited: dim
+/// italic text on the panel's surface.
 fn draw_banner(canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, banner: Rect) {
     let (m, theme) = (scene.metrics, scene.theme);
-    banner.fill(canvas, theme.control.0);
-    let pad = m.px(SECTION_PAD);
+    banner.fill(canvas, theme.surface.0);
+    let pad = m.px(PADDING);
     let max = ((banner.w - 2.0 * pad) / m.advance).max(1.0) as usize;
     let text = truncate(BANNER, max);
     let top = banner.y + (banner.h - m.line_height) / 2.0;
     banner.clip(canvas);
-    draw_chars(
-        canvas,
-        &mut fonts.regular,
-        m,
-        &text,
-        banner.x + pad,
-        top,
-        theme.text.0,
-    );
+    let (x, dim) = (banner.x + pad, theme.dim.0);
+    draw_link(canvas, &mut fonts.italic, m, &text, x, top, dim, false);
     canvas.reset_clip();
 }
 
@@ -1712,7 +1724,7 @@ mod tests {
     #[test]
     fn layout_has_scrollbars_on_the_right_of_both_panels() {
         let m = test_metrics();
-        let gutter_w = GUTTER_PAD + 40.0 + 2.0 * LABEL_PAD + LABEL_JOIN;
+        let gutter_w = GUTTER_PAD + 40.0 + 2.0 * LABEL_PAD + LABEL_GAP + LINK_BAR_WIDTH;
         let one = Layout::new(1000.0, 500.0, false, 4, 0.0, &m);
         assert_eq!(one.main.x, 0.0);
         assert_eq!(one.main_bar.x, one.main.right());
@@ -1811,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    fn each_section_has_a_label_box_joined_to_it() {
+    fn each_section_has_a_label_box_tied_to_it() {
         let (mut doc, root, _) = linked_document(&["first"]);
         let link = doc.links()[0].id;
         doc.set_label(link, "a reason");
@@ -1823,7 +1835,11 @@ mod tests {
         let labels = screen.labels(&scene, &layout);
         assert_eq!(labels.len(), 1);
         let rect = labels[0].rect;
-        assert_eq!(rect.right(), layout.gutter.right(), "touches the section");
+        assert_eq!(
+            rect.right(),
+            layout.gutter.right() - LABEL_GAP - LINK_BAR_WIDTH,
+            "leaves room for the accent bar"
+        );
         assert_eq!(rect.w, label_width(9, &m), "the text and the cursor");
         let hit = screen.hit(&scene, rect.x + LABEL_PAD + 1.0, rect.y + LABEL_PAD + 1.0);
         assert_eq!(
@@ -1833,6 +1849,34 @@ mod tests {
                 cursor: Cursor { line: 0, col: 0 }
             }
         );
+    }
+
+    #[test]
+    fn the_accent_bar_underlines_the_label_box() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let layout = scene.layout();
+        let rect = screen.labels(&scene, &layout)[0].rect;
+        let at = |x: f32, y: f32| pixels[y as usize * scene.width as usize + x as usize];
+        let accent = theme.accent.0;
+        assert_eq!(at(rect.x, rect.y), theme.control.0, "an even border");
+        assert_eq!(at(rect.right() - 1.0, rect.y), theme.control.0);
+        assert_eq!(at(rect.x + 1.0, rect.bottom()), accent, "underlined");
+        let bar_x = layout.gutter.right() - 1.0;
+        assert_eq!(at(bar_x, rect.y + 2.0), accent, "beside the paragraph");
+        assert_eq!(at(bar_x, rect.bottom()), accent, "the corner");
+        let right = layout.right.unwrap();
+        let in_panel = (right.y as usize..right.bottom() as usize).any(|y| {
+            (right.x as usize..right.right() as usize)
+                .any(|x| pixels[y * scene.width as usize + x] == accent)
+        });
+        assert!(!in_panel, "no accent marks in the right panel");
     }
 
     #[test]
@@ -1981,11 +2025,8 @@ mod tests {
         assert!(pixels.contains(&red), "on the stepped-back main panel");
         let banner = scene.layout().banner.unwrap();
         let at = |x: f32, y: f32| pixels[y as usize * scene.width as usize + x as usize];
-        assert_eq!(at(banner.right() - 2.0, banner.y + 2.0), theme.control.0);
-        assert!(
-            !pixels.contains(&theme.accent.0),
-            "no accent bar on the expanded section"
-        );
+        assert_eq!(at(banner.right() - 2.0, banner.y + 2.0), theme.surface.0);
+        assert!(pixels.contains(&theme.dim.0), "the banner's hint is dim");
     }
 
     #[test]

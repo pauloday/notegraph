@@ -74,7 +74,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 - A **paragraph** is a block of text separated by Enter. A **link**
   joins two paragraphs of different pages and has no direction; a link to
   a page's title is a link to the whole page. A paragraph can have any
-  number of links, two paragraphs at most one. A link can carry a short
+  number of links, two paragraphs at most one, and a page never links to
+  itself (an edge from a node to itself in the file is kept as is but is
+  not a link). A link can carry a short
   text **label**.
 - A page that is only a title works like a tag (what earlier versions
   called a subject): it is listed first among a paragraph's links.
@@ -117,11 +119,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   current paragraph, one from the whole page) share one section, the
   first in that order. Sections split the height evenly, but are never shorter than
   their linked paragraph: the panel scrolls instead. A section shows the
-  linked page's title, then its linked paragraph centred and marked with
-  an accent bar, with as much of the surrounding page in dim text as fits.
+  linked page's title, then its linked paragraph centred, with as much of
+  the surrounding page in dim text as fits.
 - **Labels.** Each section has a label box in the gutter, level with its
-  linked paragraph and joined to the right panel by a thick bar in the
-  `control` color. It starts 4 characters wide and one line tall, grows to
+  linked paragraph, with an even `control` border. An accent bar runs
+  down the gutter's edge beside the linked paragraph (or the header, for a
+  whole-note link) and turns under the box at a right angle, tying the
+  label to its section. It starts 4 characters wide and one line tall, grows to
   30 characters, then wraps; the gutter is as wide as the widest label.
   Clicking the box edits the label (Enter or Esc stops). While a section
   is expanded only its label is shown. Longer labels
@@ -129,8 +133,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Clicking a section **expands** it into an editor for that page with the
   cursor at the end of its linked paragraph; the other sections shrink to
   a header line. While expanded, the main panel steps back: it turns the
-  surface color with dotted lines between paragraphs, under a banner
-  reading "Editing linked note, Esc to exit". Main paragraphs linked to the section's
+  surface color with dotted lines between paragraphs, under a dim italic
+  hint, "Editing linked note, Esc to exit". Main paragraphs linked to the section's
   current paragraph are tinted red: clicking one removes that link (after
   confirmation if it has a label); clicking any other main paragraph links
   it. Esc or opening another page collapses the section.
