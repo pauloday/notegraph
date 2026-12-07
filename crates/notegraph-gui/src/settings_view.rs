@@ -6,7 +6,7 @@
 //! The header has links to reset everything to the defaults, to close
 //! without saving and to close.
 
-use notegraph_core::settings::{Kind, Line, Scope, INFO_FONT, INFO_STYLE};
+use notegraph_core::settings::{Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
@@ -132,10 +132,9 @@ impl SettingsEditor {
         self.text
             .lines()
             .iter()
-            .find_map(|line| match line {
-                Line::Setting(s) if s.name == name => Some(s.value.to_owned()),
-                _ => None,
-            })
+            .flat_map(Line::settings)
+            .find(|s| s.name == name)
+            .map(|s| s.value.to_owned())
             .unwrap_or_default()
     }
 
@@ -208,12 +207,14 @@ impl SettingsEditor {
         }
     }
 
-    /// Lays out the file: color settings get room for a swatch after `=`.
+    /// Lays out the file: a line starting with a color setting gets room
+    /// for its swatch before it (the column gap holds the others').
     fn layout(&self, columns: usize, m: &Metrics) -> TextLayout {
         let lines = self.text.lines();
         TextLayout::new(self.text.buffer(), columns, m, |line| {
-            let inset = match lines[line] {
-                Line::Setting(s) if s.kind == Kind::Color => Inset {
+            let first = lines[line].settings().first().copied();
+            let inset = match first {
+                Some(s) if s.kind == Kind::Color && s.start == 0 => Inset {
                     at: 0,
                     columns: SWATCH_COLUMNS + 1,
                 },
@@ -281,14 +282,18 @@ impl SettingsEditor {
             m,
             self.text.buffer(),
             theme.selection.0,
-            |line| match lines[line] {
+            |line| match &lines[line] {
                 Line::Comment => LineStyle::plain(theme.dim.0),
-                Line::Setting(s) => {
-                    // The name in bold.
-                    let mut spans = vec![Span::new(0..s.value_start, theme.dim.0, Face::Bold)];
-                    if s.kind.is_typed() {
-                        let value = s.value_start..usize::MAX;
-                        spans.push(Span::new(value, theme.text.0, Face::Regular));
+                Line::Settings(settings) => {
+                    // Each name in bold, typed values in the text color.
+                    let mut spans = Vec::new();
+                    for (k, s) in settings.iter().enumerate() {
+                        spans.push(Span::new(s.start..s.value_start, theme.dim.0, Face::Bold));
+                        if s.kind.is_typed() {
+                            let end = settings.get(k + 1).map_or(usize::MAX, |next| next.start);
+                            let value = s.value_start..end;
+                            spans.push(Span::new(value, theme.text.0, Face::Regular));
+                        }
                     }
                     LineStyle { spans }
                 }
@@ -296,32 +301,48 @@ impl SettingsEditor {
         );
         clip.clip(canvas);
         let mut value_links = Vec::new();
+        let mut whole_lines = Vec::new();
         for line in area.visible() {
-            let Line::Setting(s) = lines[line.line] else {
-                continue;
-            };
-            let row_top = area.row_top(line, 0, m);
-            let value_x = area.column_x(line.locate(s.value_start).1, m);
-            match s.kind {
-                Kind::Color => {
-                    draw_swatch(canvas, m, theme, Color::parse(s.value), (area.x, row_top))
+            let settings = lines[line.line].settings();
+            let single = settings.len() == 1;
+            for s in settings {
+                let row_top = area.row_top(line, 0, m);
+                let value_x = area.column_x(line.locate(s.value_start).1, m);
+                match s.kind {
+                    Kind::Color => {
+                        // In the room before the name: the inset or the gap.
+                        let x = if s.start == 0 {
+                            area.x
+                        } else {
+                            area.column_x(line.locate(s.start).1 - SWATCH_COLUMNS - 1, m)
+                        };
+                        draw_swatch(canvas, m, theme, Color::parse(s.value), (x, row_top))
+                    }
+                    Kind::Font => value_links.push((
+                        SettingsHit::FontLink(s.name),
+                        s.value.to_owned(),
+                        value_x,
+                        row_top,
+                    )),
+                    Kind::Style => value_links.push((
+                        SettingsHit::StyleLink,
+                        s.value.to_owned(),
+                        value_x,
+                        row_top,
+                    )),
+                    Kind::Bool => value_links.push((
+                        SettingsHit::Toggle(s.name),
+                        s.value.to_owned(),
+                        value_x,
+                        row_top,
+                    )),
+                    _ => {}
                 }
-                Kind::Font => value_links.push((
-                    SettingsHit::FontLink(s.name),
-                    s.value.to_owned(),
-                    value_x,
-                    row_top,
-                )),
-                Kind::Style => {
-                    value_links.push((SettingsHit::StyleLink, s.value.to_owned(), value_x, row_top))
-                }
-                Kind::Bool => value_links.push((
-                    SettingsHit::Toggle(s.name),
-                    s.value.to_owned(),
-                    value_x,
-                    row_top,
-                )),
-                _ => {}
+            }
+            // A true/false setting alone on its line is clickable along
+            // all of it.
+            if single {
+                whole_lines.push(settings[0].name);
             }
         }
         for (hit, value, x, row_top) in value_links {
@@ -329,6 +350,11 @@ impl SettingsEditor {
                 (false, _) => value,
                 (true, SettingsHit::FontLink(name)) => font_default_label(name, system_font),
                 (true, _) => "plain".to_owned(),
+            };
+            // A font's link fits the room its column keeps for it.
+            let label = match hit {
+                SettingsHit::FontLink(_) => truncate(&label, FONT_LINK_COLUMNS),
+                _ => label,
             };
             let hovered = self.hover == hit;
             let rect = draw_link(
@@ -343,7 +369,7 @@ impl SettingsEditor {
             );
             // A true/false line is clickable along its whole width.
             let rect = match hit {
-                SettingsHit::Toggle(_) => Rect {
+                SettingsHit::Toggle(name) if whole_lines.contains(&name) => Rect {
                     x: clip.x,
                     w: clip.w,
                     ..rect
@@ -767,14 +793,14 @@ mod tests {
         let (mut editor, mut fonts, m) = setup();
         draw(&mut editor, &mut fonts, &m);
         let text = editor.text();
-        let line = text
-            .lines()
-            .position(|l| l.starts_with("info_size:"))
-            .unwrap();
+        let line = text.lines().position(|l| l.contains("info_size:")).unwrap();
+        // In the second column, on the setting's name.
+        let col = text.lines().nth(line).unwrap().find("info_size:").unwrap();
         let layout = editor.drawn.layout.clone().unwrap();
         let area = editor.area(&layout);
         let y = area.row_top(&layout.lines[line], 0, &m) + 2.0;
-        let SettingsHit::Text(start) = editor.hit(area.x, y, &m) else {
+        let x = area.column_x(col, &m) + 2.0;
+        let SettingsHit::Text(start) = editor.hit(x, y, &m) else {
             panic!("text expected");
         };
         assert!(editor.move_to(start, false));

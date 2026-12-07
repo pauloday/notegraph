@@ -287,8 +287,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   out takes its default from there, else the built-in one.
 - **The settings view** is a full-window editor built on the same text
   editor as pages (layout, drawing, clicks, drag selection). Its text is
-  fixed by the app: comments, then one `name: value` line per setting,
-  filled in from the file or with the default. Every keypress stores the
+  fixed by the app: comments, then `name: value` settings, filled in from
+  the file or with the default. Related settings sit side by side in
+  columns: the text font, size beside the info font, size and style;
+  the theme colors beside the six canvas colors. The columns are not a
+  table, but are aligned with the table code's column widths
+  (`table::column_widths`), 8 spaces apart (room for a color's swatch),
+  and realigned as you type; a font's column keeps room for its link
+  (cut with `…` past 24 columns). Every keypress stores the
   values in the file (saved with the notes, by autosave) and applies them;
   Esc closes it. The header holds four links: Edit defaults (switches
   the view to the default settings, titled "Default settings"; there the
@@ -302,8 +308,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     one, so half-typed values never break the view.
   - Only values can be edited: comments and `name: ` are drawn dim (the
     name in bold), and
-    clicks, drags and selections stay inside one value. Enter, Up and Down
-    move between values; Home/End go to the ends of the value.
+    clicks, drags and selections stay inside one value. Enter moves to
+    the next value in reading order, Up and Down to the nearest value in
+    the same column above or below; Home/End go to the ends of the
+    value.
   - `font_size`: the em size in pixels before display scaling (6–96,
     default 16), the same unit as font sizes in KDE, FreeType and CSS.
   - `font`: a font family. Empty means the system's monospace font: KDE's
@@ -326,8 +334,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
-  - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
-    of its line that shows it as you type (crossed out while invalid):
+  - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
+    its name that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
     `dim` (secondary text, comments, setting names, hints), `border`
     (borders, frames, rules and the gaps of dashed lines; a light grey with a slight
@@ -335,7 +343,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     the edge beside linked paragraphs), `selection` (selected text,
     anything hovered such as a gutter mark, and the outline beside the
     selected and linked paragraphs; it absorbed the former
-    `highlight`) and `important` (destructive actions). Everything is drawn in exactly
+    `highlight`) and `important` (destructive actions). Beside them,
+    `color_1` to `color_6`: the colors notes and links can be given, for
+    a canvas file's preset colors `"1"` to `"6"` (red, orange, yellow,
+    green, cyan, purple by default). Everything is drawn in exactly
     these colors, with no tints or transparency; only glyph edges are
     antialiased. The former `control` and `highlight` colors are gone;
     stored values for them are ignored. Colors are reused

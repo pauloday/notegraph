@@ -77,8 +77,9 @@ file, created if missing), by default
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
-  `dim_others` (click the line to switch it), `border_width` and eight
-  colors. The header links edit your default settings (kept in
+  `dim_others` (click the value to switch it), `border_width`, eight
+  theme colors and six canvas colors (`color_1` to `color_6`), related
+  settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
   defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
