@@ -40,7 +40,7 @@ file, created if missing), by default
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
   select, Ctrl+A/C/X/V, Ctrl+S saves immediately.
-- Hover the gutter beside a paragraph and click `+link` to link it: pick
+- Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
   it. Esc on a still-empty page deletes it; empty pages are also

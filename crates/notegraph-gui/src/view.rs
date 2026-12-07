@@ -66,8 +66,11 @@ const DOT: f32 = 2.0;
 /// Length of the dashes (and gaps) of the outline beside a selected or
 /// linked-to paragraph.
 const DASH: f32 = 4.0;
-/// Width of the gutter, in columns: room for its `+link` button.
-const GUTTER_COLUMNS: usize = 5;
+/// Width of the gutter, in columns: room for its ` + ` button.
+const GUTTER_COLUMNS: usize = 3;
+/// Width of the gutter while a section is expanded: a mark for each side,
+/// overlapping in the middle column.
+const EXPANDED_GUTTER_COLUMNS: usize = 5;
 /// Width of the gutter's mark for one side while a section is expanded.
 const SIDE_COLUMNS: usize = 3;
 /// Columns of an empty label box, and the most before its text wraps.
@@ -304,10 +307,18 @@ pub struct Layout {
 
 impl Layout {
     /// The layout for a window `width`×`height`, with a right panel or not,
-    /// below a top bar `top` high (0 for none).
-    pub fn new(width: f32, height: f32, right: bool, top: f32, m: &Metrics) -> Self {
+    /// below a top bar `top` high (0 for none), with a gutter `columns`
+    /// wide.
+    pub fn new(
+        width: f32,
+        height: f32,
+        right: bool,
+        top: f32,
+        columns: usize,
+        m: &Metrics,
+    ) -> Self {
         let bar_w = m.px(SCROLLBAR);
-        let gutter_w = gutter_width(m);
+        let gutter_w = gutter_width(columns, m);
         let column = |x: f32, w: f32| Rect {
             x,
             y: top,
@@ -366,8 +377,8 @@ impl Layout {
 
 /// The gutter's width: [`GUTTER_COLUMNS`] columns, with a strip for an
 /// info line on each side.
-fn gutter_width(m: &Metrics) -> f32 {
-    (GUTTER_COLUMNS as f32 * m.advance).round() + 2.0 * gutter_edge(m)
+fn gutter_width(columns: usize, m: &Metrics) -> f32 {
+    (columns as f32 * m.advance).round() + 2.0 * gutter_edge(m)
 }
 
 /// The strip at each side of the gutter that holds an info line, kept
@@ -398,13 +409,31 @@ fn gutter_part(gutter: Rect, side: Option<Side>, m: &Metrics) -> Rect {
     }
 }
 
-/// Where a mark is filled: its part of the gutter, which it never
-/// leaves.
+/// Where a mark is filled in the gutter: from the gutter's edge on its
+/// side (both edges for a whole-gutter mark) across its columns.
 fn mark_rect(layout: &Layout, mark: &Mark, m: &Metrics) -> Rect {
+    let gutter = layout.gutter;
+    let part = gutter_part(gutter, mark.side, m);
+    let (x0, x1) = match mark.side {
+        None => (gutter.x, gutter.right()),
+        Some(Side::Main) => (gutter.x, part.right()),
+        Some(Side::Section) => (part.x, gutter.right()),
+    };
     Rect {
+        x: x0,
         y: mark.top,
+        w: x1 - x0,
         h: mark.bottom - mark.top,
-        ..gutter_part(layout.gutter, mark.side, m)
+    }
+}
+
+/// The scrollbar panels on the main side of the gutter, or the right
+/// side.
+fn bar_panels(main_side: bool) -> &'static [Panel] {
+    if main_side {
+        &[Panel::Main]
+    } else {
+        &[Panel::Right, Panel::Section]
     }
 }
 
@@ -802,7 +831,18 @@ impl Scene<'_> {
             (Some(_), None) => bar_height(0.0, m),
             _ => 0.0,
         };
-        Layout::new(self.width, self.height, self.has_right_panel(), top, m)
+        let columns = match self.expanded {
+            Some(_) => EXPANDED_GUTTER_COLUMNS,
+            None => GUTTER_COLUMNS,
+        };
+        Layout::new(
+            self.width,
+            self.height,
+            self.has_right_panel(),
+            top,
+            columns,
+            m,
+        )
     }
 
     /// Position of the expanded section among the sections: the one for
@@ -1388,7 +1428,7 @@ impl Screen {
                     side: None,
                     top,
                     bottom,
-                    button: Some(("+link", row)),
+                    button: Some(("+", row)),
                 })
                 .into_iter()
                 .collect();
@@ -1785,8 +1825,21 @@ impl Screen {
         let (m, theme) = (scene.metrics, scene.theme);
         let gutter = layout.gutter;
         gutter.fill(canvas, theme.surface.0);
+        // Each mark fills the gutter from border to border, and any thumb
+        // joined to it on that side along the same rows.
+        let reach = outline_reach(m);
         for mark in marks {
-            mark_rect(layout, mark, m).fill(canvas, theme.selection.0);
+            let rect = mark_rect(layout, mark, m);
+            rect.fill(canvas, theme.selection.0);
+            let thumbs = self.thumbs_beside(scene, mark.side, reach);
+            for thumb in thumbs {
+                let rows = Rect {
+                    y: rect.y,
+                    h: rect.h,
+                    ..thumb
+                };
+                thumb.intersect(&rows).fill(canvas, theme.selection.0);
+            }
         }
         gutter.clip(canvas);
         for mark in marks {
@@ -1799,33 +1852,58 @@ impl Screen {
         }
         canvas.reset_clip();
         // Dotted lines as thick as the border, from the gutter's edge
-        // across the scrollbar column and the editor on the mark's side.
+        // across the scrollbar column (where no thumb is) and the editor on
+        // the mark's side.
         let bw = border_width(m);
         let dot = m.px(DOT).max(bw) as i32;
         for mark in marks {
-            let across = match mark.side {
-                None | Some(Side::Main) => Some(Rect {
-                    w: gutter.x - layout.main.x,
+            let main_side = mark.side != Some(Side::Section);
+            let (bar, across) = if main_side {
+                let editor = Rect {
+                    w: layout.main_bar.x - layout.main.x,
                     ..layout.main
-                }),
-                Some(Side::Section) => self.frame(scene, Pane::Section).and_then(|f| {
+                };
+                (Some(layout.main_bar), Some(editor))
+            } else {
+                let editor = self.frame(scene, Pane::Section).and_then(|f| {
                     let panel = layout.right?;
-                    let rows = f.clip.intersect(&panel);
-                    Some(Rect {
-                        x: gutter.right(),
-                        w: panel.right() - gutter.right(),
-                        ..rows
-                    })
-                }),
+                    Some(f.clip.intersect(&panel))
+                });
+                (layout.right_bar, editor)
             };
             let Some(across) = across else { continue };
-            across.clip(canvas);
-            let (x0, x1) = (across.x as i32, across.right() as i32);
+            let thumbs = self.thumbs_beside(scene, mark.side, reach);
             for y in [mark.top, mark.bottom - bw] {
-                canvas.dotted_hline(x0, x1, y as i32, bw as i32, dot, theme.border.0);
+                let line = Rect { y, h: bw, ..across };
+                let mut pieces = vec![line];
+                if let Some(bar) = bar {
+                    let in_bar = Rect { y, h: bw, ..bar };
+                    if !thumbs.iter().any(|t| t.intersect(&in_bar).h > 0.0) {
+                        pieces.push(in_bar);
+                    }
+                }
+                for piece in pieces {
+                    piece.clip(canvas);
+                    let (x0, x1) = (piece.x as i32, piece.right() as i32);
+                    canvas.dotted_hline(x0, x1, y as i32, bw as i32, dot, theme.border.0);
+                    canvas.reset_clip();
+                }
             }
-            canvas.reset_clip();
         }
+    }
+
+    /// The scrollbar thumbs, as drawn, joined to the gutter on a mark's
+    /// side (on both sides for a whole-gutter mark).
+    fn thumbs_beside(&self, scene: &Scene, side: Option<Side>, reach: f32) -> Vec<Rect> {
+        let panels: Vec<Panel> = match side {
+            None => [bar_panels(true), bar_panels(false)].concat(),
+            Some(side) => bar_panels(side == Side::Main).to_vec(),
+        };
+        panels
+            .into_iter()
+            .filter_map(|panel| self.scrollbar(scene, panel))
+            .map(|bar| bar.drawn_thumb(reach))
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2344,26 +2422,26 @@ mod tests {
     }
 
     #[test]
-    fn layout_has_a_five_column_gutter_with_the_scrollbars_against_it() {
+    fn layout_has_a_three_column_gutter_with_the_scrollbars_against_it() {
         let m = test_metrics();
-        let one = Layout::new(1000.0, 500.0, false, 0.0, &m);
+        let one = Layout::new(1000.0, 500.0, false, 0.0, GUTTER_COLUMNS, &m);
         assert_eq!(one.main.x, 0.0);
         assert_eq!(one.main_bar.x, one.main.right());
         assert_eq!(one.gutter.x, one.main_bar.right());
         assert_eq!(one.gutter.right(), 1000.0);
-        // Five columns, and a strip for an info line (2) and its gap (4)
+        // Three columns, and a strip for the outline (2) and its gap (4)
         // on each side.
-        assert_eq!(one.gutter.w, 50.0 + 2.0 * 6.0);
+        assert_eq!(one.gutter.w, 30.0 + 2.0 * 6.0);
         assert_eq!((one.right, one.right_bar, one.top), (None, None, None));
 
-        let two = Layout::new(1000.0, 500.0, true, 0.0, &m);
+        let two = Layout::new(1000.0, 500.0, true, 0.0, GUTTER_COLUMNS, &m);
         let (bar, right) = (two.right_bar.unwrap(), two.right.unwrap());
         assert_eq!(two.gutter.x, two.main_bar.right());
         assert_eq!(bar.x, two.gutter.right());
         assert_eq!(right.x, bar.right());
         assert_eq!(right.right(), 1000.0);
 
-        let top = Layout::new(1000.0, 500.0, true, 30.0, &m);
+        let top = Layout::new(1000.0, 500.0, true, 30.0, EXPANDED_GUTTER_COLUMNS, &m);
         assert_eq!(
             top.top.unwrap(),
             Rect {
@@ -2745,12 +2823,13 @@ mod tests {
             at(gutter.x + edge + 1.0, y),
             theme.selection.0
         ));
-        // It stays inside the gutter: not in the edge strip, nor out in
-        // the scrollbar column.
-        assert!(!any_in(
+        // It fills the gutter from its border (the edge strip too), but
+        // not the empty scrollbar track beside it.
+        let bw = border_width(&m);
+        assert!(any_in(
             &pixels,
             w,
-            at(gutter.x + 1.0, y),
+            at(gutter.x + bw + 1.0, y),
             theme.selection.0
         ));
         let bar = Rect {
@@ -2759,6 +2838,11 @@ mod tests {
             ..layout.main_bar
         };
         assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
+        assert_eq!(
+            gutter.w,
+            gutter_width(EXPANDED_GUTTER_COLUMNS, &m),
+            "five columns while expanded"
+        );
         assert!(!any_in(
             &pixels,
             w,
@@ -2847,7 +2931,7 @@ mod tests {
             side: Side::Main,
             line: 2,
         };
-        assert_eq!(button(&scene, collapsed).map(|b| b.0), Some("+link"));
+        assert_eq!(button(&scene, collapsed).map(|b| b.0), Some("+"));
     }
 
     #[test]
@@ -2972,6 +3056,56 @@ mod tests {
             "not between"
         );
         assert!(!any_in(&pixels, w, at(gutter.x), theme.border.0), "no seam");
+    }
+
+    #[test]
+    fn a_mark_colours_the_thumb_beside_it_and_its_dotted_lines_skip_it() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(Cursor { line: 1, col: 5 });
+        page.insert(&"\nmore".repeat(80));
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let hover = Hit::Band {
+            side: Side::Main,
+            line: 1,
+        };
+        let pixels = render(&scene, &mut fonts, &mut screen, &hover);
+        let layout = scene.layout();
+        let marks = screen.marks(&scene, &hover);
+        let mark = marks[0];
+        let thumb = screen.scrollbar(&scene, Panel::Main).unwrap().thumb;
+        let y = (mark.top + mark.bottom) / 2.0;
+        assert!(thumb.y < y && y < thumb.bottom(), "the thumb is beside it");
+        let w = scene.width;
+        let row = |x: f32, y: f32| Rect {
+            x,
+            y,
+            w: 1.0,
+            h: 1.0,
+        };
+        let middle = thumb.x + thumb.w / 2.0;
+        assert!(any_in(&pixels, w, row(middle, y), theme.selection.0));
+        let gutter = layout.gutter;
+        assert!(any_in(
+            &pixels,
+            w,
+            row(gutter.right() - 3.0, y),
+            theme.selection.0
+        ));
+        // The dotted line crosses the editor but not the thumb.
+        let line = Rect {
+            y: mark.top,
+            h: 1.0,
+            ..layout.main
+        };
+        assert!(any_in(&pixels, w, line, theme.border.0));
+        assert!(!any_in(&pixels, w, row(middle, mark.top), theme.border.0));
     }
 
     #[test]

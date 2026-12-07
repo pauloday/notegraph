@@ -121,8 +121,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+Home/End go to the start or end of the page. Typing, Backspace,
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
-- **The gutter** between the panels is five columns wide, plus a strip
-  at each side for the outline, kept clear of the marks and buttons by a
+- **The gutter** between the panels is three columns wide (room for
+  ` + `), five while a section is expanded (a mark for each side), plus a
+  strip at each side for the outline, kept clear of the marks and buttons by a
   small gap. The outline down each side of the gutter is coloured beside
   the paragraphs it concerns (around a scrollbar thumb, where that joins
   the gutter):
@@ -134,11 +135,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     bridging blank lines in it but stopping at its last line of text.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
-  gutter and shows an info `+link` button there; clicking adds a link
-  from that paragraph (see *Add link* below). Marks stay inside the
-  gutter: dotted `border` lines, as thick as the border, run from the
-  gutter's edge across the scrollbar column and the editor above and
-  below a marked paragraph instead. Esc on a page
+  gutter and shows an info `+` button there; clicking adds a link from
+  that paragraph (see *Add link* below). A mark fills the gutter from
+  border to border (from its side's border to its columns while a section
+  is expanded), and a scrollbar thumb joined to the gutter there along
+  the same rows. Marks go no further: dotted `border` lines, as thick as
+  the border, run from the gutter's edge across the empty scrollbar
+  track (not over a thumb) and the editor above and below a marked
+  paragraph instead. Esc on a page
   that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
@@ -205,7 +209,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   or marked in the gutter, the whole note is marked.
 - **Index…** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+link`) keeps the paragraph marked, then asks
+- **Add link** (the gutter `+`) keeps the paragraph marked, then asks
   for a page in a picker (most recently edited first). The field has no
   prompt; while empty it shows a dim hint in the info face, "Enter: new note, titled
   as typed · Tab completes". Enter on text matching no page (or on an
