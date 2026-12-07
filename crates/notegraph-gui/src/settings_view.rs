@@ -509,6 +509,7 @@ impl StyleDialog {
             r.y as i32,
             r.w as i32,
             r.h as i32,
+            border_width(m) as i32,
             theme.border.0,
         );
         let (x, mut top) = (r.x + pad, r.y + pad);
@@ -581,7 +582,7 @@ fn draw_swatch(
             draw_line(canvas, x, y + h - 1, x + w - 1, y, theme.dim.0);
         }
     }
-    canvas.stroke_rect(x, y, w, h, theme.border.0);
+    canvas.stroke_rect(x, y, w, h, 1, theme.border.0);
 }
 
 /// A one-pixel line between two points (Bresenham).

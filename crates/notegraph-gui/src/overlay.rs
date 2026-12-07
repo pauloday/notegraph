@@ -7,7 +7,7 @@ use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 use crate::canvas::Canvas;
 use crate::editor::{LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
-use crate::view::{draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
+use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect, PADDING};
 
 // Logical pixels.
 const MENU_MIN_WIDTH: f32 = 200.0;
@@ -281,7 +281,7 @@ impl Menu {
         let r = self.rect;
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.border.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
         canvas.set_clip(x, y, w, h);
         let pad_x = m.px(MENU_PAD_X);
         let pad_y = m.px(MENU_PAD_Y);
@@ -693,7 +693,7 @@ impl Picker {
         // The list first, so the field's border is drawn over its top.
         let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.border.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
         let pad = m.px(PICKER_PAD);
         let row_h = Self::row_height(m);
@@ -763,7 +763,7 @@ impl Picker {
             field.h as i32,
         );
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, theme.border.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
         let color = theme.dim.0;
@@ -881,7 +881,7 @@ impl Confirm {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, theme.border.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
         let pad = 2.0 * m.px(PICKER_PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         for (i, line) in self.lines.iter().enumerate() {
