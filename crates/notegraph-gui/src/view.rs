@@ -515,28 +515,13 @@ fn text_spans(
 /// A layout line on screen: its paragraph, top and bottom.
 type Row = (usize, f32, f32);
 
-/// The stretch of `rows` that is paragraph `line` (the title, for 0),
-/// cut to `visible`; none when it is off screen.
-fn line_spans(
-    rows: &[(usize, f32, f32)],
-    line: usize,
-    visible: Rect,
-) -> impl Iterator<Item = (f32, f32)> {
-    let mut own = rows.iter().filter(|r| r.0 == line);
-    let span = own.next().map(|&(_, top, bottom)| {
-        let bottom = own.fold(bottom, |b, r| b.max(r.2));
-        (top.max(visible.y), bottom.min(visible.bottom()))
-    });
-    span.filter(|(top, bottom)| bottom > top).into_iter()
-}
-
 /// How a stretch of the gutter's outline is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
-    /// The selected main paragraph, or a section's linked one: dashes of
-    /// selection and border.
+    /// The selected main paragraph: dashes of selection and border.
     Selected,
-    /// A main paragraph with links: solid info.
+    /// A main paragraph with links, or a section's linked paragraph:
+    /// solid info.
     Linked,
 }
 
@@ -1314,19 +1299,21 @@ impl Screen {
             return Vec::new();
         };
         let selected = scene.current_line();
+        // A link to the title is to the whole note: its span covers it.
+        let spans_of = |line: usize| text_spans(Some(page), &rows, line, visible);
         let mut spans = Vec::new();
         for line in scene.document.linked_lines(page.id()) {
             if line != selected {
-                spans.extend(line_spans(&rows, line, visible).map(EdgeSpan::linked));
+                spans.extend(spans_of(line).into_iter().map(EdgeSpan::linked));
             }
         }
-        spans.extend(line_spans(&rows, selected, visible).map(EdgeSpan::selected));
+        spans.extend(spans_of(selected).into_iter().map(EdgeSpan::selected));
         spans
     }
 
     /// The coloured stretches of the outline's right edge of the gutter:
-    /// the linked paragraph of each section, collapsed or expanded, in
-    /// the selection color.
+    /// the linked paragraph of each section, collapsed or expanded, solid
+    /// info.
     fn section_edge_spans(&self, scene: &Scene, layout: &Layout) -> Vec<EdgeSpan> {
         if let Some(expanded) = scene.expanded {
             // An expanded note whose link was removed is linked to nothing.
@@ -1339,7 +1326,7 @@ impl Screen {
             let page = scene.page_in(Pane::Section);
             return text_spans(page, &rows, expanded.line, visible)
                 .into_iter()
-                .map(EdgeSpan::selected)
+                .map(EdgeSpan::linked)
                 .collect();
         }
         let Some(panel) = layout.right else {
@@ -1358,7 +1345,7 @@ impl Screen {
                 .collect();
             let visible = section.body.intersect(&panel);
             let found = text_spans(Some(page), &rows, section.shown.line, visible);
-            spans.extend(found.into_iter().map(EdgeSpan::selected));
+            spans.extend(found.into_iter().map(EdgeSpan::linked));
         }
         spans
     }
@@ -2068,8 +2055,11 @@ impl Screen {
                 clip: area.clip.intersect(&visible),
                 ..area
             };
+            // The hint is info, and gone once the box has focus; typed
+            // text is the text color.
             let color = theme.info.0;
-            if label.buffer.text().is_empty() {
+            let focused = scene.focus == Focus::Label(label.link);
+            if label.buffer.text().is_empty() && !focused {
                 // Just after where the cursor goes, so it stays visible.
                 let x = area.x + m.px(3.0);
                 draw_chars(
@@ -2088,9 +2078,9 @@ impl Screen {
                 &grid,
                 &label.buffer,
                 theme.selection.0,
-                |_| LineStyle::whole(color, Face::Info),
+                |_| LineStyle::whole(theme.text.0, Face::Info),
             );
-            if scene.focus == Focus::Label(label.link) && cursor_visible {
+            if focused && cursor_visible {
                 area.draw_cursor(canvas, &grid, &label.buffer, theme.text.0);
             }
             canvas.reset_clip();
@@ -2686,7 +2676,7 @@ mod tests {
         assert_eq!(screen.sections(&scene, &layout).len(), 1);
         let kinds = |spans: Vec<EdgeSpan>| spans.iter().map(|s| s.kind).collect::<Vec<_>>();
         let section = screen.section_edge_spans(&scene, &layout);
-        assert_eq!(kinds(section), [EdgeKind::Selected]);
+        assert_eq!(kinds(section), [EdgeKind::Linked]);
         let main = screen.main_edge_spans(&scene, &layout);
         assert_eq!(kinds(main), [EdgeKind::Selected]);
     }
@@ -2786,6 +2776,50 @@ mod tests {
         assert!(any_in(&pixels, w, rect, theme.info.0), "+label");
         assert!(!any_in(&pixels, w, rect, theme.border.0), "no frame");
         assert!(!any_in(&pixels, w, rect, theme.background.0));
+
+        // Focused, the box is left for the cursor.
+        let scene = Scene {
+            focus: Focus::Label(labels[0].link),
+            ..scene
+        };
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
+    }
+
+    #[test]
+    fn a_link_to_the_title_marks_the_whole_note() {
+        let (mut doc, root, child) = linked_document(&["first", "second"]);
+        doc.add_link((&root, 0), (&child, 1), "");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = scene.layout();
+        let spans = screen.main_edge_spans(&scene, &layout);
+        let title = spans.iter().find(|s| s.kind == EdgeKind::Linked).unwrap();
+        let bands = screen.bands(&scene, Pane::Primary);
+        let last = bands.iter().find(|b| b.line == 2).unwrap();
+        assert!(title.bottom >= last.bottom - 1.0, "down to the last paragraph");
+    }
+
+    #[test]
+    fn a_typed_label_is_in_the_text_color() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let link = doc.links()[0].id;
+        doc.set_label(link, "label");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let rect = screen.labels(&scene, &scene.layout())[0].rect;
+        let w = scene.width;
+        assert!(any_in(&pixels, w, rect, theme.text.0), "the label");
+        assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
     }
 
     #[test]
@@ -2929,7 +2963,7 @@ mod tests {
         );
         let top = screen.section_edge_spans(&scene, &layout)[0].top;
         let right = at(gutter.right() - 1.0, top);
-        assert!(any_in(&pixels, w, right, theme.selection.0), "section side");
+        assert!(any_in(&pixels, w, right, theme.info.0), "section side");
 
         // Hovering a side marks its half, bounded by dotted lines.
         let hover = Hit::Band {
@@ -3289,10 +3323,9 @@ mod tests {
             !any_in(&pixels, w, right(mid), theme.border.0),
             "the header joins it"
         );
-        // Below it, beside the section's linked text, the edge is in the
-        // selection color.
+        // Below it, beside the section's linked text, the edge is info.
         let below = header.bottom() + 5.0;
-        assert!(any_in(&pixels, w, right(below), theme.selection.0));
+        assert!(any_in(&pixels, w, right(below), theme.info.0));
         // The header is bordered above and below.
         let rule = Rect {
             h: bw,

@@ -139,9 +139,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   - left side: the main note's selected paragraph (the cursor's, or the
     expanded link's main end) in dashes of `selection` and `border`, and
     every other paragraph with links in solid `info`;
-  - right side: each section's linked paragraph in dashes of `selection`
-    and `border`, whether collapsed or expanded. A link to a title runs beside the whole note,
-    bridging blank lines in it but stopping at its last line of text.
+  - right side: each section's linked paragraph in solid `info`, whether
+    collapsed or expanded.
+
+  On either side, a link to a title runs beside the whole note, bridging
+  blank lines in it but stopping at its last line of text.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
@@ -177,8 +179,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
 - **Labels.** A section's label box follows its title in the header. It
-  is `surface` with no frame, and its text is in the info face, size and
-  color; while empty it shows a `+label` hint the same way. It starts 20
+  is `surface` with no frame, and its text is in the info face and size,
+  in the text color. While empty and not being edited it shows a `+label`
+  hint in the info face, size and color. It starts 20
   info columns wide and one line tall, grows to 40 (or half the header,
   but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
@@ -192,8 +195,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
   links.
-  - Both ends of the link are marked on the outline in `selection` dashes (see
-    *The gutter*). Nothing in the gutter is highlighted until hovered.
+  - Both ends of the link are marked on the outline: the main end in
+    `selection` dashes, the section's in solid `info` (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
