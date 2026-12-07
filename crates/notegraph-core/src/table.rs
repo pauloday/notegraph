@@ -193,16 +193,29 @@ impl Row {
 
 /// Column widths: each the widest text in it, at least [`MIN_WIDTH`].
 fn widths(rows: &[Row]) -> Vec<usize> {
+    let lengths: Vec<Vec<Option<usize>>> = rows
+        .iter()
+        .filter(|r| !r.separator)
+        .map(|r| r.cells.iter().map(|t| Some(t.chars().count())).collect())
+        .collect();
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+    let mut widths = column_widths(&lengths, MIN_WIDTH);
+    widths.resize(columns, MIN_WIDTH);
+    widths
+}
+
+/// The width of each column of `rows`, given as the length of each cell
+/// (`None` for a cell left empty): the longest in it, at least `min`.
+/// Shared by tables and anything else laid out in columns.
+pub fn column_widths(rows: &[Vec<Option<usize>>], min: usize) -> Vec<usize> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     (0..columns)
         .map(|j| {
             rows.iter()
-                .filter(|r| !r.separator)
-                .filter_map(|r| r.cells.get(j))
-                .map(|text| text.chars().count())
+                .filter_map(|r| r.get(j).copied().flatten())
                 .max()
                 .unwrap_or(0)
-                .max(MIN_WIDTH)
+                .max(min)
         })
         .collect()
 }
