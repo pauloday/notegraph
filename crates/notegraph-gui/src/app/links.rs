@@ -11,7 +11,7 @@ use winit::window::CursorIcon;
 use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
-use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+use crate::overlay::{Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
 
 use crate::view::{Expanded, Focus, Hit, Pane, Side};
 
@@ -45,6 +45,53 @@ impl App {
         }
     }
 
+    /// The link under the pointer (`hit`): a section's, a label's, or the
+    /// expanded one's while it is open.
+    fn link_at(&self, hit: &Hit) -> Option<LinkId> {
+        let scene = self.scene();
+        match hit {
+            Hit::Section(index) | Hit::Pin(index) | Hit::Edit(index) => {
+                self.screen.section(&scene, *index)?.link
+            }
+            Hit::Label { link, .. } => Some(*link),
+            _ => scene.expanded_link(),
+        }
+    }
+
+    /// The menu rows recoloring `page` and `link`, with their colors now.
+    fn color_choices(&self, page: Option<&NodeId>, link: Option<LinkId>) -> ColorChoices {
+        let document = &self.file.document;
+        ColorChoices {
+            note: page
+                .and_then(|id| document.page(id))
+                .map(|p| p.color().map(str::to_owned)),
+            link: link
+                .and_then(|id| document.link(id))
+                .map(|l| l.color.clone()),
+        }
+    }
+
+    /// Gives `page` (or `link`) canvas preset color `preset`, or none.
+    fn recolor(
+        &mut self,
+        page: Option<NodeId>,
+        link: Option<LinkId>,
+        preset: Option<u8>,
+        now: Instant,
+    ) {
+        let color = preset.map(|n| n.to_string());
+        if let Some(page) = page {
+            if let Some(page) = self.file.document.page_mut(&page) {
+                page.set_color(color);
+            }
+        } else if let Some(link) = link {
+            self.file.document.set_link_color(link, color);
+        } else {
+            return;
+        }
+        self.changed(now);
+    }
+
     /// Opens the right-click menu at the pointer.
     /// The canvas view's menu: edit the note under the pointer, or find
     /// a note to centre.
@@ -58,14 +105,27 @@ impl App {
             .into_iter()
             .find(|n| n.rect.contains(x, y))
             .map(|n| n.page);
+        let link = match view.hit(&self.scene(), x, y, None) {
+            crate::graph::MapHit::Label(link, _) => Some(link),
+            _ => None,
+        };
+        let colors = self.color_choices(page.as_ref(), link);
         let title = page
             .as_ref()
             .and_then(|id| self.file.document.page(id))
             .map(|p| p.title().to_owned());
         let (width, height) = self.window_size();
-        let menu = Menu::map(title.as_deref(), x, y, width, height, &self.metrics);
+        let menu = Menu::map(
+            title.as_deref(),
+            &colors,
+            x,
+            y,
+            width,
+            height,
+            &self.metrics,
+        );
         self.map = Some(view);
-        self.mode = Mode::Menu { menu, page };
+        self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
@@ -79,6 +139,8 @@ impl App {
             self.place_in_table(cursor);
         }
         let page = self.paragraph_at(&hit).map(|(page, _)| page);
+        let link = self.link_at(&hit);
+        let colors = self.color_choices(page.as_ref(), link);
         let document = &self.file.document;
         let spec = MenuSpec {
             can_copy: self.selected_text().is_some(),
@@ -91,11 +153,12 @@ impl App {
                 .focused_page()
                 .and_then(|id| document.page(&id))
                 .and_then(|p| p.table_cell()),
+            colors,
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
         let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
-        self.mode = Mode::Menu { menu, page };
+        self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
@@ -104,9 +167,12 @@ impl App {
         &mut self,
         action: MenuAction,
         page: Option<NodeId>,
+        link: Option<LinkId>,
         now: Instant,
     ) {
         match action {
+            MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
+            MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),

@@ -107,6 +107,7 @@ enum Mode {
     Menu {
         menu: Menu,
         page: Option<NodeId>,
+        link: Option<LinkId>,
     },
     /// Asking whether to delete `page`.
     ConfirmDelete {
@@ -1253,15 +1254,15 @@ impl App {
         let (width, height) = self.window_size();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.click(now),
-            Mode::Menu { menu, page } => {
+            Mode::Menu { menu, page, link } => {
                 let action = menu
                     .item_at(x, y, &self.metrics)
                     .and_then(|item| menu.action(item));
                 match action {
-                    Some(action) => self.run_menu_action(action, page, now),
+                    Some(action) => self.run_menu_action(action, page, link, now),
                     // A click on a disabled item keeps the menu open; any
                     // click outside closes it without doing anything else.
-                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page },
+                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page, link },
                     None => {}
                 }
             }

@@ -23,6 +23,9 @@ pub struct Page {
     buffer: TextBuffer,
     /// Screen column kept while moving up and down through wrapped rows.
     preferred_column: Option<usize>,
+    /// The note's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    color: Option<String>,
 }
 
 impl Page {
@@ -38,7 +41,18 @@ impl Page {
             id,
             buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
+            color: None,
         }
+    }
+
+    /// The note's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    pub fn color(&self) -> Option<&str> {
+        self.color.as_deref()
+    }
+
+    pub fn set_color(&mut self, color: Option<String>) {
+        self.color = color;
     }
 
     pub fn id(&self) -> &NodeId {

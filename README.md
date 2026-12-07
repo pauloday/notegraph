@@ -70,7 +70,9 @@ file, created if missing), by default
   remove the link. Clicking the main panel or Esc collapses the section.
 - Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
   New note, Index (pages by last edit), Open… (another canvas file) and
-  Settings.
+  Settings. Its color rows give the note or link under the pointer one
+  of the six canvas colors: a note's shows as its border, a link's as
+  its dashes beside its section and its line on the map.
 - Settings are saved in the notes file (its `settings` object, holding
   only what differs from your defaults) and apply as you type in the
   Settings view. Lines like `font_size: 16` are settings (only the value

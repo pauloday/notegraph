@@ -39,14 +39,17 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 8] = ["id", "type", "x", "y", "width", "height", "text", "title"];
+const PAGE_FIELDS: [&str; 9] = [
+    "id", "type", "x", "y", "width", "height", "text", "title", "color",
+];
 /// Fields notegraph writes on link edges; other fields are passed through.
-const LINK_FIELDS: [&str; 5] = [
+const LINK_FIELDS: [&str; 6] = [
     "fromNode",
     "toNode",
     "fromParagraph",
     "toParagraph",
     "label",
+    "color",
 ];
 
 /// A loaded canvas: the document plus everything notegraph does not model.
@@ -199,6 +202,9 @@ impl Canvas {
         if !page.title().is_empty() {
             node.insert("title".into(), json!(page.title()));
         }
+        if let Some(color) = page.color() {
+            node.insert("color".into(), json!(color));
+        }
         Value::Object(node)
     }
 
@@ -230,6 +236,9 @@ impl Canvas {
         }
         if !link.label.is_empty() {
             edge.insert("label".into(), json!(link.label));
+        }
+        if let Some(color) = &link.color {
+            edge.insert("color".into(), json!(color));
         }
         Some(Value::Object(edge))
     }
@@ -263,6 +272,11 @@ impl Canvas {
         let Some(id) = self.document.add_link(a, b, label) else {
             return false;
         };
+        let color = fields
+            .get("color")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.document.set_link_color(id, color);
         let extra = fields
             .iter()
             .filter(|(key, _)| !LINK_FIELDS.contains(&key.as_str()))
@@ -297,7 +311,12 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
             .map(|p| p.strip_suffix('\r').unwrap_or(p).to_owned())
             .collect()
     };
-    let page = Page::from_parts(id, title.to_owned(), paragraphs);
+    let mut page = Page::from_parts(id, title.to_owned(), paragraphs);
+    let color = fields
+        .get("color")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    page.set_color(color);
     let extra = fields
         .iter()
         .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
@@ -535,6 +554,9 @@ mod tests {
         assert!(link.get("fromParagraph").is_none());
         assert_eq!(saved["edges"][1]["id"], "e");
         assert_eq!(saved["custom"], true);
+        // Colors are read into the notes and links, and written back.
+        assert_eq!(page.color(), Some("4"));
+        assert_eq!(canvas.document.links()[0].color.as_deref(), Some("1"));
     }
 
     #[test]
