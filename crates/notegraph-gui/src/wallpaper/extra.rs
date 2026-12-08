@@ -24,7 +24,14 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Blueprint => blueprint,
         Wallpaper::Arcade => arcade,
         Wallpaper::Ripples => ripples,
-        Wallpaper::Quasicrystal => quasicrystal,
+        Wallpaper::Newton => newton,
+        Wallpaper::Maze => maze,
+        Wallpaper::RipplesLight => ripples_light,
+        Wallpaper::Warp => warp,
+        Wallpaper::Lyapunov => lyapunov,
+        Wallpaper::Chladni => chladni,
+        Wallpaper::Bitfield => bitfield,
+        Wallpaper::Ulam => ulam,
         Wallpaper::Turing => turing,
         Wallpaper::Fizz => fizz,
         Wallpaper::Truchet => truchet,
@@ -761,10 +768,10 @@ fn truchet(x: i64, y: i64, t: &Tones) -> u8 {
     t.ink
 }
 
-/// Ripples (dark): rings spreading from drops scattered over a pond,
-/// each fading with distance, their crests and troughs adding up where
-/// they cross into moire beats.
-fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
+/// The height of the pond at (`x`, `y`) for [`ripples`]: rings spreading
+/// from drops scattered one to a cell, each fading with distance, added
+/// together.
+fn ripple_height(x: i64, y: i64) -> f32 {
     const CELL: f32 = 90.0;
     const PITCH: f32 = 5.0;
     let p = (x as f32, y as f32);
@@ -789,43 +796,89 @@ fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
             sum += fade * fade * cos_turns(d / PITCH + unit(h >> 32));
         }
     }
-    if sum > 0.45 {
-        t.ink2
-    } else if sum > 0.12 {
-        t.ink1
-    } else {
-        t.ink
+    sum
+}
+
+/// Ripples (dark): rings spreading from drops scattered over a pond,
+/// their crests and troughs adding up where they cross into moire beats.
+fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
+    match ripple_height(x, y) {
+        h if h > 0.45 => t.ink2,
+        h if h > 0.12 => t.ink1,
+        _ => t.ink,
     }
 }
 
-/// Five directions at a fifth of a turn apart, for [`quasicrystal`].
-const FIVEFOLD: [(f32, f32); 5] = [
-    (1.0, 0.0),
-    (0.309_017, 0.951_056_5),
-    (-0.809_017, 0.587_785_3),
-    (-0.809_017, -0.587_785_3),
-    (0.309_017, -0.951_056_5),
-];
-
-/// Quasicrystal (dark): five plane waves at fifths of a turn summed into
-/// an order of tenfold rosettes that never repeats, in bands of shade.
-fn quasicrystal(x: i64, y: i64, t: &Tones) -> u8 {
-    let k = TAU / 15.0;
-    let (fx, fy) = (x as f32, y as f32);
-    let sum: f32 = FIVEFOLD
-        .iter()
-        .map(|(c, s)| (k * (fx * c + fy * s)).cos())
-        .sum();
-    // -5 to 5, folded into stripes of level.
-    let level = (sum + 5.0) / 10.0;
-    let band = (level * 4.0).fract();
-    if band < 0.12 {
-        t.ink2
-    } else if band < 0.45 {
-        pick(x, y, (0.45 - band) * 1.2, &[t.ink, t.ink1])
-    } else {
-        t.ink
+/// Ripples, light: the same pond on the surface, crests in the border
+/// color with their shoulders between, and the troughs lit.
+fn ripples_light(x: i64, y: i64, t: &Tones) -> u8 {
+    match ripple_height(x, y) {
+        h if h > 0.45 => t.dark,
+        h if h > 0.12 => t.mid,
+        h if h < -0.55 => t.light,
+        _ => t.base,
     }
+}
+
+/// Newton (dark): Newton's method run from every texel towards the
+/// roots scattered about it, one to a cell, each weighed down the further
+/// it lies, so the plane splits into the basins of the roots it is drawn
+/// to, shaded by root, and where basins meet their borders break into
+/// the fractal lace of points that cannot decide.
+fn newton(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 64.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    // The roots near enough to pull, with their weights and names.
+    let mut roots = [(0.0f32, 0.0f32, 0.0f32, 0u64); 9];
+    let mut count = 0;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x2e7, j);
+            let r = (
+                (i as f32 + unit(h)) * CELL,
+                (j as f32 + unit(h >> 16)) * CELL,
+            );
+            let d = ((p.0 - r.0).powi(2) + (p.1 - r.1).powi(2)).sqrt();
+            // Fading to nothing a cell away keeps the field smooth as
+            // roots come into and out of reach.
+            // Full weight for most, so they compete evenly and their
+            // borders fray into the fractal; fading only at the rim.
+            let w = ((1.0 - d / CELL) * 3.0).clamp(0.0, 1.0);
+            if w > 0.0 {
+                roots[count] = (r.0, r.1, w, h);
+                count += 1;
+            }
+        }
+    }
+    let roots = &roots[..count];
+    let mut z = p;
+    for step in 0..32 {
+        // Newton's step for the product of (z - r)^w: z -= 1 / Σ w/(z - r).
+        let (mut a, mut b) = (0.0f32, 0.0f32);
+        for (rx, ry, w, h) in roots {
+            let (dx, dy) = (z.0 - rx, z.1 - ry);
+            let d2 = dx * dx + dy * dy;
+            if d2 < 1.5 {
+                // Shade by root, and step by step, so the slow points
+                // along the basins' borders show their lace.
+                let tone = [t.ink, t.ink1][(h >> 40) as usize % 2];
+                return match step {
+                    0..=3 => tone,
+                    s if s % 2 == 0 => t.ink2,
+                    _ => tone,
+                };
+            }
+            a += w * dx / d2;
+            b -= w * dy / d2;
+        }
+        let s2 = a * a + b * b;
+        if s2 < 1e-12 {
+            break;
+        }
+        z = (z.0 - a / s2, z.1 + b / s2);
+    }
+    t.ink3
 }
 
 /// The wave directions of [`turing`]: twelve, a twelfth of a turn apart
@@ -891,6 +944,291 @@ fn residue(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+/// Side of a maze cell, wall included, in texels.
+const MAZE_CELL: i64 = 5;
+/// Side of a maze's block, in cells: each block is a maze of its own,
+/// opened to its neighbours through two gaps a side.
+const MAZE_BLOCK: i64 = 24;
+
+/// Maze (dark): a perfect maze in every block, carved by recursive
+/// division: the block split by a wall with one gap in it, each half
+/// split again, down to single corridors, so any texel can tell whether
+/// it is wall by following the splits down to its own cell.
+fn maze(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(MAZE_CELL), y.div_euclid(MAZE_CELL));
+    let (lx, ly) = (x.rem_euclid(MAZE_CELL), y.rem_euclid(MAZE_CELL));
+    let wall = t.ink2;
+    if lx == 0 && ly == 0 {
+        return t.ink3;
+    }
+    let (bx, by) = (cx.div_euclid(MAZE_BLOCK), cy.div_euclid(MAZE_BLOCK));
+    let gaps = |salt: i64, i: i64, j: i64| {
+        let h = hash(i ^ salt, j);
+        (
+            (h % MAZE_BLOCK as u64) as i64,
+            ((h >> 20) % MAZE_BLOCK as u64) as i64,
+        )
+    };
+    if lx == 0 && cx.rem_euclid(MAZE_BLOCK) == 0 {
+        let (a, b) = gaps(0x3a1, bx, by);
+        let row = cy.rem_euclid(MAZE_BLOCK);
+        return if row == a || row == b { t.ink } else { wall };
+    }
+    if ly == 0 && cy.rem_euclid(MAZE_BLOCK) == 0 {
+        let (a, b) = gaps(0x3a2, bx, by);
+        let column = cx.rem_euclid(MAZE_BLOCK);
+        return if column == a || column == b {
+            t.ink
+        } else {
+            wall
+        };
+    }
+    let (mut x0, mut y0, mut w, mut h) = (bx * MAZE_BLOCK, by * MAZE_BLOCK, MAZE_BLOCK, MAZE_BLOCK);
+    while w > 1 && h > 1 {
+        let r = hash(x0 ^ (w << 32) ^ 0x3a3, y0 ^ (h << 32));
+        let across = if w > h {
+            true
+        } else if h > w {
+            false
+        } else {
+            r & 1 == 0
+        };
+        if across {
+            // A wall down the region at column `b`, open at row `gap`.
+            let b = x0 + 1 + ((r >> 8) % (w - 1) as u64) as i64;
+            let gap = y0 + ((r >> 24) % h as u64) as i64;
+            if lx == 0 && cx == b {
+                return if cy == gap { t.ink } else { wall };
+            }
+            if cx < b {
+                w = b - x0;
+            } else {
+                w -= b - x0;
+                x0 = b;
+            }
+        } else {
+            let b = y0 + 1 + ((r >> 8) % (h - 1) as u64) as i64;
+            let gap = x0 + ((r >> 24) % w as u64) as i64;
+            if ly == 0 && cy == b {
+                return if cx == gap { t.ink } else { wall };
+            }
+            if cy < b {
+                h = b - y0;
+            } else {
+                h -= b - y0;
+                y0 = b;
+            }
+        }
+    }
+    t.ink
+}
+
+/// Warp (dark): smooth noise looked up not where the texel is but where a
+/// second noise sends it, which is itself looked up where a third sends
+/// it, drawn as contours: marbling no fluid made, folding over itself
+/// with no scale or direction to it.
+fn warp(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 / 110.0, y as f32 / 110.0);
+    let f = |x: f32, y: f32, seed: i64| fbm(x, y, seed, 3);
+    let q = (f(fx, fy, 131), f(fx + 5.2, fy + 1.3, 135));
+    let r = (
+        f(fx + 4.0 * q.0 + 1.7, fy + 4.0 * q.1 + 9.2, 139),
+        f(fx + 4.0 * q.0 + 8.3, fy + 4.0 * q.1 + 2.8, 143),
+    );
+    let v = f(fx + 4.0 * r.0, fy + 4.0 * r.1, 147);
+    let band = (v * 14.0).fract();
+    if band < 0.12 {
+        t.ink2
+    } else if (r.0 - r.1).abs() < 0.04 || q.0 > 0.62 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// The logistic map's growth rates along the plane, folded back and
+/// forth between the edges of its most tangled stretch so the plane never
+/// runs out of it, and bent so the folds never line up.
+fn lyapunov_rates(x: i64, y: i64) -> (f32, f32) {
+    let (fx, fy) = (x as f32, y as f32);
+    let fold = |v: f32, period: f32| ((v / period).rem_euclid(2.0) - 1.0).abs();
+    let bend = 260.0 * fbm(fx / 500.0, fy / 500.0, 151, 2);
+    let a = 2.7 + 1.28 * fold(fx + bend, 733.0);
+    let b = 2.7 + 1.28 * fold(fy - bend * 0.7, 547.0);
+    (a, b)
+}
+
+/// Lyapunov (dark): each texel a logistic map x → r·x·(1 − x) whose rate
+/// r swaps between two values by turns, the texel's position
+/// choosing the two; shaded by whether the orbit settles (and how fast)
+/// or goes chaotic, which carves out sharp spurs and shells in no shape
+/// anyone would draw.
+fn lyapunov(x: i64, y: i64, t: &Tones) -> u8 {
+    const PATTERN: [bool; 2] = [true, false];
+    let (a, b) = lyapunov_rates(x, y);
+    let mut v = 0.5f32;
+    // Settle first, then measure the mean log of the slope, a few
+    // factors at a time.
+    for n in 0..20 {
+        let r = if PATTERN[n % 2] { a } else { b };
+        v = r * v * (1.0 - v);
+    }
+    let (mut sum, mut product) = (0.0f32, 1.0f32);
+    for n in 0..30 {
+        let r = if PATTERN[n % 2] { a } else { b };
+        product *= (r * (1.0 - 2.0 * v)).abs().max(1e-6);
+        v = r * v * (1.0 - v);
+        if n % 5 == 4 {
+            sum += product.ln();
+            product = 1.0;
+        }
+    }
+    let exponent = sum / 30.0;
+    if exponent > 0.0 {
+        // Chaos: the plain ground.
+        t.ink
+    } else if exponent < -1.1 {
+        // The superstable seams, where the orbit locks on hardest.
+        t.ink2
+    } else if exponent > -0.12 || (exponent * 3.0).fract() < -0.88 {
+        // The edge of chaos, and contours through the calm.
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Side of a Chladni plate, in texels.
+const PLATE: f32 = 84.0;
+
+/// Chladni (dark): a mosaic of square plates, each ringing in its own pair
+/// of modes, drawn where sand would gather: on the lines that stay still.
+/// Every plate's edges are still too, so the plates join seamlessly.
+fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (i, j) = ((fx / PLATE).floor() as i64, (fy / PLATE).floor() as i64);
+    let (u, v) = (fx / PLATE - i as f32, fy / PLATE - j as f32);
+    let h = hash(i ^ 0xc4d, j);
+    let n = 1.0 + (h % 7) as f32;
+    let m = n + 1.0 + ((h >> 8) % 5) as f32;
+    let sign = if h & 0x10000 == 0 { 1.0 } else { -1.0 };
+    let (nu, nv, mu, mv) = (n * PI * u, n * PI * v, m * PI * u, m * PI * v);
+    let f = nu.sin() * mv.sin() + sign * mu.sin() * nv.sin();
+    // The slope across the plate, to keep the lines one texel wide.
+    let du = n * PI * nu.cos() * mv.sin() + sign * m * PI * mu.cos() * nv.sin();
+    let dv = m * PI * nu.sin() * mv.cos() + sign * n * PI * mu.sin() * nv.cos();
+    let slope = (du * du + dv * dv).sqrt() / PLATE;
+    let distance = f.abs() / slope.max(1e-4);
+    if distance < 0.6 {
+        t.ink2
+    } else if distance < 1.6 && unit(hash(x ^ 0xc5c5, y)) < 0.35 {
+        // Loose sand beside the lines.
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Bitfield (dark): the bits of (x xor y) times (x and y), shifted down:
+/// arithmetic on the binary digits of the coordinates, which tiles the
+/// plane with blocks of hatching, nested triangles and staircases that
+/// change at every power of two.
+fn bitfield(x: i64, y: i64, t: &Tones) -> u8 {
+    let (a, b) = ((x + (1 << 20)) as u64, (y + (1 << 20)) as u64);
+    let v = ((a ^ b).wrapping_mul(a & b) >> 9) & 3;
+    match v {
+        0 => t.ink1,
+        3 if (a ^ b) % 9 == 0 => t.ink2,
+        _ => t.ink,
+    }
+}
+
+/// Whether `n` is prime: trial division by the small primes, then
+/// Miller-Rabin with bases that decide every 64-bit number.
+fn is_prime(n: u64) -> bool {
+    const SMALL: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    if n < 2 {
+        return false;
+    }
+    for p in SMALL {
+        if n.is_multiple_of(p) {
+            return n == p;
+        }
+    }
+    let mul = |a: u64, b: u64| ((a as u128 * b as u128) % n as u128) as u64;
+    let pow = |mut b: u64, mut e: u64| {
+        let mut r = 1;
+        while e > 0 {
+            if e & 1 == 1 {
+                r = mul(r, b);
+            }
+            b = mul(b, b);
+            e >>= 1;
+        }
+        r
+    };
+    let (mut d, mut s) = (n - 1, 0);
+    while d % 2 == 0 {
+        d /= 2;
+        s += 1;
+    }
+    SMALL.iter().all(|&base| {
+        let mut v = pow(base, d);
+        if v == 1 || v == n - 1 {
+            return true;
+        }
+        for _ in 1..s {
+            v = mul(v, v);
+            if v == n - 1 {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// Where (`x`, `y`) falls on a square spiral wound out from the origin,
+/// counting from 1.
+fn spiral_index(x: i64, y: i64) -> u64 {
+    let k = x.abs().max(y.abs());
+    if k == 0 {
+        return 1;
+    }
+    // The ring of side 2k + 1 starts after (2k − 1)² numbers.
+    let start = (2 * k - 1) * (2 * k - 1);
+    let offset = if x == k && y > -k {
+        y + k
+    } else if y == k {
+        2 * k + (k - x)
+    } else if x == -k {
+        4 * k + (k - y)
+    } else {
+        6 * k + (x + k)
+    };
+    (start + offset) as u64
+}
+
+/// Ulam (dark): the counting numbers wound in a square spiral, two texels
+/// a number, the primes picked out. Nobody knows why they crowd onto
+/// diagonals as they do; the plane is full of their streaks and gaps.
+fn ulam(x: i64, y: i64, t: &Tones) -> u8 {
+    let (i, j) = (x.div_euclid(2), y.div_euclid(2));
+    let n = spiral_index(i, j);
+    let corner = (x.rem_euclid(2), y.rem_euclid(2)) == (0, 0);
+    if is_prime(n) {
+        if corner {
+            t.ink3
+        } else {
+            t.ink1
+        }
+    } else if is_prime(n + 2) && corner {
+        // The partner of a twin prime, fainter.
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -926,12 +1264,12 @@ mod tests {
     }
 
     #[test]
-    fn twenty_new_textures() {
+    fn twenty_seven_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 20);
+        assert_eq!(count, 27);
     }
 
     #[test]

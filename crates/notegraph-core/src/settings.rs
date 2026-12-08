@@ -718,8 +718,9 @@ pub enum Wallpaper {
     Arcade,
     /// Interfering ripples from scattered drops.
     Ripples,
-    /// Fivefold waves that never repeat.
-    Quasicrystal,
+    /// Basins of Newton's method among scattered roots, fractal at their
+    /// borders.
+    Newton,
     /// Reaction-diffusion labyrinths and spots.
     Turing,
     /// Streams of rising bubbles.
@@ -744,10 +745,24 @@ pub enum Wallpaper {
     Treadplate,
     /// Quadratic residues of the texel's coordinates.
     Residue,
+    /// A maze carved by recursive division.
+    Maze,
+    /// Ripples on a light ground.
+    RipplesLight,
+    /// Noise bent by noise bent by noise.
+    Warp,
+    /// Lyapunov exponents of the logistic map, forced in turns.
+    Lyapunov,
+    /// A mosaic of vibrating-plate figures.
+    Chladni,
+    /// Bitwise arithmetic of the coordinates.
+    Bitfield,
+    /// Primes along a square spiral.
+    Ulam,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 27] = [
+    pub const ALL: [Wallpaper; 34] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -762,7 +777,7 @@ impl Wallpaper {
         Wallpaper::Blueprint,
         Wallpaper::Arcade,
         Wallpaper::Ripples,
-        Wallpaper::Quasicrystal,
+        Wallpaper::Newton,
         Wallpaper::Turing,
         Wallpaper::Fizz,
         Wallpaper::Truchet,
@@ -775,9 +790,16 @@ impl Wallpaper {
         Wallpaper::Linen,
         Wallpaper::Treadplate,
         Wallpaper::Residue,
+        Wallpaper::Maze,
+        Wallpaper::RipplesLight,
+        Wallpaper::Warp,
+        Wallpaper::Lyapunov,
+        Wallpaper::Chladni,
+        Wallpaper::Bitfield,
+        Wallpaper::Ulam,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 27] = [
+    const TEXTURES: [&'static str; 34] = [
         "stipple",
         "weave",
         "bubbles",
@@ -792,7 +814,7 @@ impl Wallpaper {
         "blueprint",
         "arcade",
         "ripples",
-        "quasicrystal",
+        "newton",
         "turing",
         "fizz",
         "truchet",
@@ -805,6 +827,13 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "maze",
+        "ripples_light",
+        "warp",
+        "lyapunov",
+        "chladni",
+        "bitfield",
+        "ulam",
     ];
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
@@ -824,7 +853,7 @@ impl Wallpaper {
         "blueprint",
         "arcade",
         "ripples",
-        "quasicrystal",
+        "newton",
         "turing",
         "fizz",
         "truchet",
@@ -837,6 +866,13 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "maze",
+        "ripples_light",
+        "warp",
+        "lyapunov",
+        "chladni",
+        "bitfield",
+        "ulam",
         "background",
         "surface",
         "text",
@@ -1542,7 +1578,7 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("residue").as_deref(), Some("background"));
+        assert_eq!(kind.next("ulam").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

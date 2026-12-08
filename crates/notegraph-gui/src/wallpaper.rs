@@ -721,7 +721,13 @@ mod tests {
         let Ok(dir) = std::env::var("SWATCH_DIR") else {
             return;
         };
-        let (w, h) = (360, 240);
+        let (w, h) = std::env::var("SWATCH_SIZE")
+            .ok()
+            .and_then(|v| {
+                v.split_once('x')
+                    .map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))
+            })
+            .unwrap_or((360, 240));
         for (label, theme) in [("light", Theme::default()), ("dark", dark_theme())] {
             for wallpaper in Wallpaper::ALL {
                 let mut pixels = vec![0; w * h];

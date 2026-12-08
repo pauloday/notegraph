@@ -1,4 +1,4 @@
-# Spike: twenty more map backgrounds
+# Spike: twenty-seven more map backgrounds
 
 Every texture is in the `settings_bg` list, so they can all be tried in the
 app. `wallpaper-swatches.png` shows each on the default (light) theme and
@@ -6,7 +6,7 @@ on a dark theme, with how long a 180×120-texel swatch takes to work out in
 a release build (each texel is worked out once and cached, so panning only
 costs the strips newly in view).
 
-Regenerate the sheet with:
+Regenerate the sheet with (`SWATCH_SIZE=1400x800` for bigger swatches):
 
     SWATCH_DIR=/some/dir cargo test --release -p notegraph-gui dump_swatches -- --ignored
 
@@ -37,9 +37,16 @@ are laid on the surface.
 | fizz | dark | bubble streams (a keepable bubbles?) |
 | truchet | dark | quieter double-line arcs (a better arcs?) |
 | ripples | crazy-subtle, dark | interfering rings from scattered drops |
-| quasicrystal | crazy-subtle, dark | five plane waves, tenfold order, never repeats |
+| ripples_light | crazy-subtle, light | the same pond on the surface |
 | turing | crazy-subtle, dark | reaction-diffusion mazes and spots |
 | residue | the unthinkable one | x²+y² mod a prime: number theory draws rosettes |
+| maze | generated, dark | a perfect maze per block, by recursive division, worked out per texel |
+| newton | fractal, dark | Newton's method among scattered roots; basins with fractal borders |
+| warp | complex, dark | noise looked up where noise says, where noise says (three deep) |
+| lyapunov | complex, dark | stability of a logistic map forced AB, over a folded parameter plane |
+| chladni | complex, dark | mosaic of vibrating-plate nodal figures |
+| bitfield | complex, dark | bits of (x xor y)·(x and y) |
+| ulam | complex, dark | primes on a square spiral (and twin-prime partners) |
 
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
