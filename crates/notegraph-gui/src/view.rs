@@ -3238,7 +3238,7 @@ mod tests {
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
         // Each cell's left edge: the target's in the selection, another
-        // empty one's in dim dashes, neither drawn when not dragging.
+        // empty one's in dashes inverting the background, neither drawn when not dragging.
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
             y: a.y + row * (nodes[2].rect.y - a.y) + 4.0,
@@ -3248,9 +3248,49 @@ mod tests {
         let target = edge(2.0, 0.0);
         assert!(any_in(&dragging, scene.width, target, theme.selection.0));
         assert!(!any_in(&still, scene.width, target, theme.selection.0));
+        // The plain background, inverted.
+        let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let empty = edge(3.0, 1.0);
-        assert!(any_in(&dragging, scene.width, empty, theme.dim.0));
-        assert!(!any_in(&still, scene.width, empty, theme.dim.0));
+        assert!(any_in(&dragging, scene.width, empty, inverted));
+        assert!(!any_in(&still, scene.width, empty, inverted));
+    }
+
+    #[test]
+    fn a_note_dropped_above_the_grid_moves_the_others_down_in_its_place() {
+        use notegraph_core::grid::{self, Cell};
+        let (mut doc, root, child, alone) = grid_document();
+        let (m, theme) = (test_metrics(), Theme::default());
+        let ws = workspace(&doc, &root);
+        let (mut view, before, cell) = {
+            let scene = scene(&doc, &ws, &m, &theme);
+            let mut view = GraphView::new(&scene);
+            view.zoom = overview_zoom(&scene) * 0.8;
+            let nodes = view.nodes(&scene);
+            let (a, below) = (nodes[0].rect, nodes[2].rect);
+            // The note on its own, dragged a row above the root.
+            let up = (0.0, a.y - (below.y - a.y) - below.y);
+            let cell = view.drop_cell(&scene, &alone, up);
+            let before: Vec<_> = nodes.iter().map(|n| (n.page.clone(), n.rect)).collect();
+            (view, before, cell)
+        };
+        assert_eq!(cell, Some(Cell { col: 0, row: -1 }));
+        let shift = grid::move_note(&mut doc, &alone, cell.unwrap()).unwrap();
+        assert_eq!(shift, Cell { col: 0, row: 1 }, "the grid starts at 0 again");
+        let cells = grid::cells(&doc);
+        assert_eq!(cells[&alone], Cell { col: 0, row: 0 });
+        assert_eq!(cells[&root], Cell { col: 0, row: 1 });
+        let scene = scene(&doc, &ws, &m, &theme);
+        view.follow_shift(&scene, shift);
+        let after = view.nodes(&scene);
+        let at = |id: &NodeId| after.iter().find(|n| n.page == *id).unwrap().rect;
+        // The others stay where they were on screen; the moved note sits
+        // a row above the root.
+        for (id, rect) in before.iter().filter(|(id, _)| *id != alone) {
+            assert!((at(id).y - rect.y).abs() <= 1.0, "{id}");
+            assert!((at(id).x - rect.x).abs() <= 1.0, "{id}");
+        }
+        assert!(at(&alone).bottom() < at(&root).y);
+        let _ = child;
     }
 
     #[test]
@@ -3279,7 +3319,7 @@ mod tests {
             (view, cell)
         };
         assert_eq!(cell, Some(Cell { col: 1, row: 0 }));
-        assert!(grid::move_note(&mut doc, &root, cell.unwrap()));
+        assert!(grid::move_note(&mut doc, &root, cell.unwrap()).is_some());
         let scene = scene(&doc, &ws, &m, &theme);
         let nodes = overview.nodes(&scene);
         let at = |id: &NodeId| nodes.iter().find(|n| n.page == *id).unwrap().rect;

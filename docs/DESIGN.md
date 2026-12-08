@@ -574,9 +574,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `…`), then three rows of its body: a row of each of its first three
     paragraphs, or, with fewer, more rows of the first ones, cut with a
     `…`. Every note is the same size, as tall as a title and three
-    one-row paragraphs, with less text centred in it; frames are
-    `border_width` thick, not twice it as elsewhere on the map; and notes
-    sit on a uniform
+    one-row paragraphs, with less text centred in it; and notes sit on a
+    uniform
     grid of their cells (see *Moving notes*), rearranged once more on
     crossing into it. Its text shrinks with the canvas, so nothing moves
     while zooming within it, down to 4 logical pixels, which caps the zoom
@@ -586,11 +585,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     return to full size when the view closes.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
-    release drops into the grid cell nearest its top left corner
-    (columns and rows from 0); dropped on another note, the two swap.
-    While a note is dragged the grid shows: every cell in view outlined
-    in `dim` dashes as thick as the map's frames, the one it would drop
-    into in `selection`. Every note has a cell
+    release drops into the grid cell nearest its top left corner;
+    dropped on another note, the two swap. The grid always starts at
+    column 0 and row 0: after a move every cell is shifted so the first
+    column and row holding a note are 0 (a note dropped left of or
+    above all the others moves them instead, and one leaving the first
+    row or column empty moves them back), and the view pans by as much,
+    so nothing jumps on screen. While a note is dragged the grid shows,
+    left and above the notes too: every cell in view outlined in dashes
+    as thick as the map's frames that invert the pixels under them, so
+    they show on any background, the one it would drop into in
+    `selection`. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

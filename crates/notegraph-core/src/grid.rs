@@ -48,35 +48,35 @@ pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
     cells
 }
 
-/// Moves `page` to `to` (kept to columns and rows from 0), swapping with
-/// the note there, if any. Every note keeps its cell from then on.
-/// Returns whether anything moved.
-pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> bool {
-    let to = Cell {
-        col: to.col.max(0),
-        row: to.row.max(0),
-    };
-    let cells = cells(document);
-    let Some(&from) = cells.get(page) else {
-        return false;
-    };
+/// Moves `page` to `to`, swapping with the note there, if any. Every
+/// note keeps its cell from then on, and the whole grid is then shifted
+/// so its first column and row are 0 (a note dropped left of or above
+/// the others moves them all instead). Returns that shift, added to
+/// every cell, or `None` if nothing moved.
+pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> Option<Cell> {
+    let mut cells = cells(document);
+    let from = *cells.get(page)?;
     if from == to {
-        return false;
+        return None;
     }
     let other = cells.iter().find(|(id, &c)| c == to && *id != page);
-    let other = other.map(|(id, _)| id.clone());
+    if let Some(other) = other.map(|(id, _)| id.clone()) {
+        cells.insert(other, from);
+    }
+    cells.insert(page.clone(), to);
+    let shift = Cell {
+        col: -cells.values().map(|c| c.col).min().unwrap_or(0),
+        row: -cells.values().map(|c| c.row).min().unwrap_or(0),
+    };
     for (id, cell) in &cells {
         if let Some(p) = document.page_mut(id) {
-            p.set_cell(Some(*cell));
+            p.set_cell(Some(Cell {
+                col: cell.col + shift.col,
+                row: cell.row + shift.row,
+            }));
         }
     }
-    if let Some(p) = other.and_then(|id| document.page_mut(&id)) {
-        p.set_cell(Some(from));
-    }
-    if let Some(p) = document.page_mut(page) {
-        p.set_cell(Some(to));
-    }
-    true
+    Some(shift)
 }
 
 /// Notes `width` wide placed at `cells`, columns [`COLUMN_GAP`] apart and
@@ -148,18 +148,26 @@ mod tests {
     #[test]
     fn moving_a_note_keeps_every_cell_and_swaps_with_the_note_there() {
         let (mut doc, ids) = document();
-        assert!(move_note(&mut doc, &ids[3], cell(3, 5)));
+        assert_eq!(move_note(&mut doc, &ids[3], cell(3, 5)), Some(cell(0, 0)));
         assert!(arranged(&doc));
         let cells = cells(&doc);
         assert_eq!(cells[&ids[3]], cell(3, 5));
         assert_eq!(cells[&ids[1]], cell(1, 0), "the others stay");
-        assert!(move_note(&mut doc, &ids[1], cell(1, 1)));
+        assert!(move_note(&mut doc, &ids[1], cell(1, 1)).is_some());
         let cells = super::cells(&doc);
         assert_eq!((cells[&ids[1]], cells[&ids[2]]), (cell(1, 1), cell(1, 0)));
-        assert!(!move_note(&mut doc, &ids[1], cell(1, 1)), "already there");
-        assert!(move_note(&mut doc, &ids[1], cell(-2, -1)));
-        assert_eq!(super::cells(&doc)[&ids[1]], cell(0, 0), "kept on the grid");
-        assert_eq!(super::cells(&doc)[&ids[0]], cell(1, 1), "swapped");
+        assert_eq!(
+            move_note(&mut doc, &ids[1], cell(1, 1)),
+            None,
+            "already there"
+        );
+        // Dropped left of and above everything: the rest move instead.
+        let shift = move_note(&mut doc, &ids[1], cell(-2, -1));
+        assert_eq!(shift, Some(cell(2, 1)));
+        let cells = super::cells(&doc);
+        assert_eq!(cells[&ids[1]], cell(0, 0));
+        assert_eq!(cells[&ids[0]], cell(2, 1), "the root, shifted too");
+        assert_eq!(cells[&ids[2]], cell(3, 1), "and the rest");
     }
 
     #[test]

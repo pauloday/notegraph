@@ -472,7 +472,8 @@ impl GraphView {
     }
 
     /// The overview's grid while `moving` (a note and how far it has been
-    /// dragged): every cell in `window` outlined in `dim` dashes, the one the
+    /// dragged): every cell in `window` outlined in dashes inverting the
+    /// background, the one the
     /// note would drop into in the selection.
     fn draw_grid(
         &self,
@@ -489,11 +490,11 @@ impl GraphView {
         let scale = unit(m) * self.zoom;
         let pitch_x = (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
         let pitch_y = size.1 + ROW_GAP as f32 * scale;
-        let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor().max(0.0) as i64;
+        let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
         let target = self.drop_cell(scene, moving.0, moving.1);
-        // As thick as the notes' frames, in `dim`, to show on any
-        // background.
+        // As thick as the notes' frames, inverting the background, so
+        // they show on any.
         let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
         for row in first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h) {
             for col in first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w) {
@@ -504,10 +505,10 @@ impl GraphView {
                     canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
                     continue;
                 }
-                canvas.dashed_hline(x, x + w, y, bw, dash, theme.dim.0);
-                canvas.dashed_hline(x, x + w, y + h - bw, bw, dash, theme.dim.0);
-                canvas.dashed_vline(x, y, y + h, bw, dash, theme.dim.0);
-                canvas.dashed_vline(x + w - bw, y, y + h, bw, dash, theme.dim.0);
+                canvas.inverted_dashed_hline(x, x + w, y, bw, dash);
+                canvas.inverted_dashed_hline(x, x + w, y + h - bw, bw, dash);
+                canvas.inverted_dashed_vline(x, y + bw, y + h - bw, bw, dash);
+                canvas.inverted_dashed_vline(x + w - bw, y + bw, y + h - bw, bw, dash);
             }
         }
     }
@@ -567,6 +568,21 @@ impl GraphView {
             col: (x / (NODE_WIDTH + COLUMN_GAP) as f32).round() as i64,
             row: (y / row as f32).round() as i64,
         })
+    }
+
+    /// Pans by what moving every note `shift` cells looks like in the
+    /// overview, so after [`grid::move_note`] shifts the grid nothing
+    /// moves on screen.
+    pub fn follow_shift(&mut self, scene: &Scene, shift: Cell) {
+        let scale = unit(scene.metrics) * self.zoom;
+        let row = overview_heights(scene)
+            .values()
+            .next()
+            .copied()
+            .unwrap_or(0)
+            + ROW_GAP;
+        self.origin.0 -= shift.col as f32 * (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        self.origin.1 -= shift.row as f32 * row as f32 * scale;
     }
 
     /// The note at (`x`, `y`), at any zoom.
@@ -737,12 +753,7 @@ impl GraphView {
             }
         };
         let overview = self.stage(scene) == Stage::Overview;
-        // Where notes are moved, their frames are drawn plain.
-        let bw = if overview {
-            border_width(m)
-        } else {
-            frame_width(m)
-        };
+        let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
         if overview {
             if let (Some(offset), Some(note)) = (editing.moving, editing.note) {
