@@ -1,7 +1,7 @@
 [package]
 name = "notegraph-gui"
 version = "0.1.0"
-description = "Wayland frontend for notegraph (winit + softbuffer, optional OpenGL)"
+description = "Wayland frontend for notegraph (winit + wl_shm, optional OpenGL)"
 edition.workspace = true
 repository.workspace = true
 
@@ -14,8 +14,13 @@ notegraph-core = { path = "../notegraph-core" }
 # Windowing and input. Wayland only, libwayland loaded at runtime, and no
 # client-side decoration crate (KDE draws server-side decorations).
 winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
-# Presents a CPU-drawn framebuffer to the compositor via wl_shm.
-softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
+# Present CPU-drawn frames through wl_shm on winit's own connection
+# (src/present.rs). All three are already built for winit; this only
+# names them: the system libwayland backend (loaded at runtime), and
+# memfd for the shared memory.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 # Glyph outlines and rasterization; parses the font lazily.
 ab_glyph = "0.2"
 # Already built for winit (smithay-client-toolkit); maps font files.

@@ -36,8 +36,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   graph, labelled links, JSON Canvas serialization, markdown parsing, text
   wrapping/layout math. No UI types, no windowing, no GPU. Fully unit-tested.
 - **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): no widget
-  toolkit. winit provides the window and input, softbuffer presents a
-  CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
+  toolkit. winit provides the window and input, `present` shows a
+  CPU-drawn `0RGB` framebuffer through `wl_shm` buffers on winit's own
+  Wayland connection (see *Memory*), ab_glyph rasterizes glyphs from
   the fontconfig `monospace` font (bold for titles), and smithay-clipboard
   reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
   glyph-mask blending, tiles; or a recording for the GPU), `text` (font
@@ -45,7 +46,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   editor shared by notes and settings), `view` (column layout, painting
   and hit testing; no winit types), `outline` (the surface's outline),
   `link` (text links), `overlay` (right-click menu, pickers, dialogs),
-  `help`, `settings_view`, `graph` (the map), `backdrop` (the map's
+  `help`, `settings_view`, `present` (frames to the compositor), `graph`
+  (the map), `backdrop` (the map's
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
   OpenGL replay), `keymap` (winit keys → commands), `blink`, `dialog` (the
   desktop's file chooser), `storage` (file location, atomic saves) and
@@ -854,7 +856,8 @@ frames are drawn, so pointer moves only record where the pointer is:
 
 **Chosen stack: Rust + winit + softbuffer (hand-rolled rendering)** —
 option 3 in `docs/TECH_OPTIONS.md`, which lists the evaluated options and
-the measurements behind the choice. Low RAM is the deciding factor;
+the measurements behind the choice. softbuffer has since been replaced by
+the app's own `present` module, for memory (see *Memory*). Low RAM is the deciding factor;
 GPU-based toolkits are ruled out. GPU rendering exists only as an opt-in
 setting (see "GPU rendering") on top of the CPU renderer.
 
@@ -862,9 +865,18 @@ setting (see "GPU rendering") on top of the CPU renderer.
 
 Measured breakdowns, what was reduced and the options for going further
 (including other frontends) are in `docs/PERFORMANCE.md`. At 1920×1080
-the two full-window buffers softbuffer keeps (~16 MB) are most of the
-app's RSS; the app's own heap is under 1 MB in the editor and ~4 MB with
-the map's background tiles.
+the app takes ~15 MB in the editor and ~19 MB on the map, half of it
+the window's buffer.
+
+Frames are presented by `present.rs` (it replaced softbuffer, which
+always kept two full-window buffers). A frame reuses a buffer the
+compositor has released; only when none is released is a second made
+(at most two; with both held, the frame waits). Compositors that copy
+shm buffers on commit (KWin, Mutter, wlroots with a GPU) release them at
+once, so one buffer is the rule. A spare no frame has needed for a
+second is freed (`about_to_wait` wakes for it), so an idle window keeps
+one buffer, whatever the compositor. A resized window remakes a
+released buffer at the new size.
 
 ## Display server: Wayland only (for now)
 
@@ -873,8 +885,9 @@ only; **X11 is intentionally ignored for now** — it is not built, tested or
 supported. Do not spend effort on X11-specific behavior or fixes until this
 section says otherwise.
 
-- winit and softbuffer are built with only their `wayland` and
-  `wayland-dlopen` features. libwayland, libxkbcommon and libfontconfig are
+- winit is built with only its `wayland` and `wayland-dlopen` features,
+  and `present` uses wayland-client's system backend, also loaded at
+  runtime. libwayland, libxkbcommon and libfontconfig are
   loaded at runtime, so building needs no system `-dev` packages.
 - No client-side decoration crate is enabled: KDE draws server-side
   decorations. Compositors that require client-side decorations (GNOME) get

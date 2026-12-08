@@ -24,23 +24,26 @@ At 1920×1080 (MB of RSS):
 
 | | Editor | Map | Map, 500 notes |
 | --- | ---: | ---: | ---: |
-| Window buffers (2 × 7.9) | 15.8 | 15.8 | 15.8 |
+| Window buffers, softbuffer (2 × 7.9) | 15.8 | 15.8 | 15.8 |
+| Window buffers, `present.rs`, idle | **7.9** | **7.9** | **7.9** |
 | Binary (text, mostly shared) | 2.1 | 2.1 | 2.1 |
 | Shared libraries | 3.2 | 3.3 | 3.3 |
 | Heap and anonymous, before | 1.6 | 4.8–6.0 | — |
 | Heap and anonymous, after | **0.7** | **4.4** | 6.2 |
-| **Total, after** | **22.8** | **26.6** | 28.4 |
+| Total, first profile | 23.2 | 26.5–27.7 | — |
+| **Total, now** | **14.8** | **18.7** | **20.5** |
 
 Peak heap while the map first opens: 8.1 MB before, **3.5 MB** after.
 
 For comparison, a bare winit + softbuffer window filled with one color
-takes 18.7 MB at the same size (15.8 of it the buffers). notegraph's own
-share is therefore ~4 MB in the editor and ~8 MB on the map. Window
-buffers are by far the largest part, and they scale with the window:
-at 3840×2160 they alone are ~66 MB.
+takes 18.7 MB at the same size (15.8 of it the buffers): notegraph now
+takes less than that empty window did. Window buffers are still the
+largest part, and they scale with the window: at 3840×2160 one is
+~33 MB (two were ~66 MB).
 
-- **Window buffers.** softbuffer's Wayland backend always keeps a front
+- **Window buffers.** softbuffer's Wayland backend always kept a front
   and a back buffer of the full window, both `0RGB` (4 bytes a pixel).
+  `present.rs` keeps one, and a second only while frames need it.
 - **Map background tiles.** 256×256 tiles kept while the map shows, one
   byte a pixel into a palette: ~40 tiles, ~2.6 MB, at 1080p.
 - **Heap otherwise.** The document, layouts and glyph caches: ~0.5 MB for
@@ -63,6 +66,17 @@ at 3840×2160 they alone are ~66 MB.
   and the link font, for example): ~1.2 MB. They are now mapped (memmap2,
   already built for winit), so only the parts used are paged in, as clean
   pages shared with other programs and evictable.
+- **Frames are presented by the app's own `present.rs`, not
+  softbuffer.** It draws into `wl_shm` buffers on winit's own Wayland
+  connection, as softbuffer did, so winit still handles the window and
+  input. A frame reuses a buffer the compositor has released and makes a
+  second only when the shown one is still held; a spare no frame has
+  needed for a second is freed. Under headless sway (pixman, which holds
+  buffers longest) a window has one buffer at rest, two during a burst of
+  resizes, and one again within a second or two; the blinking cursor
+  alone never needs a second. 8 MB less at 1080p, ~33 MB at 4K. It adds
+  no dependencies: wayland-client, rustix and memmap2 were all built for
+  winit already, and the binary shrank slightly.
 - **Bug found on the way:** tile ids, which the GPU renderer uses to keep
   one texture per tile, were counted per backdrop. With a group showing
   its own background, two tiles could share an id and show each other's
@@ -73,8 +87,8 @@ CPU time is not a problem: a 1920×1080 map frame of 500 notes takes
 
 ## Further options, by saving
 
-1. **Present the window directly instead of through softbuffer** (~8 MB
-   at 1080p, ~33 MB at 4K). With smithay-client-toolkit, which winit
+1. **Done (see above): present the window directly instead of through
+   softbuffer** (~8 MB at 1080p, ~33 MB at 4K). With smithay-client-toolkit, which winit
    already uses, the app can draw into a single `wl_shm` buffer and
    allocate a second one only while the compositor still holds the first.
    GL-composited desktops (KWin, Mutter, wlroots with GLES) copy shm
@@ -84,6 +98,8 @@ CPU time is not a problem: a 1920×1080 map frame of 500 notes takes
    Firefox's software Wayland backend works this way (n-buffering that
    reuses a buffer the compositor has released). This also enables
    redrawing only damaged regions, which saves CPU, not memory.
+   It turned out winit did not need replacing: softbuffer itself only
+   borrows winit's connection, and so does `present.rs`.
 2. **16-bit buffers** (`wl_shm` RGB565, ~4 MB at 1080p on top of the
    above). Only ARGB8888 and XRGB8888 are guaranteed by the protocol;
    Weston and wlroots support RGB565, KWin and Mutter were not
@@ -107,19 +123,19 @@ Earlier measurements (FLTK, Slint, Gio, egui/iced) are in
 
 | Frontend | Expected RSS at 1080p | Notes |
 | --- | --- | --- |
-| Current (winit + softbuffer) | 23–28 MB | Two full-window buffers. |
-| **SCTK + own `wl_shm` buffers** | **~15–20 MB** | Same drawing code; replaces winit's event loop and softbuffer. A bare SCTK window measured 2.5 MB without its buffer, against 2.9 MB for bare winit + softbuffer, so winit itself costs little: the saving is the second buffer. Most engineering (keyboard repeat, IME, pointer, clipboard and fractional scale, now from winit, would be done by hand). |
+| Before (winit + softbuffer) | 23–28 MB | Two full-window buffers. |
+| **Now (winit + `present.rs`)** | **15–20 MB** | One buffer at rest. |
+| SCTK instead of winit too | ~0.4 MB less | A bare SCTK window measured 2.5 MB without its buffer, against 2.9 MB for bare winit + softbuffer. Not worth redoing input, IME and fractional scale by hand. |
 | Terminal UI (ratatui) | ~3–5 MB for the app | The terminal draws the text, so the terminal's own memory (often 20–60 MB) has to be counted unless one is already open. No wallpapers, fonts or freeform map; the map becomes an outline. Lowest cost when run in an existing terminal. |
 | FLTK (fltk-rs) | ~23 MB measured earlier | Heavier than the current GUI once both were complete. |
 | Slint, software renderer | ~30 MB reported | One public report of an app going from ~135 MB with egui to ~30 MB with Slint's CPU renderer. Most of it is again the framebuffer and font caches. |
 | egui, iced, GPUI (GPU) | 30–135 MB | GPU driver stacks. Ruled out. |
 | GTK 4, Qt 6 | 40–80 MB typical | Toolkit and theme engine. Ruled out. |
 
-**Recommendation:** keep the current architecture. If memory is to go
-lower, replace softbuffer (and then winit) with a small presentation layer
-on smithay-client-toolkit that keeps a single buffer when the compositor
-allows it. A terminal frontend is the way to a single-digit-MB process,
-for those who already live in a terminal.
+**Recommendation:** keep the current architecture, now with `present.rs`
+in place of softbuffer. What remains is mostly the one window buffer,
+which any GUI needs. A terminal frontend is the way to a single-digit-MB
+process, for those who already live in a terminal.
 
 Sources: [softbuffer's Wayland backend](https://docs.rs/crate/softbuffer/0.4.8/source/src/backends/wayland/mod.rs),
 [Firefox: n-buffering for the software Wayland backend](https://bugzilla.mozilla.org/show_bug.cgi?id=1708416),

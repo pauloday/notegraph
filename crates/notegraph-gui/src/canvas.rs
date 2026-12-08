@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::backdrop::Tile;
 
-/// A color packed as `0x00RRGGBB`, the pixel format softbuffer presents.
+/// A color packed as `0x00RRGGBB`, the pixel format frames are presented in.
 pub type Rgb = u32;
 
 #[cfg(test)]

@@ -24,7 +24,6 @@ use notegraph_core::{
     Workspace,
 };
 use smithay_clipboard::Clipboard;
-use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -43,6 +42,7 @@ use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, MenuAction, Picker};
+use crate::present::{ShmFrame, ShmSurface};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
@@ -78,7 +78,7 @@ pub enum UserEvent {
 /// How frames reach the window.
 enum Presenter {
     /// Drawn on the CPU into a shared-memory buffer.
-    Software(Surface<Rc<Window>, Rc<Window>>),
+    Software(ShmSurface),
     /// Recorded, then drawn with OpenGL.
     Gpu(Box<GpuSurface>, Recording),
 }
@@ -86,7 +86,7 @@ enum Presenter {
 /// A frame being drawn: the buffer to draw into, or the recording to
 /// draw with the GPU.
 enum Frame<'a> {
-    Software(softbuffer::Buffer<'a, Rc<Window>, Rc<Window>>),
+    Software(ShmFrame<'a>),
     Gpu(&'a mut GpuSurface, &'a mut Recording),
 }
 
@@ -479,15 +479,10 @@ impl App {
         let cursor = self.blink.visible();
         let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
         let mut frame = match &mut gui.presenter {
-            Presenter::Software(surface) => {
-                if let Err(err) = surface.resize(width, height) {
-                    return fail(&err);
-                }
-                match surface.buffer_mut() {
-                    Ok(buffer) => Frame::Software(buffer),
-                    Err(err) => return fail(&err),
-                }
-            }
+            Presenter::Software(surface) => match surface.frame(width.get(), height.get()) {
+                Ok(buffer) => Frame::Software(buffer),
+                Err(err) => return fail(&*err),
+            },
             Presenter::Gpu(surface, recording) => Frame::Gpu(surface, recording),
         };
         let mut canvas = match &mut frame {
@@ -550,7 +545,7 @@ impl App {
         // keep to the display's pace instead of piling up between them.
         gui.window.pre_present_notify();
         let shown = match frame {
-            Frame::Software(buffer) => buffer.present().map_err(Box::from),
+            Frame::Software(buffer) => buffer.present(),
             Frame::Gpu(surface, recording) => surface.present(recording),
         };
         if let Err(err) = shown {
@@ -1885,10 +1880,7 @@ fn create_gui(
     };
     let presenter = match gpu_surface {
         Some(surface) => Presenter::Gpu(Box::new(surface), Recording::default()),
-        None => {
-            let context = Context::new(window.clone())?;
-            Presenter::Software(Surface::new(&context, window.clone())?)
-        }
+        None => Presenter::Software(ShmSurface::new(&window)?),
     };
     let clipboard = match window.display_handle()?.as_raw() {
         // SAFETY: the display outlives the clipboard: `Gui` is dropped in
@@ -2052,7 +2044,17 @@ impl ApplicationHandler<UserEvent> for App {
             self.status = None;
             self.request_redraw();
         }
+        // A spare frame buffer goes once frames stop needing it.
+        let presenter = self.gui.as_mut().and_then(|gui| match &mut gui.presenter {
+            Presenter::Software(surface) => Some(surface),
+            Presenter::Gpu(..) => None,
+        });
+        let trim_at = presenter.and_then(|surface| {
+            surface.trim(now);
+            surface.next_trim()
+        });
         let wakeups = [
+            trim_at,
             self.blink.next_wakeup(),
             self.unsaved_since.map(|since| since + AUTOSAVE_DELAY),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),

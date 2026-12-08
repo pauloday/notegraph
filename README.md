@@ -117,7 +117,7 @@ file, created if missing), by default
   resolution, including fractional scales.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
-model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).
+model) and `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`).
 
 ## Docs
 
