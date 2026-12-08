@@ -272,7 +272,7 @@ fn groups() -> Vec<Group> {
             ],
         ),
         (
-            "Dim the main note's paragraphs except the one being edited, edit with\n\
+            "Dim the paragraphs of the panel being typed in except the cursor's, edit with\n\
              vim keys (right-click, Help lists them), and show the hint and help in\n\
              the right panel while no notes are linked; click a value to switch it.\n",
             vec![vec![Some(DIM_OTHERS), Some(VIM), Some(PANEL_HELP)]],
@@ -839,7 +839,7 @@ pub struct Settings {
     /// Link text size; `None` for the text size.
     pub info_size: Option<f32>,
     pub info_style: TextStyle,
-    /// Dim the main note's paragraphs other than the cursor's.
+    /// Dim the focused editor's paragraphs other than the cursor's.
     pub dim_others: bool,
     /// Edit with vim keys, starting in normal mode.
     pub vim: bool,

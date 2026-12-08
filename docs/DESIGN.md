@@ -354,9 +354,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     `underline`, or `plain` (default `italic`). The style is drawn as a
     link that opens a small dialog of toggles with a sample link. A family
     without an italic face gets slanted glyphs instead.
-  - `dim_others` (`true` or `false`, default `true`): dim the main note's
-    paragraphs other than the cursor's; while a section is expanded, the
-    section's instead, and the main note is not dimmed. A true/false setting is not typed:
+  - `dim_others` (`true` or `false`, default `true`): dim the paragraphs
+    other than the cursor's in the panel being typed in only (the main
+    note, or an expanded section); other panels, collapsed sections and
+    the map are never dimmed. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit

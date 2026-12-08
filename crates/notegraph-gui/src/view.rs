@@ -1016,7 +1016,7 @@ pub struct Scene<'a> {
     /// added to.
     pub highlight: Option<usize>,
     pub label_edit: Option<LabelEdit<'a>>,
-    /// Dim the main note's paragraphs other than the cursor's.
+    /// Dim the focused editor's paragraphs other than the cursor's.
     pub dim_others: bool,
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
@@ -2173,10 +2173,10 @@ impl Screen {
     ) {
         if let Some((frame, page, text)) = self.editor(scene, Pane::Primary) {
             let area = self.area(&frame, page, &text);
-            let cursor = scene.focus == Focus::Pane(Pane::Primary) && cursor_visible;
-            // With a section expanded, dimming moves to it.
-            let dim = scene.dim_others && scene.expanded.is_none();
-            let current = dim.then(|| page.cursor().line);
+            let focused = scene.focus == Focus::Pane(Pane::Primary);
+            let cursor = focused && cursor_visible;
+            // Only the panel being typed in is dimmed.
+            let current = (scene.dim_others && focused).then(|| page.cursor().line);
             draw_page(canvas, fonts, scene, page, &area, cursor, current);
         }
     }
@@ -2376,8 +2376,9 @@ impl Screen {
                     let area = self.area(&frame, page, &text);
                     let clip = area.clip.intersect(&panel);
                     let area = TextArea { clip, ..area };
-                    let cursor = scene.focus == Focus::Pane(Pane::Section) && cursor_visible;
-                    let current = scene.dim_others.then(|| page.cursor().line);
+                    let focused = scene.focus == Focus::Pane(Pane::Section);
+                    let cursor = focused && cursor_visible;
+                    let current = (scene.dim_others && focused).then(|| page.cursor().line);
                     draw_page(canvas, fonts, scene, page, &area, cursor, current);
                 }
             } else if section.body.h > 0.0 {
@@ -4973,10 +4974,28 @@ mod tests {
         assert!(title_in_text_color(&scene, &mut fonts));
         scene.dim_others = true;
         assert!(!title_in_text_color(&scene, &mut fonts), "dimmed");
-        // With a section expanded, the main note is not dimmed: the
-        // section is.
+        // Only the focused panel is dimmed: the expanded section, once it
+        // is typed in, and not the main note.
         let expanded = expanded(&doc, &child);
         scene.expanded = Some(&expanded);
+        let undimmed_while_main_focused = {
+            let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
+            let mut screen = Screen::default();
+            render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+            let clip = screen.frame(&scene, Pane::Section).unwrap().clip;
+            let row = screen.bands(&scene, Pane::Section)[0].row;
+            let title = Rect {
+                y: row,
+                h: m.line_height,
+                ..clip
+            };
+            any_in(&pixels, scene.width, title, theme.text.0)
+        };
+        assert!(
+            undimmed_while_main_focused,
+            "the unfocused section is not dimmed"
+        );
+        scene.focus = Focus::Pane(Pane::Section);
         let mut screen = Screen::default();
         let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         let title_of = |pane: Pane| {
