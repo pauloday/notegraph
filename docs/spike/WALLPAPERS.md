@@ -1,4 +1,4 @@
-# Spike: twenty-seven more map backgrounds
+# Spike: twenty-eight more map backgrounds
 
 Every texture is in the `settings_bg` list, so they can all be tried in the
 app. `wallpaper-swatches.png` shows each on the default (light) theme and
@@ -20,7 +20,8 @@ are laid on the surface.
 
 | name | kind | idea |
 |---|---|---|
-| woodgrain | nature, dark | staggered boards, growth rings, knots, rays |
+| woodgrain | nature, dark | one seamless slab, grain flowing round knots (cylinder streamlines) |
+| stump | nature, dark | a felled tree's cut face per ~screen: rings, off-centre pith, checks, bark, ground |
 | topo | nature, dark | contour lines, every fifth an index line |
 | dunes | nature, light | wind ripples with crests and lee shading |
 | craquelure | nature, light | crackle glaze plates with finer crazing |

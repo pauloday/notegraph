@@ -704,8 +704,10 @@ pub enum Wallpaper {
     /// Television snow with faint scanlines and a few streaks of the info
     /// color.
     Static,
-    /// Dark boards of wood, grain rings and knots.
+    /// A dark slab of wood, the grain flowing round knots.
     Woodgrain,
+    /// The cut face of a felled tree: rings, checks and bark.
+    Stump,
     /// Contour lines of an endless relief map.
     Topo,
     /// Printed-circuit traces, vias and chips.
@@ -762,7 +764,7 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 34] = [
+    pub const ALL: [Wallpaper; 35] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -771,6 +773,7 @@ impl Wallpaper {
         Wallpaper::Granite,
         Wallpaper::Static,
         Wallpaper::Woodgrain,
+        Wallpaper::Stump,
         Wallpaper::Topo,
         Wallpaper::Circuit,
         Wallpaper::Metropolis,
@@ -799,7 +802,7 @@ impl Wallpaper {
         Wallpaper::Ulam,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 34] = [
+    const TEXTURES: [&'static str; 35] = [
         "stipple",
         "weave",
         "bubbles",
@@ -808,6 +811,7 @@ impl Wallpaper {
         "granite",
         "static",
         "woodgrain",
+        "stump",
         "topo",
         "circuit",
         "metropolis",
@@ -847,6 +851,7 @@ impl Wallpaper {
         "granite",
         "static",
         "woodgrain",
+        "stump",
         "topo",
         "circuit",
         "metropolis",

@@ -18,6 +18,7 @@ use super::{bayer, hash, unit, value_noise, Shade, Tones};
 pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
     Some(match wallpaper {
         Wallpaper::Woodgrain => woodgrain,
+        Wallpaper::Stump => stump,
         Wallpaper::Topo => topo,
         Wallpaper::Circuit => circuit,
         Wallpaper::Metropolis => metropolis,
@@ -98,61 +99,174 @@ fn rnd(i: i64, j: i64, salt: i64) -> f32 {
 
 // ---------------------------------------------------------------- nature
 
-/// Board width of the wood grain, in texels.
-const BOARD: i64 = 28;
+/// The grid knots are scattered on, one or none to a cell, in texels:
+/// wider than tall, as knots are drawn out along the grain.
+const KNOT_CELL: (f32, f32) = (240.0, 110.0);
 
-/// Woodgrain (dark): boards of staggered lengths, each cut from its own
-/// log, so the growth rings run along it in long flattened loops, bend
-/// round the odd knot, and are crossed by faint flecks of ray.
+/// Woodgrain (dark): one unbroken slab, its growth rings running along it
+/// in long wavering lines that part and flow round the knots as water
+/// round a stone (the streamlines about a cylinder), each knot a tight
+/// whorl of rings of its own.
 fn woodgrain(x: i64, y: i64, t: &Tones) -> u8 {
-    let row = y.div_euclid(BOARD);
-    let ly = y.rem_euclid(BOARD);
-    let offset = (hash(row, 0x77) % 997) as i64;
-    let length = 180 + (hash(row, 0x78) % 160) as i64;
-    let xs = x + offset;
-    let board = xs.div_euclid(length);
-    let lx = xs.rem_euclid(length);
-    if ly == 0 || lx == 0 {
-        return t.ink;
-    }
-    let id = row * 7919 + board;
-    let (fx, fy) = (x as f32, ly as f32);
-    // Where the board's pith runs, often outside the board, so the rings
-    // cross it as long flat arches.
-    let pith = BOARD as f32 * (0.5 + (rnd(id, 1, 3) - 0.5) * 3.0);
-    let along = lx as f32 / length as f32 - rnd(id, 2, 3);
-    let warp = 9.0 * value_noise(fx / 110.0, fy / 14.0 + id as f32, 21)
-        + 0.8 * value_noise(fx / 40.0, fy / 6.0, 22);
-    let mut d = (fy - pith).abs() + along * along * 70.0 + warp;
-    // A knot pushes the rings out around it.
-    let knotted = rnd(id, 4, 3) < 0.4;
-    if knotted {
-        let kx = (rnd(id, 5, 3) * (length - 30) as f32 + 15.0) as i64;
-        let ky = 6.0 + rnd(id, 6, 3) * (BOARD - 12) as f32;
-        let (dx, dy) = ((lx - kx) as f32, fy - ky);
-        let r2 = dx * dx * 0.25 + dy * dy;
-        if r2 < 3.0 {
-            return t.ink;
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let mut d = fy
+        // Strong enough in places to fold the rings into the closed
+        // loops and arches of flat-sawn figure.
+        + 150.0 * fbm(fx / 460.0, fy / 240.0, 21, 3)
+        + 6.0 * value_noise(fx / 130.0, fy / 70.0, 25)
+        + 1.0 * value_noise(fx / 34.0, fy / 7.0, 22);
+    let (gx, gy) = (
+        (fx / KNOT_CELL.0).floor() as i64,
+        (fy / KNOT_CELL.1).floor() as i64,
+    );
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x6b07, j);
+            if unit(h) > 0.55 {
+                continue;
+            }
+            let c = (
+                (i as f32 + 0.2 + 0.6 * unit(h >> 16)) * KNOT_CELL.0,
+                (j as f32 + 0.2 + 0.6 * unit(h >> 32)) * KNOT_CELL.1,
+            );
+            let size = 4.0 + 8.0 * unit(h >> 48).powi(2);
+            let (dx, dy) = (fx - c.0, fy - c.1);
+            // Stretched along the grain.
+            let dk = ((dx / 2.2).powi(2) + dy * dy).sqrt();
+            if dk < size {
+                // The knot: rings of its own about its heart, darker.
+                return if dk < size * 0.3 || (dk / 2.0).fract() < 0.5 {
+                    t.ink
+                } else {
+                    t.ink1
+                };
+            }
+            if dk < size + 1.5 {
+                return t.ink;
+            }
+            // Flow round it: the stream function of a cylinder of radius
+            // `a`, faded to nothing within reach so neighbours stay smooth
+            // (reach stays under a cell, all a 3×3 search can see).
+            let a = size * 1.7;
+            let reach = size * 8.5;
+            let fade = (1.0 - dk / reach).max(0.0).powi(2);
+            d -= dy * (a * a / (dk * dk)) * fade;
         }
-        // Close to the knot the rings circle it; further off they bulge.
-        let near = 1.0 / (1.0 + r2 / 25.0);
-        d = d * (1.0 - near) + r2.sqrt() * 1.8 * near + 12.0 * near;
     }
-    let spacing = 4.0 + 3.0 * rnd(id, 7, 3);
-    let f = (d / spacing).fract();
-    // Rays: short streaks along the board.
-    if unit(hash(x.div_euclid(5) ^ 0x4a4a, y)) < 0.004 {
+    // Rays: rare short streaks along the grain.
+    if unit(hash(x.div_euclid(5) ^ 0x4a4a, y)) < 0.003 {
         return t.ink2;
     }
-    // Boards of two shades; the latewood a sharp line on the darker side
-    // of each ring, the earlywood just after it a step lighter.
-    let pale = rnd(id, 8, 3) < 0.5;
-    match (f < 0.14, f < 0.3, pale) {
+    // Rings about eight texels apart, nudged wider and closer: the noise
+    // shifts each ring rather than scaling the spacing, which would
+    // crowd the rings ever tighter the further they lie from the origin.
+    let rings = d / 8.0 + 0.8 * value_noise(fx / 500.0, fy / 60.0, 23);
+    let f = rings.rem_euclid(1.0);
+    // Paler and darker stretches of the slab, as in real timber.
+    let pale = value_noise(fx / 420.0, fy / 140.0, 24) > 0.55;
+    match (f < 0.16, f < 0.32, pale) {
         (true, _, _) => t.ink,
         (false, true, true) => t.ink2,
-        (false, true, false) => t.ink1,
-        (false, false, true) => t.ink1,
+        (false, true, false) | (false, false, true) => t.ink1,
         (false, false, false) => t.ink,
+    }
+}
+
+/// Side of the square each stump stands in, one to a square, in texels.
+const STUMP_CELL: f32 = 760.0;
+
+/// Stump (dark): the cut face of a felled tree, large enough to fill most
+/// of the window: growth rings about an off-centre pith, wide in good
+/// years and close in bad, wobbling round the trunk; a few checks split
+/// in from the bark; the bark itself a rough band; and around it the
+/// ground, with the odd leaf.
+fn stump(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (i, j) = (
+        (fx / STUMP_CELL).floor() as i64,
+        (fy / STUMP_CELL).floor() as i64,
+    );
+    let h = hash(i ^ 0x57a, j);
+    let radius = STUMP_CELL * (0.28 + 0.16 * unit(h));
+    let room = STUMP_CELL / 2.0 - radius - 10.0;
+    let c = (
+        (i as f32 + 0.5) * STUMP_CELL + (unit(h >> 16) - 0.5) * 2.0 * room,
+        (j as f32 + 0.5) * STUMP_CELL + (unit(h >> 32) - 0.5) * 2.0 * room,
+    );
+    let (dx, dy) = (fx - c.0, fy - c.1);
+    let r = (dx * dx + dy * dy).sqrt().max(1e-3);
+    let (ux, uy) = (dx / r, dy / r);
+    // The outline wobbles a little round the trunk.
+    let wobble = |seed: i64, size: f32| value_noise(ux * size + 17.0, uy * size + 17.0, seed) - 0.5;
+    let edge = radius * (1.0 + 0.08 * wobble(161, 2.0) + 0.03 * wobble(162, 6.0));
+    if r > edge + 9.0 {
+        // The ground, with a leaf now and then.
+        let leaf = value_noise(fx / 4.0, fy / 4.0, 163);
+        return if leaf > 0.86 && value_noise(fx / 60.0, fy / 60.0, 164) > 0.55 {
+            t.ink1
+        } else {
+            t.ink
+        };
+    }
+    if r > edge {
+        // Bark: rough ridges round the trunk.
+        let ridge = value_noise(ux * 90.0, uy * 90.0 + r / 3.0, 165);
+        return if ridge > 0.6 {
+            t.ink2
+        } else if ridge > 0.35 {
+            t.ink1
+        } else {
+            t.ink
+        };
+    }
+    if r > edge - 2.0 {
+        // The pale cambium just inside the bark.
+        return t.ink2;
+    }
+    // The pith sits off the centre, as in most trees.
+    let pith = (
+        c.0 + (unit(h >> 40) - 0.5) * radius * 0.3,
+        c.1 + (unit(h >> 48) - 0.5) * radius * 0.3,
+    );
+    let (px, py) = (fx - pith.0, fy - pith.1);
+    let rp = (px * px + py * py).sqrt();
+    if rp < 2.5 {
+        return t.ink;
+    }
+    // Checks: a few wedge cracks from the bark inward.
+    let angle = dy.atan2(dx);
+    for k in 0..3 {
+        let hk = hash((i * 3 + k) ^ 0x57b, j);
+        if unit(hk) > 0.7 {
+            continue;
+        }
+        let a = unit(hk >> 16) * TAU - PI;
+        let depth = 0.35 + 0.4 * unit(hk >> 32);
+        let inward = (edge - r) / (edge * depth);
+        let mut off = (angle - a).abs();
+        if off > PI {
+            off = TAU - off;
+        }
+        let width = 0.025 * (1.0 - inward).max(0.0);
+        if inward < 1.0 && off * r < width * r + 0.8 {
+            return t.ink;
+        }
+    }
+    // Growth rings: the radius from the pith, wobbled round the trunk and
+    // stretched or squeezed year by year.
+    let wobbled = rp * (1.0 + 0.04 * wobble(166, 3.0)) + 3.0 * wobble(167, 9.0);
+    let years = wobbled / 6.5;
+    let year = years.floor();
+    let width = 0.45 + 1.1 * value_noise(year * 0.3, i as f32 * 3.1 + j as f32, 168);
+    let f = (years - year) / width;
+    if (0.0..0.22).contains(&f) {
+        t.ink
+    } else if f < 0.5 && f > 0.0 {
+        t.ink1
+    } else if unit(hash(x ^ 0x5757, y)) < 0.004 {
+        t.ink1
+    } else {
+        t.ink2
     }
 }
 
@@ -1264,12 +1378,12 @@ mod tests {
     }
 
     #[test]
-    fn twenty_seven_new_textures() {
+    fn twenty_eight_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 27);
+        assert_eq!(count, 28);
     }
 
     #[test]
