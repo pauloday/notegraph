@@ -21,6 +21,10 @@ const WEAVE_STRAND: i64 = 5;
 const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
 const ARC_TILE: i64 = 14;
+/// Size of the starfield's dim clouds' noise, in texels: the larger, the
+/// further their clouds spread.
+const CLOUD_SCALE: f32 = 140.0;
+
 /// Side of the starfield's cells, each with at most one bright star.
 const STAR_CELL: i64 = 30;
 
@@ -274,7 +278,7 @@ fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
             return tone;
         }
     }
-    let band = value_noise(x as f32 / 70.0, y as f32 / 70.0, 7);
+    let band = value_noise(x as f32 / CLOUD_SCALE, y as f32 / CLOUD_SCALE, 7);
     let density = 0.002 + 0.012 * ((band - 0.45) / 0.3).clamp(0.0, 1.0);
     let speck = unit(hash(x ^ 0x3c3c, y));
     if speck < density * 0.12 {
@@ -291,8 +295,8 @@ fn star_size(pick: f32) -> u8 {
     match pick {
         p if p < 0.42 => 0,
         p if p < 0.72 => 1,
-        p if p < 0.91 => 2,
-        p if p < 0.98 => 3,
+        p if p < 0.94 => 2,
+        p if p < 0.99 => 3,
         _ => 4,
     }
 }
@@ -474,10 +478,7 @@ mod tests {
         };
         let shares: Vec<_> = (0..5).map(share).collect();
         assert!(shares.windows(2).all(|w| w[0] > w[1]), "{shares:?}");
-        assert!(
-            shares[3] + shares[4] < 100,
-            "big stars are rare: {shares:?}"
-        );
+        assert_eq!((shares[3], shares[4]), (50, 10), "5% and 1%");
     }
 
     #[test]
