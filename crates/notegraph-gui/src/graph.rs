@@ -4,10 +4,12 @@
 //! Notes are placed by the core's tree layout, the same arrangement the
 //! file is saved with, one canvas unit to a logical pixel at full size.
 //! Zooming out first shrinks the text with the canvas, to 60%; then notes
-//! narrow and show less of themselves, their whole title and the first
-//! row of each paragraph; once the narrowest just fits the longest word
-//! of any title, the text shrinks again, down to [`MIN_FONT_SIZE`]. The
-//! view zooms with the wheel and pans by dragging; Esc leaves it.
+//! narrow and show less of themselves, their whole title and fewer rows
+//! of each paragraph, cut off where they would reach the note below.
+//! Further out, at [`overview_zoom`], the map becomes an overview: each
+//! note shows only its title, a little larger, packed by the title's
+//! height, and text shrinks with the canvas down to [`MIN_FONT_SIZE`].
+//! The view zooms with the wheel and pans by dragging; Esc leaves it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,7 +22,8 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_page, heading_size, page_layout, paragraph_link_color,
-    summary_layout, truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, PADDING,
+    summary_layout, title_layout, truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS,
+    PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -50,6 +53,13 @@ const REFLOW_ZOOM: f32 = 0.6;
 /// The most rows of a paragraph a summary shows, just zoomed out past
 /// [`REFLOW_ZOOM`]; fewer further out.
 const SUMMARY_MAX_ROWS: usize = 6;
+
+/// Where between [`text_zoom`] and [`REFLOW_ZOOM`] the overview starts:
+/// summaries are down to a row a paragraph there, too little to read.
+const OVERVIEW_SHARE: f32 = 0.3;
+
+/// How much larger than in a summary the overview draws titles.
+const OVERVIEW_EMPHASIS: f32 = 1.25;
 
 /// The smallest text the canvas view zooms out to, in logical pixels.
 const MIN_FONT_SIZE: f32 = 4.0;
@@ -263,9 +273,15 @@ impl GraphView {
             .map(|(id, text)| (*id, text.height + 2.0 * pad))
             .collect();
         // Notes are placed by their height at full size, whatever the
-        // zoom shows of them, so zooming only scales where they are.
-        let full = full_heights(scene, &heights, self.zoom);
-        let places = layout_with(scene.document, NODE_WIDTH, |page| full[page.id()]);
+        // zoom shows of them, so zooming only scales where they are; in
+        // the overview, by their title's, which scales with the canvas.
+        let overview = self.overview(scene);
+        let slots = if overview {
+            overview_heights(scene)
+        } else {
+            full_heights(scene, &heights, self.zoom)
+        };
+        let places = layout_with(scene.document, NODE_WIDTH, |page| slots[page.id()]);
         scene
             .document
             .pages()
@@ -273,6 +289,13 @@ impl GraphView {
             .filter_map(|page| {
                 let place = places.get(page.id())?;
                 let h = heights[page.id()];
+                // A summary's text is larger against the canvas than at
+                // full size: cut it off rather than reach the note below.
+                let h = if self.reflowed() && !overview {
+                    h.min((slots[page.id()] as f32 * scale).floor())
+                } else {
+                    h
+                };
                 Some(Node {
                     page: page.id().clone(),
                     rect: Rect {
@@ -289,14 +312,16 @@ impl GraphView {
 
     /// How big text is drawn at this zoom, against its usual size, in
     /// steps of half a pixel: with the canvas down to [`REFLOW_ZOOM`],
-    /// then that size while notes narrow to [`text_zoom`], then smaller
-    /// with the canvas again.
+    /// then that size while notes narrow to [`overview_zoom`], then
+    /// [`OVERVIEW_EMPHASIS`] times that, smaller with the canvas again.
     pub fn text_scale(&self, scene: &Scene) -> f32 {
         let z = self.zoom;
         let t = if z >= REFLOW_ZOOM {
             z
+        } else if !self.overview(scene) {
+            REFLOW_ZOOM
         } else {
-            REFLOW_ZOOM * (z / text_zoom(scene)).min(1.0)
+            REFLOW_ZOOM * OVERVIEW_EMPHASIS * z / overview_zoom(scene)
         };
         if t >= 1.0 {
             return 1.0;
@@ -309,6 +334,12 @@ impl GraphView {
     /// zoomed out past [`REFLOW_ZOOM`].
     pub fn reflowed(&self) -> bool {
         self.zoom < REFLOW_ZOOM
+    }
+
+    /// Whether notes show only their titles: zoomed out past
+    /// [`overview_zoom`].
+    pub fn overview(&self, scene: &Scene) -> bool {
+        self.zoom < overview_zoom(scene)
     }
 
     /// The width of a note frame on screen. Until it reflows, a note is
@@ -399,9 +430,9 @@ impl GraphView {
 
     /// How many rows of each paragraph a summary shows: from
     /// [`SUMMARY_MAX_ROWS`] just past [`REFLOW_ZOOM`] down to one at
-    /// [`text_zoom`] and beyond, so notes shorten gradually.
+    /// [`overview_zoom`], so notes shorten gradually.
     pub fn summary_rows(&self, scene: &Scene) -> usize {
-        let low = text_zoom(scene);
+        let low = overview_zoom(scene);
         if low >= REFLOW_ZOOM {
             return 1;
         }
@@ -410,9 +441,11 @@ impl GraphView {
     }
 
     /// What a note shows at this zoom: all of it until reflowed, then a
-    /// summary.
+    /// summary, then its title.
     fn content(&self, scene: &Scene, page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-        if self.reflowed() {
+        if self.overview(scene) {
+            title_layout(page, columns, m)
+        } else if self.reflowed() {
             summary_layout(page, columns, self.summary_rows(scene), m)
         } else {
             page_layout(page, columns, m)
@@ -656,25 +689,61 @@ fn full_heights<'a>(
         .collect()
 }
 
+/// Each note's height in the overview, in canvas units: its title's, as
+/// laid out where the overview starts. Text scales with the canvas below
+/// that, so this holds at any overview zoom.
+fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+    let zoom = overview_zoom(scene);
+    let m = &scene.metrics.scaled(REFLOW_ZOOM * OVERVIEW_EMPHASIS);
+    let unit = unit(scene.metrics);
+    let pad = m.px(NODE_PAD);
+    let columns = text_columns((NODE_WIDTH as f32 * unit * zoom).ceil(), pad, m);
+    scene
+        .document
+        .pages()
+        .iter()
+        .map(|page| {
+            let h = title_layout(page, columns, m).height + 2.0 * pad;
+            (page.id(), (h / (unit * zoom)).ceil() as i64)
+        })
+        .collect()
+}
+
 /// Physical pixels to one canvas unit at full size.
 fn unit(m: &Metrics) -> f32 {
     m.px(NODE_WIDTH as f32) / NODE_WIDTH as f32
 }
 
-/// The smallest zoom: the zoom where text starts to shrink, scaled down
-/// until text is [`MIN_FONT_SIZE`].
+/// The smallest zoom: the overview's start, scaled down until text is
+/// [`MIN_FONT_SIZE`].
 pub fn min_zoom(scene: &Scene) -> f32 {
     let m = scene.metrics;
-    let t = (m.px(MIN_FONT_SIZE) / (m.font_px() * REFLOW_ZOOM)).min(1.0);
-    text_zoom(scene) * t
+    let largest = m.font_px() * REFLOW_ZOOM * OVERVIEW_EMPHASIS;
+    overview_zoom(scene) * (m.px(MIN_FONT_SIZE) / largest).min(1.0)
 }
 
-/// The smallest zoom with text at [`REFLOW_ZOOM`] times its usual size:
-/// every note keeps room for [`MIN_NODE_COLUMNS`] and for the longest
-/// word of any title after its `# `. Below it the text shrinks with the
-/// canvas.
+/// The zoom below which the map is an overview of titles:
+/// [`OVERVIEW_SHARE`] of the way from [`text_zoom`] up to
+/// [`REFLOW_ZOOM`], and never so far out that the overview's larger
+/// titles stop fitting.
+pub fn overview_zoom(scene: &Scene) -> f32 {
+    let low = text_zoom(scene);
+    let start = low + OVERVIEW_SHARE * (REFLOW_ZOOM - low);
+    start
+        .max(fit_zoom(scene, REFLOW_ZOOM * OVERVIEW_EMPHASIS))
+        .min(REFLOW_ZOOM)
+}
+
+/// The smallest zoom with text at [`REFLOW_ZOOM`] times its usual size.
 pub fn text_zoom(scene: &Scene) -> f32 {
-    let m = &scene.metrics.scaled(REFLOW_ZOOM);
+    fit_zoom(scene, REFLOW_ZOOM).min(REFLOW_ZOOM)
+}
+
+/// The smallest zoom at which notes, with text at `text` times its usual
+/// size, keep room for [`MIN_NODE_COLUMNS`] and for the longest word of
+/// any title after its `# `.
+fn fit_zoom(scene: &Scene, text: f32) -> f32 {
+    let m = &scene.metrics.scaled(text);
     let unit = unit(scene.metrics);
     let longest = scene
         .document
@@ -689,7 +758,7 @@ pub fn text_zoom(scene: &Scene) -> f32 {
     let title = heading_size(1).unwrap_or(1.0);
     let needed = longest as f32 * m.advance() * title + 2.0 * m.px(NODE_PAD);
     // A hair more, so rounding never takes a column away.
-    ((needed + 0.5) / (NODE_WIDTH as f32 * unit)).min(REFLOW_ZOOM)
+    (needed + 0.5) / (NODE_WIDTH as f32 * unit)
 }
 
 /// Each shown paragraph of a note laid out in `area` (its title left
@@ -770,6 +839,8 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
         .unwrap_or(&lines[0]);
     let half = shown.metrics(m).line_height() / 2.0;
     let y = node.rect.y + m.px(NODE_PAD) + shown.top + half;
+    // Within the note, should its text be cut off.
+    let y = y.min(node.rect.y + node.rect.h - half);
     // On a pixel centre; see draw_curve.
     y.floor() + 0.5
 }

@@ -52,8 +52,8 @@ file, created if missing), by default
   columns.
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
-  to pan; the wheel zooms out to titles and first lines, then smaller
-  text (over the note you're typing in, it scrolls); click into a note to
+  to pan; the wheel zooms out to shorter summaries, then to an overview
+  of titles alone (over the note you're typing in, it scrolls); click into a note to
   type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
   edit it in the main panel. Right-click the background for your recent
