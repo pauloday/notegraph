@@ -14,7 +14,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use notegraph_core::jsoncanvas::layout_with;
+use notegraph_core::grid::{self, table_layout, Cell};
+use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
@@ -165,6 +166,9 @@ pub struct Editing<'a> {
     /// The background texture worked out so far, kept between frames;
     /// without it the texture is worked out afresh.
     pub wallpaper: Option<&'a RefCell<wallpaper::Cache>>,
+    /// How far the note being moved has been dragged, on screen: it is
+    /// drawn there, over the others.
+    pub moving: Option<(f32, f32)>,
 }
 
 /// What a click in the canvas view lands on.
@@ -314,7 +318,13 @@ impl GraphView {
                 .collect();
             (texts, slots)
         };
-        let places = layout_with(scene.document, NODE_WIDTH, |page| slots[page.id()]);
+        // The overview, where notes are moved, is a grid of equal cells;
+        // once notes are arranged by hand, every zoom keeps to the grid.
+        let places = if stage == Stage::Overview || grid::arranged(scene.document) {
+            table_layout(&grid::cells(scene.document), NODE_WIDTH, |id| slots[id])
+        } else {
+            layout_with(scene.document, NODE_WIDTH, |page| slots[page.id()])
+        };
         scene
             .document
             .pages()
@@ -412,11 +422,12 @@ impl GraphView {
         };
         match stage {
             // The overview's text is already drawn larger.
-            Stage::Overview => Summary::title(1.0),
+            Stage::Overview => Summary::one_line(),
             _ => Summary {
                 rows: self.summary_rows(scene),
                 shown: usize::MAX,
                 title,
+                title_rows: None,
             },
         }
     }
@@ -477,6 +488,24 @@ impl GraphView {
             }
         }
         MapHit::Nothing
+    }
+
+    /// The cell `page`'s note would drop into, moved by `offset` on
+    /// screen: the nearest to its top left corner. Notes are moved only
+    /// in the overview.
+    pub fn drop_cell(&self, scene: &Scene, page: &NodeId, offset: (f32, f32)) -> Option<Cell> {
+        if self.stage(scene) != Stage::Overview {
+            return None;
+        }
+        let node = self.nodes(scene).into_iter().find(|n| n.page == *page)?;
+        let scale = unit(scene.metrics) * self.zoom;
+        let row = *overview_heights(scene).get(page)? + ROW_GAP;
+        let x = (node.rect.x + offset.0 - self.origin.0) / scale;
+        let y = (node.rect.y + offset.1 - self.origin.1) / scale;
+        Some(Cell {
+            col: (x / (NODE_WIDTH + COLUMN_GAP) as f32).round() as i64,
+            row: (y / row as f32).round() as i64,
+        })
     }
 
     /// The note at (`x`, `y`), at any zoom.
@@ -613,7 +642,17 @@ impl GraphView {
             w: scene.width,
             h: scene.height,
         };
-        let nodes = self.nodes(scene);
+        let mut nodes = self.nodes(scene);
+        // The note being moved follows the pointer, over the others, its
+        // links with it.
+        if let (Some((dx, dy)), Some(note)) = (editing.moving, editing.note) {
+            if let Some(at) = nodes.iter().position(|n| n.page == *note) {
+                let mut node = nodes.remove(at);
+                node.rect.x += dx;
+                node.rect.y += dy;
+                nodes.push(node);
+            }
+        }
         let mut edges = self.edges(scene, &nodes);
         let edited_label = editing.label.map(|(link, _)| link);
         for edge in &mut edges {
@@ -756,9 +795,10 @@ fn full_heights<'a>(
         .collect()
 }
 
-/// Each note's height in the overview, in canvas units: its title's, as
-/// laid out where the overview starts. Text scales with the canvas below
-/// that, so this holds at any overview zoom.
+/// Each note's height in the overview, in canvas units: one row of its
+/// title, as laid out where the overview starts, so every note is as
+/// tall. Text scales with the canvas below that, so this holds at any
+/// overview zoom.
 fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let zoom = overview_zoom(scene);
     let m = &scene.metrics.scaled(REFLOW_ZOOM * OVERVIEW_EMPHASIS);
@@ -770,7 +810,7 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
         .pages()
         .iter()
         .map(|page| {
-            let h = summary_layout(page, columns, Summary::title(1.0), m).height + 2.0 * pad;
+            let h = summary_layout(page, columns, Summary::one_line(), m).height + 2.0 * pad;
             (page.id(), (h / (unit * zoom)).ceil() as i64)
         })
         .collect()

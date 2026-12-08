@@ -71,6 +71,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     color, read and written;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
     most-recently-opened and most-recently-edited order.
+  - top-level `notegraph.grid` (`width`, `height`): written once notes
+    are arranged by hand on the map. Each page node's `x` and `y` are
+    then its grid cell's column and row times these (a node plus 200
+    wide; the tallest node plus 60 tall, so none overlap in other
+    viewers), and are read back as cells; without it positions come
+    from the tree layout and are not read.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
@@ -519,7 +525,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   through `layout_with`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
   notes are and never rearranges them; compact, below, a quarter of its
-  full-size and title heights together, at least the title's; in the overview, as tall as its title there), one
+  full-size and title heights together, at least the title's; in the
+  overview, as tall as a one-row title there; once notes are arranged by
+  hand, by their grid cells instead, see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
@@ -551,16 +559,30 @@ prompt, verbatim). This document summarizes the design derived from it.
     title's), so notes move closer once.
     Below the *overview zoom*, 30% of the way from the fit zoom up to
     60% (or the fit zoom of the overview's larger titles, if more), the
-    map is a title overview, where notes will be moved around: each
-    note shows only its title, 1.25 times the summaries' size, and its
-    slot is as tall as that title box, so notes pack closely and are
-    rearranged once more, on crossing into it. Its text shrinks with the
-    canvas, so titles keep their wrapping and nothing moves while
-    zooming within it, down to 4 logical pixels, which caps the zoom
+    map is a title overview, where notes are moved: each note shows
+    only its title, 1.25 times the summaries' size, on one row (cut with
+    a `…`), so every note is the same size, and notes sit on a uniform
+    grid of their cells (see *Moving notes*), rearranged once more on
+    crossing into it. Its text shrinks with the canvas, so nothing moves
+    while zooming within it, down to 4 logical pixels, which caps the zoom
     out; full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
     return to full size when the view closes.
+  - *Moving notes.* In the overview, dragging a note moves it: it
+    follows the pointer, over the others, its links with it, and on
+    release drops into the grid cell nearest its top left corner
+    (columns and rows from 0); dropped on another note, the two swap.
+    No grid lines are drawn for now. Every note has a cell
+    (`notegraph_core::grid`): until a note is first moved, its tree
+    layout cell, a note a row; the first move gives every note its
+    current cell, so nothing is rearranged automatically again, and a
+    note made later takes its tree cell, or the first free one below it
+    in its column. Once notes are arranged so, every zoom places them by
+    their cells, columns apart as before and each row as tall as its
+    tallest note's slot (an empty row as the shortest), and the file
+    saves them so (`notegraph.grid`, see the file format), the change
+    saved like an edit.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
