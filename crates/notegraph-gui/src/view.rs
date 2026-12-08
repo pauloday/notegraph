@@ -3585,6 +3585,85 @@ mod tests {
     }
 
     #[test]
+    fn the_note_typed_into_in_the_map_dims_its_other_paragraphs() {
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let editing = Editing {
+            note: Some(&root),
+            ..Editing::default()
+        };
+        // The cursor is in the first paragraph: the title is dimmed.
+        let node = &view.nodes(&scene)[0];
+        let title = &node.text.lines[0];
+        let top = node.text_top(&view.text_metrics(&scene));
+        let row = Rect {
+            y: top + title.top,
+            h: title.bottom - title.top,
+            ..node.rect
+        };
+        let mut title_text = |dim: bool| {
+            scene.dim_others = dim;
+            let mut pixels = vec![0; w * h];
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            any_in(&pixels, scene.width, row, theme.text.0)
+        };
+        assert!(title_text(false));
+        assert!(!title_text(true), "dimmed");
+    }
+
+    #[test]
+    fn typing_on_the_map_pans_to_keep_the_cursor_off_the_bottom() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (mut doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let view = {
+            let scene = scene(&doc, &ws, &m, &theme);
+            GraphView::new(&scene)
+        };
+        let cursor_y = |doc: &Document, view: &GraphView| {
+            let scene = scene(doc, &ws, &m, &theme);
+            let node = view.nodes(&scene).into_iter().next().unwrap();
+            let tm = view.text_metrics(&scene);
+            let cursor = doc.page(&root).unwrap().cursor();
+            node.text_top(&tm) + node.text.cursor_position(cursor, &tm).0
+        };
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(Cursor { line: 30, col: 0 });
+        let mut moved = view;
+        let scene_ = scene(&doc, &ws, &m, &theme);
+        assert!(cursor_y(&doc, &view) > scene_.height, "below the window");
+        moved.follow_cursor(&scene_, &root);
+        let y = cursor_y(&doc, &moved);
+        let row = m.line_height;
+        assert!(y + row <= scene_.height - 2.0 * row, "{y}");
+        assert!(y + row >= scene_.height - 4.0 * row, "the least pan: {y}");
+        // Already in view, nothing moves.
+        let mut still = moved;
+        still.follow_cursor(&scene_, &root);
+        assert_eq!(still.origin, moved.origin);
+        // The overview is not typed into: it never follows.
+        let mut overview = view;
+        overview.zoom = OVERVIEW_ZOOM * 0.8;
+        let before = overview.origin;
+        overview.follow_cursor(&scene_, &root);
+        assert_eq!(overview.origin, before);
+    }
+
+    #[test]
     fn the_note_typed_into_in_the_map_is_framed_in_selection_dashes() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);

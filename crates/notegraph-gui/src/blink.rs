@@ -22,6 +22,11 @@ impl Blink {
         }
     }
 
+    /// Whether the cursor blinks (the window has the keyboard).
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     pub fn visible(&self) -> bool {
         self.visible
     }
@@ -65,7 +70,9 @@ mod tests {
         assert!(!blink.tick(start + BLINK_INTERVAL));
         assert_eq!(blink.next_wakeup(), None);
 
+        assert!(!blink.active());
         blink.set_active(true, start);
+        assert!(blink.active());
         assert!(blink.visible());
         assert!(!blink.tick(start + BLINK_INTERVAL / 2));
         assert!(blink.tick(start + BLINK_INTERVAL));

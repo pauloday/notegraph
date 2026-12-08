@@ -343,6 +343,7 @@ impl App {
             focus: self.focus,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
+            blinking: self.blink.active(),
         })
     }
 
@@ -386,6 +387,7 @@ impl App {
             focus: self.focus,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
+            blinking: self.blink.active(),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -469,8 +471,23 @@ impl App {
     fn after_input(&mut self, now: Instant) {
         self.blink.restart(now);
         self.screen.follow_cursor = true;
+        self.follow_map_cursor();
         self.update_hover();
         self.request_redraw();
+    }
+
+    /// On the map, pans to keep the cursor of the note typed into away
+    /// from the window's edges.
+    fn follow_map_cursor(&mut self) {
+        let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
+            return;
+        };
+        if self.label.is_some() {
+            return;
+        }
+        let mut view = *view;
+        view.follow_cursor(&self.scene(), note);
+        self.mode = Mode::Graph(view);
     }
 
     fn save(&mut self) {
@@ -1244,7 +1261,9 @@ impl App {
         if let Mode::Graph(view) = &self.mode {
             let mut view = *view;
             let (x, y) = self.pointer_xy();
+            // In the overview notes are not typed into: it only zooms.
             let over_note = self.map_note.is_some()
+                && !view.reflowed()
                 && view.note_at(&self.scene(), x, y).as_ref() == self.map_note.as_ref();
             if over_note {
                 // Over the note being typed into, the wheel moves the canvas
@@ -1443,6 +1462,7 @@ impl App {
                         self.map_note = None;
                     } else if !view.reflowed() {
                         self.map_key(&id, view.columns(&self.scene()), event, now);
+                        self.follow_map_cursor();
                     }
                 } else if escape {
                     self.mode = Mode::Normal;
@@ -1466,6 +1486,8 @@ struct SceneParts<'a> {
     focus: Focus,
     label: &'a Option<(LinkId, TextBuffer)>,
     vim: Option<char>,
+    /// Whether the cursor blinks: the window has the keyboard.
+    blinking: bool,
 }
 
 /// What the panels show, from the app's state.
@@ -1494,7 +1516,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             link: *link,
             buffer,
         }),
-        dim_others: parts.settings.dim_others,
+        // Only while typing: the cursor blinks in the focused window.
+        dim_others: parts.settings.dim_others && parts.blinking,
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),

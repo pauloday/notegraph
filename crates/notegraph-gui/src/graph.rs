@@ -37,6 +37,10 @@ const NODE_WIDTH: i64 = 560;
 /// Space between a note's frame and its text, in logical pixels.
 const NODE_PAD: f32 = 12.0;
 
+/// How many rows from the window's edge the cursor of the note typed
+/// into is kept, panning the canvas as it nears it.
+const FOLLOW_ROWS: f32 = 3.0;
+
 /// How much of a note, across and down, panning keeps in the window...
 const MIN_VISIBLE: f32 = 0.1;
 
@@ -256,6 +260,36 @@ impl GraphView {
         }
         // Whole pixels, so notes land exactly where they were kept.
         self.origin = (self.origin.0.round(), self.origin.1.round());
+    }
+
+    /// Pans the least needed to keep the cursor in `note` at least
+    /// [`FOLLOW_ROWS`] rows inside the window's top and bottom, as typing
+    /// moves it. Nothing in the overview, where notes are not typed into.
+    pub fn follow_cursor(&mut self, scene: &Scene, note: &NodeId) {
+        if self.reflowed() {
+            return;
+        }
+        let (Some(page), Some(node)) = (
+            scene.document.page(note),
+            self.nodes(scene).into_iter().find(|n| &n.page == note),
+        ) else {
+            return;
+        };
+        let m = self.text_metrics(scene);
+        let cursor = page.cursor();
+        let (top, _) = node.text.cursor_position(cursor, &m);
+        let height = node.text.lines[cursor.line].metrics(&m).line_height();
+        let y = node.text_top(&m) + top;
+        // No more than half the window, so a short one still follows.
+        let margin = (FOLLOW_ROWS * height).min((scene.height - height).max(0.0) / 2.0);
+        let dy = if y + height > scene.height - margin {
+            scene.height - margin - (y + height)
+        } else if y < margin {
+            margin - y
+        } else {
+            return;
+        };
+        self.pan(scene, 0.0, dy);
     }
 
     /// Scales the canvas by `factor` about the screen point `at`, within
@@ -702,8 +736,11 @@ impl GraphView {
                 origin: node.text_top(&tm),
                 clip: inner.intersect(&window),
             };
-            let cursor = edited && editing.cursor && !self.reflowed();
-            draw_page(canvas, fonts, &text_scene, page, &area, cursor, None);
+            let typed = edited && !self.reflowed();
+            let cursor = typed && editing.cursor;
+            // The note typed into dims its other paragraphs, as the editor.
+            let current = (typed && scene.dim_others).then(|| page.cursor().line);
+            draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
         }
