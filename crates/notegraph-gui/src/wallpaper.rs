@@ -289,10 +289,10 @@ fn starfield(x: i64, y: i64, t: &Tones) -> u8 {
 /// A bright star's size, 0 to 4, from a random `pick`: most are small.
 fn star_size(pick: f32) -> u8 {
     match pick {
-        p if p < 0.4 => 0,
-        p if p < 0.68 => 1,
-        p if p < 0.86 => 2,
-        p if p < 0.96 => 3,
+        p if p < 0.42 => 0,
+        p if p < 0.72 => 1,
+        p if p < 0.91 => 2,
+        p if p < 0.98 => 3,
         _ => 4,
     }
 }
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn stars_come_in_five_sizes_each_bigger_than_the_last() {
+    fn stars_come_in_five_sizes_each_bigger_and_rarer_than_the_last() {
         let texels = |size: u8| {
             (-8..=8)
                 .flat_map(|y| (-8..=8).map(move |x| (x, y)))
@@ -467,6 +467,17 @@ mod tests {
         let sizes: std::collections::BTreeSet<u8> =
             (0..100).map(|i| star_size(i as f32 / 100.0)).collect();
         assert_eq!(sizes.len(), 5);
+        let share = |size| {
+            (0..1000)
+                .filter(|&i| star_size(i as f32 / 1000.0) == size)
+                .count()
+        };
+        let shares: Vec<_> = (0..5).map(share).collect();
+        assert!(shares.windows(2).all(|w| w[0] > w[1]), "{shares:?}");
+        assert!(
+            shares[3] + shares[4] < 100,
+            "big stars are rare: {shares:?}"
+        );
     }
 
     #[test]
