@@ -44,6 +44,9 @@ const LABEL_MIN_COLUMNS: usize = 8;
 /// Width of a tall note's scrollbar track, inside its frame, in logical
 /// pixels.
 const NOTE_SCROLLBAR: f32 = 14.0;
+/// How near the window's edges, in logical pixels, the cursor of a note
+/// typed into on the map may come before the canvas pans.
+const AUTOPAN_MARGIN: f32 = 48.0;
 
 /// How many half-label steps up and down a label is tried at to find a
 /// place clear of notes.
@@ -297,37 +300,58 @@ impl GraphView {
         self.origin = (self.origin.0.round(), self.origin.1.round());
     }
 
-    /// Scrolls `note`, if it is taller than shown, the least needed to
-    /// show the row holding its cursor. Nothing in the overview, where
-    /// notes are not typed into.
+    /// Keeps `note`'s cursor in sight while it is typed into: scrolls
+    /// the note, if it is taller than it shows, the least needed to keep
+    /// the cursor's row in it; then pans the canvas the least needed to
+    /// keep that row [`AUTOPAN_MARGIN`] clear of the window's edges.
     pub fn follow_cursor(&mut self, scene: &Scene, note: &NodeId) {
         if self.reflowed() {
             return;
         }
-        let (Some(page), Some(node)) = (
-            scene.document.page(note),
-            self.nodes(scene).into_iter().find(|n| &n.page == note),
-        ) else {
-            return;
-        };
-        if node.range <= 0.0 {
-            return;
-        }
         let m = self.text_metrics(scene);
-        let cursor = page.cursor();
-        let (top, _) = node.text.cursor_position(cursor, &m);
-        let height = node.text.lines[cursor.line].metrics(&m).line_height();
-        let pad = m.px(NODE_PAD);
-        let scroll = -node.top;
-        let view = node.rect.h - 2.0 * pad;
-        let to = if top < scroll {
-            top
-        } else if top + height > scroll + view {
-            top + height - view
-        } else {
+        let Some(page) = scene.document.page(note) else {
             return;
         };
-        self.scroll_note_to(scene, &node, to);
+        let cursor = page.cursor();
+        let row = |view: &Self| {
+            let node = view.nodes(scene).into_iter().find(|n| &n.page == note)?;
+            let (top, column) = node.text.cursor_position(cursor, &m);
+            let line = node.text.lines[cursor.line].metrics(&m);
+            Some((node, top, column, line.line_height(), line.advance()))
+        };
+        let Some((node, top, _, height, _)) = row(self) else {
+            return;
+        };
+        if node.range > 0.0 {
+            let pad = m.px(NODE_PAD);
+            let scroll = -node.top;
+            let view = node.rect.h - 2.0 * pad;
+            if top < scroll {
+                self.scroll_note_to(scene, &node, top);
+            } else if top + height > scroll + view {
+                self.scroll_note_to(scene, &node, top + height - view);
+            }
+        }
+        let Some((node, top, column, height, advance)) = row(self) else {
+            return;
+        };
+        let y = node.text_top(&m) + top;
+        let x = node.rect.x + m.px(NODE_PAD) + column as f32 * advance;
+        let margin = scene.metrics.px(AUTOPAN_MARGIN);
+        let pan = |at: f32, size: f32, window: f32| {
+            let (low, high) = (margin, window - margin);
+            if high - low < size {
+                0.0
+            } else if at < low {
+                low - at
+            } else if at + size > high {
+                high - at - size
+            } else {
+                0.0
+            }
+        };
+        self.origin.0 += pan(x, advance, scene.width);
+        self.origin.1 += pan(y, height, scene.height);
     }
 
     /// Scrolls `note` by `dy` screen pixels, if it is taller than shown.

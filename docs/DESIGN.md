@@ -662,8 +662,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     capped height; the rest of its text scrolls inside its frame. Each
     note keeps how far it is scrolled. The wheel over the note typed
     into scrolls it; typing or moving its cursor scrolls it the least
-    needed to keep the cursor's row in it (the canvas never pans by
-    itself). Its scrollbar shows only while it is selected and never
+    needed to keep the cursor's row in it, then pans the canvas the
+    least needed to keep the cursor 48 logical pixels clear of every
+    edge of the window, across or down (a click into a note never
+    pans). Its scrollbar shows only while it is selected and never
     moves its text: a 14-pixel-wide thumb in the frame color jutting
     from the note's right edge into the empty space beside it, with no
     track or tray drawn, travelling up and down that strip as the note

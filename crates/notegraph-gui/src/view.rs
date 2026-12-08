@@ -3974,6 +3974,38 @@ mod tests {
     }
 
     #[test]
+    fn typing_near_the_windows_edge_on_the_map_pans_it() {
+        let (mut doc, root, _) = linked_document(&["a fairly long first paragraph"]);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 1, col: 20 });
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let note = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().rect
+        };
+        // Pushed down and right until its text runs off the window.
+        let r = note(&view);
+        view.origin.0 += scene.width - r.x - 40.0;
+        view.origin.1 += scene.height - r.y - 20.0;
+        view.follow_cursor(&scene, &root);
+        let r = note(&view);
+        assert!(
+            r.y + 2.0 * m.line_height() < scene.height - 40.0,
+            "panned up"
+        );
+        assert!(r.x + 20.0 * m.advance() < scene.width - 40.0, "panned left");
+        // Typing in sight does not pan.
+        let before = view.origin;
+        view.follow_cursor(&scene, &root);
+        assert_eq!(view.origin, before);
+    }
+
+    #[test]
     fn dragging_a_map_notes_thumb_scrolls_it() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
