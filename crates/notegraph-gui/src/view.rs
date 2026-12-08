@@ -75,7 +75,7 @@ const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dashes (and gaps) of every dashed line: across the
 /// editors above and below a mark, along the outline beside a selected
 /// paragraph, and in the canvas view.
-pub(crate) const DASH: f32 = 4.0;
+pub(crate) const DASH: f32 = 8.0;
 /// Width of the gutter, in columns: room for its `+` button.
 const GUTTER_COLUMNS: usize = 1;
 /// Width of the gutter while a section is expanded: a half for each side.

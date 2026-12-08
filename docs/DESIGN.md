@@ -126,7 +126,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   is left too thin to outline. Menus, pickers and dialogs are framed in
   `border` too, as thick as `border_width`; label boxes are not (see
   *Labels*). Separators in menus and dialogs are dashed `border` lines
-  as thick as `border_width`. Every dashed line in the app shares one pattern: 4-pixel
+  as thick as `border_width`. Every dashed line in the app shares one pattern: 8-pixel
   dashes and gaps, aligned to the window so lines that meet line up.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
