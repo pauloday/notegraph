@@ -4059,6 +4059,29 @@ mod tests {
     }
 
     #[test]
+    fn short_map_notes_never_scroll_at_any_zoom() {
+        let (doc, root, child) = linked_document(&["one", "two", "three"]);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        for _ in 0..40 {
+            view.zoom_at(&scene, 0.985, (500.0, 300.0));
+            if view.reflowed() {
+                break;
+            }
+            for note in [&root, &child] {
+                assert!(
+                    view.note_scrollbar(&scene, note).is_none(),
+                    "at zoom {}",
+                    view.zoom
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dragging_a_map_notes_thumb_scrolls_it() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();

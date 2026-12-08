@@ -661,7 +661,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Tall notes.* At full size a note is at most `note_height` percent
     of the window's height (80 by default: a tenth left free above and
     below), and is placed by that
-    capped height; the rest of its text scrolls inside its frame. Each
+    capped height; the rest of its text scrolls inside its frame. Only
+    a note taller than that cap scrolls (or has a scrollbar), at any
+    zoom: the canvas pans for everything else. Each
     note keeps how far it is scrolled. The wheel over the note typed
     into scrolls it; typing or moving its cursor scrolls it the least
     needed to keep the cursor's row in it, then pans the canvas the

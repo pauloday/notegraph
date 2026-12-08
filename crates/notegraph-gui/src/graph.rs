@@ -12,7 +12,7 @@
 //! The view zooms with the wheel and pans by dragging; Esc leaves it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
@@ -529,7 +529,7 @@ impl GraphView {
         // Notes are placed by their height at full size, so zooming only
         // scales where they are; in the overview, all alike, by the
         // overview's box, which scales with the canvas too.
-        let (mut texts, slots) = if stage == Stage::Full {
+        let (mut texts, slots, tall) = if stage == Stage::Full {
             let texts: HashMap<&NodeId, TextLayout> = pages
                 .map(|page| (page.id(), page_layout(page, columns, m)))
                 .collect();
@@ -537,13 +537,13 @@ impl GraphView {
                 .iter()
                 .map(|(id, text)| (*id, text.height + 2.0 * pad))
                 .collect();
-            let slots = full_heights(scene, &heights, self.zoom);
-            (texts, slots)
+            let (slots, tall) = full_heights(scene, &heights, self.zoom);
+            (texts, slots, tall)
         } else {
             let texts = pages
                 .map(|page| (page.id(), overview_layout(page, columns, OVERVIEW_ROWS, m)))
                 .collect();
-            (texts, overview_heights(scene))
+            (texts, overview_heights(scene), HashSet::new())
         };
         // The overview, where notes are moved, is a grid of equal cells;
         // once notes are arranged by hand, every zoom keeps to the grid.
@@ -566,6 +566,9 @@ impl GraphView {
                 let (h, top, range) = match stage {
                     // At most its slot, which is at most most of the
                     // window; the rest scrolls.
+                    // Only a note too tall for the cap scrolls: the
+                    // canvas pans for the rest.
+                    Stage::Full if !tall.contains(page.id()) => (h, 0.0, 0.0),
                     Stage::Full => {
                         let shown = h.min(slot.max(1.0));
                         let range = (h - shown).max(0.0);
@@ -1055,16 +1058,19 @@ impl GraphView {
 
 /// Each note's height at full size, in canvas units: from `heights` (on
 /// screen) when `zoom` is full size, else laid out again at full size.
+/// Also the notes whose text is taller than that cap, which scroll.
 fn full_heights<'a>(
     scene: &Scene<'a>,
     heights: &HashMap<&'a NodeId, f32>,
     zoom: f32,
-) -> HashMap<&'a NodeId, i64> {
+) -> (HashMap<&'a NodeId, i64>, HashSet<&'a NodeId>) {
     let m = scene.metrics;
     let unit = unit(m);
     let pad = m.px(NODE_PAD);
     let columns = text_columns((node_units(scene) as f32 * unit).ceil(), pad, m);
-    scene
+    let cap = max_note_height(scene);
+    let mut tall = HashSet::new();
+    let slots = scene
         .document
         .pages()
         .iter()
@@ -1073,10 +1079,14 @@ fn full_heights<'a>(
                 Some(&h) if zoom == 1.0 => h,
                 _ => page_layout(page, columns, m).height + 2.0 * pad,
             };
-            let h = ((h / unit).ceil() as i64).min(max_note_height(scene));
-            (page.id(), h)
+            let h = (h / unit).ceil() as i64;
+            if h > cap {
+                tall.insert(page.id());
+            }
+            (page.id(), h.min(cap))
         })
-        .collect()
+        .collect();
+    (slots, tall)
 }
 
 /// The tallest a note is at full size, in canvas units: the
