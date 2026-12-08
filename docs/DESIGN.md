@@ -558,8 +558,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   The background (any texture, stipple included) is drawn into tiles of
   256×256 pixels fixed to the canvas (`backdrop.rs`), kept while the map
   shows and dropped when it closes: a frame copies the tiles in view, and
-  panning draws only tiles newly in view. Tiles more than one tile out of
-  view are dropped. A tile keeps one byte a pixel into its own palette of
+  panning draws only tiles newly in view, on up to eight threads, each
+  painting into one reused buffer and keeping each tile in its palette as
+  it goes (so a screenful of new tiles never holds them all at full size).
+  Tiles more than one tile out of view are dropped; tile ids are unique
+  across every backdrop (the map's and groups'), as the GPU renderer
+  keeps a texture per id. A tile keeps one byte a pixel into its own palette of
   up to 256 colors (backgrounds use a few theme colors), a quarter of
   the memory of its pixels; one of more colors keeps its pixels. The
   wallpaper, theme, display scale and seed are the cache's key: changing
@@ -755,7 +759,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 ## Text rendering
 
 Text is drawn by the app (ab_glyph rasterizes outlines; no FreeType), so it
-follows the desktop's font settings itself:
+follows the desktop's font settings itself. Font files are memory-mapped,
+once each, not read into the heap: only the tables and outlines used are
+paged in, as clean pages shared with other programs using the font.
 
 - **Physical pixels.** winit uses the Wayland fractional-scale protocol
   with a viewport, and the app draws its buffer at the window's physical
@@ -844,6 +850,14 @@ option 3 in `docs/TECH_OPTIONS.md`, which lists the evaluated options and
 the measurements behind the choice. Low RAM is the deciding factor;
 GPU-based toolkits are ruled out. GPU rendering exists only as an opt-in
 setting (see "GPU rendering") on top of the CPU renderer.
+
+## Memory
+
+Measured breakdowns, what was reduced and the options for going further
+(including other frontends) are in `docs/PERFORMANCE.md`. At 1920×1080
+the two full-window buffers softbuffer keeps (~16 MB) are most of the
+app's RSS; the app's own heap is under 1 MB in the editor and ~4 MB with
+the map's background tiles.
 
 ## Display server: Wayland only (for now)
 

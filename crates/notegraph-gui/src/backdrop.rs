@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::canvas::Canvas;
 
@@ -118,15 +119,17 @@ fn index(pixels: &[u32]) -> Option<Pixels> {
 pub struct Backdrop<K> {
     key: Option<K>,
     tiles: HashMap<(i64, i64), Rc<Tile>>,
-    next_id: u64,
 }
+
+/// The id the next tile drawn gets: one counter for every backdrop (the
+/// map's and groups'), as the GPU renderer keeps textures by tile id.
+static NEXT_TILE_ID: AtomicU64 = AtomicU64::new(1);
 
 impl<K> Default for Backdrop<K> {
     fn default() -> Self {
         Self {
             key: None,
             tiles: HashMap::new(),
-            next_id: 0,
         }
     }
 }
@@ -195,10 +198,9 @@ impl<K: PartialEq> Backdrop<K> {
             .flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)))
             .filter(|at| !self.tiles.contains_key(at))
             .collect();
-        for (at, pixels) in paint_tiles(&missing, &paint) {
-            self.next_id += 1;
-            let tile = Rc::new(Tile::new(self.next_id, TILE, &pixels));
-            self.tiles.insert(at, tile);
+        for (at, mut tile) in paint_tiles(&missing, &paint) {
+            tile.id = NEXT_TILE_ID.fetch_add(1, Ordering::Relaxed);
+            self.tiles.insert(at, Rc::new(tile));
         }
         let size = TILE as i64;
         for ty in y0..=y1 {
@@ -224,27 +226,37 @@ const MAX_THREADS: usize = 8;
 /// Paints the tiles at `coords` with `paint`, side by side on as many
 /// threads as there are cores (a fast pan or a new background brings in
 /// a whole row or screen of them at once, each costly to work out).
-fn paint_tiles<P>(coords: &[(i64, i64)], paint: &P) -> Vec<((i64, i64), Vec<u32>)>
+///
+/// Each thread paints into one buffer of full pixels, reused tile after
+/// tile, and keeps each tile in its palette as it goes: a screenful of
+/// new tiles never holds more than a buffer a thread at full size. The
+/// tiles' ids are left for the caller to give.
+fn paint_tiles<P>(coords: &[(i64, i64)], paint: &P) -> Vec<((i64, i64), Tile)>
 where
     P: Fn(&mut Canvas, (i32, i32)) + Sync,
 {
     let size = TILE as i64;
-    let one = |&(tx, ty): &(i64, i64)| {
+    let some = |chunk: &[(i64, i64)]| {
         let mut pixels = vec![0; TILE * TILE];
-        let origin = ((-tx * size) as i32, (-ty * size) as i32);
-        paint(&mut Canvas::new(&mut pixels, TILE, TILE), origin);
-        ((tx, ty), pixels)
+        let mut tiles = Vec::with_capacity(chunk.len());
+        for &(tx, ty) in chunk {
+            pixels.fill(0);
+            let origin = ((-tx * size) as i32, (-ty * size) as i32);
+            paint(&mut Canvas::new(&mut pixels, TILE, TILE), origin);
+            tiles.push(((tx, ty), Tile::new(0, TILE, &pixels)));
+        }
+        tiles
     };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = cores.min(MAX_THREADS).min(coords.len());
     if threads <= 1 {
-        return coords.iter().map(one).collect();
+        return some(coords);
     }
-    let one = &one;
+    let some = &some;
     std::thread::scope(|scope| {
         let workers: Vec<_> = coords
             .chunks(coords.len().div_ceil(threads))
-            .map(|chunk| scope.spawn(move || chunk.iter().map(one).collect::<Vec<_>>()))
+            .map(|chunk| scope.spawn(move || some(chunk)))
             .collect();
         workers
             .into_iter()
@@ -334,5 +346,35 @@ mod tests {
             2,
             "a new key draws again"
         );
+    }
+
+    #[test]
+    fn tiles_of_different_backdrops_never_share_an_id() {
+        let (w, h) = (600, 300);
+        let mut pixels = vec![0; w * h];
+        let (mut map, mut group) = (Backdrop::default(), Backdrop::default());
+        let mut ids = Vec::new();
+        for backdrop in [&mut map, &mut group] {
+            backdrop.draw(&mut Canvas::new(&mut pixels, w, h), 1u8, (0, 0), pattern);
+            ids.extend(backdrop.tiles.values().map(|t| t.id));
+        }
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "the GPU keeps textures by id");
+    }
+
+    #[test]
+    fn a_screenful_of_new_tiles_is_painted_on_threads_into_palettes() {
+        let coords: Vec<(i64, i64)> = (0..12).map(|i| (i % 4, i / 4)).collect();
+        let tiles = paint_tiles(&coords, &pattern);
+        assert_eq!(tiles.len(), coords.len());
+        for ((at, tile), want) in tiles.iter().zip(&coords) {
+            assert_eq!(at, want, "in order");
+            let mut alone = vec![0; TILE * TILE];
+            let origin = ((-at.0 * TILE as i64) as i32, (-at.1 * TILE as i64) as i32);
+            pattern(&mut Canvas::new(&mut alone, TILE, TILE), origin);
+            assert!((0..TILE * TILE).all(|i| tile.pixel(i) == alone[i]));
+        }
     }
 }

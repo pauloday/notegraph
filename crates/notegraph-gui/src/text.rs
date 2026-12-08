@@ -9,8 +9,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use ab_glyph::{point, Font, FontArc, FontVec, OutlinedGlyph, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontArc, FontRef, OutlinedGlyph, PxScale, ScaleFont};
+use memmap2::Mmap;
 
 use crate::fonts::{FontFile, LcdFilter, RenderOptions, Subpixel};
 
@@ -62,6 +66,29 @@ impl fmt::Display for FontError {
 
 impl std::error::Error for FontError {}
 
+/// The bytes of the font file at `path`, mapped into memory rather than
+/// read: only the parts used (the tables, the outlines of the glyphs
+/// drawn) are paged in, as clean pages shared with every other program
+/// using the font, instead of a private copy of the whole file. Each
+/// file is mapped once and kept for the life of the process, however
+/// many faces and sizes use it.
+fn mapped_font(path: &Path) -> Result<&'static [u8], FontError> {
+    static MAPPED: Mutex<Vec<(PathBuf, &'static [u8])>> = Mutex::new(Vec::new());
+    let mut mapped = MAPPED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, data)) = mapped.iter().find(|(p, _)| p == path) {
+        return Ok(data);
+    }
+    let file = File::open(path).map_err(FontError::Read)?;
+    // SAFETY: the mapping is read-only. Font files are not rewritten in
+    // place while installed (package managers replace them by renaming,
+    // which leaves this mapping on the old file); if one were truncated
+    // underneath us, reading past its end would fault.
+    let map = unsafe { Mmap::map(&file) }.map_err(FontError::Read)?;
+    let data: &'static [u8] = Box::leak(Box::new(map));
+    mapped.push((path.to_owned(), data));
+    Ok(data)
+}
+
 /// One font at one pixel size, with a cache of rasterized glyphs.
 pub struct FontFace {
     /// The font's data, shared by its copies at other sizes.
@@ -78,17 +105,9 @@ pub struct FontFace {
 
 impl FontFace {
     pub fn load(file: &FontFile, px: f32, options: RenderOptions) -> Result<Self, FontError> {
-        let data = std::fs::read(&file.path).map_err(FontError::Read)?;
-        Self::from_bytes(data, file.index, px, options)
-    }
-
-    pub fn from_bytes(
-        data: Vec<u8>,
-        index: u32,
-        px: f32,
-        options: RenderOptions,
-    ) -> Result<Self, FontError> {
-        let font = FontVec::try_from_vec_and_index(data, index).map_err(|_| FontError::Parse)?;
+        let data = mapped_font(&file.path)?;
+        let font =
+            FontRef::try_from_slice_and_index(data, file.index).map_err(|_| FontError::Parse)?;
         let font = FontArc::new(font);
         let raster = raster_scale(&font, px, options);
         Ok(Self {
@@ -368,6 +387,17 @@ mod tests {
 
     fn plain() -> FontFace {
         face(RenderOptions::default())
+    }
+
+    #[test]
+    fn a_font_file_is_mapped_once_for_every_face_using_it() {
+        let files = locate("").expect("a monospace font must be installed");
+        let first = mapped_font(&files.regular.path).unwrap();
+        let again = mapped_font(&files.regular.path).unwrap();
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(first, std::fs::read(&files.regular.path).unwrap());
+        let missing = Path::new("/nonexistent/font.ttf");
+        assert!(matches!(mapped_font(missing), Err(FontError::Read(_))));
     }
 
     #[test]

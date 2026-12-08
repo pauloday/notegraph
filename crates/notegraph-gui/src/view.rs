@@ -4259,6 +4259,55 @@ mod tests {
         assert!(only(&pixels, scene.width, below, surface), "not beyond");
     }
 
+    /// How long the map takes to draw a frame of 500 notes, at full size,
+    /// zoomed out and in the overview:
+    /// `cargo test --release -p notegraph-gui time_map_frames -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_map_frames() {
+        let mut doc = Document::new();
+        let mut ids = vec![doc.pages()[0].id().clone()];
+        let text = "A paragraph of a few words, long enough to wrap once or twice.";
+        doc.page_mut(&ids[0]).unwrap().insert("Root");
+        for i in 1..500 {
+            let parent = ids[(i - 1) / 2].clone();
+            let page = doc.page_mut(&parent).unwrap();
+            page.apply(EditCommand::Newline, 90);
+            page.insert(text);
+            let line = page.paragraphs().count() - 1;
+            let child = doc.create_linked_page(&parent, line).unwrap();
+            let body = format!("Note {i}\n{text}\n{text}\n{text}");
+            doc.page_mut(&child).unwrap().insert(&body);
+            ids.push(child);
+        }
+        let ws = workspace(&doc, &ids[0]);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.width = 1920.0;
+        scene.height = 1080.0;
+        let (w, h) = (1920, 1080);
+        let mut pixels = vec![0; w * h];
+        let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+        let editing = Editing {
+            backdrop: Some(&cache),
+            ..Editing::default()
+        };
+        let mut view = GraphView::new(&scene);
+        for (name, zoom) in [("full size", 1.0), ("half", 0.5), ("overview", 0.25)] {
+            view.zoom_at(&scene, zoom / view.zoom, (960.0, 540.0));
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, &mut fonts, &scene, &editing);
+            let started = std::time::Instant::now();
+            for _ in 0..10 {
+                view.draw(&mut canvas, &mut fonts, &scene, &editing);
+            }
+            let ms = started.elapsed().as_secs_f64() * 100.0;
+            println!("{ms:7.2} ms  {name} (zoom {:.2})", view.zoom);
+        }
+    }
+
     #[test]
     fn a_group_drawn_in_the_overview_takes_the_cells_its_rectangle_touches() {
         let (doc, root, child) = linked_document(&["first"]);

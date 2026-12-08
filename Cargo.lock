@@ -643,6 +643,7 @@ dependencies = [
  "fontconfig",
  "glow",
  "glutin",
+ "memmap2",
  "notegraph-core",
  "smithay-clipboard",
  "softbuffer",
