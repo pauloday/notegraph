@@ -526,9 +526,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
-  notes are and never rearranges them; compact, below, a quarter of its
-  full-size and title heights together, at least the title's; in the
-  overview, as tall as a one-row title there; once notes are arranged by
+  notes are and never rearranges them; in the overview, as tall as an
+  overview note; once notes are arranged by
   hand, by their grid cells instead, see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
@@ -541,35 +540,18 @@ prompt, verbatim). This document summarizes the design derived from it.
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
     window, so the notes never leave it entirely. Zooming
-    out, the text first shrinks with the canvas, each note wrapped as at
-    full size, down to 60%. Past that the text keeps that size and notes
-    narrow and show less — the whole title (wrapped), then the first
-    rows of each paragraph cut with a `…`, leaving empty paragraphs out.
-    Let the *fit zoom* be the one where a note is as narrow as 12
-    columns, or as the longest word of any title after its `# `. Just
-    past 60% a paragraph keeps up to six rows, and fewer the further
-    out, down to one at the *compact zoom*, 60% of the way from the fit
-    zoom up to 60%, so notes shorten gradually. Text this size is larger
-    against the canvas than at full size, so a note shows only the
-    paragraphs that end within its slot, leaving out the rest whole
-    (and is cut off at its slot should its title alone not fit). Below
-    the compact zoom notes are *compact*, a step between summaries and
-    the overview so their size never changes too much at once: the
-    title is drawn at the overview's larger size, a row of each
-    paragraph follows as far as fits, and each slot is a quarter of its
-    full-size height and its title's together (never less than the
-    title's), so notes move closer once.
-    Below the *overview zoom*, 30% of the way from the fit zoom up to
-    60% (or the fit zoom of the overview's larger titles, if more), the
-    map is an overview, where notes are moved: text is 1.25 times the
-    summaries' size; each note shows its title on one row (cut with a
+    out, notes and their text shrink with the canvas, each note keeping
+    all of its text, wrapped as at full size, down to the *overview
+    zoom*, 50%. Below that, the one change of size, the map is an
+    overview, where notes are moved: text is 1.25 times the canvas's
+    scale; each note shows its title on one row (cut with a
     `…`), then three rows of its body: a row of each of its first three
     paragraphs, or, with fewer, more rows of the first ones, cut with a
     `…`. Every note is the same size, as tall as a title and three
     one-row paragraphs, with less text centred in it; and notes sit on a
     uniform
-    grid of their cells (see *Moving notes*), rearranged once more on
-    crossing into it. Its text shrinks with the canvas, so nothing moves
+    grid of their cells (see *Moving notes*), rearranged on crossing
+    into it. Its text shrinks with the canvas, so nothing moves
     while zooming within it, down to 4 logical pixels, which caps the zoom
     out; full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
@@ -621,7 +603,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     `settings_bg`) or the list closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
-  - *Editing.* While nothing has reflowed, a click in a note's text or
+  - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
     dashed in `selection` between its own color meanwhile. Dragging
@@ -629,9 +611,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     the canvas like a page; over the background it still zooms.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
-    when reflowed). Esc stops typing. Zoomed out far enough to reflow,
-    the selected note stays selected but is not typed into, and a click
-    on a note selects it (a drag from it still pans).
+    in the overview). Esc stops typing. In the overview the selected
+    note stays selected but is not typed into, and a click on a note
+    selects it (a drag from it moves it).
   - Esc goes back.
 - **Vim keys** (setting `vim`, on by default) apply to the main panel and
   the expanded section; labels, pickers, the settings view and notes typed
