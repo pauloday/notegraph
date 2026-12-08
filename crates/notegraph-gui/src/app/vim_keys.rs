@@ -17,7 +17,7 @@ pub(super) fn vim_key(event: &KeyEvent, ctrl: bool, other: bool) -> vim::Key {
     match &event.logical_key {
         _ if other => vim::Key::Other,
         Key::Named(NamedKey::Escape) => vim::Key::Escape,
-        Key::Named(NamedKey::Enter) => vim::Key::Enter,
+        Key::Named(NamedKey::Enter) if !ctrl => vim::Key::Enter,
         Key::Named(NamedKey::Backspace) => vim::Key::Backspace,
         Key::Character(c) if ctrl => match c.chars().next() {
             Some(c) => vim::Key::Ctrl(c.to_ascii_lowercase()),

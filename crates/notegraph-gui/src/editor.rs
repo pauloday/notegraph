@@ -314,6 +314,9 @@ pub struct Span {
     /// Drawn in place of each of the span's chars: a list's `-` shows as
     /// a bullet.
     pub glyph: Option<char>,
+    /// Drawn as a checkbox across the span's columns (a task's `[ ]`),
+    /// filled when ticked, in place of its chars.
+    pub check: Option<bool>,
 }
 
 impl Span {
@@ -325,6 +328,7 @@ impl Span {
             face,
             underline: false,
             glyph: None,
+            check: None,
         }
     }
 }
@@ -433,11 +437,15 @@ impl TextArea<'_> {
                     for piece in [first, second].into_iter().filter(|p| p.start < p.end) {
                         let vcol = piece.start - cols.start + line.shift(row, piece.start);
                         let n = piece.len();
+                        let x = self.column_x(vcol, lm);
+                        if let Some(checked) = span.check {
+                            draw_checkbox(canvas, lm, m, x, top, n, checked, color);
+                            continue;
+                        }
                         let chars: String = match span.glyph {
                             Some(glyph) => std::iter::repeat_n(glyph, n).collect(),
                             None => text[piece].iter().collect(),
                         };
-                        let x = self.column_x(vcol, lm);
                         draw_chars(canvas, font, lm, &chars, x, top, color);
                         if span.underline {
                             let y = (top + lm.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
@@ -558,6 +566,37 @@ fn selected_columns(
     let from = if line == start.line { start.col } else { 0 };
     let to = if line == end.line { end.col } else { len + 1 };
     (to > from).then_some(from..to)
+}
+
+/// A checkbox across `columns` columns from `x`, on the row at `top`: a
+/// square about as tall as the ascent, its inside filled when `checked`.
+#[allow(clippy::too_many_arguments)]
+fn draw_checkbox(
+    canvas: &mut Canvas,
+    lm: &Metrics,
+    m: &Metrics,
+    x: f32,
+    top: f32,
+    columns: usize,
+    checked: bool,
+    color: Rgb,
+) {
+    let width = columns as f32 * lm.advance();
+    let side = (lm.ascent() * 0.95).min(width).round().max(4.0);
+    let left = (x + (width - side) / 2.0).round() as i32;
+    // Centred on the middle of a capital, which is about 0.7 ascents tall.
+    let y = (top + lm.ascent() * 0.65 - side / 2.0).round() as i32;
+    let side = side as i32;
+    let stroke = m.px(1.5).round().max(1.0) as i32;
+    canvas.fill_rect(left, y, side, stroke, color);
+    canvas.fill_rect(left, y + side - stroke, side, stroke, color);
+    canvas.fill_rect(left, y, stroke, side, color);
+    canvas.fill_rect(left + side - stroke, y, stroke, side, color);
+    if checked {
+        let inset = stroke + (side / 6).max(1);
+        let inner = side - 2 * inset;
+        canvas.fill_rect(left + inset, y + inset, inner, inner, color);
+    }
 }
 
 #[cfg(test)]

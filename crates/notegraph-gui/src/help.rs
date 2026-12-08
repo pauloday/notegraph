@@ -37,6 +37,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
+            "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task.",
         ],
     ),
     (

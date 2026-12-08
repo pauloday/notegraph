@@ -45,6 +45,9 @@ file, created if missing), by default
   `*italic*`, headings `#` to `####` (the title, `#`, `##` and `###` drawn
   larger), `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.
+- Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
+  press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
+  it into a task).
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells
   (Tab past the end adds a row), Enter adds a row and Enter on an empty

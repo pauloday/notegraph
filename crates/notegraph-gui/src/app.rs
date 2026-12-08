@@ -267,6 +267,16 @@ pub struct App {
     drawn_size: (f32, f32),
 }
 
+/// Whether a click placing the cursor at `cursor` is on the checkbox of
+/// paragraph `text` (its first line, the title, has none): on the `[ ]`,
+/// or just after it, where a click on its right half lands.
+fn on_checkbox(text: &str, cursor: Cursor) -> bool {
+    cursor.line > 0
+        && notegraph_core::markdown::parse(text)
+            .check
+            .is_some_and(|c| (c.col..=c.col + 3).contains(&cursor.col))
+}
+
 impl App {
     pub fn new(
         proxy: EventLoopProxy<UserEvent>,
@@ -835,6 +845,7 @@ impl App {
         self.focus = Focus::Pane(pane);
         let double = self.is_double_click(Target::Pane(pane), cursor, now);
         let shift = self.modifiers.shift_key();
+        let mut on_check = false;
         if let Some(id) = self.focused_page() {
             if let Some(page) = self.file.document.page_mut(&id) {
                 if double {
@@ -842,7 +853,14 @@ impl App {
                 } else {
                     page.move_to(cursor, shift);
                 }
+                on_check = !shift && on_checkbox(page.buffer().line(cursor.line), cursor);
             }
+        }
+        if on_check {
+            // A click on a task's box ticks or clears it.
+            self.edit(EditCommand::ToggleCheck, now);
+            self.after_input(now);
+            return;
         }
         self.press(Target::Pane(pane), cursor, double, now);
         self.after_input(now);
@@ -2244,6 +2262,18 @@ impl ApplicationHandler<UserEvent> for App {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_click_on_a_tasks_box_or_just_after_it_is_on_the_checkbox() {
+        let at = |line, col| Cursor { line, col };
+        for col in 2..=5 {
+            assert!(on_checkbox("- [ ] milk", at(1, col)), "{col}");
+        }
+        assert!(!on_checkbox("- [ ] milk", at(1, 1)));
+        assert!(!on_checkbox("- [ ] milk", at(1, 6)));
+        assert!(!on_checkbox("- milk", at(1, 3)));
+        assert!(!on_checkbox("- [ ] title", at(0, 3)), "the title has none");
+    }
     use super::*;
     use crate::overlay::ColorChoices;
     use crate::view::FONT_SIZE;

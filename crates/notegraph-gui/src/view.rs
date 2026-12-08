@@ -2837,21 +2837,37 @@ fn markdown_style(text: &str, color: Rgb, dim: Rgb) -> LineStyle {
         Block::Bullet { bullet } => Some(bullet),
         _ => None,
     };
-    let mut spans = Vec::with_capacity(paragraph.runs.len() + 2);
+    // A ticked task's text is done with: drawn dim, like its box.
+    let check = paragraph.check;
+    let color = match check {
+        Some(c) if c.checked => dim,
+        _ => color,
+    };
+    let mut spans = Vec::with_capacity(paragraph.runs.len() + 4);
     for run in paragraph.runs {
         if run.syntax {
-            let mut syntax = |cols| spans.push(Span::new(cols, dim, Face::Regular));
-            match bullet.filter(|b| run.cols.contains(b)) {
-                Some(b) => {
-                    syntax(run.cols.start..b);
-                    spans.push(Span {
-                        glyph: Some(BULLET),
-                        ..Span::new(b..b + 1, dim, Face::Regular)
-                    });
-                    spans.push(Span::new(b + 1..run.cols.end, dim, Face::Regular));
-                }
-                None => syntax(run.cols),
+            // Dim, but for the bullet and the checkbox in it (open, in
+            // the text's color).
+            let mut from = run.cols.start;
+            let mut marks: Vec<Span> = Vec::new();
+            if let Some(b) = bullet.filter(|b| run.cols.contains(b)) {
+                marks.push(Span {
+                    glyph: Some(BULLET),
+                    ..Span::new(b..b + 1, dim, Face::Regular)
+                });
             }
+            if let Some(c) = check.filter(|c| run.cols.contains(&c.col)) {
+                marks.push(Span {
+                    check: Some(c.checked),
+                    ..Span::new(c.col..c.col + 3, color, Face::Regular)
+                });
+            }
+            for mark in marks {
+                spans.push(Span::new(from..mark.cols.start, dim, Face::Regular));
+                from = mark.cols.end;
+                spans.push(mark);
+            }
+            spans.push(Span::new(from..run.cols.end, dim, Face::Regular));
         } else {
             let style = run.style;
             spans.push(Span {
@@ -5195,6 +5211,24 @@ mod tests {
         assert_eq!(plain.len(), 4);
         assert_eq!(plain[2].face, Face::Bold);
         assert!(plain.iter().all(|s| !s.underline && s.glyph.is_none()));
+    }
+
+    #[test]
+    fn a_task_draws_its_box_open_in_text_and_ticked_dim() {
+        let (text, dim) = (1, 2);
+        let spans = |line: &str| markdown_style(line, text, dim).spans;
+        let open = spans("- [ ] milk");
+        assert_eq!(
+            open.iter().map(|s| s.cols.clone()).collect::<Vec<_>>(),
+            [0..1, 1..2, 2..5, 5..6, 6..10]
+        );
+        assert_eq!(open[0].glyph, Some(BULLET));
+        assert_eq!((open[2].check, open[2].color), (Some(false), text));
+        assert_eq!(open[4].color, text);
+        let done = spans("1. [x] eggs");
+        let check = done.iter().find(|s| s.check.is_some()).unwrap();
+        assert_eq!((check.cols.clone(), check.check), (3..6, Some(true)));
+        assert!(done.iter().all(|s| s.color == dim), "done with");
     }
 
     #[test]

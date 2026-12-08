@@ -73,6 +73,10 @@ pub enum EditCommand {
     /// leaving the cursor on the last; nothing when the paragraph has
     /// fewer left (vim's `r`).
     Replace(char, usize),
+    /// Ticks or clears the checkbox of the cursor's paragraph, adding
+    /// one to a list item or plain paragraph (Ctrl+Enter). Only a page
+    /// has checkboxes: a bare buffer ignores it.
+    ToggleCheck,
 }
 
 /// Undo steps kept per buffer.
@@ -543,7 +547,7 @@ impl TextBuffer {
                     then(b);
                 });
             }
-            EditCommand::NextCell | EditCommand::PreviousCell => {}
+            EditCommand::NextCell | EditCommand::PreviousCell | EditCommand::ToggleCheck => {}
             EditCommand::Replace(c, n) => {
                 let Cursor { line, col } = self.cursor;
                 if n == 0 || col + n > self.line_len(line) {

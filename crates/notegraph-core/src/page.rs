@@ -160,6 +160,9 @@ impl Page {
             EditCommand::Select(Motion::Up) => self.move_vertical(-1, width, true),
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             EditCommand::NextCell => self.next_cell(),
+            EditCommand::ToggleCheck => {
+                self.toggle_check(self.cursor().line);
+            }
             EditCommand::PreviousCell => self.previous_cell(),
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
                 self.table_newline()
@@ -338,6 +341,46 @@ impl Page {
             }
         });
         self.preferred_column = None;
+        true
+    }
+
+    /// Ticks or clears the checkbox of paragraph `line`. A list item
+    /// without one gets an open one after its marker, and a plain
+    /// paragraph becomes an open task (`- [ ] `). Returns whether it
+    /// changed anything: the title, headings and table rows have none.
+    pub fn toggle_check(&mut self, line: usize) -> bool {
+        if line == 0 || line >= self.buffer.line_count() || self.is_table_row(line) {
+            return false;
+        }
+        let text = self.buffer.line(line);
+        let paragraph = markdown::parse(text);
+        let mut chars: Vec<char> = text.chars().collect();
+        let added = match (paragraph.check, paragraph.block) {
+            (Some(check), _) => {
+                chars[check.col + 1] = if check.checked { ' ' } else { 'x' };
+                None
+            }
+            (None, markdown::Block::Bullet { .. } | markdown::Block::Numbered) => {
+                Some((paragraph.hang, "[ ] "))
+            }
+            (None, markdown::Block::Plain) => Some((0, "- [ ] ")),
+            (None, markdown::Block::Heading(_)) => return false,
+        };
+        let cursor = self.cursor();
+        if let Some((at, marker)) = added {
+            chars.splice(at..at, marker.chars());
+        }
+        let text: String = chars.into_iter().collect();
+        self.buffer.step(|b| {
+            b.set_line(line, text);
+            if let Some((at, marker)) = added.filter(|_| cursor.line == line) {
+                let shift = if cursor.col >= at { marker.len() } else { 0 };
+                b.set_cursor(Cursor {
+                    line,
+                    col: cursor.col + shift,
+                });
+            }
+        });
         true
     }
 
@@ -585,7 +628,11 @@ fn add_row(buffer: &mut TextBuffer, line: usize) {
 /// `None` if `text` is not a list item.
 fn next_list_marker(text: &str) -> Option<String> {
     let paragraph = markdown::parse(text);
-    let marker: String = text.chars().take(paragraph.hang).collect();
+    let marker: String = match paragraph.check {
+        // The next task starts open.
+        Some(check) => text.chars().take(check.col).chain("[ ] ".chars()).collect(),
+        None => text.chars().take(paragraph.hang).collect(),
+    };
     match paragraph.block {
         markdown::Block::Bullet { .. } => Some(marker),
         markdown::Block::Numbered => {
@@ -883,5 +930,47 @@ mod tests {
         p.set_cursor(at(1, 0));
         p.apply(EditCommand::Newline, 80);
         assert_eq!(p.buffer().lines(), ["T", "", "- milk", ""]);
+    }
+
+    #[test]
+    fn enter_in_a_task_starts_an_open_task() {
+        let mut p = page("T", &["- [x] milk", "- [ ] "]);
+        p.set_cursor(at(1, 10));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(2), "- [ ] ");
+        assert_eq!(p.cursor(), at(2, 6));
+        // An empty task ends the list.
+        p.set_cursor(at(3, 6));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(3), "");
+    }
+
+    #[test]
+    fn toggle_check_ticks_clears_and_adds_checkboxes() {
+        let mut p = page(
+            "T",
+            &["- [ ] milk", "  1. [X] eggs", "* bread", "jam", "## Shop"],
+        );
+        assert!(p.toggle_check(1));
+        assert_eq!(p.buffer().line(1), "- [x] milk");
+        assert!(p.toggle_check(1));
+        assert_eq!(p.buffer().line(1), "- [ ] milk");
+        assert!(p.toggle_check(2));
+        assert_eq!(p.buffer().line(2), "  1. [ ] eggs");
+        // A list item gets a box after its marker, the cursor kept on
+        // its text.
+        p.set_cursor(at(3, 4));
+        assert!(p.toggle_check(3));
+        assert_eq!(p.buffer().line(3), "* [ ] bread");
+        assert_eq!(p.cursor(), at(3, 8));
+        assert!(p.toggle_check(4));
+        assert_eq!(p.buffer().line(4), "- [ ] jam");
+        // No box on the title or a heading.
+        assert!(!p.toggle_check(0));
+        assert!(!p.toggle_check(5));
+        assert_eq!(p.buffer().line(5), "## Shop");
+        // Each toggle is one undo step.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.buffer().line(4), "jam");
     }
 }

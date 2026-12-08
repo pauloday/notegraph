@@ -519,6 +519,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     after a list item's marker starts the next item with the same marker
     and indent (the next number); Enter on an empty item removes its
     marker, ending the list.
+  - Checkboxes: a list item whose text starts `[ ] ` or `[x] ` (`[X]`
+    too) is a task. Its box is drawn in place of the three characters,
+    empty in `text` while open; ticked, it is filled and the item's text
+    turns `dim`. Ctrl+Enter (with vim on or off) ticks or clears the
+    cursor's task; on a list item without a box it adds an open one
+    after the marker, and on a plain paragraph it makes an open task
+    (`- [ ] `). A click on the box toggles it. Enter after a task starts
+    an open one. The text stays plain markdown task-list syntax.
   - Italic and bold italic use the family's own faces (else its upright
     ones, slanted). They are loaded the first time a note draws them,
     about 0.5 MB with both, so notes without emphasis never pay for them.

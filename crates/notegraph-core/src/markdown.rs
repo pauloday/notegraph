@@ -11,6 +11,8 @@
 //! - headings `# ` to `#### ` (`#####` and deeper are plain text);
 //! - list items: `- `, `* ` or `+ ` bullets and `1. ` or `1) ` numbers,
 //!   after optional leading spaces;
+//! - checkboxes: a list item whose text starts `[ ] ` (open) or `[x] `
+//!   (done; `[X]` too) is a task, its box part of the marker;
 //! - emphasis anywhere: `**bold**` or `__bold__`, `*italic*` or
 //!   `_italic_`, `***both***`, nested freely. An `_` inside a word
 //!   (`snake_case`) is not emphasis.
@@ -88,12 +90,46 @@ pub struct Paragraph {
     pub hang: usize,
     /// Runs covering the whole paragraph, in order.
     pub runs: Vec<Run>,
+    /// The checkbox of a task list item.
+    pub check: Option<Check>,
+}
+
+/// A list item's checkbox: `[ ]` or `[x]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Check {
+    /// The column of its `[`.
+    pub col: usize,
+    pub checked: bool,
+}
+
+/// The checkbox at column `col` of `chars`, right after a list marker,
+/// with the length it adds to the marker (its space included).
+fn check(chars: &[char], col: usize) -> Option<(Check, usize)> {
+    let checked = match chars.get(col..col + 3)? {
+        ['[', ' ', ']'] => false,
+        ['[', 'x' | 'X', ']'] => true,
+        _ => return None,
+    };
+    let length = match chars.get(col + 3) {
+        None => 3,
+        Some(' ') => 4,
+        Some(_) => return None,
+    };
+    Some((Check { col, checked }, length))
 }
 
 /// Parses paragraph `text`.
 pub fn parse(text: &str) -> Paragraph {
     let chars: Vec<char> = text.chars().collect();
-    let (block, marker) = block(&chars);
+    let (block, mut marker) = block(&chars);
+    let check = match block {
+        Block::Bullet { .. } | Block::Numbered => check(&chars, marker),
+        _ => None,
+    };
+    let check = check.map(|(check, length)| {
+        marker += length;
+        check
+    });
     let base = match block {
         Block::Heading(level) => Style::heading(level),
         _ => Style::default(),
@@ -111,6 +147,7 @@ pub fn parse(text: &str) -> Paragraph {
         block,
         hang: marker,
         runs,
+        check,
     }
 }
 
@@ -388,5 +425,35 @@ mod tests {
         let plain = inline_runs(text, 8..11, Style::default());
         assert_eq!(plain.len(), 1, "no bullet in a cell");
         assert!(!plain[0].syntax);
+    }
+
+    #[test]
+    fn tasks_are_list_items_with_a_checkbox() {
+        let open = parse("- [ ] milk");
+        assert_eq!(open.block, Block::Bullet { bullet: 0 });
+        assert_eq!(
+            open.check,
+            Some(Check {
+                col: 2,
+                checked: false
+            })
+        );
+        assert_eq!(open.hang, 6);
+        assert_eq!(runs("- [ ] milk")[0], run("- [ ] ", "", true));
+        let done = parse("  3. [X] eggs");
+        assert_eq!(
+            done.check,
+            Some(Check {
+                col: 5,
+                checked: true
+            })
+        );
+        assert_eq!(done.hang, 9);
+        // At the end of the line, with no text yet.
+        assert_eq!(parse("* [x]").hang, 5);
+        // Not a box: no space after it, another letter, or no list.
+        for text in ["- [ ]x", "- [y] a", "[ ] a", "# [ ] a"] {
+            assert_eq!(parse(text).check, None, "{text}");
+        }
     }
 }

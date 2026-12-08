@@ -44,6 +44,7 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
     let command = match key {
         Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
+        Key::Named(NamedKey::Enter) if mods.ctrl => EditCommand::ToggleCheck,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
         Key::Named(NamedKey::Tab) if mods.ctrl || mods.other => return None,
         Key::Named(NamedKey::Tab) if mods.shift => EditCommand::PreviousCell,
