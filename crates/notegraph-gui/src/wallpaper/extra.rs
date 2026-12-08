@@ -261,9 +261,7 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
     let f = (years - year) / width;
     if (0.0..0.22).contains(&f) {
         t.ink
-    } else if f < 0.5 && f > 0.0 {
-        t.ink1
-    } else if unit(hash(x ^ 0x5757, y)) < 0.004 {
+    } else if (f < 0.5 && f > 0.0) || unit(hash(x ^ 0x5757, y)) < 0.004 {
         t.ink1
     } else {
         t.ink2
