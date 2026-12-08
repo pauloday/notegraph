@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use notegraph_core::grid;
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -35,7 +36,7 @@ use crate::blink::Blink;
 use crate::canvas::{Canvas, Recording};
 use crate::dialog;
 use crate::gpu::GpuSurface;
-use crate::graph::{Editing, GraphView, MapHit};
+use crate::graph::{Editing, GraphView, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
@@ -165,6 +166,9 @@ enum Target {
     Pan(f32, f32),
     /// Selects text in the note typed into in the canvas view.
     MapNote,
+    /// Moves the selected note in the canvas view's overview; the
+    /// pointer was pressed here.
+    MoveNote(f32, f32),
 }
 
 pub struct App {
@@ -397,6 +401,7 @@ impl App {
             return;
         };
         let size = self.window_size();
+        let moving = self.moving_offset();
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,
@@ -443,6 +448,7 @@ impl App {
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
                 wallpaper: Some(&self.wallpaper),
+                moving,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
             // Menus and pickers over it are drawn at full size.
@@ -760,6 +766,7 @@ impl App {
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::MapNote) => self.drag_map_note(),
+            Some(Target::MoveNote(..)) => self.request_redraw(),
             Some(Target::Pan(x0, y0)) => {
                 let (x, y) = self.pointer_xy();
                 if let Mode::Graph(view) = &self.mode {
@@ -771,6 +778,31 @@ impl App {
                 }
             }
             None => {}
+        }
+    }
+
+    /// How far the note being moved in the canvas view has been dragged.
+    fn moving_offset(&self) -> Option<(f32, f32)> {
+        let Some(Target::MoveNote(x0, y0)) = self.drag else {
+            return None;
+        };
+        let (x, y) = self.pointer_xy();
+        Some((x - x0, y - y0))
+    }
+
+    /// Drops the note being moved in the canvas view into the cell under
+    /// it, swapping with the note there; the file keeps the new places.
+    fn drop_note(&mut self, now: Instant) {
+        let (Mode::Graph(view), Some(id), Some(offset)) =
+            (&self.mode, self.map_note.clone(), self.moving_offset())
+        else {
+            return;
+        };
+        let cell = view.drop_cell(&self.scene(), &id, offset);
+        self.drag = None;
+        match cell {
+            Some(cell) if grid::move_note(&mut self.file.document, &id, cell) => self.changed(now),
+            _ => self.request_redraw(),
         }
     }
 
@@ -1115,14 +1147,18 @@ impl App {
                 // Zoomed out, a click on a note selects it, and dragging
                 // pans either way.
                 self.map_note = None;
+                self.leave_label();
+                self.drag = Some(Target::Pan(x, y));
                 if let Some(id) = clicked.filter(|_| view.reflowed()) {
                     if self.workspace.primary() != Some(&id) {
                         self.open_page(&id, now);
                     }
                     self.map_note = Some(id);
+                    // In the overview, dragging a note moves it.
+                    if view.stage(&self.scene()) == Stage::Overview {
+                        self.drag = Some(Target::MoveNote(x, y));
+                    }
                 }
-                self.leave_label();
-                self.drag = Some(Target::Pan(x, y));
             }
         }
         self.after_input(now);
@@ -1682,7 +1718,12 @@ impl ApplicationHandler<UserEvent> for App {
                 state: ElementState::Released,
                 button: MouseButton::Left | MouseButton::Middle,
                 ..
-            } => self.drag = None,
+            } => {
+                if let Some(Target::MoveNote(..)) = self.drag {
+                    self.drop_note(now);
+                }
+                self.drag = None;
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,

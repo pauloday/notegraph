@@ -789,6 +789,8 @@ pub struct Summary {
     pub shown: usize,
     /// How much larger than a first-level heading the title is drawn.
     pub title: f32,
+    /// The most rows of the title shown, if limited.
+    pub title_rows: Option<usize>,
 }
 
 impl Summary {
@@ -798,6 +800,15 @@ impl Summary {
             rows: 1,
             shown: 1,
             title,
+            title_rows: None,
+        }
+    }
+
+    /// The title alone, on one row, cut with a `…` where it is longer.
+    pub fn one_line() -> Self {
+        Self {
+            title_rows: Some(1),
+            ..Self::title(1.0)
         }
     }
 }
@@ -849,7 +860,11 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: Option<Summary
             hidden: summary.is_some_and(|s| {
                 line > 0 && (line >= s.shown || page.buffer().line(line).trim().is_empty())
             }),
-            max_rows: summary.filter(|_| line > 0).map(|s| s.rows),
+            max_rows: match summary {
+                Some(s) if line == 0 => s.title_rows,
+                Some(s) => Some(s.rows),
+                None => None,
+            },
             size: match summary {
                 Some(s) if line == 0 => heading_size(level).map(|size| size * s.title),
                 _ => heading_size(level),
@@ -3089,6 +3104,96 @@ mod tests {
         // Whole paragraphs: the last shown ends inside the frame.
         let last = lines.iter().rfind(|l| l.bottom > l.top).unwrap();
         assert!(last.bottom + 2.0 * view.text_metrics(&scene).px(12.0) <= node.rect.h + 1.0);
+    }
+
+    /// A root note linked to a child with a long title, and a third note
+    /// on its own; each with paragraphs.
+    fn grid_document() -> (Document, NodeId, NodeId, NodeId) {
+        let long = "a paragraph long enough to wrap over several rows at full size";
+        let (mut doc, root, child) = linked_document(&[long, long]);
+        let page = doc.page_mut(&child).unwrap();
+        page.set_cursor(Cursor { line: 0, col: 5 });
+        page.insert(" with a title far too long to fit a single row of the note");
+        let alone = doc.create_page();
+        doc.page_mut(&alone).unwrap().insert("Alone\nits text");
+        (doc, root, child, alone)
+    }
+
+    #[test]
+    fn the_overview_is_a_grid_of_one_line_notes_alike() {
+        let (doc, ..) = grid_document();
+        let ws = workspace(&doc, doc.pages()[0].id());
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = overview_zoom(&scene) * 0.8;
+        let nodes = view.nodes(&scene);
+        for node in &nodes {
+            let shown: Vec<_> = node
+                .text
+                .lines
+                .iter()
+                .filter(|l| l.bottom > l.top)
+                .collect();
+            assert_eq!(shown.len(), 1, "the title alone");
+            assert_eq!(shown[0].rows.len(), 1, "on one row");
+            assert_eq!(
+                (node.rect.w, node.rect.h),
+                (nodes[0].rect.w, nodes[0].rect.h)
+            );
+        }
+        assert!(nodes[1].text.lines[0].cut.1, "a long title is cut");
+        // Root and child side by side; the third note rows below the
+        // root, where the root's second link would be.
+        assert_eq!(nodes[1].rect.y, nodes[0].rect.y);
+        assert!(nodes[1].rect.x > nodes[0].rect.right());
+        assert_eq!(nodes[2].rect.x, nodes[0].rect.x);
+    }
+
+    #[test]
+    fn a_note_dropped_on_another_in_the_overview_swaps_with_it() {
+        use notegraph_core::grid::{self, Cell};
+        let (mut doc, root, child, alone) = grid_document();
+        let (m, theme) = (test_metrics(), Theme::default());
+        let ws = workspace(&doc, &root);
+        let (overview, cell) = {
+            let scene = scene(&doc, &ws, &m, &theme);
+            let mut view = GraphView::new(&scene);
+            view.zoom = overview_zoom(&scene) * 0.8;
+            let nodes = view.nodes(&scene);
+            let (a, c) = (nodes[0].rect, nodes[1].rect);
+            // Not in the overview, nothing is dropped.
+            let mut closer = view;
+            closer.zoom = 0.9;
+            assert_eq!(closer.drop_cell(&scene, &alone, (0.0, 0.0)), None);
+            // Dragged most of the way onto the child.
+            let near = ((c.x - a.x) * 0.8, (c.y - a.y) + 3.0);
+            let cell = view.drop_cell(&scene, &root, near);
+            assert_eq!(
+                view.drop_cell(&scene, &root, (2.0, -2.0)),
+                Some(Cell { col: 0, row: 0 })
+            );
+            (view, cell)
+        };
+        assert_eq!(cell, Some(Cell { col: 1, row: 0 }));
+        assert!(grid::move_note(&mut doc, &root, cell.unwrap()));
+        let scene = scene(&doc, &ws, &m, &theme);
+        let nodes = overview.nodes(&scene);
+        let at = |id: &NodeId| nodes.iter().find(|n| n.page == *id).unwrap().rect;
+        let (root_at, child_at) = (at(&root), at(&child));
+        assert!(root_at.x > child_at.x && root_at.y == child_at.y, "swapped");
+
+        // The arrangement holds at every zoom.
+        let mut full = overview;
+        full.zoom = 1.0;
+        let nodes = full.nodes(&scene);
+        let at = |id: &NodeId| nodes.iter().find(|n| n.page == *id).unwrap().rect;
+        assert!(at(&root).x > at(&child).x && at(&root).y == at(&child).y);
+        assert!(
+            at(&alone).y >= at(&root).bottom().max(at(&child).bottom()),
+            "rows clear"
+        );
     }
 
     #[test]
