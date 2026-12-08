@@ -20,7 +20,7 @@ use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::wrap::wrap;
-use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
+use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
