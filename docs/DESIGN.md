@@ -505,7 +505,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     turned at random so they join into winding grooves with a lit edge.
   - `starfield`: a sky of `text` with faint `dim` stars, thicker along
     a winding band of smooth noise, and in about half the 30-texel cells
-    one bright star of `background`, of five sizes, the bigger rarer: a
+    one bright star of `background`, of five sizes, the bigger rarer
+    (about 42%, 30%, 19%, 7% and 2% of them): a
     texel, one with a `dim` glow, a cross with a glow, a diamond with
     short spikes, a disc with a glow and long spikes.
   - `granite`: dense grains, fine noise mixed with smooth noise at two
