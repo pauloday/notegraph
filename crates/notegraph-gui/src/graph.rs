@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
@@ -333,6 +334,52 @@ impl GraphView {
         let scale = unit(scene.metrics) * self.zoom;
         let to = to.clamp(0.0, node.range);
         self.scroll.insert(node.page.clone(), to / scale);
+    }
+
+    /// Where the view looks, to keep in the notes file: the canvas point
+    /// at the window's centre, the zoom, how far notes are scrolled, and
+    /// the selected `note`.
+    pub fn session(&self, scene: &Scene, note: Option<NodeId>) -> session::MapView {
+        let scale = unit(scene.metrics) * self.zoom;
+        // To a tenth of a unit, and the zoom to four places: what the
+        // view can show, without float noise in the file.
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let centre = |window: f32, origin: f32| tenth(((window / 2.0 - origin) / scale) as f64);
+        let mut scroll: Vec<_> = self
+            .scroll
+            .iter()
+            .map(|(id, by)| (id.clone(), *by as f64))
+            .collect();
+        scroll.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        session::MapView {
+            centre: (
+                centre(scene.width, self.origin.0),
+                centre(scene.height, self.origin.1),
+            ),
+            zoom: (self.zoom as f64 * 1e4).round() / 1e4,
+            note,
+            scroll,
+        }
+    }
+
+    /// A view looking where `saved` says, within the zoom limits, keeping
+    /// some note in frame.
+    pub fn restored(scene: &Scene, saved: &session::MapView) -> Self {
+        let mut view = Self::new(scene);
+        view.zoom = (saved.zoom as f32).clamp(min_zoom(scene), 1.0);
+        let scale = unit(scene.metrics) * view.zoom;
+        view.origin = (
+            (scene.width / 2.0 - saved.centre.0 as f32 * scale).round(),
+            (scene.height / 2.0 - saved.centre.1 as f32 * scale).round(),
+        );
+        view.scroll = saved
+            .scroll
+            .iter()
+            .filter(|(id, _)| scene.document.page(id).is_some())
+            .map(|(id, by)| (id.clone(), *by as f32))
+            .collect();
+        view.keep_in_frame(scene);
+        view
     }
 
     /// Scales the canvas by `factor` about the screen point `at`, within

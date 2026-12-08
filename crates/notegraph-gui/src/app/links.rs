@@ -370,7 +370,7 @@ impl App {
 
     /// Reads the expanded link's ends back from the document: linking can
     /// widen an end to its whole note.
-    fn sync_expanded(&mut self) {
+    pub(super) fn sync_expanded(&mut self) {
         let Some(primary) = self.workspace.primary().cloned() else {
             return;
         };

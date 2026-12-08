@@ -28,6 +28,7 @@ pub mod id;
 pub mod jsoncanvas;
 pub mod markdown;
 pub mod page;
+pub mod session;
 pub mod settings;
 pub mod table;
 pub mod viewport;

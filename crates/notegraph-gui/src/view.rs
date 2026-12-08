@@ -3804,6 +3804,45 @@ mod tests {
     }
 
     #[test]
+    fn a_map_view_kept_in_the_file_comes_back_where_it_was() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, child) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.8, (300.0, 200.0));
+        view.pan(&scene, -40.0, 25.0);
+        view.scroll_note(&scene, &root, 120.0);
+        let kept = view.session(&scene, Some(child.clone()));
+        assert_eq!(kept.note, Some(child));
+        let back = GraphView::restored(&scene, &kept);
+        assert_eq!(back.zoom, view.zoom);
+        assert!(
+            (back.origin.0 - view.origin.0).abs() <= 1.0,
+            "{:?}",
+            back.origin
+        );
+        assert!(
+            (back.origin.1 - view.origin.1).abs() <= 1.0,
+            "{:?}",
+            back.origin
+        );
+        assert_eq!(back.scroll, view.scroll);
+        // In a window of another size, the same point is at its centre.
+        let wide = Scene {
+            width: 1600.0,
+            ..scene
+        };
+        let moved = GraphView::restored(&wide, &kept);
+        let again = moved.session(&wide, None);
+        assert!((again.centre.0 - kept.centre.0).abs() < 1.0);
+        assert!((again.centre.1 - kept.centre.1).abs() < 1.0);
+    }
+
+    #[test]
     fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();

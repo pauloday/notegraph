@@ -144,6 +144,16 @@ impl SettingsEditor {
         self.follow_cursor = true;
     }
 
+    pub fn cursor(&self) -> Cursor {
+        self.text.buffer().cursor()
+    }
+
+    /// Puts the cursor in the value nearest `pos`, as a click there does.
+    pub fn place_cursor(&mut self, pos: Cursor) {
+        self.text.move_to(pos, false);
+        self.follow_cursor = true;
+    }
+
     /// A click (`select` false), Shift+click or drag (`select` true) at
     /// text position `pos`. Only values are placed in or selected.
     pub fn move_to(&mut self, pos: Cursor, select: bool) -> bool {
@@ -686,6 +696,20 @@ mod tests {
 
     fn centre(r: Rect) -> (f32, f32) {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn a_placed_cursor_lands_in_the_nearest_value() {
+        let text = default_settings(Scope::File);
+        let mut editor = SettingsEditor::new(&text, Scope::File);
+        let line = text
+            .lines()
+            .position(|l| l.starts_with("font_size"))
+            .unwrap();
+        editor.place_cursor(Cursor { line, col: 0 });
+        let at = editor.cursor();
+        assert_eq!(at.line, line);
+        assert!(at.col >= "font_size: ".len(), "in the value, {at:?}");
     }
 
     #[test]

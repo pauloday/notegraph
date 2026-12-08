@@ -77,6 +77,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     wide; the tallest node plus 80 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
+  - top-level `notegraph.state`: what the app showed when it last
+    closed, so it opens the same way (`notegraph_core::session`). Only
+    what differs from a fresh start is written, e.g.
+    `{"view": "map", "map": {"x": 500, "y": 120, "zoom": 0.8, "note": "a"}}`:
+    `view` (`map`, `settings` or `default_settings`; absent for the
+    editor), the main note's `cursor` (`[line, col]`), the `expanded`
+    section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
+    point at the window's centre, the zoom, the selected `note` and each
+    scrolled note's `scroll`), and the settings view's `settings_cursor`.
+    It is written when the app closes, restarts to switch renderers, or
+    opens another file, and shown once the window has its size; notes or
+    links that are gone are left out, and what is missing or malformed
+    reads as a fresh start.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
@@ -394,7 +407,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     chosen once, when the window opens, so whenever the setting in effect
     changes (switched in either settings view, reset, or by opening a file
     that sets it differently) the app saves, closes its window and starts
-    again in place on the same file. If the GPU cannot be used the app
+    again in place on the same file, showing what it showed (see
+    `notegraph.state`). If the GPU cannot be used the app
     draws on the CPU and says why in the status line. See "GPU rendering".
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
@@ -553,7 +567,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
-    window, so the notes never leave it entirely. Zooming
+    window, so the notes never leave it entirely. Resizing the window
+    keeps the canvas point at its centre where it is. Zooming
     out, notes and their text shrink with the canvas, each note keeping
     all of its text, wrapped as at full size, down to the *overview
     zoom*, 50%. Below that, the one change of size, the map is an

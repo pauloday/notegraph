@@ -1,0 +1,243 @@
+//! What the app showed when it last closed, kept in the notes file
+//! (top-level `notegraph.state`) so it opens the same way: after a
+//! restart to switch renderers, and the next time the file is opened.
+//!
+//! Only what differs from a fresh start is written, so the object stays
+//! small: `{"view": "map", "map": {...}}` and the like. Anything missing
+//! or malformed reads as the fresh start's.
+
+use serde_json::{json, Map, Value};
+
+use crate::buffer::Cursor;
+use crate::id::NodeId;
+use crate::settings::Scope;
+
+/// Which screen was showing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// The panels: the main note and its links.
+    #[default]
+    Editor,
+    /// The canvas view.
+    Map,
+    /// The settings view, on the file's settings or the user's defaults.
+    Settings(Scope),
+}
+
+/// The right panel's expanded section: a link from paragraph `main_line`
+/// of the main note to paragraph `line` of `page`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expanded {
+    pub page: NodeId,
+    pub main_line: usize,
+    pub line: usize,
+    pub pinned: bool,
+}
+
+/// Where the canvas view was looking.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapView {
+    /// The canvas point at the window's centre, in canvas units.
+    pub centre: (f64, f64),
+    pub zoom: f64,
+    /// The note being typed into or selected.
+    pub note: Option<NodeId>,
+    /// How far scrolled notes are scrolled, in canvas units.
+    pub scroll: Vec<(NodeId, f64)>,
+}
+
+/// The app's state worth coming back to. The open notes themselves, and
+/// their order, are kept by `notegraph.open`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Session {
+    pub view: View,
+    /// The main note's cursor.
+    pub cursor: Option<Cursor>,
+    pub expanded: Option<Expanded>,
+    /// The map, if it was open (shown, or behind a menu or picker).
+    pub map: Option<MapView>,
+    /// The settings view's cursor, while it shows.
+    pub settings_cursor: Option<Cursor>,
+}
+
+impl Session {
+    /// Whether this is a fresh start's state, and so need not be saved.
+    pub fn is_fresh(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Reads a session from its JSON object; what is missing or not
+    /// understood takes the fresh start's value.
+    pub fn from_value(value: &Value) -> Self {
+        let get = |key: &str| value.get(key);
+        let view = match get("view").and_then(Value::as_str) {
+            Some("map") => View::Map,
+            Some("settings") => View::Settings(Scope::File),
+            Some("default_settings") => View::Settings(Scope::Defaults),
+            _ => View::Editor,
+        };
+        let expanded = get("expanded").and_then(|e| {
+            Some(Expanded {
+                page: NodeId::from(e.get("page")?.as_str()?),
+                main_line: e.get("main_line")?.as_u64()? as usize,
+                line: e.get("line")?.as_u64()? as usize,
+                pinned: e.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+            })
+        });
+        let map = get("map").and_then(|m| {
+            let number = |key: &str| m.get(key).and_then(Value::as_f64);
+            let scroll = m
+                .get("scroll")
+                .and_then(Value::as_object)
+                .map(|scroll| {
+                    scroll
+                        .iter()
+                        .filter_map(|(id, by)| Some((NodeId::from(id.as_str()), by.as_f64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(MapView {
+                centre: (number("x")?, number("y")?),
+                zoom: number("zoom").filter(|z| *z > 0.0)?,
+                note: m.get("note").and_then(Value::as_str).map(NodeId::from),
+                scroll,
+            })
+        });
+        Self {
+            view,
+            cursor: get("cursor").and_then(cursor_from),
+            expanded,
+            map,
+            settings_cursor: get("settings_cursor").and_then(cursor_from),
+        }
+    }
+
+    /// The session as a JSON object, leaving out what a fresh start has.
+    pub fn to_value(&self) -> Value {
+        let mut out = Map::new();
+        let view = match self.view {
+            View::Editor => None,
+            View::Map => Some("map"),
+            View::Settings(Scope::File) => Some("settings"),
+            View::Settings(Scope::Defaults) => Some("default_settings"),
+        };
+        if let Some(view) = view {
+            out.insert("view".into(), view.into());
+        }
+        if let Some(cursor) = self.cursor.filter(|c| *c != Cursor::default()) {
+            out.insert("cursor".into(), cursor_value(cursor));
+        }
+        if let Some(e) = &self.expanded {
+            let mut expanded = json!({
+                "page": e.page.as_str(),
+                "main_line": e.main_line,
+                "line": e.line,
+            });
+            if e.pinned {
+                expanded["pinned"] = true.into();
+            }
+            out.insert("expanded".into(), expanded);
+        }
+        if let Some(m) = &self.map {
+            let mut map = json!({ "x": m.centre.0, "y": m.centre.1, "zoom": m.zoom });
+            if let Some(note) = &m.note {
+                map["note"] = note.as_str().into();
+            }
+            let scroll: Map<String, Value> = m
+                .scroll
+                .iter()
+                .filter(|(_, by)| *by > 0.0)
+                .map(|(id, by)| (id.as_str().to_owned(), json!(by)))
+                .collect();
+            if !scroll.is_empty() {
+                map["scroll"] = Value::Object(scroll);
+            }
+            out.insert("map".into(), map);
+        }
+        if let Some(cursor) = self.settings_cursor {
+            out.insert("settings_cursor".into(), cursor_value(cursor));
+        }
+        Value::Object(out)
+    }
+}
+
+fn cursor_value(cursor: Cursor) -> Value {
+    json!([cursor.line, cursor.col])
+}
+
+fn cursor_from(value: &Value) -> Option<Cursor> {
+    match value.as_array()?.as_slice() {
+        [line, col] => Some(Cursor {
+            line: line.as_u64()? as usize,
+            col: col.as_u64()? as usize,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full() -> Session {
+        Session {
+            view: View::Map,
+            cursor: Some(Cursor { line: 3, col: 7 }),
+            expanded: Some(Expanded {
+                page: NodeId::from("b"),
+                main_line: 2,
+                line: 1,
+                pinned: true,
+            }),
+            map: Some(MapView {
+                centre: (120.5, -40.0),
+                zoom: 0.75,
+                note: Some(NodeId::from("a")),
+                scroll: vec![(NodeId::from("a"), 300.0)],
+            }),
+            settings_cursor: Some(Cursor { line: 9, col: 1 }),
+        }
+    }
+
+    #[test]
+    fn a_session_reads_back_as_it_was_written() {
+        let session = full();
+        assert_eq!(Session::from_value(&session.to_value()), session);
+        for view in [View::Settings(Scope::File), View::Settings(Scope::Defaults)] {
+            let session = Session { view, ..full() };
+            assert_eq!(Session::from_value(&session.to_value()), session);
+        }
+    }
+
+    #[test]
+    fn a_fresh_start_writes_an_empty_object_and_reads_from_anything() {
+        assert!(Session::default().is_fresh());
+        assert_eq!(Session::default().to_value(), json!({}));
+        for odd in [
+            json!(null),
+            json!([1, 2]),
+            json!({"view": 3, "map": {"x": 1}}),
+        ] {
+            assert_eq!(Session::from_value(&odd), Session::default(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn only_what_differs_from_a_fresh_start_is_written() {
+        let session = Session {
+            view: View::Map,
+            map: Some(MapView {
+                centre: (0.0, 0.0),
+                zoom: 1.0,
+                note: None,
+                scroll: vec![(NodeId::from("a"), 0.0)],
+            }),
+            ..Session::default()
+        };
+        let value = session.to_value();
+        assert_eq!(
+            value,
+            json!({"view": "map", "map": {"x": 0.0, "y": 0.0, "zoom": 1.0}})
+        );
+    }
+}
