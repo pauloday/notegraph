@@ -359,6 +359,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),
+  Ctrl+E the note edited most recently besides the main one, in the main
+  panel (from the map too; pressed again, back: vim's alternate file),
   Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
   Ctrl+, settings. Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes

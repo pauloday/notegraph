@@ -340,6 +340,26 @@ impl App {
                 }
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
+            MenuAction::LastEdited => {
+                let primary = self.workspace.primary().cloned();
+                let last = self
+                    .workspace
+                    .edited()
+                    .iter()
+                    .find(|id| Some(*id) != primary.as_ref())
+                    .cloned();
+                match last {
+                    Some(id) => {
+                        // In the main panel, leaving the map if open.
+                        self.map = None;
+                        self.map_note = None;
+                        self.mode = Mode::Normal;
+                        self.open_page(&id, now);
+                        self.focus = Focus::Pane(Pane::Primary);
+                    }
+                    None => self.set_status("No other note edited yet"),
+                }
+            }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
                 let picker =

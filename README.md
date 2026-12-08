@@ -100,7 +100,8 @@ file, created if missing), by default
   Enter runs, and typing finds any command, even ones the menu does not
   show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
   the command palette: every command there, one a row, to find by
-  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+M
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
+  edited last (again: back), Ctrl+M
   the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
   each command's key beside it.
 - Vim keys are on by default (setting `vim`): the editors start in

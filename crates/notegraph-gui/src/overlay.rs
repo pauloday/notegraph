@@ -39,6 +39,9 @@ pub enum MenuAction {
     },
     /// Pick a note to open, most recently edited first.
     Index,
+    /// Open the note edited most recently, besides the main one, in the
+    /// main panel.
+    LastEdited,
     Open,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.

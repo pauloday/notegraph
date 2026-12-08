@@ -124,6 +124,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "find a note by its title (the index)",
     },
     CommandKey {
+        key: "Ctrl+E",
+        action: MenuAction::LastEdited,
+        does: "the note edited last, besides this one (again: back)",
+    },
+    CommandKey {
         key: "Ctrl+M",
         action: MenuAction::Map,
         does: "the map, and back",
@@ -370,6 +375,10 @@ mod tests {
             Some(MenuAction::NewNote)
         );
         assert_eq!(command_key(&character("p"), CTRL), Some(MenuAction::Index));
+        assert_eq!(
+            command_key(&character("e"), CTRL),
+            Some(MenuAction::LastEdited)
+        );
         assert_eq!(
             command_key(&character("p"), ctrl_shift),
             Some(MenuAction::Palette)
