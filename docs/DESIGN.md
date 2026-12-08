@@ -568,7 +568,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   `border`; frames and links are twice `border_width` thick. The
   selected note's frame stays its color, but beside the paragraph
   holding its cursor its left and right edges (the thumb's side, where
-  the scrollbar's thumb juts there) are dashed in `selection`. At full size every note is drawn as the editor draws it
+  the scrollbar's thumb juts there) are dashed in `selection`. Beside
+  a paragraph of a single row, too short to dash well, these marks and
+  a linked paragraph's are drawn solid instead. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
     into, when it is taller than it shows, it scrolls the note instead);

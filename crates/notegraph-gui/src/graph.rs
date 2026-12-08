@@ -999,9 +999,10 @@ impl GraphView {
                 if let Some(thumb) = &thumb {
                     draw_jut(canvas, &rect, thumb, bw, frame);
                 }
-                let band = paragraph_band(&area, page.cursor().line, &rect);
-                if let Some(band) = band {
+                let line = page.cursor().line;
+                if let Some(band) = paragraph_band(&area, line, &rect) {
                     let marks = (bw, dash, theme.selection.0);
+                    let band = (band, one_row(&area, line));
                     draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
                 }
             }
@@ -1176,10 +1177,36 @@ fn draw_link_marks(
         canvas.dashed_hline(x0, x1, bottom as i32 - t / 2, t, dash, color);
         canvas.reset_clip();
         let (y0, y1) = (top as i32, bottom as i32);
+        let solid = one_row(area, line);
         for x in [frame.x as i32, (frame.right() - thickness) as i32] {
             canvas.fill_rect(x, y0, t, y1 - y0, note);
-            canvas.dashed_vline(x, y0, y1, t, dash, color);
+            side_mark(canvas, (x, y0, y1), (t, dash), color, solid);
         }
+    }
+}
+
+/// Whether paragraph `line` takes a single row as laid out in `area`:
+/// the frame beside it is marked solid, too short to dash well.
+fn one_row(area: &TextArea, line: usize) -> bool {
+    area.layout
+        .lines
+        .get(line)
+        .is_some_and(|l| l.rows.len() <= 1)
+}
+
+/// A mark down the frame at `x` from `y0` to `y1`, `t` wide, in `color`:
+/// `solid`, or in dashes `dash` long.
+fn side_mark(
+    canvas: &mut Canvas,
+    (x, y0, y1): (i32, i32, i32),
+    (t, dash): (i32, i32),
+    color: Rgb,
+    solid: bool,
+) {
+    if solid {
+        canvas.fill_rect(x, y0, t, y1 - y0, color);
+    } else {
+        canvas.dashed_vline(x, y0, y1, t, dash, color);
     }
 }
 
@@ -1275,19 +1302,26 @@ fn paragraph_band(area: &TextArea, line: usize, frame: &Rect) -> Option<(f32, f3
 }
 
 /// Dashes the selected note's edges, in `on`, beside the paragraph from
-/// `top` to `bottom`: its left edge, and its right edge, or the side of
-/// the scrollbar `thumb` where that juts from it.
+/// `top` to `bottom` (solid if it is `solid`, a single row): its left
+/// edge, and its right edge, or the side of the scrollbar `thumb` where
+/// that juts from it.
 fn draw_focus_marks(
     canvas: &mut Canvas,
     note: &Rect,
     thumb: Option<&Rect>,
-    (top, bottom): (f32, f32),
+    ((top, bottom), solid): ((f32, f32), bool),
     (bw, dash, on): (f32, f32, Rgb),
 ) {
     let (t, dash) = (bw as i32, dash as i32);
     let vline = |canvas: &mut Canvas, x: f32, y0: f32, y1: f32| {
         if y1 > y0 {
-            canvas.dashed_vline(x as i32, y0 as i32, y1 as i32, t, dash, on);
+            side_mark(
+                canvas,
+                (x as i32, y0 as i32, y1 as i32),
+                (t, dash),
+                on,
+                solid,
+            );
         }
     };
     vline(canvas, note.x, top, bottom);

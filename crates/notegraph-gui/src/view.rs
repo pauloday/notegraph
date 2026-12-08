@@ -4006,6 +4006,59 @@ mod tests {
     }
 
     #[test]
+    fn the_cursors_paragraph_is_marked_solid_when_one_row_else_dashed() {
+        let long = "word ".repeat(60);
+        let (mut doc, root, _) = linked_document(&["short", long.trim()]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let bw = crate::graph::frame_width(&m);
+        let mut side = |doc: &Document, line: usize| {
+            let ws = workspace(doc, &root);
+            let scene = scene(doc, &ws, &m, &theme);
+            let view = GraphView::new(&scene);
+            let node = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == root)
+                .unwrap();
+            let tm = view.text_metrics(&scene);
+            let text = &node.text.lines[line];
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let editing = Editing {
+                note: Some(&root),
+                ..Editing::default()
+            };
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            let x = node.rect.x as usize;
+            let top = node.text_top(&tm) + text.top;
+            let bottom = node.text_top(&tm) + text.bottom;
+            (top as usize + 2..bottom as usize - 2)
+                .map(|y| pixels[y * w + x + (bw as usize) / 2])
+                .collect::<Vec<_>>()
+        };
+        drop(ws);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 1, col: 0 });
+        let one = side(&doc, 1);
+        assert!(one.iter().all(|&p| p == theme.selection.0), "solid");
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 2, col: 0 });
+        let wrapped = side(&doc, 2);
+        assert!(wrapped.contains(&theme.selection.0), "marked");
+        assert!(wrapped.iter().any(|&p| p != theme.selection.0), "dashed");
+    }
+
+    #[test]
     fn dragging_a_map_notes_thumb_scrolls_it() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
