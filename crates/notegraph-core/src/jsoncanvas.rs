@@ -37,9 +37,9 @@ use crate::settings::Values;
 /// Width of every node the layout places, in canvas units.
 pub const NODE_WIDTH: i64 = 400;
 /// Space between columns of nodes, in canvas units.
-pub const COLUMN_GAP: i64 = 200;
+pub const COLUMN_GAP: i64 = 240;
 /// Space between nodes one above another, in canvas units.
-pub const ROW_GAP: i64 = 60;
+pub const ROW_GAP: i64 = 80;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
