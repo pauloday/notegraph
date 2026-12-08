@@ -296,13 +296,43 @@ impl GraphView {
     /// the zoom limits.
     pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
+        let crossing = (zoom >= OVERVIEW_ZOOM) != (self.zoom >= OVERVIEW_ZOOM);
+        // The overview places notes differently: crossing into or out of
+        // it keeps the note nearest `at` where it was against `at`, as a
+        // share of its frame, so zooming back returns to the same place.
+        let anchor = crossing.then(|| self.anchor(scene, at)).flatten();
         let ratio = zoom / self.zoom;
         self.origin = (
             at.0 - (at.0 - self.origin.0) * ratio,
             at.1 - (at.1 - self.origin.1) * ratio,
         );
         self.zoom = zoom;
+        if let Some((page, fx, fy)) = anchor {
+            if let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == page) {
+                let r = node.rect;
+                self.origin.0 += at.0 - (r.x + fx * r.w);
+                self.origin.1 += at.1 - (r.y + fy * r.h);
+            }
+        }
         self.keep_in_frame(scene);
+    }
+
+    /// The note nearest the screen point `at`, and where `at` is against
+    /// its frame, as shares of its width and height.
+    fn anchor(&self, scene: &Scene, at: (f32, f32)) -> Option<(NodeId, f32, f32)> {
+        let gap = |r: &Rect| {
+            let dx = (r.x - at.0).max(at.0 - r.right()).max(0.0);
+            let dy = (r.y - at.1).max(at.1 - (r.y + r.h)).max(0.0);
+            dx.hypot(dy)
+        };
+        let node = self
+            .nodes(scene)
+            .into_iter()
+            .min_by(|a, b| gap(&a.rect).total_cmp(&gap(&b.rect)))?;
+        let r = node.rect;
+        let fx = (at.0 - r.x) / r.w.max(1.0);
+        let fy = (at.1 - r.y) / r.h.max(1.0);
+        Some((node.page, fx, fy))
     }
 
     /// Every note's frame on screen, as tall as the text it shows.
