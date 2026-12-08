@@ -1,7 +1,7 @@
 [package]
 name = "notegraph-gui"
 version = "0.1.0"
-description = "Software-rendered Wayland frontend for notegraph (winit + softbuffer)"
+description = "Wayland frontend for notegraph (winit + softbuffer, optional OpenGL)"
 edition.workspace = true
 repository.workspace = true
 
@@ -22,3 +22,9 @@ ab_glyph = "0.2"
 fontconfig = { version = "0.11", features = ["dlopen"] }
 # Wayland clipboard for paste.
 smithay-clipboard = "=0.7.2"
+# Optional GPU rendering (the `gpu_rendering` setting, off by default):
+# an EGL context on Wayland, with libEGL and the GL library loaded at
+# runtime and only when the setting is on, so software rendering loads
+# nothing extra.
+glutin = { version = "0.32", default-features = false, features = ["egl", "wayland"] }
+glow = "0.16"

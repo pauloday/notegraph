@@ -313,6 +313,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dotted lines beside a gutter mark.
+  - `gpu_rendering` (`true` or `false`, default `false`): draw with the
+    GPU (OpenGL ES 2.0 through EGL) instead of the CPU. Like every setting
+    it is saved in the notes file (or the defaults). The renderer is
+    chosen once, when the window opens, so whenever the setting in effect
+    changes (switched in either settings view, reset, or by opening a file
+    that sets it differently) the app saves, closes its window and starts
+    again in place on the same file. If the GPU cannot be used the app
+    draws on the CPU and says why in the status line. See "GPU rendering".
   - Eight colors (`#rrggbb` or `#rgb`), each with a swatch at the start
     of its line that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
@@ -415,12 +423,39 @@ follows the desktop's font settings itself:
   color channel is blended separately. Vertical layouts fall back to
   grayscale.
 
+## GPU rendering (optional, off by default)
+
+Software rendering stays the default and the reference. With
+`gpu_rendering` on, the same drawing code runs against a `Canvas` that
+records its draws instead of writing pixels (`canvas::Recording`), and
+`gpu.rs` replays the recording with OpenGL:
+
+- **Recording.** Rectangles are kept as clipped quads. Glyph masks are
+  packed, once per distinct mask per frame, into one RGBA coverage atlas
+  (1024 pixels wide, shelf-packed), so a frame is one texture upload and
+  a few draw calls. `clear` drops everything recorded before it.
+- **Blending.** Each color channel blends through its own coverage
+  (`dst * (1 - m) + color * m`), as on the CPU, which subpixel text
+  needs. GLES 2.0 has no per-channel alpha, so each run of glyphs is drawn
+  twice: once with `ZERO, ONE_MINUS_SRC_COLOR` to darken by the coverage,
+  once with `ONE, ONE` to add the color. A test replays a recording with
+  these formulas and checks it matches CPU drawing to within one level.
+- **Footprint.** glutin (EGL only) and glow add ~100 KB to the binary and
+  no build-time or link-time system libraries: libEGL and the GL driver
+  are loaded at runtime, and only when the setting is on, so the CPU path
+  costs nothing more at runtime. With it on, the GPU driver stack is
+  loaded and RAM use rises well past the < 10 MB target; that is the
+  trade the user opts into.
+- **Swapping.** Buffers swap without waiting for vsync so the event loop
+  never blocks on the compositor.
+
 ## Technology
 
 **Chosen stack: Rust + winit + softbuffer (hand-rolled rendering)** —
 option 3 in `docs/TECH_OPTIONS.md`, which lists the evaluated options and
 the measurements behind the choice. Low RAM is the deciding factor;
-GPU-based toolkits are ruled out.
+GPU-based toolkits are ruled out. GPU rendering exists only as an opt-in
+setting (see "GPU rendering") on top of the CPU renderer.
 
 ## Display server: Wayland only (for now)
 

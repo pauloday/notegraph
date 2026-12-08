@@ -1,5 +1,6 @@
 //! notegraph desktop frontend: winit for windowing and input, softbuffer to
-//! present a CPU-drawn framebuffer. No GPU, no widget toolkit.
+//! present a CPU-drawn framebuffer (or, when the `gpu_rendering` setting
+//! is on, OpenGL to draw it). No widget toolkit.
 //!
 //! Usage: `notegraph [FILE]`. Notes are kept in FILE (a JSON Canvas file),
 //! by default `$XDG_DATA_HOME/notegraph/notes.canvas`.
@@ -10,6 +11,7 @@ mod canvas;
 mod dialog;
 mod editor;
 mod fonts;
+mod gpu;
 mod keymap;
 mod link;
 mod outline;
@@ -19,8 +21,9 @@ mod storage;
 mod text;
 mod view;
 
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use winit::event_loop::EventLoop;
 
@@ -63,5 +66,11 @@ fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let mut app = App::new(proxy, path, file)?;
     event_loop.run_app(&mut app)?;
+    if let Some(path) = app.restart_path() {
+        // The renderer setting changed: start again in place, on the same
+        // file. The window is closed and the file saved by now.
+        let exe = std::env::current_exe()?;
+        return Err(Command::new(exe).arg(path).exec().into());
+    }
     Ok(())
 }

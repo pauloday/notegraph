@@ -25,6 +25,7 @@ pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
 pub const BORDER_WIDTH: &str = "border_width";
+pub const GPU_RENDERING: &str = "gpu_rendering";
 
 /// Border widths outside this range are ignored.
 pub const BORDER_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
@@ -200,6 +201,12 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
              pixels, 1 to 8.\n",
         ),
+        (
+            GPU_RENDERING,
+            Kind::Bool,
+            "Draw with the GPU (OpenGL) instead of the CPU. Uses more memory.\n\
+             Switching it restarts the app; click the line to switch it.\n",
+        ),
     ];
     let colors = COLORS.iter().enumerate().map(|(i, key)| {
         let comment = if i == 0 { COLORS_COMMENT } else { "" };
@@ -227,6 +234,7 @@ fn default_value(name: &str) -> String {
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
+        GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
             let mut theme = defaults.theme;
             COLORS
@@ -455,6 +463,9 @@ pub struct Settings {
     pub dim_others: bool,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
+    /// Draw with the GPU instead of the CPU. The frontend reads this once
+    /// at start; a change takes a restart.
+    pub gpu_rendering: bool,
     pub theme: Theme,
 }
 
@@ -471,6 +482,7 @@ impl Default for Settings {
             },
             dim_others: true,
             border_width: 2.0,
+            gpu_rendering: false,
             theme: Theme::default(),
         }
     }
@@ -516,6 +528,11 @@ impl Settings {
                 DIM_OTHERS => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.dim_others = on;
+                    }
+                }
+                GPU_RENDERING => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.gpu_rendering = on;
                     }
                 }
                 BORDER_WIDTH => {
@@ -974,6 +991,20 @@ mod tests {
         let junk = default_settings(Scope::File).replace("dim_others: true", "dim_others: yes");
         assert!(parse(&junk).dim_others, "anything else is ignored");
         assert!(!Kind::Bool.is_typed());
+    }
+
+    #[test]
+    fn gpu_rendering_is_off_by_default_and_saved_with_the_file() {
+        let text = default_settings(Scope::File);
+        assert!(text.contains("\ngpu_rendering: false\n"));
+        assert!(!parse(&text).gpu_rendering);
+        let on = text.replace("gpu_rendering: false", "gpu_rendering: true");
+        assert!(parse(&on).gpu_rendering);
+        let mut values = Values::new();
+        store(&on, &mut values, &Values::new());
+        assert_eq!(values.get(GPU_RENDERING), Some(&Value::Bool(true)));
+        assert!(Settings::from_values(&values, &Values::new()).gpu_rendering);
+        assert_eq!(kind_of(GPU_RENDERING), Some(Kind::Bool));
     }
 
     fn at(text: &mut SettingsText, line: usize, col: usize) -> bool {
