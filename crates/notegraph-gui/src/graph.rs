@@ -740,7 +740,7 @@ impl GraphView {
         let mut used: Vec<Backdrop<BackdropKey>> = Vec::new();
         let (width, height) = canvas.size();
         for (id, rect) in rects {
-            let Some(group) = scene.document.groups().iter().find(|g| g.id == *id) else {
+            let Some(group) = scene.document.group(id) else {
                 continue;
             };
             let Some(wallpaper) = scene.group_background(group) else {
@@ -1149,11 +1149,19 @@ impl GraphView {
         // Groups under everything else, filled with their own backgrounds
         // and framed in their color.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
+        // A label's tab stands above its box, so may show without it.
+        let tab = tm.info_grid().line_height() + 2.0 * tm.px(MAP_LABEL_PAD);
         for (id, rect) in &groups {
-            if rect.intersect(&window).w <= 0.0 || rect.intersect(&window).h <= 0.0 {
+            let shown = Rect {
+                y: rect.y - tab,
+                h: rect.h + tab,
+                ..*rect
+            }
+            .intersect(&window);
+            if shown.w <= 0.0 || shown.h <= 0.0 {
                 continue;
             }
-            let group = scene.document.groups().iter().find(|g| g.id == *id);
+            let group = scene.document.group(id);
             let color = group
                 .and_then(|g| scene.group_color(g))
                 .and_then(|c| theme.canvas_color(c))
@@ -1293,6 +1301,12 @@ fn draw_group_label(
     let grid = tm.info_grid();
     let pad = tm.px(MAP_LABEL_PAD);
     let fits = ((rect.w - 2.0 * pad) / grid.advance()).floor().max(0.0) as usize;
+    // One line: a label from another app may have line breaks or tabs.
+    let label: String = label
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let label = label.trim();
     let text: String = if label.chars().count() > fits {
         let kept = label.chars().take(fits.saturating_sub(1));
         kept.chain((fits > 0).then_some('…')).collect()

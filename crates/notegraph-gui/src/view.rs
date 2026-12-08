@@ -4257,6 +4257,33 @@ mod tests {
         };
         assert!(!only(&pixels, scene.width, inside, surface), "stippled");
         assert!(only(&pixels, scene.width, below, surface), "not beyond");
+        // Its box just below the window, its tab still shows. A label
+        // with a line break from another app is drawn on one line.
+        let mut broken = doc.clone();
+        broken.set_group_label(&id, Some("Pl\nans".into()));
+        let short = Scene {
+            document: &broken,
+            height: rect.y - 2.0,
+            ..scene
+        };
+        let (w, h) = (short.width as usize, short.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &short,
+            &Editing::default(),
+        );
+        let band = Rect {
+            x: rect.x,
+            y: rect.y - 20.0,
+            w: 60.0,
+            h: 18.0,
+        };
+        assert!(
+            any_in(&pixels, short.width, band, theme.background.0),
+            "tab"
+        );
     }
 
     /// How long the map takes to draw a frame of 500 notes, at full size,

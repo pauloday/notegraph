@@ -40,10 +40,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
   the fontconfig `monospace` font (bold for titles), and smithay-clipboard
   reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
-  glyph-mask blending), `text` (font loading, glyph cache), `view` (column
-  layout, painting and hit testing; no winit types), `keymap` (winit keys →
-  commands), `blink`, `storage` (file location, atomic saves) and `app`
-  (event loop).
+  glyph-mask blending, tiles; or a recording for the GPU), `text` (font
+  loading, glyph cache), `fonts` (fontconfig lookup), `editor` (the text
+  editor shared by notes and settings), `view` (column layout, painting
+  and hit testing; no winit types), `outline` (the surface's outline),
+  `link` (text links), `overlay` (right-click menu, pickers, dialogs),
+  `help`, `settings_view`, `graph` (the map), `backdrop` (the map's
+  cached background tiles), `wallpaper` (its textures), `gpu` (optional
+  OpenGL replay), `keymap` (winit keys → commands), `blink`, `dialog` (the
+  desktop's file chooser), `storage` (file location, atomic saves) and
+  `app` (event loop, input routing, menus, autosave; split into
+  `app/*` by area).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `workspace`
@@ -118,8 +125,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Node `x`/`y` coordinates are computed on every save: pages form a
   left-to-right tree along links (linked pages one column to the
   right, starting level with their source), unlinked pages start new trees
-  below. There is no
-  drag-and-drop editor (a node viewer may come later).
+  below, until notes are arranged by hand on the map's overview grid
+  (see *Moving notes*), when their grid cells place them instead.
 
 ## UI behavior (GUI)
 
@@ -877,6 +884,5 @@ section says otherwise.
 
 ## Out of scope for v1
 
-- Node graph viewer / drag-and-drop canvas editor.
 - Images and math rendering (must remain possible architecturally).
 - TUI (architecture must make it trivial; implementation comes after GUI).

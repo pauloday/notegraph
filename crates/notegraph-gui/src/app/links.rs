@@ -69,7 +69,7 @@ impl App {
         let document = &self.file.document;
         ColorChoices {
             group: group
-                .and_then(|id| document.groups().iter().find(|g| g.id == *id))
+                .and_then(|id| document.group(id))
                 .map(|g| g.color.clone()),
             note: page
                 .and_then(|id| document.page(id))
@@ -207,29 +207,21 @@ impl App {
                 let Some(group) = self.menu_group.take() else {
                     return;
                 };
-                let current = self.file.document.groups().iter().find(|g| g.id == group);
+                let current = self.file.document.group(&group);
                 let current = current
                     .and_then(|g| g.background)
                     .map_or_else(String::new, |w| w.name());
                 let picker = super::settings_mode::group_background_picker(&current);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::GroupWallpaper(group),
-                };
-                self.blink.restart(now);
+                self.open_picker(picker, Purpose::GroupWallpaper(group), now);
             }
             MenuAction::GroupLabel => {
                 let Some(group) = self.menu_group.take() else {
                     return;
                 };
-                let current = self.file.document.groups().iter().find(|g| g.id == group);
+                let current = self.file.document.group(&group);
                 let current = current.and_then(|g| g.label.clone()).unwrap_or_default();
                 let picker = super::settings_mode::group_label_picker(&current);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::GroupLabel(group),
-                };
-                self.blink.restart(now);
+                self.open_picker(picker, Purpose::GroupLabel(group), now);
             }
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
@@ -245,20 +237,12 @@ impl App {
             MenuAction::Background => {
                 let current = self.settings.wallpaper.name();
                 let picker = super::settings_mode::background_picker(&current);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::Wallpaper,
-                };
-                self.blink.restart(now);
+                self.open_picker(picker, Purpose::Wallpaper, now);
             }
             MenuAction::Index if self.map.is_some() => {
                 let picker =
                     self.note_picker("type a title to find a note on the map", None, false);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::Centre,
-                };
-                self.blink.restart(now);
+                self.open_picker(picker, Purpose::Centre, now);
             }
             MenuAction::Map => {
                 self.mode = Mode::Graph(GraphView::new(&self.scene()));
@@ -284,11 +268,7 @@ impl App {
                 let primary = self.workspace.primary().cloned();
                 let picker =
                     self.note_picker("type a title to open a note", primary.as_ref(), false);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::Open,
-                };
-                self.blink.restart(now);
+                self.open_picker(picker, Purpose::Open, now);
             }
             MenuAction::DeleteNote => {
                 if let Some(page) = page {
@@ -361,12 +341,17 @@ impl App {
         let picker = self
             .note_picker(ADD_LINK_HINT, Some(&primary), true)
             .with_new_text("Enter makes a new note");
+        self.open_picker(picker, Purpose::Link((primary, line)), now);
+        self.request_redraw();
+    }
+
+    /// Shows `picker` over the window, for `purpose`, its cursor visible.
+    fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
         self.mode = Mode::PickNote {
             picker: Box::new(picker),
-            purpose: Purpose::Link((primary, line)),
+            purpose,
         };
         self.blink.restart(now);
-        self.request_redraw();
     }
 
     /// A note was chosen in a note picker: a listed one, or a new title.

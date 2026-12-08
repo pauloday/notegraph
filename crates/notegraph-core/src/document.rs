@@ -96,6 +96,11 @@ impl Document {
         self.groups.len() != before
     }
 
+    /// Group `id`, if there is one.
+    pub fn group(&self, id: &NodeId) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == *id)
+    }
+
     /// Gives group `id` its own background, or the map's (`None`).
     pub fn set_group_background(&mut self, id: &NodeId, background: Option<Wallpaper>) {
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
@@ -391,7 +396,8 @@ mod tests {
         let cell = crate::grid::Cell { col: 0, row: 0 };
         doc.add_group(Group::new(id.clone(), cell, cell));
         doc.set_group_label(&id, Some("Plans".into()));
-        assert_eq!(doc.groups()[0].label.as_deref(), Some("Plans"));
+        assert_eq!(doc.group(&id).unwrap().label.as_deref(), Some("Plans"));
+        assert!(doc.group(&NodeId::from("other")).is_none());
         doc.set_group_label(&id, Some("  ".into()));
         assert_eq!(doc.groups()[0].label, None);
     }

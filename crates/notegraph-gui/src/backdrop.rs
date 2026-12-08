@@ -162,9 +162,12 @@ impl<K: PartialEq> Backdrop<K> {
         );
     }
 
-    /// The background `key` names, as [`Backdrop::draw`] covers the
-    /// canvas with it, only over the tiles that meet `area` (`x`, `y`,
-    /// width and height, on screen); the canvas's clip cuts it to shape.
+    /// Draws the background `key` names, its canvas origin at screen
+    /// position `origin`, over the tiles that meet `area` (`x`, `y`, width
+    /// and height, on screen); the canvas's clip cuts it to shape.
+    /// `paint(tile_canvas, origin)` draws the background onto a tile's
+    /// canvas with the canvas origin at `origin` in it; it is called only
+    /// for tiles not drawn before.
     pub fn draw_within(
         &mut self,
         canvas: &mut Canvas,
