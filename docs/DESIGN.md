@@ -264,7 +264,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   app refuses to start.
 - **Right-click menu** holds every command for now: a top row
   "+Note | Map | Index" (+Note makes an empty page, opened in the main
-  panel), Cut, Copy (the selection), Paste, Delete "title"…, Open…,
+  panel), Cut, Copy (the selection), Paste, then, with text selected, a
+  row "Create new note | Create new linked note" (a note titled with
+  the selection's words on one line, opened in the main panel ready to
+  type; the second also links it as a whole to the paragraph the
+  selection starts in; the selection is dropped, its text kept), Delete
+  "title"…, Open…,
   Help, Settings (Settings is last in
   every right-click menu). Above Delete, a row
   "Note: none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
