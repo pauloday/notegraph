@@ -519,8 +519,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
-  notes are and never rearranges them; in the overview, below, as tall
-  as its title there), one
+  notes are and never rearranges them; compact, below, halfway down to
+  its title's height; in the overview, as tall as its title there), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
@@ -536,18 +536,25 @@ prompt, verbatim). This document summarizes the design derived from it.
     full size, down to 60%. Past that the text keeps that size and notes
     narrow and show less — the whole title (wrapped), then the first
     rows of each paragraph cut with a `…`, leaving empty paragraphs out.
-    Just past 60% a paragraph keeps up to six rows, and fewer the
-    further out, down to one at the overview zoom, so notes shorten
-    gradually. Text this size is larger against the canvas than at full
-    size, so a summary is cut off at the bottom of its slot rather than
-    reach the note below. Let the *fit zoom* be the one where a note is
-    as narrow as 12 columns, or as the longest word of any title after
-    its `# `; the *overview zoom* is 30% of the way from it up to 60%
-    (or the fit zoom of the overview's larger titles, if more). Below it
-    the map is a title overview, where notes will be moved around: each
+    Let the *fit zoom* be the one where a note is as narrow as 12
+    columns, or as the longest word of any title after its `# `. Just
+    past 60% a paragraph keeps up to six rows, and fewer the further
+    out, down to one at the *compact zoom*, 60% of the way from the fit
+    zoom up to 60%, so notes shorten gradually. Text this size is larger
+    against the canvas than at full size, so a note shows only the
+    paragraphs that end within its slot, leaving out the rest whole
+    (and is cut off at its slot should its title alone not fit). Below
+    the compact zoom notes are *compact*, a step between summaries and
+    the overview so their size never changes too much at once: the
+    title is drawn at the overview's larger size, a row of each
+    paragraph follows as far as fits, and each slot is halfway between
+    its full-size height and its title's, so notes move closer once.
+    Below the *overview zoom*, 30% of the way from the fit zoom up to
+    60% (or the fit zoom of the overview's larger titles, if more), the
+    map is a title overview, where notes will be moved around: each
     note shows only its title, 1.25 times the summaries' size, and its
     slot is as tall as that title box, so notes pack closely and are
-    rearranged once, on crossing into it. Its text shrinks with the
+    rearranged once more, on crossing into it. Its text shrinks with the
     canvas, so titles keep their wrapping and nothing moves while
     zooming within it, down to 4 logical pixels, which caps the zoom
     out; full size caps the zoom in. Smaller
