@@ -1636,7 +1636,8 @@ impl Screen {
                 .collect();
             let visible = section.body.intersect(&panel);
             if let Some(color) = note_color(scene, page) {
-                let rect = section.rect.intersect(&panel);
+                // Beside its body: the outline turns around its header.
+                let rect = section.body.intersect(&panel);
                 spans.push(EdgeSpan::note((rect.y, rect.bottom()), color));
             }
             let link = link_color(scene, section.shown.link);
@@ -2129,7 +2130,17 @@ impl Screen {
             } else {
                 return theme.border.0;
             };
-            let here = || spans.iter().filter(|s| y >= s.top && y < s.bottom);
+            // A note's color keeps to the straight edge beside it, short
+            // of the corners where the outline turns across.
+            let inset = |s: &EdgeSpan| match s.kind {
+                EdgeKind::Note => radius,
+                _ => 0.0,
+            };
+            let here = || {
+                spans
+                    .iter()
+                    .filter(move |s| y >= s.top + inset(s) && y < s.bottom - inset(s))
+            };
             let found = here().min_by_key(|s| s.rank());
             // Between dashes, the note's own edge shows.
             let note = here()
@@ -3906,6 +3917,35 @@ mod tests {
             EdgeKind::Linked,
             "dashes show over the note's edge"
         );
+    }
+
+    #[test]
+    fn a_sections_note_color_stays_off_the_outlines_corners() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&child).unwrap().set_color(Some("5".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let layout = scene.layout();
+        let section = screen.sections(&scene, &layout)[0].body;
+        let color = theme.canvas[4].0;
+        let radius = m.px(CORNER_RADIUS).round();
+        // The outline's right side of the gutter, and its turns across.
+        let x0 = (layout.gutter.x + layout.gutter.w / 2.0) as usize;
+        let x1 = section.x as usize + 4 * radius as usize;
+        let colored = |y: usize| (x0..x1).any(|x| pixels[y * scene.width as usize + x] == color);
+        let middle = (section.y + section.h / 2.0) as usize;
+        assert!(colored(middle), "the straight edge is colored");
+        let top = section.y as usize;
+        let ends = (top.saturating_sub(radius as usize * 2)..top + radius as usize)
+            .chain((section.bottom() - radius) as usize..(section.bottom() + radius) as usize);
+        for y in ends {
+            assert!(!colored(y), "row {y}: no color by the corners");
+        }
     }
 
     #[test]
