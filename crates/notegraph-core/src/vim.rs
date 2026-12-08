@@ -7,7 +7,7 @@
 //! editor stay the frontend's.
 //!
 //! Supported: `h j k l`, `w b e`, `0 ^ $`, `gg G`, counts, `i a I A o O`,
-//! `x X D C s`, `d c y` with a motion or doubled for the paragraph, `p P`,
+//! `x X D C s r`, `d c y` with a motion or doubled for the paragraph, `p P`,
 //! `u` and Ctrl+R, `v` with `y d x c`, and `/` or `?` searches (a small
 //! regex: `.`, `*`, `^`, `$`, `\` escapes; case-insensitive unless the
 //! pattern has a capital) repeated with `n` and `N`.
@@ -269,7 +269,7 @@ impl Vim {
             }
             Key::Char('n') => self.repeat_search(false),
             Key::Char('N') => self.repeat_search(true),
-            Key::Char(c @ ('d' | 'c' | 'y' | 'g')) => {
+            Key::Char(c @ ('d' | 'c' | 'y' | 'g' | 'r')) => {
                 self.count = n;
                 self.pending = Some(c);
                 Vec::new()
@@ -283,6 +283,12 @@ impl Vim {
     /// The key after `g` or an operator.
     fn second_key(&mut self, first: char, key: Key) -> Vec<Action> {
         let n = self.take_count();
+        if first == 'r' {
+            return match key {
+                Key::Char(c) => vec![edit(EditCommand::Replace(c, n))],
+                _ => Vec::new(),
+            };
+        }
         if first == 'g' {
             return match key {
                 Key::Char('g') => vec![moving(Motion::Start)],
@@ -549,6 +555,29 @@ mod tests {
 
     fn at(line: usize, col: usize) -> Cursor {
         Cursor { line, col }
+    }
+
+    #[test]
+    fn r_replaces_characters_under_the_cursor() {
+        let (buffer, vim, _) = typed("cat dog", "rb");
+        assert_eq!(
+            (buffer.text().as_str(), buffer.cursor()),
+            ("bat dog", at(0, 0))
+        );
+        assert_eq!(vim.mode(), Mode::Normal);
+        let (buffer, ..) = typed("cat dog", "w2rx");
+        assert_eq!(
+            (buffer.text().as_str(), buffer.cursor()),
+            ("cat xxg", at(0, 5))
+        );
+        // Too few characters left: nothing changes, as in vim.
+        let (buffer, ..) = typed("cat\ndog", "$4rx");
+        assert_eq!(buffer.text(), "cat\ndog");
+        // Esc cancels it; u undoes it in one step.
+        let (buffer, ..) = typed("cat", "r\u{1b}x");
+        assert_eq!(buffer.text(), "at");
+        let (buffer, ..) = typed("cat", "3rzu");
+        assert_eq!(buffer.text(), "cat");
     }
 
     #[test]

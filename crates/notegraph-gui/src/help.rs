@@ -44,7 +44,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         &[
             "h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).",
             "i a I A o O: insert; Esc back to normal.",
-            "x X, D C s, p P, u Ctrl+R: delete, change, put, undo, redo.",
+            "x X, D C s, r, p P, u Ctrl+R: delete, change, replace, put, undo, redo.",
             "d c y + motion, or dd cc yy: on whole paragraphs (3dd).",
             "v + motion, then y d c: select, copy, delete or change.",
             "/text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.",

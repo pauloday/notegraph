@@ -69,6 +69,10 @@ pub enum EditCommand {
     Undo,
     /// Reapplies the last undone edit.
     Redo,
+    /// Replaces this many characters from the cursor with copies of one,
+    /// leaving the cursor on the last; nothing when the paragraph has
+    /// fewer left (vim's `r`).
+    Replace(char, usize),
 }
 
 /// Undo steps kept per buffer.
@@ -540,6 +544,23 @@ impl TextBuffer {
                 });
             }
             EditCommand::NextCell | EditCommand::PreviousCell => {}
+            EditCommand::Replace(c, n) => {
+                let Cursor { line, col } = self.cursor;
+                if n == 0 || col + n > self.line_len(line) {
+                    return;
+                }
+                self.edit(None, |b| {
+                    b.delete_range(Cursor { line, col }, Cursor { line, col: col + n });
+                    b.anchor = None;
+                    b.place(Cursor { line, col });
+                    b.insert_inline(&c.to_string().repeat(n));
+                    b.place(Cursor {
+                        line,
+                        col: col + n - 1,
+                    });
+                    then(b);
+                });
+            }
             EditCommand::Undo => {
                 self.undo();
             }
