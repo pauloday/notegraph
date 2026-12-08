@@ -276,8 +276,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   preset, or none; the current one is framed or bracketed), and a "Link:"
   row the link of the section (or label) under the pointer, or the
   expanded one. A note's color is the edge of the outline beside it:
-  the main panel's side of the gutter, and each section's side (the
-  expanded note's while one is). A link's color takes the place of
+  the main panel's side of the gutter, and each section's side beside
+  its body (the expanded note's while one is), only where the edge runs
+  straight: it stops a corner radius short of where the outline turns. A link's color takes the place of
   `info` in the dashes beside its linked paragraphs; the selected
   paragraph and a hovered gutter mark still dash in the selection. Colors are saved as
   JSON Canvas `color` fields on nodes and edges (`"1"` to `"6"`, or a
