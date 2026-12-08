@@ -109,6 +109,11 @@ enum Purpose {
     Centre,
     /// Make the chosen wallpaper the map's background.
     Wallpaper,
+    /// Make the chosen wallpaper (empty: the map's) this group's
+    /// background.
+    GroupWallpaper(NodeId),
+    /// Name this group the typed text.
+    GroupLabel(NodeId),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -1756,6 +1761,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
+        group_background: previewed_group_wallpaper(parts.mode),
     }
 }
 
@@ -1772,6 +1778,24 @@ fn previewed_wallpaper(mode: &Mode) -> Option<Wallpaper> {
             .or_else(|| Wallpaper::parse(picker.text())),
         _ => None,
     }
+}
+
+/// The group background hovered or selected in its picker, previewed in
+/// the group behind it: the group and its background (`None`, the map's).
+fn previewed_group_wallpaper(mode: &Mode) -> Option<(&NodeId, Option<Wallpaper>)> {
+    let Mode::PickNote {
+        picker,
+        purpose: Purpose::GroupWallpaper(group),
+    } = mode
+    else {
+        return None;
+    };
+    let wallpaper = match picker.previewed() {
+        Some(name) if name.is_empty() => None,
+        Some(name) => Some(Wallpaper::parse(&name)?),
+        None => Some(Wallpaper::parse(picker.text())?),
+    };
+    Some((group, wallpaper))
 }
 
 /// The note size hovered in the map's menu, previewed on the map
@@ -2049,6 +2073,32 @@ mod tests {
     use super::*;
     use crate::overlay::ColorChoices;
     use crate::view::FONT_SIZE;
+
+    #[test]
+    fn a_groups_background_picker_previews_its_choice_in_the_group() {
+        use settings_mode::{group_background_picker, group_label_picker};
+        let group = NodeId::from("g");
+        let mode = |current: &str| Mode::PickNote {
+            picker: Box::new(group_background_picker(current)),
+            purpose: Purpose::GroupWallpaper(group.clone()),
+        };
+        assert_eq!(
+            previewed_group_wallpaper(&mode("marble")),
+            Some((&group, Some(Wallpaper::Marble)))
+        );
+        // The first entry is the map's own background.
+        let same = mode("");
+        let Mode::PickNote { picker, .. } = &same else {
+            unreachable!()
+        };
+        assert_eq!(picker.text(), settings_mode::GROUP_SAME_AS_MAP);
+        assert_eq!(picker.pick(), Some(Choice::Item(String::new())));
+        assert_eq!(previewed_group_wallpaper(&same), Some((&group, None)));
+        // A group's name is typed over its old one.
+        let picker = group_label_picker("Plans");
+        assert_eq!(picker.text(), "Plans");
+        assert_eq!(picker.pick(), Some(Choice::New("Plans".into())));
+    }
 
     #[test]
     fn a_hovered_note_size_in_the_map_menu_is_previewed() {

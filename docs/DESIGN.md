@@ -81,8 +81,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter
     of each gap to spare (60 across, 20 down), and read back as the
-    cells they wrap; their `color` is theirs, other fields (`label`,
-    `background`, ...) are kept. Without a `notegraph.grid`, groups are
+    cells they wrap; their `color` and `label` (the name shown above
+    the box) are theirs, and so is `notegraphBackground`, a background
+    of their own (a name `settings_bg` takes; absent: the map's); other
+    fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
     kept as they are and not shown.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
@@ -649,8 +651,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     whose choice is centred in the view; +Group draws a group (below).
     Then, on a note or label, the
     color rows of the editor's menu for it; on a group's background
-    (inside its box, off any note) a "Group:" color row and "Delete
-    group", which removes the box and never its notes; and on a note
+    (inside its box, off any note) a "Group:" color row, "Group
+    name…" (a picker to type its label into; empty clears it), "Group
+    background…" (the backgrounds picker, led by "same as the map",
+    the hovered or typed one shown in the group until chosen) and
+    "Delete group", which removes the box and never its notes; and on a note
     "Delete "title"…" (confirmed in a dialog over the map); on the
     background, a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
@@ -673,6 +678,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     a right-click or a click outside the overview gives up. Adding a
     group fixes every note's cell, as moving one does, so the box keeps
     round the same notes; groups move with the grid when it shifts.
+    A group with a background of its own is filled with it inside its
+    frame, from tiles kept between frames like the map's (one set per
+    background shown, dropped when no group shows it). A group's label
+    sits on a tab on top of its frame at the left, drawn like a link's
+    label (framed in the group's color, the text in `info_font`), cut
+    short with an ellipsis at the box's width.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is

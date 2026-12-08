@@ -377,6 +377,32 @@ impl App {
 
 /// The list of map backgrounds, `current` selected: the textures and the
 /// plainest colors, or any color typed by name or code.
+/// The background picker for inside a group, whose `current` one is
+/// its own or, empty, the map's.
+pub(super) fn group_background_picker(current: &str) -> Picker {
+    let same = PickItem {
+        label: GROUP_SAME_AS_MAP.to_owned(),
+        value: String::new(),
+    };
+    let items = std::iter::once(same)
+        .chain(Wallpaper::NAMES.iter().map(|n| PickItem::plain(*n)))
+        .collect();
+    let hint = "choose the group's background, or type a color's name or #rrggbb";
+    Picker::new(hint, items, true, "")
+        .with_new_text("Enter uses")
+        .with_value(current)
+}
+
+/// The group background picker's entry for the map's own background.
+pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
+
+/// A picker for typing group's name, `current` to start with.
+pub(super) fn group_label_picker(current: &str) -> Picker {
+    Picker::new("name the group (empty: no name)", Vec::new(), true, "")
+        .with_new_text("Enter names it")
+        .with_text(current)
+}
+
 pub(super) fn background_picker(current: &str) -> Picker {
     let items = Wallpaper::NAMES
         .iter()

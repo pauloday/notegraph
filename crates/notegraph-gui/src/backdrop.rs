@@ -132,10 +132,16 @@ impl<K> Default for Backdrop<K> {
 }
 
 impl<K: PartialEq> Backdrop<K> {
+    /// The key of the background drawn last, if any.
+    pub fn key(&self) -> Option<&K> {
+        self.key.as_ref()
+    }
+
     /// Covers `canvas` with the background `key` names, its canvas origin
     /// at screen position `origin`. `paint(tile_canvas, origin)` draws the
     /// background onto a tile's canvas with the canvas origin at `origin`
     /// in it; it is called only for tiles not drawn before.
+    #[cfg(test)]
     pub fn draw(
         &mut self,
         canvas: &mut Canvas,
@@ -143,16 +149,48 @@ impl<K: PartialEq> Backdrop<K> {
         origin: (i32, i32),
         paint: impl Fn(&mut Canvas, (i32, i32)) + Sync,
     ) {
+        let (width, height) = canvas.size();
+        self.draw_within(
+            canvas,
+            key,
+            origin,
+            (0, 0, width as i32, height as i32),
+            paint,
+        );
+    }
+
+    /// The background `key` names, as [`Backdrop::draw`] covers the
+    /// canvas with it, only over the tiles that meet `area` (`x`, `y`,
+    /// width and height, on screen); the canvas's clip cuts it to shape.
+    pub fn draw_within(
+        &mut self,
+        canvas: &mut Canvas,
+        key: K,
+        origin: (i32, i32),
+        (ax, ay, aw, ah): (i32, i32, i32, i32),
+        paint: impl Fn(&mut Canvas, (i32, i32)) + Sync,
+    ) {
         if self.key.as_ref() != Some(&key) {
             self.tiles.clear();
             self.key = Some(key);
         }
         let (width, height) = canvas.size();
-        let ((x0, x1), (y0, y1)) = (tile_range(origin.0, width), tile_range(origin.1, height));
+        let ((vx0, vx1), (vy0, vy1)) = (tile_range(origin.0, width), tile_range(origin.1, height));
         // Tiles out of view, beyond a tile's margin, are dropped.
         self.tiles.retain(|&(tx, ty), _| {
-            (x0 - 1..=x1 + 1).contains(&tx) && (y0 - 1..=y1 + 1).contains(&ty)
+            (vx0 - 1..=vx1 + 1).contains(&tx) && (vy0 - 1..=vy1 + 1).contains(&ty)
         });
+        let span = |from: i32, length: i32, origin: i32, first: i64, last: i64| {
+            let size = TILE as i64;
+            let start = (i64::from(from) - i64::from(origin)).div_euclid(size);
+            let end = (i64::from(from + length.max(1)) - 1 - i64::from(origin)).div_euclid(size);
+            (start.max(first), end.min(last))
+        };
+        let (x0, x1) = span(ax, aw, origin.0, vx0, vx1);
+        let (y0, y1) = span(ay, ah, origin.1, vy0, vy1);
+        if aw <= 0 || ah <= 0 || x0 > x1 || y0 > y1 {
+            return;
+        }
         let missing: Vec<(i64, i64)> = (y0..=y1)
             .flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)))
             .filter(|at| !self.tiles.contains_key(at))

@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use notegraph_core::settings::{NOTE_HEIGHT, NOTE_WIDTH};
+use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::window::CursorIcon;
@@ -203,6 +203,34 @@ impl App {
                     self.changed(now);
                 }
             }
+            MenuAction::GroupBackground => {
+                let Some(group) = self.menu_group.take() else {
+                    return;
+                };
+                let current = self.file.document.groups().iter().find(|g| g.id == group);
+                let current = current
+                    .and_then(|g| g.background)
+                    .map_or_else(String::new, |w| w.name());
+                let picker = super::settings_mode::group_background_picker(&current);
+                self.mode = Mode::PickNote {
+                    picker: Box::new(picker),
+                    purpose: Purpose::GroupWallpaper(group),
+                };
+                self.blink.restart(now);
+            }
+            MenuAction::GroupLabel => {
+                let Some(group) = self.menu_group.take() else {
+                    return;
+                };
+                let current = self.file.document.groups().iter().find(|g| g.id == group);
+                let current = current.and_then(|g| g.label.clone()).unwrap_or_default();
+                let picker = super::settings_mode::group_label_picker(&current);
+                self.mode = Mode::PickNote {
+                    picker: Box::new(picker),
+                    purpose: Purpose::GroupLabel(group),
+                };
+                self.blink.restart(now);
+            }
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.remove_group(&group);
@@ -347,6 +375,18 @@ impl App {
             (Purpose::Wallpaper, Choice::Item(name) | Choice::New(name)) => {
                 self.set_wallpaper(&name)
             }
+            (Purpose::GroupWallpaper(group), Choice::Item(name) | Choice::New(name)) => {
+                let wallpaper = Wallpaper::parse(&name);
+                if wallpaper.is_some() || name.is_empty() {
+                    self.file.document.set_group_background(&group, wallpaper);
+                    self.changed(now);
+                }
+            }
+            (Purpose::GroupLabel(group), choice) => {
+                let label = choice.into_text();
+                self.file.document.set_group_label(&group, Some(label));
+                self.changed(now);
+            }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -362,7 +402,7 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper => {}
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::GroupLabel(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),

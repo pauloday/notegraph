@@ -199,8 +199,14 @@ pub struct BackdropKey {
     shift: (i64, i64),
 }
 
-/// The map's background tiles, kept between frames.
-pub type MapBackdrop = Backdrop<BackdropKey>;
+/// The map's background tiles, kept between frames, and those of the
+/// backgrounds groups have of their own.
+#[derive(Debug, Default)]
+pub struct MapBackdrop {
+    map: Backdrop<BackdropKey>,
+    /// One per background shown inside a group, dropped when none is.
+    groups: Vec<Backdrop<BackdropKey>>,
+}
 
 /// What a click in the canvas view lands on.
 #[derive(Debug, Clone, PartialEq)]
@@ -701,19 +707,101 @@ impl GraphView {
         scene: &Scene,
         kept: Option<&RefCell<MapBackdrop>>,
     ) {
-        let (m, theme) = (scene.metrics, scene.theme);
         if let Wallpaper::Solid(fill) = scene.wallpaper {
-            return canvas.clear(fill.color(theme).0);
+            return canvas.clear(fill.color(scene.theme).0);
         }
-        let key = BackdropKey {
-            wallpaper: scene.wallpaper,
-            theme: *theme,
-            scale: m.px(1.0),
+        let mut fresh = Backdrop::default();
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let backdrop = kept.as_deref_mut().map_or(&mut fresh, |k| &mut k.map);
+        let (w, h) = canvas.size();
+        self.draw_wallpaper(
+            canvas,
+            scene,
+            scene.wallpaper,
+            backdrop,
+            (0, 0, w as i32, h as i32),
+        );
+    }
+
+    /// Fills each group's box in `rects` that has a background of its
+    /// own with it, inside its frame (`bw` thick), from `kept`'s tiles.
+    fn draw_group_backdrops(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        (rects, bw): (&[(NodeId, Rect)], f32),
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let mut spare = kept
+            .as_deref_mut()
+            .map(|k| std::mem::take(&mut k.groups))
+            .unwrap_or_default();
+        let mut used: Vec<Backdrop<BackdropKey>> = Vec::new();
+        let (width, height) = canvas.size();
+        for (id, rect) in rects {
+            let Some(group) = scene.document.groups().iter().find(|g| g.id == *id) else {
+                continue;
+            };
+            let Some(wallpaper) = scene.group_background(group) else {
+                continue;
+            };
+            let x0 = (rect.x + bw).round().max(0.0) as i32;
+            let y0 = (rect.y + bw).round().max(0.0) as i32;
+            let x1 = ((rect.x + rect.w - bw).round() as i32).min(width as i32);
+            let y1 = ((rect.y + rect.h - bw).round() as i32).min(height as i32);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let area = (x0, y0, x1 - x0, y1 - y0);
+            if let Wallpaper::Solid(fill) = wallpaper {
+                canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
+                continue;
+            }
+            let key = self.backdrop_key(scene, wallpaper);
+            let same = |b: &Backdrop<BackdropKey>| b.key() == Some(&key);
+            let at = match used.iter().position(same) {
+                Some(at) => at,
+                None => {
+                    let reused = spare.iter().position(same).map(|at| spare.swap_remove(at));
+                    used.push(reused.unwrap_or_default());
+                    used.len() - 1
+                }
+            };
+            canvas.set_clip(area.0, area.1, area.2, area.3);
+            self.draw_wallpaper(canvas, scene, wallpaper, &mut used[at], area);
+            canvas.reset_clip();
+        }
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.groups = used;
+        }
+    }
+
+    /// What decides how `wallpaper` looks on the map as it is now.
+    fn backdrop_key(&self, scene: &Scene, wallpaper: Wallpaper) -> BackdropKey {
+        BackdropKey {
+            wallpaper,
+            theme: *scene.theme,
+            scale: scene.metrics.px(1.0),
             shift: self.pattern_shift(),
-        };
+        }
+    }
+
+    /// Draws the stipple or texture `wallpaper`, fixed to the canvas,
+    /// over `area` (on screen) from `backdrop`'s tiles.
+    fn draw_wallpaper(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        wallpaper: Wallpaper,
+        backdrop: &mut Backdrop<BackdropKey>,
+        area: (i32, i32, i32, i32),
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let key = self.backdrop_key(scene, wallpaper);
         let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
         // Painted on several threads at once: only plain data is shared.
-        let (wallpaper, shift) = (scene.wallpaper, key.shift);
+        let shift = key.shift;
         let paint = |tile: &mut Canvas, origin: (i32, i32)| {
             tile.clear(theme.surface.0);
             match wallpaper {
@@ -726,10 +814,7 @@ impl GraphView {
                 }
             }
         };
-        let mut fresh = MapBackdrop::default();
-        let mut kept = kept.map(RefCell::borrow_mut);
-        let backdrop = kept.as_deref_mut().unwrap_or(&mut fresh);
-        backdrop.draw(canvas, key.clone(), origin, paint);
+        backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
     /// The overview's grid while `moving` (a note and how far it has been
@@ -1061,21 +1146,23 @@ impl GraphView {
             .and_then(|r| self.cells_within(scene, &nodes, &r));
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        // Groups under everything else, framed in their color.
+        // Groups under everything else, filled with their own backgrounds
+        // and framed in their color.
+        self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
         for (id, rect) in &groups {
             if rect.intersect(&window).w <= 0.0 || rect.intersect(&window).h <= 0.0 {
                 continue;
             }
-            let color = scene
-                .document
-                .groups()
-                .iter()
-                .find(|g| g.id == *id)
+            let group = scene.document.groups().iter().find(|g| g.id == *id);
+            let color = group
                 .and_then(|g| scene.group_color(g))
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             canvas.stroke_rect(x, y, w, h, bw as i32, color);
+            if let Some(label) = group.and_then(|g| g.label.as_deref()) {
+                draw_group_label(canvas, fonts, (&tm, theme), (label, rect, bw), color);
+            }
         }
         if overview {
             if let (Some(offset), Some(note)) = (editing.moving, editing.note) {
@@ -1191,6 +1278,55 @@ impl GraphView {
             }
         }
     }
+}
+
+/// A group's `label` on a tab resting on its box's frame (`bw` thick)
+/// at the left, framed in the box's `color` like a link's label, cut
+/// short with an ellipsis to the box's width.
+fn draw_group_label(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    (tm, theme): (&Metrics, &Theme),
+    (label, rect, bw): (&str, &Rect, f32),
+    color: Rgb,
+) {
+    let grid = tm.info_grid();
+    let pad = tm.px(MAP_LABEL_PAD);
+    let fits = ((rect.w - 2.0 * pad) / grid.advance()).floor().max(0.0) as usize;
+    let text: String = if label.chars().count() > fits {
+        let kept = label.chars().take(fits.saturating_sub(1));
+        kept.chain((fits > 0).then_some('…')).collect()
+    } else {
+        label.to_owned()
+    };
+    if text.is_empty() {
+        return;
+    }
+    let h = grid.line_height() + 2.0 * pad;
+    let tab = Rect {
+        x: rect.x,
+        y: rect.y - h + bw,
+        w: text.chars().count() as f32 * grid.advance() + 2.0 * pad,
+        h,
+    };
+    tab.fill(canvas, color);
+    let inner = Rect {
+        x: tab.x + bw,
+        y: tab.y + bw,
+        w: tab.w - 2.0 * bw,
+        h: tab.h - 2.0 * bw,
+    };
+    inner.fill(canvas, theme.background.0);
+    let face = fonts.face(Face::Info);
+    draw_chars(
+        canvas,
+        face,
+        &grid,
+        &text,
+        tab.x + pad,
+        tab.y + pad,
+        theme.text.0,
+    );
 }
 
 /// Each note's height at full size, in canvas units: from `heights` (on

@@ -67,6 +67,10 @@ pub enum MenuAction {
     /// Give the group the menu was opened in a canvas preset color, or
     /// none.
     GroupColor(Option<u8>),
+    /// Pick a background for inside the group the menu was opened in.
+    GroupBackground,
+    /// Type a name for the group the menu was opened in.
+    GroupLabel,
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
 }
@@ -373,7 +377,11 @@ impl Menu {
         if !rows.is_empty() {
             entries.extend(rows);
             if colors.group.is_some() {
-                entries.push(item("Delete group", MenuAction::DeleteGroup));
+                entries.extend([
+                    item("Group name…", MenuAction::GroupLabel),
+                    item("Group background…", MenuAction::GroupBackground),
+                    item("Delete group", MenuAction::DeleteGroup),
+                ]);
             }
             entries.push(Entry::Separator);
         }
@@ -711,6 +719,15 @@ impl Picker {
         };
         picker.refilter();
         picker
+    }
+
+    /// This picker with `text` typed in and selected, so typing
+    /// replaces it.
+    pub fn with_text(mut self, text: &str) -> Self {
+        self.input = TextBuffer::from_text(text);
+        self.input.apply(EditCommand::SelectAll);
+        self.refilter();
+        self
     }
 
     /// This picker saying `text` before typed text that matches nothing.
@@ -1501,7 +1518,10 @@ mod tests {
         let offered = actions(&menu);
         assert!(offered.contains(&MenuAction::GroupColor(Some(2))));
         assert!(offered.contains(&MenuAction::DeleteGroup));
+        assert!(offered.contains(&MenuAction::GroupBackground));
+        assert!(offered.contains(&MenuAction::GroupLabel));
         assert!(!actions(&full).contains(&MenuAction::DeleteGroup));
+        assert!(!actions(&full).contains(&MenuAction::GroupBackground));
     }
 
     #[test]

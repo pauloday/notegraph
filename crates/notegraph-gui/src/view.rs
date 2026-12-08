@@ -1064,6 +1064,9 @@ pub struct Scene<'a> {
     /// A color shown in place of a note's or link's own while it is
     /// hovered in the right-click menu.
     pub recolor: Option<Recolor<'a>>,
+    /// A background shown inside a group (`None`: the map's) in place of
+    /// its own while it is chosen in its picker.
+    pub group_background: Option<(&'a NodeId, Option<notegraph_core::settings::Wallpaper>)>,
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1094,6 +1097,15 @@ impl Scene<'_> {
         match self.recolor {
             Some(r) if r.group == Some(&group.id) => r.color,
             _ => group.color.as_deref(),
+        }
+    }
+
+    /// The background shown inside `group`, if not the map's: its own,
+    /// or the one previewed for it.
+    pub fn group_background(&self, group: &Group) -> Option<notegraph_core::settings::Wallpaper> {
+        match self.group_background {
+            Some((id, wallpaper)) if *id == group.id => wallpaper,
+            _ => group.background,
         }
     }
 
@@ -2962,6 +2974,7 @@ mod tests {
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
+            group_background: None,
         }
     }
 
@@ -2998,6 +3011,14 @@ mod tests {
         (rect.y as usize..rect.bottom() as usize).any(|y| {
             (rect.x as usize..rect.right() as usize)
                 .any(|x| pixels[y * width as usize + x] == color)
+        })
+    }
+
+    /// Whether every pixel of `rect` is `color`.
+    fn only(pixels: &[u32], width: f32, rect: Rect, color: Rgb) -> bool {
+        (rect.y as usize..rect.bottom() as usize).all(|y| {
+            (rect.x as usize..rect.right() as usize)
+                .all(|x| pixels[y * width as usize + x] == color)
         })
     }
 
@@ -4144,6 +4165,98 @@ mod tests {
             };
             assert!(any_in(&pixels, scene.width, top, theme.border.0), "framed");
         }
+    }
+
+    #[test]
+    fn a_group_is_filled_with_its_own_background_under_its_label() {
+        use notegraph_core::grid::{self, Cell};
+        use notegraph_core::settings::{Fill, Wallpaper};
+        use notegraph_core::Color;
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        let own = Color(0x123456);
+        doc.set_group_background(&id, Some(Wallpaper::Solid(Fill::Hex(own))));
+        doc.set_group_label(&id, Some("Plans".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = Wallpaper::Solid(Fill::Named("surface"));
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.5, (0.0, 0.0));
+        let rect = view.groups(&scene)[0].1;
+        let nodes = view.nodes(&scene);
+        let note = nodes[0].rect;
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let draw = |view: &GraphView, scene: &Scene, fonts: &mut Fonts| {
+            let mut pixels = vec![0; w * h];
+            let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+            let editing = Editing {
+                backdrop: Some(&cache),
+                ..Editing::default()
+            };
+            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, scene, &editing);
+            pixels
+        };
+        // Between its frame and its first note: its own color.
+        let margin = Rect {
+            x: rect.x + 4.0,
+            y: note.y - 2.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        let below = Rect {
+            y: rect.bottom() + 3.0,
+            ..margin
+        };
+        let pixels = draw(&view, &scene, &mut fonts);
+        assert!(any_in(&pixels, scene.width, margin, own.0));
+        assert!(
+            !any_in(&pixels, scene.width, below, own.0),
+            "the map's outside"
+        );
+        // Its name on a tab above the frame.
+        let tab = Rect {
+            x: rect.x,
+            y: rect.y - 30.0,
+            w: 60.0,
+            h: 30.0,
+        };
+        let plain = [theme.background.0, theme.border.0, theme.surface.0];
+        let texts = (tab.y as usize..tab.bottom() as usize)
+            .flat_map(|y| (tab.x as usize..tab.right() as usize).map(move |x| y * w + x))
+            .filter(|&i| !plain.contains(&pixels[i]))
+            .count();
+        assert!(texts > 20, "labelled");
+        assert!(
+            any_in(&pixels, scene.width, tab, theme.background.0),
+            "on a tab"
+        );
+        // Previewed as the map's in its picker: no fill of its own.
+        let preview = Scene {
+            group_background: Some((&id, None)),
+            ..scene
+        };
+        let pixels = draw(&view, &preview, &mut fonts);
+        assert!(!any_in(&pixels, scene.width, margin, own.0));
+        // A texture: drawn from tiles, inside the box only.
+        let mut textured = doc.clone();
+        textured.set_group_background(&id, Some(Wallpaper::Stipple));
+        let scene = Scene {
+            document: &textured,
+            ..scene
+        };
+        let pixels = draw(&view, &scene, &mut fonts);
+        let surface = theme.surface.0;
+        let inside = Rect {
+            x: rect.x + 3.0,
+            y: rect.y + 3.0,
+            w: rect.w - 6.0,
+            h: note.y - rect.y - 6.0,
+        };
+        assert!(!only(&pixels, scene.width, inside, surface), "stippled");
+        assert!(only(&pixels, scene.width, below, surface), "not beyond");
     }
 
     #[test]
