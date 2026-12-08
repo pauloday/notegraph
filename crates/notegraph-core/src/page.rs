@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
+use crate::grid::Cell;
 use crate::id::NodeId;
 use crate::markdown;
 use crate::table::{self, Spot};
@@ -26,6 +27,8 @@ pub struct Page {
     /// The note's color, as a canvas file gives it: a preset `"1"` to
     /// `"6"` or `#rrggbb`.
     color: Option<String>,
+    /// Where the note was put on the grid by hand, if it was.
+    cell: Option<Cell>,
 }
 
 impl Page {
@@ -42,6 +45,7 @@ impl Page {
             buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
             color: None,
+            cell: None,
         }
     }
 
@@ -53,6 +57,16 @@ impl Page {
 
     pub fn set_color(&mut self, color: Option<String>) {
         self.color = color;
+    }
+
+    /// Where the note was put on the grid by hand, if it was (see
+    /// [`crate::grid`]).
+    pub fn cell(&self) -> Option<Cell> {
+        self.cell
+    }
+
+    pub fn set_cell(&mut self, cell: Option<Cell>) {
+        self.cell = cell;
     }
 
     pub fn id(&self) -> &NodeId {
