@@ -2228,7 +2228,8 @@ impl Screen {
         let (bw, radius) = (border_width(m), m.px(CORNER_RADIUS).round());
         let gutter = layout.gutter;
         let mid = gutter.x + gutter.w / 2.0;
-        // A mark's stretch of either edge it touches is dashed too.
+        // A mark's stretch of either edge it touches is in selection too,
+        // solid.
         let marked = |side: Side| {
             marks
                 .iter()
@@ -2271,7 +2272,8 @@ impl Screen {
                 .unwrap_or(theme.border.0);
             let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| (s.kind, s.color)) {
-                Some((EdgeKind::Selected, color)) if on => color.unwrap_or(theme.selection.0),
+                // A mark's edge is solid, as the mark is.
+                Some((EdgeKind::Selected, color)) => color.unwrap_or(theme.selection.0),
                 Some((EdgeKind::Linked, color)) if on => color.unwrap_or(theme.info.0),
                 _ => note,
             }
@@ -2343,9 +2345,9 @@ impl Screen {
             }
         }
         canvas.reset_clip();
-        // Dashed selection lines as thick as the border, across the gutter,
-        // the scrollbar column (where no thumb is) and the editor on the
-        // mark's side.
+        // Selection lines as thick as the border: solid across the gutter,
+        // dashed across the scrollbar column (where no thumb is) and the
+        // editor on the mark's side.
         let bw = border_width(m);
         let dash = m.px(DASH).max(1.0) as i32;
         for mark in marks {
@@ -2372,7 +2374,9 @@ impl Screen {
                     h: bw,
                     ..mark_rect(layout, mark, m)
                 };
-                let mut pieces = vec![line, in_gutter];
+                // The mark's own edges in the gutter are solid.
+                in_gutter.fill(canvas, theme.selection.0);
+                let mut pieces = vec![line];
                 if let Some(bar) = bar {
                     let in_bar = Rect { y, h: bw, ..bar };
                     if !thumbs.iter().any(|t| t.intersect(&in_bar).h > 0.0) {
@@ -5323,7 +5327,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_paragraphs_dash_the_link_color_and_the_selected_one_selection() {
+    fn linked_paragraphs_dash_the_link_color_and_the_selected_one_is_solid_selection() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -5342,8 +5346,8 @@ mod tests {
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
         // Down the gutter's left edge: dashes of info (the uncolored
-        // link) and border beside the linked paragraph, of selection and
-        // border beside the selected.
+        // link) and border beside the linked paragraph; solid selection
+        // beside the selected.
         let x = layout.gutter.x as usize;
         let column = |span: &EdgeSpan| -> Vec<u32> {
             (span.top as usize..span.bottom as usize)
@@ -5356,7 +5360,7 @@ mod tests {
         assert!(!linked.contains(&theme.selection.0));
         let selected = column(&spans[1]);
         assert!(selected.contains(&theme.selection.0));
-        assert!(selected.contains(&theme.border.0));
+        assert!(!selected.contains(&theme.border.0), "solid");
     }
 
     #[test]
@@ -5509,15 +5513,15 @@ mod tests {
             ..layout.main_bar
         };
         assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
-        // The gutter's border beside the mark is dashed in selection.
+        // The gutter's border beside the mark is solid selection.
         let border = Rect {
             x: gutter.x,
             y: mark.top + bw,
             w: 1.0,
             h: (2.0 * DASH).min(mark.bottom - mark.top - 2.0 * bw),
         };
-        assert!(any_in(&pixels, w, border, theme.selection.0), "dashes");
-        assert!(any_in(&pixels, w, border, theme.border.0), "and gaps");
+        assert!(any_in(&pixels, w, border, theme.selection.0), "selection");
+        assert!(!any_in(&pixels, w, border, theme.border.0), "no gaps");
         assert_eq!(
             gutter.w,
             gutter_width(EXPANDED_GUTTER_COLUMNS, &m),

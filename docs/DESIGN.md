@@ -205,11 +205,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   that paragraph (see *Add link* below). A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
-  the same rows. Marks go no further: dashed `selection` lines, as thick
-  as the border, run through the mark, across the empty scrollbar track
-  (not over a thumb) and the editor above and below a marked paragraph
-  instead, and the gutter's border beside the mark is dashed in
-  `selection` too. Esc on a page
+  the same rows. The mark is edged in solid `selection`: its top and
+  bottom across the gutter and the gutter's border beside it. Beyond
+  it, dashed `selection` lines, as thick as the border, run on across
+  the empty scrollbar track (not over a thumb) and the editor above and
+  below a marked paragraph. Esc on a page
   that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
