@@ -409,8 +409,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   whatever the open file leaves out.
   - Invalid or out-of-range values are ignored, keeping the last valid
     one, so half-typed values never break the view.
-  - Only values can be edited: comments and `name: ` are drawn dim (the
-    name in bold), and
+  - Only values can be edited: the view is `surface` but for each value
+    typed in, which sits in a box of `background` (to the next column's
+    setting, or a column past the value's end); comments and `name: `
+    are drawn dim (the name in bold), values changed by a click (fonts,
+    the style, true/false and choices) are links on the surface, and
     clicks, drags and selections stay inside one value. Enter moves to
     the next value in reading order, Up and Down to the nearest value in
     the same column above or below; Home/End go to the ends of the
