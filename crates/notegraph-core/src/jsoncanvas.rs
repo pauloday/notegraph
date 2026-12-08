@@ -653,6 +653,51 @@ mod tests {
             .collect()
     }
 
+    /// The worked example in `docs/AGENT_NOTES.md` reads as the guide
+    /// says: every edge a link between the paragraphs it names, the group
+    /// round the plan and its steps, and the tag a title only.
+    #[test]
+    fn the_agent_guides_example_reads_as_described() {
+        let json = include_str!("../../../docs/examples/agent-reply.canvas");
+        let canvas = Canvas::from_json(json).unwrap();
+        let doc = &canvas.document;
+        assert!(canvas.extra_edges.is_empty(), "every edge is a link");
+        assert_eq!(doc.links().len(), 14, "no link merged into another");
+        let text = |id: &str, line: usize| {
+            let page = doc.page(&NodeId::from(id)).unwrap();
+            page.buffer().line(line).to_owned()
+        };
+        let ends = |link: &Link| {
+            link.ends
+                .clone()
+                .map(|end| (end.page.as_str().to_owned(), doc.line_of(&end).unwrap()))
+        };
+        let joined = |a: (&str, usize), b: (&str, usize)| {
+            doc.links().iter().any(|link| {
+                let [x, y] = ends(link);
+                let (a, b) = ((a.0.to_owned(), a.1), (b.0.to_owned(), b.1));
+                (x == a && y == b) || (x == b && y == a)
+            })
+        };
+        // Paragraph 3 of the user's note, after a blank one, is line 4.
+        assert_eq!(text("kitchen", 4), "Not sure about flooring.");
+        assert!(joined(("floor-q", 0), ("kitchen", 4)));
+        assert_eq!(text("plan", 2), "1. Measure and sketch the layout");
+        assert!(joined(("plan", 2), ("step-1", 0)));
+        assert!(joined(("step-1", 0), ("step-2", 0)), "steps chained");
+        assert!(joined(("step-3", 1), ("floor-q", 0)));
+        assert!(doc.page(&NodeId::from("open-q")).unwrap().is_title_only());
+        let [group] = doc.groups() else {
+            panic!("one group")
+        };
+        let cell = |col, row| Cell { col, row };
+        assert_eq!((group.from, group.to), (cell(1, 2), cell(2, 5)));
+        assert_eq!(group.label.as_deref(), Some("Renovation plan"));
+        let reply = doc.page(&NodeId::from("reply-1")).unwrap();
+        assert_eq!(reply.cell(), Some(cell(0, 1)));
+        assert_eq!(canvas.open[0].as_str(), "reply-1");
+    }
+
     #[test]
     fn groups_round_trip_round_their_cells_keeping_unknown_fields() {
         let mut doc = Document::new();
