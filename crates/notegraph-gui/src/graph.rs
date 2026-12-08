@@ -346,34 +346,44 @@ impl GraphView {
         true
     }
 
-    /// The scrollbar of `note`, if it is taller than it shows: the tab on
-    /// its right that holds it, framed as the note, and the bar inside.
-    pub fn note_scrollbar(&self, scene: &Scene, note: &NodeId) -> Option<(Rect, Scrollbar)> {
+    /// The scrollbar of `note`, if it is taller than it shows: a thumb
+    /// jutting from its right edge, travelling the empty strip beside it
+    /// (the track, never drawn) as the note scrolls.
+    pub fn note_scrollbar(&self, scene: &Scene, note: &NodeId) -> Option<Scrollbar> {
         let node = self.nodes(scene).into_iter().find(|n| &n.page == note)?;
         self.bar_of(scene, &node)
     }
 
-    fn bar_of(&self, scene: &Scene, node: &Node) -> Option<(Rect, Scrollbar)> {
+    fn bar_of(&self, scene: &Scene, node: &Node) -> Option<Scrollbar> {
         if self.reflowed() || node.range <= 0.0 {
             return None;
         }
         let m = self.text_metrics(scene);
-        let bw = frame_width(scene.metrics);
         let width = m.px(NOTE_SCROLLBAR).max(4.0).round();
-        // Sharing the note's right edge.
-        let outer = Rect {
-            x: node.rect.right() - bw,
-            w: width + 2.0 * bw,
+        let track = Rect {
+            x: node.rect.right(),
+            w: width,
             ..node.rect
         };
-        let track = Rect {
-            x: outer.x + bw,
-            y: outer.y + bw,
-            w: width,
-            h: outer.h - 2.0 * bw,
-        };
-        let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, &m);
-        Some((outer, bar))
+        Some(Scrollbar::new(
+            track,
+            -node.top,
+            node.range,
+            node.rect.h,
+            &m,
+        ))
+    }
+
+    /// The thumb jutting from `selected`'s right edge, if it has one.
+    fn jut(
+        &self,
+        scene: &Scene,
+        nodes: &[Node],
+        selected: Option<&NodeId>,
+    ) -> Option<(NodeId, Rect)> {
+        let node = nodes.iter().find(|n| Some(&n.page) == selected)?;
+        let bar = self.bar_of(scene, node)?;
+        Some((node.page.clone(), bar.thumb))
     }
 
     /// Scrolls `note` so its scrollbar's thumb has its top at screen `y`.
@@ -381,7 +391,7 @@ impl GraphView {
         let Some(node) = self.nodes(scene).into_iter().find(|n| &n.page == note) else {
             return;
         };
-        if let Some((_, bar)) = self.bar_of(scene, &node) {
+        if let Some(bar) = self.bar_of(scene, &node) {
             self.scroll_note_to(scene, &node, bar.scroll_for(top));
         }
     }
@@ -689,13 +699,22 @@ impl GraphView {
     /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
     /// is empty) or a note. Nothing once notes have reflowed, when their
     /// text is not all shown.
-    pub fn hit(&self, scene: &Scene, x: f32, y: f32, editing: Option<LinkId>) -> MapHit {
+    /// `selected` is the note selected, whose scrollbar thumb moves
+    /// its links' ends.
+    pub fn hit(
+        &self,
+        scene: &Scene,
+        x: f32,
+        y: f32,
+        editing: Option<LinkId>,
+        selected: Option<&NodeId>,
+    ) -> MapHit {
         if self.reflowed() {
             return MapHit::Nothing;
         }
         let m = &self.text_metrics(scene);
         let nodes = self.nodes(scene);
-        let edges = self.edges(scene, &nodes);
+        let edges = self.edges(scene, &nodes, selected);
         let labelled = edges
             .iter()
             .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
@@ -785,9 +804,12 @@ impl GraphView {
     /// The links between `nodes`, each running from the row its paragraph
     /// is shown on (the title's, if it is not shown) at one end to the
     /// other's. An end leaves the side of its note facing the other note;
-    /// notes in one column are joined on their right.
-    pub fn edges(&self, scene: &Scene, nodes: &[Node]) -> Vec<Edge> {
+    /// notes in one column are joined on their right. The `selected`
+    /// note's scrollbar thumb is part of its edge: an end beside it
+    /// leaves from the thumb's side.
+    pub fn edges(&self, scene: &Scene, nodes: &[Node], selected: Option<&NodeId>) -> Vec<Edge> {
         let m = &self.text_metrics(scene);
+        let jut = self.jut(scene, nodes, selected);
         let by_page: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.page, n)).collect();
         let primary = scene.primary().map(|p| p.id());
         let reach = m.px(EDGE_REACH);
@@ -808,15 +830,19 @@ impl GraphView {
                 } else {
                     (-1.0, 1.0)
                 };
-                let side = |n: &Node, dir: f32| {
+                let side = |n: &Node, dir: f32, y: f32| {
                     // The pixel just outside the frame, at its centre.
-                    if dir > 0.0 {
-                        n.rect.right() + 0.5
-                    } else {
-                        n.rect.x - 0.5
+                    if dir < 0.0 {
+                        return n.rect.x - 0.5;
+                    }
+                    match &jut {
+                        Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => {
+                            t.right() + 0.5
+                        }
+                        _ => n.rect.right() + 0.5,
                     }
                 };
-                let (p0, p3) = ((side(na, da), ya), (side(nb, db), yb));
+                let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
                 let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
                 Some(Edge {
                     link: link.id,
@@ -870,7 +896,7 @@ impl GraphView {
                 nodes.push(node);
             }
         }
-        let mut edges = self.edges(scene, &nodes);
+        let mut edges = self.edges(scene, &nodes, editing.note);
         let edited_label = editing.label.map(|(link, _)| link);
         for edge in &mut edges {
             if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
@@ -947,18 +973,14 @@ impl GraphView {
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
-            if let Some((outer, bar)) = edited.then(|| self.bar_of(scene, node)).flatten() {
-                // A tab on the note's right, framed as the note is.
-                outer.fill(canvas, frame);
-                let r = (
-                    outer.x as i32,
-                    outer.y as i32,
-                    outer.w as i32,
-                    outer.h as i32,
+            if let Some(bar) = edited.then(|| self.bar_of(scene, node)).flatten() {
+                draw_jut(
+                    canvas,
+                    &rect,
+                    &bar.thumb,
+                    (bw, dash),
+                    (theme.selection.0, frame),
                 );
-                canvas.dashed_rect(r, bw as i32, dash as i32, theme.selection.0, frame);
-                bar.track.fill(canvas, theme.background.0);
-                bar.thumb.fill(canvas, frame);
             }
         }
         let labelled = edges
@@ -1139,7 +1161,7 @@ fn draw_link_marks(
 }
 
 /// Thickness of the graph's frames and links: twice the borders'.
-fn frame_width(m: &Metrics) -> f32 {
+pub(crate) fn frame_width(m: &Metrics) -> f32 {
     2.0 * border_width(m)
 }
 
@@ -1198,6 +1220,29 @@ impl Label {
 /// one of `nodes` by [`LABEL_CLEARANCE`]: wrapped to the room between
 /// its ends, centred on the curve, then moved up or down as little as
 /// needed should it still touch a note.
+/// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
+/// color: the two are one shape, the thumb's top, right and bottom sides
+/// dashed on with the note's frame and the note's edge beside it filled
+/// in, so no border runs between them.
+fn draw_jut(
+    canvas: &mut Canvas,
+    note: &Rect,
+    thumb: &Rect,
+    (bw, dash): (f32, f32),
+    (on, frame): (Rgb, Rgb),
+) {
+    thumb.fill(canvas, frame);
+    let (t, dash) = (bw as i32, dash as i32);
+    let (x0, x1) = ((note.right() - bw) as i32, thumb.right() as i32);
+    let (y0, y1) = (thumb.y as i32, thumb.bottom() as i32);
+    // The note's edge beside the thumb, between the thumb's own top and
+    // bottom sides, is inside the shape.
+    canvas.fill_rect(x0, y0 + t, t, y1 - y0 - 2 * t, frame);
+    canvas.dashed_hline(x0, x1, y0, t, dash, on);
+    canvas.dashed_hline(x0, x1, y1 - t, t, dash, on);
+    canvas.dashed_vline(x1 - t, y0, y1, t, dash, on);
+}
+
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
     let grid = m.info_grid();
     let pad = m.px(MAP_LABEL_PAD);

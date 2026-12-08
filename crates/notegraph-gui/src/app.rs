@@ -894,7 +894,9 @@ impl App {
         let (Mode::Graph(view), Some(id)) = (&self.mode, &self.map_note) else {
             return;
         };
-        let MapHit::Note(over, cursor) = view.hit(&self.scene(), x, y, None) else {
+        let MapHit::Note(over, cursor) =
+            view.hit(&self.scene(), x, y, None, self.map_note.as_ref())
+        else {
             return;
         };
         if over != *id {
@@ -949,10 +951,10 @@ impl App {
             return false;
         };
         let scene = self.scene();
-        let Some((outer, bar)) = view.note_scrollbar(&scene, &note) else {
+        let Some(bar) = view.note_scrollbar(&scene, &note) else {
             return false;
         };
-        if !outer.contains(x, y) {
+        if !bar.track.contains(x, y) {
             return false;
         }
         let page = bar.track.h * PAGE_FRACTION;
@@ -1213,7 +1215,10 @@ impl App {
         let editing = self.label.as_ref().map(|(link, _)| *link);
         let (hit, clicked) = {
             let scene = self.scene();
-            (view.hit(&scene, x, y, editing), view.note_at(&scene, x, y))
+            (
+                view.hit(&scene, x, y, editing, self.map_note.as_ref()),
+                view.note_at(&scene, x, y),
+            )
         };
         let first = self
             .map_last_click
@@ -1374,15 +1379,17 @@ impl App {
         // Text can be clicked into in the canvas view; elsewhere it pans.
         let on_bar = |view: &GraphView| {
             let note = self.map_note.as_ref()?;
-            let (outer, _) = view.note_scrollbar(&self.scene(), note)?;
-            outer.contains(x, y).then_some(())
+            let bar = view.note_scrollbar(&self.scene(), note)?;
+            bar.track.contains(x, y).then_some(())
         };
         let map_icon = match &self.mode {
             Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
-            Mode::Graph(view) => match view.hit(&self.scene(), x, y, None) {
-                MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
-                MapHit::Nothing => CursorIcon::Grab,
-            },
+            Mode::Graph(view) => {
+                match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
+                    MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
+                    MapHit::Nothing => CursorIcon::Grab,
+                }
+            }
             _ => CursorIcon::Grab,
         };
         let icon = match &mut self.mode {

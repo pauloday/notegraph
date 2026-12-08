@@ -106,7 +106,7 @@ impl App {
             .into_iter()
             .find(|n| n.rect.contains(x, y))
             .map(|n| n.page);
-        let link = match view.hit(&self.scene(), x, y, None) {
+        let link = match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
             crate::graph::MapHit::Label(link, _) => Some(link),
             _ => None,
         };

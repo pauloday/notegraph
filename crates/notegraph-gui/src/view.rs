@@ -3378,7 +3378,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         assert_eq!(edges.len(), 1);
         let edge = &edges[0];
         let (main, linked) = (&nodes[0], &nodes[1]);
@@ -3427,7 +3427,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m);
         assert!(label.rows.len() > 1, "wrapped");
         let text: String = label
@@ -3612,21 +3612,25 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 0));
+        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 0));
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 7));
+        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 7));
         let linked = nodes[1].rect;
-        let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None);
+        let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None, None);
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
-        assert_eq!(view.hit(&scene, 1.0, 1.0, None), MapHit::Nothing);
+        assert_eq!(view.hit(&scene, 1.0, 1.0, None, None), MapHit::Nothing);
 
         view.zoom = OVERVIEW_ZOOM - 0.01;
         let middle = view.nodes(&scene)[0].rect;
         let (x, y) = (middle.x + 20.0, middle.y + 20.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Nothing, "overview");
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Nothing,
+            "overview"
+        );
     }
 
     #[test]
@@ -3862,16 +3866,17 @@ mod tests {
             view.note_scrollbar(&scene, &child).is_none(),
             "short notes have none"
         );
-        let (outer, bar) = view.note_scrollbar(&scene, &root).unwrap();
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
         let node = view
             .nodes(&scene)
             .into_iter()
             .find(|n| n.page == root)
             .unwrap();
-        // A tab on the note's right, holding a track at least 12 wide.
-        assert!(outer.x < node.rect.right() && outer.right() > node.rect.right());
-        assert!(bar.track.w >= 12.0, "{}", bar.track.w);
-        assert!(bar.track.x >= node.rect.right(), "outside the note");
+        // The thumb touches the note's right edge, at least 12 wide, and
+        // travels the empty strip beside it.
+        assert_eq!(bar.thumb.x, node.rect.right());
+        assert!(bar.thumb.w >= 12.0, "{}", bar.thumb.w);
+        assert_eq!((bar.track.y, bar.track.h), (node.rect.y, node.rect.h));
         assert_eq!(bar.thumb.bottom(), bar.track.bottom());
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut draw = |note: Option<&NodeId>| {
@@ -3888,14 +3893,22 @@ mod tests {
             );
             pixels
         };
+        let bw = crate::graph::frame_width(&m);
         let thumb = Rect {
-            x: bar.thumb.x + 2.0,
+            x: bar.thumb.x + 2.0 * bw,
+            y: bar.thumb.y + 2.0 * bw,
             w: 2.0,
-            ..bar.thumb
+            h: bar.thumb.h - 4.0 * bw,
         };
         let above = Rect {
             y: bar.track.y + 4.0,
             h: 4.0,
+            ..thumb
+        };
+        // Where the note's edge meets the thumb: inside the one shape.
+        let seam = Rect {
+            x: node.rect.right() - bw,
+            w: bw,
             ..thumb
         };
         // The note's frame color: `border`, as it has none of its own.
@@ -3907,10 +3920,43 @@ mod tests {
         let shown = draw(Some(&root));
         assert!(any_in(&shown, scene.width, thumb, theme.border.0), "thumb");
         assert!(
-            any_in(&shown, scene.width, above, theme.background.0),
-            "track"
+            !any_in(&shown, scene.width, above, theme.border.0),
+            "no tray above it"
         );
-        assert!(!any_in(&shown, scene.width, above, theme.border.0), "track");
+        assert!(
+            !any_in(&shown, scene.width, seam, theme.selection.0),
+            "no border between the note and the thumb"
+        );
+        let outside = Rect {
+            x: bar.thumb.right() - bw,
+            w: bw,
+            ..bar.thumb
+        };
+        assert!(
+            any_in(&shown, scene.width, outside, theme.selection.0),
+            "the dashed frame runs round the thumb"
+        );
+    }
+
+    #[test]
+    fn links_beside_a_map_notes_thumb_leave_from_its_side() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let note = nodes.iter().find(|n| n.page == root).unwrap();
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        // At the top, the thumb is beside the first paragraph's link.
+        let start = |selected| view.edges(&scene, &nodes, selected)[0].points[0];
+        let (x, y) = start(Some(&root));
+        assert!(y >= bar.thumb.y && y < bar.thumb.bottom());
+        assert_eq!(x, bar.thumb.right() + 0.5, "round the thumb");
+        assert_eq!(start(None).0, note.rect.right() + 0.5, "unselected");
     }
 
     #[test]
@@ -3927,7 +3973,7 @@ mod tests {
             let nodes = view.nodes(&scene);
             nodes.into_iter().find(|n| n.page == root).unwrap().top
         };
-        let (_, bar) = view.note_scrollbar(&scene, &root).unwrap();
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
         view.drag_note_thumb(&scene, &root, bar.track.bottom());
         let end = view
             .nodes(&scene)
@@ -5606,7 +5652,7 @@ mod tests {
                 let step = if frame % 20 < 10 { 40.0 } else { -40.0 };
                 let start = Instant::now();
                 view.pan(&scene, step, step / 2.0);
-                let _ = view.hit(&scene, 500.0, 500.0, None);
+                let _ = view.hit(&scene, 500.0, 500.0, None, None);
                 moves += start.elapsed().as_secs_f64();
                 let start = Instant::now();
                 view.draw(

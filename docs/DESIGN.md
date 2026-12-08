@@ -660,11 +660,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     into scrolls it; typing or moving its cursor scrolls it the least
     needed to keep the cursor's row in it (the canvas never pans by
     itself). Its scrollbar shows only while it is selected and never
-    moves its text: a 14-pixel track in a tab sticking out from the
-    note's right edge, framed like the note (and so in the dashed
-    selection border while selected), its thumb in the frame color.
-    Dragging the thumb scrolls the note; a click on the track above or
-    below it scrolls a page. Clicks on the bar keep the note selected. Links to a paragraph scrolled out of sight
+    moves its text: a 14-pixel-wide thumb in the frame color jutting
+    from the note's right edge into the empty space beside it, with no
+    track or tray drawn, travelling up and down that strip as the note
+    scrolls. Note and thumb are one shape: no border runs between them,
+    and the dashed selection frame runs round both. The thumb is part
+    of the note's edge, so a link whose end is beside it leaves from
+    the thumb's side instead, moving out and back as the thumb passes.
+    Dragging the thumb scrolls the note; a click in the strip above or
+    below it scrolls a page. Clicks there keep the note selected. Links to a paragraph scrolled out of sight
     meet the note's top or bottom edge. The overview never scrolls.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
