@@ -785,10 +785,17 @@ pub fn summary_layout(page: &Page, columns: usize, rows: usize, m: &Metrics) -> 
     note_layout(page, columns, m, Some(rows))
 }
 
-/// `page` laid out to edit, or as a summary showing at most `summary`
-/// rows of each paragraph.
+/// A page as the zoomed-out canvas view's overview shows it: its title
+/// alone.
+pub fn title_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
+    note_layout(page, columns, m, Some(0))
+}
+
+/// `page` laid out to edit, or as a summary showing at most `rows` rows
+/// of each paragraph (none: the title alone).
 fn note_layout(page: &Page, columns: usize, m: &Metrics, rows: Option<usize>) -> TextLayout {
     let summary = rows.is_some();
+    let title_only = rows == Some(0);
     let cursor = page.cursor();
     let cursor_table = page.table_at(cursor.line);
     TextLayout::new(page.buffer(), columns, m, |line| {
@@ -799,6 +806,7 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, rows: Option<usize>) ->
             None => None,
         };
         let gap = match line {
+            0 if title_only => 0.0,
             0 => TITLE_GAP,
             _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
             _ => PARAGRAPH_GAP,
@@ -822,7 +830,9 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, rows: Option<usize>) ->
             hang: paragraph.map_or(0, |p| p.hang),
             gap: m.px(gap),
             unwrapped,
-            hidden: summary && line > 0 && page.buffer().line(line).trim().is_empty(),
+            hidden: summary
+                && line > 0
+                && (title_only || page.buffer().line(line).trim().is_empty()),
             max_rows: rows.filter(|_| line > 0),
             size: heading_size(level),
         }
@@ -2823,7 +2833,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_rect, min_zoom, text_zoom, Editing, GraphView};
+    use crate::graph::{label_rect, min_zoom, overview_zoom, Editing, GraphView};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2995,19 +3005,57 @@ mod tests {
                 .map(|n| (n.rect.x / view.zoom, n.rect.y / view.zoom))
                 .collect()
         };
-        let full = places(&view);
-        for zoom in [0.9, 0.7, 0.5, 0.3, 0.2] {
-            view.zoom = zoom;
-            for (a, b) in places(&view).iter().zip(&full) {
-                // Within the rounding of whole pixels.
-                assert!((a.0 - b.0).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
-                assert!((a.1 - b.1).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
+        let overview = overview_zoom(&scene);
+        let steady = |view: &mut GraphView, zooms: &[f32]| {
+            view.zoom = zooms[0];
+            let first = places(view);
+            for &zoom in zooms {
+                view.zoom = zoom;
+                for (a, b) in places(view).iter().zip(&first) {
+                    // Within the rounding of whole pixels.
+                    assert!((a.0 - b.0).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
+                    assert!((a.1 - b.1).abs() <= 1.0 / zoom, "{zoom}: {a:?} {b:?}");
+                }
             }
+        };
+        // Down to the overview by full-size heights...
+        steady(&mut view, &[1.0, 0.9, 0.7, 0.5, overview + 0.01]);
+        // ...and within it by titles'.
+        let out = min_zoom(&scene);
+        steady(
+            &mut view,
+            &[overview - 0.01, overview * 0.7, out * 1.2, out],
+        );
+    }
+
+    #[test]
+    fn zoomed_out_notes_never_reach_the_note_below() {
+        let long = "a paragraph long enough to wrap over several rows at full size \
+                    and then some more words to be sure it wraps";
+        let (mut doc, root, _) = linked_document(&[long, long, long, "second"]);
+        let below = doc.create_linked_page(&root, 3).unwrap();
+        doc.page_mut(&below).unwrap().insert("Below\nthird");
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let mut zoom = 1.0;
+        while zoom > min_zoom(&scene) {
+            view.zoom = zoom;
+            let nodes = view.nodes(&scene);
+            for a in &nodes {
+                for b in nodes.iter().filter(|b| b.page != a.page) {
+                    let overlap = a.rect.intersect(&b.rect);
+                    assert!(overlap.w <= 0.0 || overlap.h <= 0.0, "{zoom}");
+                }
+            }
+            zoom *= 0.9;
         }
     }
 
     #[test]
-    fn zooming_out_shrinks_text_then_narrows_notes_to_titles_and_first_rows() {
+    fn zooming_out_shrinks_text_then_summarises_notes_then_shows_titles() {
         let long = "a paragraph long enough to wrap over several rows at full size \
                     and then some more words to be sure it wraps";
         let (mut doc, root, _) = linked_document(&[long, "", "second"]);
@@ -3032,8 +3080,9 @@ mod tests {
             assert_eq!(a.rows, b.rows, "no reflow");
         }
 
-        // Past 60% the text holds its size and notes narrow to summaries.
-        view.zoom = text_zoom(&scene);
+        // Past 60% the text holds its size and notes narrow to summaries,
+        // a row a paragraph by the overview.
+        view.zoom = overview_zoom(&scene) + 0.001;
         assert!(view.reflowed());
         let t = view.text_scale(&scene);
         assert!((t - 0.6).abs() < 0.04, "{t}");
@@ -3058,13 +3107,26 @@ mod tests {
         assert_eq!(empty.top, empty.bottom, "empty paragraphs left out");
         assert_eq!(text.lines[3].rows, vec![0..6; 1]);
 
+        // Then the overview: titles alone, larger.
+        view.zoom = overview_zoom(&scene) - 0.001;
+        assert!(view.overview(&scene));
+        assert!(view.text_scale(&scene) > t);
+        let titles = view.nodes(&scene);
+        let text = &titles[0].text;
+        assert!(
+            text.lines[1..].iter().all(|l| l.top == l.bottom),
+            "title alone"
+        );
+        assert!(titles[0].rect.h < main.h);
+        let words = text.lines[0].rows.clone();
+
         // Further out the text shrinks with the canvas, down to 4px.
         view.zoom_at(&scene, 0.01, (0.0, 0.0));
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
         assert_eq!(view.text_scale(&scene), 4.0 / m.font_px());
         let tiny = view.nodes(&scene);
         assert!(tiny[0].rect.w < main.w / 2.0);
-        assert_eq!(tiny[0].text.lines[1].rows, text.lines[1].rows, "same text");
+        assert_eq!(tiny[0].text.lines[0].rows, words, "same title");
         // Zooming back in stops at full size.
         view.zoom_at(&scene, 1000.0, (0.0, 0.0));
         assert_eq!(view.zoom, 1.0);
@@ -3254,14 +3316,16 @@ mod tests {
         let rows = |view: &GraphView| view.nodes(&scene)[0].text.lines[1].rows.len();
         let full = rows(&view);
         let mut seen = vec![];
-        while view.zoom > min_zoom(&scene) {
-            view.zoom_at(&scene, 0.95, (0.0, 0.0));
+        while !view.overview(&scene) {
             seen.push(rows(&view));
+            view.zoom_at(&scene, 0.95, (0.0, 0.0));
         }
         assert!(full > 6);
         assert!(seen.windows(2).all(|w| w[1] <= w[0]), "{seen:?}");
         assert!(seen.contains(&6) && seen.contains(&3), "{seen:?}");
         assert_eq!(seen.last(), Some(&1));
+        let paragraph = &view.nodes(&scene)[0].text.lines[1];
+        assert_eq!(paragraph.top, paragraph.bottom, "the title alone");
     }
 
     #[test]
