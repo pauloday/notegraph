@@ -519,8 +519,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
-  notes are and never rearranges them; compact, below, halfway down to
-  its title's height; in the overview, as tall as its title there), one
+  notes are and never rearranges them; compact, below, a quarter of its
+  full-size and title heights together, at least the title's; in the overview, as tall as its title there), one
   canvas unit to a logical pixel at full size, each note 560 wide (the
   saved layout's notes are 400). It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
@@ -547,8 +547,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     the compact zoom notes are *compact*, a step between summaries and
     the overview so their size never changes too much at once: the
     title is drawn at the overview's larger size, a row of each
-    paragraph follows as far as fits, and each slot is halfway between
-    its full-size height and its title's, so notes move closer once.
+    paragraph follows as far as fits, and each slot is a quarter of its
+    full-size height and its title's together (never less than the
+    title's), so notes move closer once.
     Below the *overview zoom*, 30% of the way from the fit zoom up to
     60% (or the fit zoom of the overview's larger titles, if more), the
     map is a title overview, where notes will be moved around: each

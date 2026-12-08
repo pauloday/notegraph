@@ -3039,7 +3039,7 @@ mod tests {
                 }
             }
         };
-        // Down to compact notes by full-size heights, then by half...
+        // Down to compact notes by full-size heights, then by a quarter...
         steady(&mut view, &[1.0, 0.9, 0.7, 0.5, compact + 0.01]);
         steady(&mut view, &[compact - 0.01, overview + 0.01]);
         // ...and within the overview by titles'.
@@ -3060,9 +3060,16 @@ mod tests {
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
-        view.zoom = overview_zoom(&scene) + 0.001;
+        let full = view.nodes(&scene)[0].rect.h;
+        view.zoom = compact_zoom(&scene) - 0.001;
         assert_eq!(view.stage(&scene), Stage::Compact);
         let node = &view.nodes(&scene)[0];
+        // Far shorter against the canvas than at full size.
+        assert!(
+            node.rect.h / view.zoom < 0.45 * full,
+            "{} {full}",
+            node.rect.h / view.zoom
+        );
         let lines = &node.text.lines;
         let shown = lines.iter().filter(|l| l.bottom > l.top).count();
         assert!(shown > 1, "some paragraphs");
@@ -3152,7 +3159,7 @@ mod tests {
         assert_eq!(text.lines[3].rows, vec![0..6; 1]);
 
         // Compact, they keep those rows under a larger title, in places
-        // half as tall.
+        // about a quarter as tall.
         view.zoom = compact_zoom(&scene) - 0.001;
         assert_eq!(view.stage(&scene), Stage::Compact);
         assert_eq!(view.text_scale(&scene), t);

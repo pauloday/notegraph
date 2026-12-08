@@ -62,6 +62,10 @@ const OVERVIEW_SHARE: f32 = 0.3;
 /// between summaries and the overview.
 const COMPACT_SHARE: f32 = 0.6;
 
+/// A compact note's place is this share of its full-size height and its
+/// title's together, and never shorter than its title.
+const COMPACT_HEIGHT: f32 = 0.25;
+
 /// How much larger than in a summary compact notes and the overview draw
 /// titles.
 const OVERVIEW_EMPHASIS: f32 = 1.25;
@@ -101,7 +105,7 @@ pub enum Stage {
     /// places.
     Summary,
     /// A row of each paragraph that fits under a larger title, in places
-    /// half as tall.
+    /// about a quarter as tall.
     Compact,
     /// Their titles alone, packed by the titles' height.
     Overview,
@@ -286,7 +290,7 @@ impl GraphView {
         let pages = scene.document.pages().iter();
         // Notes are placed by their height at full size, whatever the
         // zoom shows of them, so zooming only scales where they are;
-        // compact, halfway down to their title's; in the overview, by
+        // compact, a quarter of that and their title's together; in the overview, by
         // their title's, which scales with the canvas. Reflowed notes
         // show the paragraphs that fit their place.
         let (mut texts, slots) = if stage == Stage::Full {
@@ -389,7 +393,11 @@ impl GraphView {
                 let titles = overview_heights(scene);
                 full()
                     .into_iter()
-                    .map(|(id, h)| (id, (h + titles[id] + 1) / 2))
+                    .map(|(id, h)| {
+                        let title = titles[id];
+                        let blend = (h + title) as f32 * COMPACT_HEIGHT;
+                        (id, (blend.ceil() as i64).max(title))
+                    })
                     .collect()
             }
         }
