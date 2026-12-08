@@ -73,10 +73,23 @@ prompt, verbatim). This document summarizes the design derived from it.
     most-recently-opened and most-recently-edited order.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
-    then its grid cell's column and row times these (a node plus 200
-    wide; the tallest node plus 60 tall, so none overlap in other
+    then its grid cell's column and row times these (a node plus 240
+    wide; the tallest node plus 80 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
+  - top-level `notegraph.state`: what the app showed when it last
+    closed, so it opens the same way (`notegraph_core::session`). Only
+    what differs from a fresh start is written, e.g.
+    `{"view": "map", "map": {"x": 500, "y": 120, "zoom": 0.8, "note": "a"}}`:
+    `view` (`map`, `settings` or `default_settings`; absent for the
+    editor), the main note's `cursor` (`[line, col]`), the `expanded`
+    section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
+    point at the window's centre, the zoom, the selected `note` and each
+    scrolled note's `scroll`), and the settings view's `settings_cursor`.
+    It is written when the app closes, restarts to switch renderers, or
+    opens another file, and shown once the window has its size; notes or
+    links that are gone are left out, and what is missing or malformed
+    reads as a fresh start.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
@@ -126,7 +139,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   is left too thin to outline. Menus, pickers and dialogs are framed in
   `border` too, as thick as `border_width`; label boxes are not (see
   *Labels*). Separators in menus and dialogs are dashed `border` lines
-  as thick as `border_width`. Every dashed line in the app shares one pattern: 4-pixel
+  as thick as `border_width`. Every dashed line in the app shares one pattern: 8-pixel
   dashes and gaps, aligned to the window so lines that meet line up.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
@@ -385,13 +398,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
+  - `note_width` and `note_height` (10–100 percent of the window,
+    default 30 and 80): the map's notes at full size, their width and
+    the most they are tall before they scroll. See *Map*.
   - `gpu_rendering` (`true` or `false`, default `false`): draw with the
     GPU (OpenGL ES 2.0 through EGL) instead of the CPU. Like every setting
     it is saved in the notes file (or the defaults). The renderer is
     chosen once, when the window opens, so whenever the setting in effect
     changes (switched in either settings view, reset, or by opening a file
     that sets it differently) the app saves, closes its window and starts
-    again in place on the same file. If the GPU cannot be used the app
+    again in place on the same file, showing what it showed (see
+    `notegraph.state`). If the GPU cannot be used the app
     draws on the CPU and says why in the status line. See "GPU rendering".
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
@@ -544,8 +561,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   notes are and never rearranges them; in the overview, as tall as an
   overview note; once notes are arranged by
   hand, by their grid cells instead, see *Moving notes*), one
-  canvas unit to a logical pixel at full size, each note 560 wide (the
-  saved layout's notes are 400). It opens at full size, centred on the
+  canvas unit to a logical pixel at full size, each note as wide as
+  `note_width` percent of the window (at least 120; the saved layout's
+  notes are 400), notes 240 apart across and 80 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
   `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
   (markdown and tables included).
@@ -555,7 +573,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
-    window, so the notes never leave it entirely. Zooming
+    window, so the notes never leave it entirely. Resizing the window
+    keeps the canvas point at its centre where it is. Zooming
     out, notes and their text shrink with the canvas, each note keeping
     all of its text, wrapped as at full size, down to the *overview
     zoom*, 50%. Below that, the one change of size, the map is an
@@ -608,7 +627,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     that color, and so are their label boxes' frames. They are drawn
     under the notes; a label sits over the middle of its curve in a box
     framed in the link's color, padded by 8 logical pixels, in the info
-    face and `text`.
+    face and `text`. A label keeps 16 logical pixels clear of every note:
+    it wraps (at 8 to 40 columns) to the room between the notes it joins,
+    and should it still touch a note it moves up or down, in half-box
+    steps, to the nearest place clear of them all.
   - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
     note, centred, selected and ready to type into; Index is a picker
     whose choice is centred in the view. Then, on a note or label, the
@@ -626,15 +648,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the main note, the one Esc returns to, and its frame is
     dashed in `selection` between its own color meanwhile. Dragging
     selects and Shift+click extends.
-  - *Tall notes.* At full size a note is at most 80% of the window's
-    height (a tenth left free above and below), and is placed by that
+  - *Tall notes.* At full size a note is at most `note_height` percent
+    of the window's height (80 by default: a tenth left free above and
+    below), and is placed by that
     capped height; the rest of its text scrolls inside its frame. Each
     note keeps how far it is scrolled. The wheel over the note typed
     into scrolls it; typing or moving its cursor scrolls it the least
     needed to keep the cursor's row in it (the canvas never pans by
-    itself). Its scrollbar, a thumb in `border` in the padding at the
-    right of its frame, shows only while it is selected, so its text
-    never moves when it is. Links to a paragraph scrolled out of sight
+    itself). Its scrollbar, a thumb in the note's frame color sticking
+    out from its right edge, shows only while it is selected, and never
+    moves its text. Links to a paragraph scrolled out of sight
     meet the note's top or bottom edge. The overview never scrolls.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,

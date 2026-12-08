@@ -75,7 +75,7 @@ const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dashes (and gaps) of every dashed line: across the
 /// editors above and below a mark, along the outline beside a selected
 /// paragraph, and in the canvas view.
-pub(crate) const DASH: f32 = 4.0;
+pub(crate) const DASH: f32 = 8.0;
 /// Width of the gutter, in columns: room for its `+` button.
 const GUTTER_COLUMNS: usize = 1;
 /// Width of the gutter while a section is expanded: a half for each side.
@@ -1049,6 +1049,9 @@ pub struct Scene<'a> {
     pub label_edit: Option<LabelEdit<'a>>,
     /// Dim the focused editor's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// The map's notes at full size, in percent of the window: their
+    /// width, and the most they are tall.
+    pub note_size: (f32, f32),
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
@@ -2895,7 +2898,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_rect, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
+    use crate::graph::{label_box, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -2941,6 +2944,9 @@ mod tests {
             highlight: None,
             label_edit: None,
             dim_others: false,
+            // 560 canvas units wide in the 1000-pixel window, as tests
+            // were written for.
+            note_size: (56.0, 80.0),
             panel_help: true,
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
@@ -3405,8 +3411,45 @@ mod tests {
             h: main.rect.h,
         };
         assert!(any_in(&pixels, scene.width, gap, theme.info.0), "curve");
-        let label = label_rect(edge, &m);
+        let label = label_box(edge, &nodes, &m).rect;
         assert!(any_in(&pixels, scene.width, label, theme.info.0), "label");
+    }
+
+    #[test]
+    fn long_labels_wrap_between_their_notes_and_keep_clear_of_every_note() {
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        let link = doc.links()[0].id;
+        let long = "because this one explains at some length why these two notes belong together";
+        doc.set_label(link, long);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes);
+        let label = label_box(&edges[0], &nodes, &m);
+        assert!(label.rows.len() > 1, "wrapped");
+        let text: String = label
+            .rows
+            .iter()
+            .map(|r| long.chars().skip(r.start).take(r.len()).collect::<String>())
+            .collect();
+        assert_eq!(text, long, "every word, once");
+        let clear = m.px(16.0);
+        let r = label.rect;
+        assert!(r.x >= nodes[0].rect.right() + clear, "{r:?}");
+        assert!(r.right() <= nodes[1].rect.x - clear, "{r:?}");
+        for n in &nodes {
+            let around = Rect {
+                x: r.x - clear + 1.0,
+                y: r.y - clear + 1.0,
+                w: r.w + 2.0 * clear - 2.0,
+                h: r.h + 2.0 * clear - 2.0,
+            };
+            let o = n.rect.intersect(&around);
+            assert!(o.w <= 0.0 || o.h <= 0.0, "clear of {:?}", n.rect);
+        }
     }
 
     #[test]
@@ -3458,7 +3501,9 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut view = GraphView::new(&scene);
+        // The root's right side in the window, left of the child's.
+        view.origin.0 += 100.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         view.draw(
@@ -3568,7 +3613,7 @@ mod tests {
         let mut view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
         let edges = view.edges(&scene, &nodes);
-        let label = label_rect(&edges[0], &m);
+        let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
         assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 0));
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
@@ -3731,6 +3776,73 @@ mod tests {
     }
 
     #[test]
+    fn map_notes_are_as_wide_and_at_most_as_tall_as_their_settings_say() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let rect = |scene: &Scene| {
+            let view = GraphView::new(scene);
+            let nodes = view.nodes(scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().rect
+        };
+        for (width, height) in [(56.0, 80.0), (30.0, 50.0)] {
+            scene.note_size = (width, height);
+            let r = rect(&scene);
+            let w = scene.width * width / 100.0;
+            assert!((r.w - w).abs() <= 2.0, "{} {w}", r.w);
+            assert!(r.h <= scene.height * height / 100.0, "{}", r.h);
+            assert!(
+                r.h >= scene.height * height / 100.0 - m.line_height,
+                "{}",
+                r.h
+            );
+        }
+    }
+
+    #[test]
+    fn a_map_view_kept_in_the_file_comes_back_where_it_was() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, child) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.8, (300.0, 200.0));
+        view.pan(&scene, -40.0, 25.0);
+        view.scroll_note(&scene, &root, 120.0);
+        let kept = view.session(&scene, Some(child.clone()));
+        assert_eq!(kept.note, Some(child));
+        let back = GraphView::restored(&scene, &kept);
+        assert_eq!(back.zoom, view.zoom);
+        assert!(
+            (back.origin.0 - view.origin.0).abs() <= 1.0,
+            "{:?}",
+            back.origin
+        );
+        assert!(
+            (back.origin.1 - view.origin.1).abs() <= 1.0,
+            "{:?}",
+            back.origin
+        );
+        assert_eq!(back.scroll, view.scroll);
+        // In a window of another size, the same point is at its centre.
+        let wide = Scene {
+            width: 1600.0,
+            ..scene
+        };
+        let moved = GraphView::restored(&wide, &kept);
+        let again = moved.session(&wide, None);
+        assert!((again.centre.0 - kept.centre.0).abs() < 1.0);
+        assert!((again.centre.1 - kept.centre.1).abs() < 1.0);
+    }
+
+    #[test]
     fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -3739,21 +3851,21 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
-        let node = view
-            .nodes(&scene)
-            .into_iter()
-            .find(|n| n.page == root)
-            .unwrap();
-        // The right padding, inside the frame.
-        // Inside the frame, twice the border thick.
-        let frame = 2.0 * border_width(&m);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("background"),
+        );
+        let mut view = GraphView::new(&scene);
+        // Scrolled to its end, the thumb is at the bottom, clear of links.
+        view.scroll_note(&scene, &root, 1e6);
+        let nodes = view.nodes(&scene);
+        let node = nodes.iter().find(|n| n.page == root).unwrap();
+        // Just right of the note, beside its last quarter.
         let track = Rect {
-            x: node.rect.right() - m.px(12.0),
-            w: m.px(12.0) - frame,
-            y: node.rect.y + frame,
-            h: node.rect.h - 2.0 * frame,
+            x: node.rect.right(),
+            w: 2.0,
+            y: node.rect.y + node.rect.h * 0.75,
+            h: node.rect.h * 0.25,
         };
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut thumb = |note: Option<&NodeId>| {
@@ -3768,6 +3880,7 @@ mod tests {
                 &scene,
                 &editing,
             );
+            // The note's frame color: `border`, as it has none of its own.
             any_in(&pixels, scene.width, track, theme.border.0)
         };
         assert!(!thumb(None), "hidden");
@@ -3782,7 +3895,9 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut view = GraphView::new(&scene);
+        // The child in the window, right of the root.
+        view.origin.0 += -100.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         let editing = Editing {
@@ -3826,7 +3941,6 @@ mod tests {
         assert!(any_in(&pixels, scene.width, gap, theme.info.0), "dashed");
 
         // Zoomed out the note stays selected.
-        let mut view = view;
         view.zoom_at(&scene, 0.3, (0.0, 0.0));
         assert!(view.reflowed());
         let mut pixels = vec![0; w * h];

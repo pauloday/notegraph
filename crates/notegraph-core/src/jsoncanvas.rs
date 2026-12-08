@@ -15,6 +15,8 @@
 //! - top-level `notegraph.grid` (object, `width` and `height`): present
 //!   once notes are arranged by hand (see [`crate::grid`]); each page
 //!   node's `x` and `y` are then its cell's column and row times these.
+//! - top-level `notegraph.state` (object): what the app showed when it
+//!   last closed (see [`crate::session`]); absent for a fresh start's.
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
@@ -31,15 +33,16 @@ use crate::document::{Document, End, Link, LinkId};
 use crate::grid::{self, Cell};
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::session::Session;
 use crate::settings::Values;
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 /// Width of every node the layout places, in canvas units.
 pub const NODE_WIDTH: i64 = 400;
 /// Space between columns of nodes, in canvas units.
-pub const COLUMN_GAP: i64 = 200;
+pub const COLUMN_GAP: i64 = 240;
 /// Space between nodes one above another, in canvas units.
-pub const ROW_GAP: i64 = 60;
+pub const ROW_GAP: i64 = 80;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
@@ -69,6 +72,8 @@ pub struct Canvas {
     pub edited: Vec<NodeId>,
     /// The file's `settings` object; missing settings take their defaults.
     pub settings: Values,
+    /// What the app showed when it last closed.
+    pub session: Session,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     extra_page_fields: HashMap<NodeId, Map<String, Value>>,
@@ -126,6 +131,11 @@ impl Canvas {
             (size > 0.0).then_some(size)
         };
         let grid = pitch("width").zip(pitch("height"));
+        let session = top
+            .get("notegraph")
+            .and_then(|n| n.get("state"))
+            .map(Session::from_value)
+            .unwrap_or_default();
         top.remove("notegraph");
         let settings = match top.remove("settings") {
             Some(Value::Object(settings)) => settings,
@@ -137,6 +147,7 @@ impl Canvas {
             open,
             edited,
             settings,
+            session,
             extra_top_level: top,
             ..Self::default()
         };
@@ -215,6 +226,9 @@ impl Canvas {
             json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
         if let Some((width, height)) = grid {
             notegraph["grid"] = json!({ "width": width, "height": height });
+        }
+        if !self.session.is_fresh() {
+            notegraph["state"] = self.session.to_value();
         }
         top.insert("notegraph".into(), notegraph);
         if !self.settings.is_empty() {
@@ -593,6 +607,23 @@ mod tests {
         let labelled = &json["edges"][2];
         assert_eq!(labelled["toParagraph"], 0);
         assert_eq!(labelled["label"], "because");
+    }
+
+    #[test]
+    fn the_session_is_kept_under_notegraph_state_only_when_not_fresh() {
+        use crate::session::View;
+        let fresh = sample();
+        let value: Value = serde_json::from_str(&fresh.to_json()).unwrap();
+        assert!(value["notegraph"].get("state").is_none(), "nothing to keep");
+
+        let mut canvas = sample();
+        canvas.session.view = View::Map;
+        canvas.session.cursor = Some(crate::Cursor { line: 1, col: 4 });
+        let json = canvas.to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["notegraph"]["state"]["view"], "map");
+        let back = Canvas::from_json(&json).unwrap();
+        assert_eq!(back.session, canvas.session);
     }
 
     #[test]

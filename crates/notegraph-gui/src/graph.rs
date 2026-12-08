@@ -13,34 +13,44 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
+use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color,
-    truncate, Fonts, Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
+    border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color, Fonts,
+    Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
 /// Space between a label's frame and its text, in logical pixels.
 const MAP_LABEL_PAD: f32 = 8.0;
 
-/// Width of a note at full size, in logical pixels: wider than the file
-/// saves, so more of each paragraph fits.
-const NODE_WIDTH: i64 = 560;
+/// The least room kept between a label and any note, in logical pixels.
+const LABEL_CLEARANCE: f32 = 16.0;
+
+/// The fewest columns a label wraps to, however little room its link
+/// leaves.
+const LABEL_MIN_COLUMNS: usize = 8;
+
+/// How many half-label steps up and down a label is tried at to find a
+/// place clear of notes.
+const LABEL_TRIES: usize = 24;
+
+/// The narrowest a note is at full size, in canvas units, whatever its
+/// width setting and the window's.
+const MIN_NODE_WIDTH: i64 = 120;
 
 /// Space between a note's frame and its text, in logical pixels.
 const NODE_PAD: f32 = 12.0;
-
-/// The most of the window's height a note takes at full size: the rest,
-/// a tenth above and below, is left free. Taller notes scroll.
-const NOTE_MAX_SHARE: f32 = 0.8;
 
 /// How much of a note, across and down, panning keeps in the window...
 const MIN_VISIBLE: f32 = 0.1;
@@ -340,6 +350,52 @@ impl GraphView {
         self.scroll.insert(node.page.clone(), to / scale);
     }
 
+    /// Where the view looks, to keep in the notes file: the canvas point
+    /// at the window's centre, the zoom, how far notes are scrolled, and
+    /// the selected `note`.
+    pub fn session(&self, scene: &Scene, note: Option<NodeId>) -> session::MapView {
+        let scale = unit(scene.metrics) * self.zoom;
+        // To a tenth of a unit, and the zoom to four places: what the
+        // view can show, without float noise in the file.
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let centre = |window: f32, origin: f32| tenth(((window / 2.0 - origin) / scale) as f64);
+        let mut scroll: Vec<_> = self
+            .scroll
+            .iter()
+            .map(|(id, by)| (id.clone(), *by as f64))
+            .collect();
+        scroll.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        session::MapView {
+            centre: (
+                centre(scene.width, self.origin.0),
+                centre(scene.height, self.origin.1),
+            ),
+            zoom: (self.zoom as f64 * 1e4).round() / 1e4,
+            note,
+            scroll,
+        }
+    }
+
+    /// A view looking where `saved` says, within the zoom limits, keeping
+    /// some note in frame.
+    pub fn restored(scene: &Scene, saved: &session::MapView) -> Self {
+        let mut view = Self::new(scene);
+        view.zoom = (saved.zoom as f32).clamp(min_zoom(scene), 1.0);
+        let scale = unit(scene.metrics) * view.zoom;
+        view.origin = (
+            (scene.width / 2.0 - saved.centre.0 as f32 * scale).round(),
+            (scene.height / 2.0 - saved.centre.1 as f32 * scale).round(),
+        );
+        view.scroll = saved
+            .scroll
+            .iter()
+            .filter(|(id, _)| scene.document.page(id).is_some())
+            .map(|(id, by)| (id.clone(), *by as f32))
+            .collect();
+        view.keep_in_frame(scene);
+        view
+    }
+
     /// Scales the canvas by `factor` about the screen point `at`, within
     /// the zoom limits.
     pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
@@ -414,9 +470,11 @@ impl GraphView {
         // The overview, where notes are moved, is a grid of equal cells;
         // once notes are arranged by hand, every zoom keeps to the grid.
         let places = if stage == Stage::Overview || grid::arranged(scene.document) {
-            table_layout(&grid::cells(scene.document), NODE_WIDTH, |id| slots[id])
+            table_layout(&grid::cells(scene.document), node_units(scene), |id| {
+                slots[id]
+            })
         } else {
-            layout_with(scene.document, NODE_WIDTH, |page| slots[page.id()])
+            layout_with(scene.document, node_units(scene), |page| slots[page.id()])
         };
         scene
             .document
@@ -493,7 +551,7 @@ impl GraphView {
             Stage::Overview => self.zoom,
             Stage::Full => self.text_scale(scene),
         };
-        (NODE_WIDTH as f32 * unit(scene.metrics) * scale).ceil()
+        (node_units(scene) as f32 * unit(scene.metrics) * scale).ceil()
     }
 
     /// Metrics for the text as drawn at this zoom.
@@ -559,7 +617,7 @@ impl GraphView {
             return;
         };
         let scale = unit(m) * self.zoom;
-        let pitch_x = (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
         let pitch_y = size.1 + ROW_GAP as f32 * scale;
         let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
@@ -594,18 +652,14 @@ impl GraphView {
         let m = &self.text_metrics(scene);
         let nodes = self.nodes(scene);
         let edges = self.edges(scene, &nodes);
-        let grid = m.info_grid();
         let labelled = edges
             .iter()
             .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
         for edge in labelled {
-            let r = label_rect(edge, m);
-            if r.contains(x, y) {
-                let col = ((x - r.x - m.px(MAP_LABEL_PAD)) / grid.advance())
-                    .round()
-                    .max(0.0);
-                let col = (col as usize).min(edge.label.chars().count());
-                return MapHit::Label(edge.link, col);
+            let label = label_box(edge, &nodes, m);
+            if label.rect.contains(x, y) {
+                let col = label.column_at(x, y, m);
+                return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
             }
         }
         let pad = m.px(NODE_PAD);
@@ -636,7 +690,7 @@ impl GraphView {
         let x = (node.rect.x + offset.0 - self.origin.0) / scale;
         let y = (node.rect.y + offset.1 - self.origin.1) / scale;
         Some(Cell {
-            col: (x / (NODE_WIDTH + COLUMN_GAP) as f32).round() as i64,
+            col: (x / (node_units(scene) + COLUMN_GAP) as f32).round() as i64,
             row: (y / row as f32).round() as i64,
         })
     }
@@ -652,7 +706,7 @@ impl GraphView {
             .copied()
             .unwrap_or(0)
             + ROW_GAP;
-        self.origin.0 -= shift.col as f32 * (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        self.origin.0 -= shift.col as f32 * (node_units(scene) + COLUMN_GAP) as f32 * scale;
         self.origin.1 -= shift.row as f32 * row as f32 * scale;
     }
 
@@ -850,14 +904,15 @@ impl GraphView {
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
             if edited && node.range > 0.0 {
-                draw_note_scrollbar(canvas, theme, node, &inner, pad - bw, &tm);
+                draw_note_scrollbar(canvas, node, frame, pad - bw, &tm);
             }
         }
         let labelled = edges
             .iter()
             .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
         for edge in labelled {
-            let r = label_rect(edge, &tm);
+            let label = label_box(edge, &nodes, &tm);
+            let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
@@ -875,23 +930,19 @@ impl GraphView {
             };
             inner.fill(canvas, theme.background.0);
             let grid = tm.info_grid();
-            let text = truncate(&edge.label, LABEL_MAX_COLUMNS);
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
-            draw_chars(
-                canvas,
-                fonts.face(Face::Info),
-                &grid,
-                &text,
-                x,
-                y,
-                theme.text.0,
-            );
+            for (i, row) in label.rows.iter().enumerate() {
+                let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
+                let top = y + i as f32 * grid.line_height();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
+            }
             if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
                 if editing.cursor {
-                    let col = buffer.cursor().col.min(LABEL_MAX_COLUMNS) as f32;
+                    let (row, col) = label.locate(buffer.cursor().col);
                     let bar = Rect {
-                        x: (x + col * grid.advance()).round(),
-                        y,
+                        x: (x + col as f32 * grid.advance()).round(),
+                        y: y + row as f32 * grid.line_height(),
                         w: bw,
                         h: grid.line_height(),
                     };
@@ -912,7 +963,7 @@ fn full_heights<'a>(
     let m = scene.metrics;
     let unit = unit(m);
     let pad = m.px(NODE_PAD);
-    let columns = text_columns((NODE_WIDTH as f32 * unit).ceil(), pad, m);
+    let columns = text_columns((node_units(scene) as f32 * unit).ceil(), pad, m);
     scene
         .document
         .pages()
@@ -928,12 +979,12 @@ fn full_heights<'a>(
         .collect()
 }
 
-/// The tallest a note is at full size, in canvas units: a share
-/// [`NOTE_MAX_SHARE`] of the window, at least a row's worth.
+/// The tallest a note is at full size, in canvas units: the
+/// `note_height` setting's share of the window, at least a row's worth.
 fn max_note_height(scene: &Scene) -> i64 {
     let m = scene.metrics;
     let least = m.line_height() + 2.0 * m.px(NODE_PAD);
-    ((scene.height * NOTE_MAX_SHARE).max(least) / unit(m)).floor() as i64
+    ((scene.height * scene.note_size.1 / 100.0).max(least) / unit(m)).floor() as i64
 }
 
 /// Each note's height in the overview, in canvas units, all alike: a
@@ -945,7 +996,7 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let m = &scene.metrics.scaled(OVERVIEW_ZOOM * OVERVIEW_EMPHASIS);
     let unit = unit(scene.metrics);
     let pad = m.px(NODE_PAD);
-    let columns = text_columns((NODE_WIDTH as f32 * unit * zoom).ceil(), pad, m);
+    let columns = text_columns((node_units(scene) as f32 * unit * zoom).ceil(), pad, m);
     // The tallest a note shows: its title, then a row of each of as many
     // paragraphs.
     let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
@@ -957,7 +1008,14 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
 
 /// Physical pixels to one canvas unit at full size.
 fn unit(m: &Metrics) -> f32 {
-    m.px(NODE_WIDTH as f32) / NODE_WIDTH as f32
+    m.px(1000.0) / 1000.0
+}
+
+/// A note's width at full size, in canvas units: the `note_width`
+/// setting's share of the window.
+fn node_units(scene: &Scene) -> i64 {
+    let width = scene.width * scene.note_size.0 / 100.0;
+    ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
 /// The smallest zoom: the overview's start, scaled down until text is
@@ -1054,44 +1112,110 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
     y.floor() + 0.5
 }
 
-/// The scrollbar of a note taller than it shows, in the padding at the
-/// right of its frame's inside `inner`, `width` wide, so its text keeps
-/// its place whether the bar shows or not.
-fn draw_note_scrollbar(
-    canvas: &mut Canvas,
-    theme: &Theme,
-    node: &Node,
-    inner: &Rect,
-    width: f32,
-    m: &Metrics,
-) {
+/// The scrollbar of a note taller than it shows: a thumb `width` wide in
+/// the note's frame `color`, sticking out from its right edge, so the
+/// note's text keeps its place whether the bar shows or not.
+fn draw_note_scrollbar(canvas: &mut Canvas, node: &Node, color: Rgb, width: f32, m: &Metrics) {
     let width = width.max(2.0).round();
     let track = Rect {
-        x: inner.right() - width,
+        x: node.rect.right(),
         w: width,
-        ..*inner
+        ..node.rect
     };
     let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, m);
-    bar.thumb.fill(canvas, theme.border.0);
+    bar.thumb.fill(canvas, color);
 }
 
-/// The box a link's label is drawn in, centred on the middle of its
-/// curve.
-pub fn label_rect(edge: &Edge, m: &Metrics) -> Rect {
-    let grid = m.info_grid();
-    let chars = edge.label.chars().count().clamp(1, LABEL_MAX_COLUMNS);
-    let pad = m.px(MAP_LABEL_PAD);
-    let (w, h) = (
-        chars as f32 * grid.advance() + 2.0 * pad,
-        grid.line_height() + 2.0 * pad,
-    );
-    let (x, y) = edge.at(0.5);
-    Rect {
-        x: (x - w / 2.0).round(),
-        y: (y - h / 2.0).round(),
-        w: w.round(),
-        h: h.round(),
+/// A link's label as the map draws it: its box, and the rows its text
+/// wraps into, as char ranges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub rect: Rect,
+    pub rows: Vec<Range<usize>>,
+}
+
+impl Label {
+    /// The column of the label's text at screen point (`x`, `y`) in it.
+    fn column_at(&self, x: f32, y: f32, m: &Metrics) -> usize {
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let row = ((y - self.rect.y - pad) / grid.line_height())
+            .floor()
+            .max(0.0) as usize;
+        let row = &self.rows[row.min(self.rows.len() - 1)];
+        let col = ((x - self.rect.x - pad) / grid.advance()).round().max(0.0) as usize;
+        (row.start + col).min(row.end)
     }
+
+    /// The row holding char `col` of the text, and where in it.
+    fn locate(&self, col: usize) -> (usize, usize) {
+        let row = self.rows.iter().rposition(|r| r.start <= col).unwrap_or(0);
+        (row, col - self.rows[row].start)
+    }
+}
+
+/// `edge`'s label laid out between the notes it joins, clear of every
+/// one of `nodes` by [`LABEL_CLEARANCE`]: wrapped to the room between
+/// its ends, centred on the curve, then moved up or down as little as
+/// needed should it still touch a note.
+pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
+    let grid = m.info_grid();
+    let pad = m.px(MAP_LABEL_PAD);
+    let clear = m.px(LABEL_CLEARANCE);
+    let (a, b) = (edge.points[0].0, edge.points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    let room = ((right - left - 2.0 * pad) / grid.advance())
+        .floor()
+        .max(0.0) as usize;
+    let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
+    let rows = wrap(&edge.label, columns);
+    let widest = rows
+        .iter()
+        .map(|r| {
+            edge.label
+                .chars()
+                .skip(r.start)
+                .take(r.len())
+                .collect::<String>()
+        })
+        .map(|row| row.trim_end().chars().count())
+        .max()
+        .unwrap_or(0);
+    // One column more than the text, so the cursor fits after it.
+    let chars = (widest + 1).min(columns.max(1));
+    let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
+    let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
+    let (cx, cy) = edge.at(0.5);
+    let mut x = cx - w / 2.0;
+    if w <= right - left {
+        x = x.clamp(left, right - w);
+    }
+    let at = |y: f32| Rect {
+        x: x.round(),
+        y: y.round(),
+        w,
+        h,
+    };
+    let touches = |r: &Rect| {
+        let around = Rect {
+            x: r.x - clear,
+            y: r.y - clear,
+            w: r.w + 2.0 * clear,
+            h: r.h + 2.0 * clear,
+        };
+        nodes.iter().any(|n| {
+            let o = n.rect.intersect(&around);
+            o.w > 0.0 && o.h > 0.0
+        })
+    };
+    let top = cy - h / 2.0;
+    let step = (h / 2.0).max(1.0);
+    let rect = (0..=LABEL_TRIES)
+        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
+        .map(at)
+        .find(|r| !touches(r))
+        .unwrap_or_else(|| at(top));
+    Label { rect, rows }
 }
 
 /// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes

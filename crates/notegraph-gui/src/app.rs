@@ -4,6 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod links;
+mod session;
 mod settings_mode;
 mod vim_keys;
 
@@ -15,6 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use notegraph_core::grid;
+use notegraph_core::session::Session;
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -231,6 +233,12 @@ pub struct App {
     /// Set when the app should exit and start again (on the current
     /// file), to switch renderer.
     restart: bool,
+    /// What the notes file kept of how the app looked, shown once the
+    /// window has its size.
+    pending_session: Option<Session>,
+    /// The window's size when last drawn, to keep the map's centre where
+    /// it is as the window resizes.
+    drawn_size: (f32, f32),
 }
 
 impl App {
@@ -301,7 +309,10 @@ impl App {
             hover_stale: false,
             gpu_at_start,
             restart: false,
+            pending_session: None,
+            drawn_size: (0.0, 0.0),
         };
+        app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
         Ok(app)
     }
@@ -406,6 +417,21 @@ impl App {
         else {
             return;
         };
+        if let Some(session) = self.pending_session.take() {
+            // The map is placed by the window's size, known only now.
+            self.restore(&session);
+        } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
+            let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
+            let map = match &mut self.mode {
+                Mode::Graph(view) => Some(view),
+                _ => self.map.as_mut(),
+            };
+            if let Some(view) = map {
+                // Resized about its centre.
+                view.origin = ((view.origin.0 + dx).round(), (view.origin.1 + dy).round());
+            }
+        }
+        self.drawn_size = (w, h);
         let size = self.window_size();
         let moving = self.moving_offset();
         let Some(gui) = &mut self.gui else { return };
@@ -536,6 +562,15 @@ impl App {
         let mut view = view.clone();
         view.follow_cursor(&self.scene(), note);
         self.mode = Mode::Graph(view);
+    }
+
+    /// Puts what the app shows in the notes file, to save with it; what
+    /// the file kept, should it not be shown yet.
+    fn keep_session(&mut self) {
+        self.file.session = match &self.pending_session {
+            Some(pending) => pending.clone(),
+            None => self.session(),
+        };
     }
 
     fn save(&mut self) {
@@ -1084,9 +1119,8 @@ impl App {
 
     /// Switches to the notes file at `path`, saving the current one first.
     fn open_file(&mut self, path: PathBuf) {
-        if self.unsaved_since.is_some() {
-            self.save();
-        }
+        self.keep_session();
+        self.save();
         // A file opened from the canvas view opens in it.
         let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
@@ -1106,6 +1140,8 @@ impl App {
                     self.mode = Mode::Graph(GraphView::new(&self.scene()));
                 }
                 self.unsaved_since = None;
+                self.pending_session = Some(self.file.session.clone());
+                self.request_redraw();
                 if let Some(gui) = &self.gui {
                     gui.window.set_title(&window_title(&self.path));
                 }
@@ -1594,6 +1630,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         // Only while typing: the cursor blinks in the focused window.
         dim_others: parts.settings.dim_others && parts.blinking,
+        note_size: (parts.settings.note_width, parts.settings.note_height),
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
@@ -1855,9 +1892,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        if self.unsaved_since.is_some() {
-            self.save();
-        }
+        self.keep_session();
+        self.save();
         self.gui = None;
     }
 }

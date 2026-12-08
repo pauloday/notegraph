@@ -1,0 +1,92 @@
+//! Keeping what the app shows in the notes file (`notegraph.state`), so
+//! it opens the same way after a restart to switch renderers and the
+//! next time the file is opened.
+
+use notegraph_core::session::{self, Session, View};
+
+use super::{App, Mode};
+use crate::graph::GraphView;
+use crate::view::Expanded;
+
+impl App {
+    /// What the app shows now, to keep in the notes file.
+    pub(super) fn session(&self) -> Session {
+        let map = match &self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_ref(),
+        };
+        let view = match &self.mode {
+            Mode::Settings(editor) => View::Settings(editor.scope),
+            // A menu or picker over the map closes back to it.
+            _ if map.is_some() => View::Map,
+            _ => View::Editor,
+        };
+        let primary = self.workspace.primary();
+        let page = primary.and_then(|id| self.file.document.page(id));
+        Session {
+            view,
+            cursor: page.map(|page| page.cursor()),
+            expanded: self.expanded.as_ref().map(|e| session::Expanded {
+                page: e.page.clone(),
+                main_line: e.main_line,
+                line: e.line,
+                pinned: e.pinned,
+            }),
+            map: map.map(|view| view.session(&self.scene(), self.map_note.clone())),
+            settings_cursor: match &self.mode {
+                Mode::Settings(editor) => Some(editor.cursor()),
+                _ => None,
+            },
+        }
+    }
+
+    /// Shows what `session` kept, as far as the notes still allow: a note
+    /// or link that is gone is left out.
+    pub(super) fn restore(&mut self, session: &Session) {
+        let primary = self.workspace.primary().cloned();
+        if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
+            if let Some(page) = self.file.document.page_mut(primary) {
+                page.set_cursor(cursor);
+            }
+        }
+        if let (Some(e), Some(primary)) = (&session.expanded, &primary) {
+            let link = self
+                .file
+                .document
+                .connections(primary, e.main_line)
+                .into_iter()
+                .find(|c| c.page == e.page && c.line == e.line)
+                .map(|c| c.link);
+            if link.is_some() {
+                self.expanded = Some(Expanded {
+                    page: e.page.clone(),
+                    link,
+                    main_line: e.main_line,
+                    line: e.line,
+                    pinned: e.pinned,
+                });
+                self.sync_expanded();
+            }
+        }
+        let map = session.map.as_ref().map(|saved| {
+            self.map_note = saved
+                .note
+                .clone()
+                .filter(|id| self.file.document.page(id).is_some());
+            GraphView::restored(&self.scene(), saved)
+        });
+        match (session.view, map) {
+            (View::Settings(scope), map) => {
+                let mut editor = self.settings_editor(scope);
+                if let Some(cursor) = session.settings_cursor {
+                    editor.place_cursor(cursor);
+                }
+                self.mode = Mode::Settings(Box::new(editor));
+                // Closing the settings goes back to the map, if it was open.
+                self.map = map;
+            }
+            (_, Some(view)) => self.mode = Mode::Graph(view),
+            (_, None) => {}
+        }
+    }
+}

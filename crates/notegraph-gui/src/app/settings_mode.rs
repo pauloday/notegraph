@@ -30,7 +30,7 @@ impl App {
 
     /// A settings editor on the notes file's settings or on the user's
     /// defaults.
-    fn settings_editor(&self, scope: Scope) -> SettingsEditor {
+    pub(super) fn settings_editor(&self, scope: Scope) -> SettingsEditor {
         let text = match scope {
             Scope::File => view_text(scope, &self.file.settings, &self.defaults),
             Scope::Defaults => view_text(scope, &self.defaults, &Values::new()),
