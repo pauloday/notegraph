@@ -529,9 +529,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   px across, the last both — mostly small, and fewer of them than dots,
   for about the same ink.
 
-  The textures' tones (one byte a texel) are kept for the texels in view
-  while the map shows, so panning only works out the newly exposed ones,
-  and are dropped when it closes. Notes keep the arrangement
+  The background (any texture, stipple included) is drawn into tiles of
+  256×256 pixels fixed to the canvas (`backdrop.rs`), kept while the map
+  shows and dropped when it closes: a frame copies the tiles in view, and
+  panning draws only tiles newly in view. Tiles more than one tile out of
+  view are dropped. A tile keeps one byte a pixel into its own palette of
+  up to 256 colors (backgrounds use a few theme colors), a quarter of
+  the memory of its pixels; one of more colors keeps its pixels. The
+  wallpaper, theme, display scale and seed are the cache's key: changing
+  any of them draws the tiles afresh. Notes keep the arrangement
   the file is saved with (the tree layout of `jsoncanvas::layout`,
   through `layout_with`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
@@ -700,7 +706,8 @@ Software rendering stays the default and the reference. With
 records its draws instead of writing pixels (`canvas::Recording`), and
 `gpu.rs` replays the recording with OpenGL:
 
-- **Recording.** Rectangles are kept as clipped quads. Glyph masks are
+- **Recording.** Rectangles are kept as clipped quads. Draws are
+  replayed in runs of one kind, a draw call a run. Glyph masks are
   packed, once per distinct mask per frame, into one RGBA coverage atlas
   (1024 pixels wide, shelf-packed), so a frame is one texture upload and
   a few draw calls. `clear` drops everything recorded before it.
@@ -710,15 +717,19 @@ records its draws instead of writing pixels (`canvas::Recording`), and
   twice: once with `ZERO, ONE_MINUS_SRC_COLOR` to darken by the coverage,
   once with `ONE, ONE` to add the color. A test replays a recording with
   these formulas and checks it matches CPU drawing to within one level.
-- **The map.** Its two drawing operations that read or fill pixels in
-  bulk are recorded too. The wallpaper's texels (`fill_texels`) become a
-  small RGBA image, one pixel per texel, that a quad stretches over the
-  clip with nearest filtering on a second texture unit, so a full-window
-  wallpaper is one small upload rather than a quad per texel. The grid's
+- **The map.** Its background tiles (see the map's background above)
+  are recorded as quads, each tile a texture on a second texture unit,
+  uploaded the first time it is drawn and deleted once a frame no longer
+  draws it, so panning uploads only tiles newly in view. (Recording the
+  stipple's marks one quad a pixel, or the wallpaper as a window-sized
+  image a frame, made quick pans choppy: about 1.4 million quads, or a
+  15 MB upload, a frame at 2560×1440.) Texels drawn straight onto a
+  recording, which the map no longer does, fall back to a rectangle a
+  texel. The grid's
   inverting dashes (`invert_rect`) are white quads blended with
   `ONE_MINUS_DST_COLOR, ZERO`, which is `1 - dst`, exactly the CPU's
-  inversion. A test replays both and checks they match CPU drawing pixel
-  for pixel.
+  inversion. A test replays tiles, texels and inversions and checks they
+  match CPU drawing pixel for pixel.
 - **Footprint.** glutin (EGL only) and glow add ~100 KB to the binary and
   no build-time or link-time system libraries: libEGL and the GL driver
   are loaded at runtime, and only when the setting is on, so the CPU path
@@ -726,7 +737,30 @@ records its draws instead of writing pixels (`canvas::Recording`), and
   loaded and RAM use rises well past the < 10 MB target; that is the
   trade the user opts into.
 - **Swapping.** Buffers swap without waiting for vsync so the event loop
-  never blocks on the compositor.
+  never blocks on the compositor. Instead every frame, CPU or GPU, asks
+  the compositor for a frame callback before it is shown
+  (`pre_present_notify`), and winit holds further redraws until it
+  comes, so frames keep to the display's pace rather than being drawn
+  and thrown away.
+
+## Frame pacing and input
+
+Pointers can report hundreds of times a second, far more often than
+frames are drawn, so pointer moves only record where the pointer is:
+
+- **Panning** the map applies the distance moved since the last frame
+  once, when the next frame is drawn (and when the button is released),
+  rather than on every move. Each pan keeps a note in frame, which lays
+  out every note.
+- **Hovering** (what the pointer is over, and its shape) is worked out
+  once a frame too, and before any click, wheel or key, so they act on
+  where the pointer is now. Nothing is hovered while the map is dragged.
+- **Measuring.** `cargo test --release -p notegraph-gui bench_map_pan --
+  --ignored --nocapture` times a quick pan (40 px a frame) over 81 notes
+  at 2560×1440 for each renderer. Before these changes: about 55 ms a CPU
+  frame and 45–65 ms to record a GPU one with the stipple or starfield.
+  After: about 8 ms a CPU frame and 1.5 ms to record a GPU frame, the
+  layout of every note (about 0.8 ms each time) included.
 
 ## Technology
 

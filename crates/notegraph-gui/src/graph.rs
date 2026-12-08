@@ -19,6 +19,7 @@ use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
+use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
@@ -159,13 +160,26 @@ pub struct Editing<'a> {
     pub label: Option<(LinkId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
     pub cursor: bool,
-    /// The background texture worked out so far, kept between frames;
-    /// without it the texture is worked out afresh.
-    pub wallpaper: Option<&'a RefCell<wallpaper::Cache>>,
+    /// The background drawn so far, kept between frames; without it the
+    /// background is drawn afresh.
+    pub backdrop: Option<&'a RefCell<MapBackdrop>>,
     /// How far the note being moved has been dragged, on screen: it is
     /// drawn there, over the others.
     pub moving: Option<(f32, f32)>,
 }
+
+/// What decides how the map's background looks, apart from where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackdropKey {
+    wallpaper: Wallpaper,
+    theme: Theme,
+    /// Physical pixels per logical pixel.
+    scale: f32,
+    shift: (i64, i64),
+}
+
+/// The map's background tiles, kept between frames.
+pub type MapBackdrop = Backdrop<BackdropKey>;
 
 /// What a click in the canvas view lands on.
 #[derive(Debug, Clone, PartialEq)]
@@ -490,6 +504,44 @@ impl GraphView {
         }
     }
 
+    /// Covers the window in the background: a plain color, or the
+    /// stipple or texture, fixed to the canvas, from `kept`'s tiles.
+    fn draw_backdrop(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        if let Wallpaper::Solid(fill) = scene.wallpaper {
+            return canvas.clear(fill.color(theme).0);
+        }
+        let key = BackdropKey {
+            wallpaper: scene.wallpaper,
+            theme: *theme,
+            scale: m.px(1.0),
+            shift: self.pattern_shift(),
+        };
+        let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
+        let paint = |tile: &mut Canvas, origin: (i32, i32)| {
+            tile.clear(theme.surface.0);
+            let shift = key.shift;
+            match scene.wallpaper {
+                Wallpaper::Stipple => draw_stipple(tile, scene, origin, shift),
+                wallpaper => {
+                    let texel = m.px(1.0).max(1.0) as i32;
+                    let mut cache = wallpaper::Cache::default();
+                    let at = (origin.0 as f32, origin.1 as f32);
+                    wallpaper::draw(tile, &mut cache, wallpaper, theme, texel, (at, shift));
+                }
+            }
+        };
+        let mut fresh = MapBackdrop::default();
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let backdrop = kept.as_deref_mut().unwrap_or(&mut fresh);
+        backdrop.draw(canvas, key.clone(), origin, paint);
+    }
+
     /// The overview's grid while `moving` (a note and how far it has been
     /// dragged): every cell in `window` outlined in dashes inverting the
     /// background, the one the
@@ -702,24 +754,7 @@ impl GraphView {
             ..*scene
         };
         let m = scene.metrics;
-        canvas.clear(theme.surface.0);
-        match scene.wallpaper {
-            Wallpaper::Stipple => draw_stipple(canvas, scene, self.origin, self.pattern_shift()),
-            wallpaper => {
-                let texel = m.px(1.0).round().max(1.0) as i32;
-                let mut fresh = wallpaper::Cache::default();
-                let mut kept = editing.wallpaper.map(RefCell::borrow_mut);
-                let cache = kept.as_deref_mut().unwrap_or(&mut fresh);
-                wallpaper::draw(
-                    canvas,
-                    cache,
-                    wallpaper,
-                    scene.theme,
-                    texel,
-                    (self.origin, self.pattern_shift()),
-                );
-            }
-        }
+        self.draw_backdrop(canvas, scene, editing.backdrop);
         let window = Rect {
             x: 0.0,
             y: 0.0,
@@ -1122,7 +1157,8 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
 /// over the last, and sparsest to densest: the boldest dots are few and
 /// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
 /// an L or four in a square.
-fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32), shift: (i64, i64)) {
+/// Stipples the canvas, the canvas origin at `origin` on it.
+fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (i32, i32), shift: (i64, i64)) {
     let m = scene.metrics;
     let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
@@ -1136,8 +1172,9 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32), shift: (
     // Marks reach this far past their cell, so cells just outside the
     // window are drawn too.
     let reach = (m.px(STIPPLE_MARK_MAX) / cell).ceil() as i64;
-    let first = |o: f32| (-o / cell).floor() as i64 - reach;
-    let last = |o: f32, size: f32| ((size - o) / cell).ceil() as i64 + reach;
+    let (width, height) = canvas.size();
+    let first = |o: i32| (-o as f32 / cell).floor() as i64 - reach;
+    let last = |o: i32, size: usize| ((size as f32 - o as f32) / cell).ceil() as i64 + reach;
     let spread = cell - 2.0 * dot as f32;
     let layers = colors.len();
     for (layer, color) in colors.iter().enumerate() {
@@ -1152,16 +1189,18 @@ fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (f32, f32), shift: (
         let density = stipple_density(layer, layers) * ink;
         let threshold = (density * 65536.0) as u64;
         let seed = layer as i64 * 0x1_0000_0000;
-        for j in first(origin.1)..=last(origin.1, scene.height) {
-            for i in first(origin.0)..=last(origin.0, scene.width) {
+        for j in first(origin.1)..=last(origin.1, height) {
+            for i in first(origin.0)..=last(origin.0, width) {
                 let h = hash(i + shift.0 + seed, j + shift.1);
                 if h & 0xffff >= threshold {
                     continue;
                 }
                 let fx = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
                 let fy = ((h >> 24) & 0xff) as f32 / 255.0 * spread;
-                let x = (origin.0 + i as f32 * cell + fx).round() as i32;
-                let y = (origin.1 + j as f32 * cell + fy).round() as i32;
+                // Rounded apart from the origin, so a mark lands on the
+                // same canvas pixel whatever canvas it is drawn on.
+                let x = origin.0 + (i as f32 * cell + fx).round() as i32;
+                let y = origin.1 + (j as f32 * cell + fy).round() as i32;
                 let rest = h >> 32;
                 let size = || mark_size(rest >> 4, m);
                 match stipple_mark(layer, layers, rest) {
