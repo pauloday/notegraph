@@ -704,6 +704,15 @@ records its draws instead of writing pixels (`canvas::Recording`), and
   twice: once with `ZERO, ONE_MINUS_SRC_COLOR` to darken by the coverage,
   once with `ONE, ONE` to add the color. A test replays a recording with
   these formulas and checks it matches CPU drawing to within one level.
+- **The map.** Its two drawing operations that read or fill pixels in
+  bulk are recorded too. The wallpaper's texels (`fill_texels`) become a
+  small RGBA image, one pixel per texel, that a quad stretches over the
+  clip with nearest filtering on a second texture unit, so a full-window
+  wallpaper is one small upload rather than a quad per texel. The grid's
+  inverting dashes (`invert_rect`) are white quads blended with
+  `ONE_MINUS_DST_COLOR, ZERO`, which is `1 - dst`, exactly the CPU's
+  inversion. A test replays both and checks they match CPU drawing pixel
+  for pixel.
 - **Footprint.** glutin (EGL only) and glow add ~100 KB to the binary and
   no build-time or link-time system libraries: libEGL and the GL driver
   are loaded at runtime, and only when the setting is on, so the CPU path

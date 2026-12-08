@@ -98,7 +98,9 @@ file, created if missing), by default
   desktops: `starfield` (the default, a fresh stretch each time the map
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu), `border_width`, eight
+  one, or use "Background…" in the map's right-click menu), `border_width`,
+  `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
+  and switching it restarts the app on the same file), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
   settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
