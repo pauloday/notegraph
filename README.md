@@ -53,8 +53,9 @@ file, created if missing), by default
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
   to pan; the wheel zooms out to shorter summaries, then compact notes
-  (larger titles, the paragraphs that fit), then an overview of titles where
-  dragging a note moves it on a grid (onto another, they swap; the
+  (larger titles, the paragraphs that fit), then an overview (titles and
+  their first lines) where dragging a note moves it on a grid, shown while
+  you drag (onto another, they swap; the
   file keeps the arrangement) (over the note you're typing in, the wheel
   scrolls); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to

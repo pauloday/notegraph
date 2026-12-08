@@ -775,7 +775,7 @@ fn columns(rect: Rect, pad: f32, m: &Metrics) -> usize {
 /// no gaps and never wrap; one too wide is scrolled sideways to keep the
 /// cursor in view while it is in the table.
 pub fn page_layout(page: &Page, columns: usize, m: &Metrics) -> TextLayout {
-    note_layout(page, columns, m, None)
+    note_layout(page, columns, m, None, None)
 }
 
 /// What a summary of a note shows, as the zoomed-out canvas view draws
@@ -817,11 +817,50 @@ impl Summary {
 /// the whole title, then the first rows of each shown paragraph, cut with
 /// a `…` where more do not fit. Empty paragraphs are left out.
 pub fn summary_layout(page: &Page, columns: usize, summary: Summary, m: &Metrics) -> TextLayout {
-    note_layout(page, columns, m, Some(summary))
+    note_layout(page, columns, m, Some(summary), None)
 }
 
-/// `page` laid out to edit, or as a `summary`.
-fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: Option<Summary>) -> TextLayout {
+/// A page as the canvas view's overview shows it: its title on one row,
+/// then `rows` rows of its body: a row of each of its first paragraphs,
+/// or, with fewer paragraphs than that, more rows of the first ones.
+/// Each is cut with a `…` where more does not fit.
+pub fn overview_layout(page: &Page, columns: usize, rows: usize, m: &Metrics) -> TextLayout {
+    let summary = Summary {
+        rows: usize::MAX,
+        shown: usize::MAX,
+        title: 1.0,
+        title_rows: Some(1),
+    };
+    let all = note_layout(page, columns, m, Some(summary), None);
+    let body: Vec<_> = all
+        .lines
+        .iter()
+        .skip(1)
+        .filter(|l| l.bottom > l.top)
+        .take(rows)
+        .map(|l| (l.line, l.rows.len()))
+        .collect();
+    // A row each, then the rows left over to the first paragraphs, as
+    // many as they have.
+    let mut limits = vec![0; page.buffer().line_count()];
+    let mut left = rows.saturating_sub(body.len());
+    for &(line, wrapped) in &body {
+        let more = left.min(wrapped.saturating_sub(1));
+        limits[line] = 1 + more;
+        left -= more;
+    }
+    note_layout(page, columns, m, Some(summary), Some(&limits))
+}
+
+/// `page` laid out to edit, or as a `summary`; `limits`, if given, are
+/// the most rows each paragraph shows, none leaving it out.
+fn note_layout(
+    page: &Page,
+    columns: usize,
+    m: &Metrics,
+    summary: Option<Summary>,
+    limits: Option<&[usize]>,
+) -> TextLayout {
     let title_only = summary.is_some_and(|s| s.shown <= 1);
     let cursor = page.cursor();
     let cursor_table = page.table_at(cursor.line);
@@ -858,10 +897,14 @@ fn note_layout(page: &Page, columns: usize, m: &Metrics, summary: Option<Summary
             gap: m.px(gap),
             unwrapped,
             hidden: summary.is_some_and(|s| {
-                line > 0 && (line >= s.shown || page.buffer().line(line).trim().is_empty())
+                line > 0
+                    && (line >= s.shown
+                        || page.buffer().line(line).trim().is_empty()
+                        || limits.is_some_and(|l| l[line] == 0))
             }),
             max_rows: match summary {
                 Some(s) if line == 0 => s.title_rows,
+                _ if limits.is_some() => limits.map(|l| l[line]),
                 Some(s) => Some(s.rows),
                 None => None,
             },
@@ -3081,7 +3124,7 @@ mod tests {
     fn compact_notes_leave_out_the_paragraphs_that_do_not_fit() {
         let long = "a paragraph long enough to wrap over several rows at full size \
                     and then some more words to be sure it wraps";
-        let (doc, root, _) = linked_document(&[long, long, long, long, long, long]);
+        let (doc, root, _) = linked_document(&[long; 12]);
         let ws = workspace(&doc, &root);
         let m = test_metrics();
         let theme = Theme::default();
@@ -3091,9 +3134,9 @@ mod tests {
         view.zoom = compact_zoom(&scene) - 0.001;
         assert_eq!(view.stage(&scene), Stage::Compact);
         let node = &view.nodes(&scene)[0];
-        // Far shorter against the canvas than at full size.
+        // Shorter against the canvas than at full size.
         assert!(
-            node.rect.h / view.zoom < 0.45 * full,
+            node.rect.h / view.zoom < 0.7 * full,
             "{} {full}",
             node.rect.h / view.zoom
         );
@@ -3136,19 +3179,78 @@ mod tests {
                 .iter()
                 .filter(|l| l.bottom > l.top)
                 .collect();
-            assert_eq!(shown.len(), 1, "the title alone");
-            assert_eq!(shown[0].rows.len(), 1, "on one row");
+            assert_eq!(shown[0].rows.len(), 1, "the title on one row");
+            let body: usize = shown[1..].iter().map(|l| l.rows.len()).sum();
+            assert!(body <= 3, "three rows of body at most");
             assert_eq!(
                 (node.rect.w, node.rect.h),
                 (nodes[0].rect.w, nodes[0].rect.h)
             );
         }
         assert!(nodes[1].text.lines[0].cut.1, "a long title is cut");
+        // Two paragraphs: two rows of the first, one of the second.
+        let rows = |n: usize, line: usize| nodes[n].text.lines[line].rows.len();
+        assert_eq!((rows(0, 1), rows(0, 2)), (2, 1));
+        // Less text is centred in the same frame.
+        assert!(nodes[2].top > nodes[0].top);
         // Root and child side by side; the third note rows below the
         // root, where the root's second link would be.
         assert_eq!(nodes[1].rect.y, nodes[0].rect.y);
         assert!(nodes[1].rect.x > nodes[0].rect.right());
         assert_eq!(nodes[2].rect.x, nodes[0].rect.x);
+    }
+
+    #[test]
+    fn the_overviews_grid_shows_while_a_note_is_dragged() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = Metrics::new(&mut fonts(), 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // A plain background, so only the grid is drawn in its colors.
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        view.zoom = overview_zoom(&scene) * 0.8;
+        view.origin = (20.0, 20.0);
+        let nodes = view.nodes(&scene);
+        let (a, c) = (nodes[0].rect, nodes[1].rect);
+        let pitch = c.x - a.x;
+        // Dragged two columns right, past the child's, into an empty cell.
+        let offset = (2.0 * pitch, 0.0);
+        let draw = |moving| {
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let editing = Editing {
+                note: Some(&root),
+                moving,
+                ..Editing::default()
+            };
+            let mut fonts = fonts();
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            pixels
+        };
+        let (still, dragging) = (draw(None), draw(Some(offset)));
+        // Each cell's left edge: the target's in the selection, another
+        // empty one's in dim dashes, neither drawn when not dragging.
+        let edge = |col: f32, row: f32| Rect {
+            x: a.x + col * pitch,
+            y: a.y + row * (nodes[2].rect.y - a.y) + 4.0,
+            w: 1.0,
+            h: a.h - 8.0,
+        };
+        let target = edge(2.0, 0.0);
+        assert!(any_in(&dragging, scene.width, target, theme.selection.0));
+        assert!(!any_in(&still, scene.width, target, theme.selection.0));
+        let empty = edge(3.0, 1.0);
+        assert!(any_in(&dragging, scene.width, empty, theme.dim.0));
+        assert!(!any_in(&still, scene.width, empty, theme.dim.0));
     }
 
     #[test]
@@ -3301,11 +3403,12 @@ mod tests {
         let overview_size = size(&titles[0], &overview_metrics);
         assert!((compact_size - overview_size).abs() <= 1.0, "no jump");
         let text = &titles[0].text;
-        assert!(
-            text.lines[1..].iter().all(|l| l.top == l.bottom),
-            "title alone"
-        );
-        assert!(titles[0].rect.h < main.h);
+        let rows: Vec<_> = text.lines[1..]
+            .iter()
+            .filter(|l| l.bottom > l.top)
+            .map(|l| l.rows.len())
+            .collect();
+        assert_eq!(rows, [2, 1], "three rows: two of the first paragraph");
         let words = text.lines[0].rows.clone();
 
         // Further out the text shrinks with the canvas, down to 4px.
@@ -3512,8 +3615,10 @@ mod tests {
         assert!(seen.windows(2).all(|w| w[1] <= w[0]), "{seen:?}");
         assert!(seen.contains(&6) && seen.contains(&3), "{seen:?}");
         assert_eq!(seen.last(), Some(&1));
+        // The overview shows the one paragraph's first three rows.
         let paragraph = &view.nodes(&scene)[0].text.lines[1];
-        assert_eq!(paragraph.top, paragraph.bottom, "the title alone");
+        assert_eq!(paragraph.rows.len(), 3);
+        assert!(paragraph.cut.1);
     }
 
     #[test]
