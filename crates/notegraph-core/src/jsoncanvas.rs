@@ -401,66 +401,76 @@ pub fn layout_with(
     width: i64,
     height: impl Fn(&Page) -> i64,
 ) -> HashMap<NodeId, Rect> {
-    let mut placed = HashMap::new();
+    let pages = document.pages();
+    let tree = Tree {
+        pages,
+        neighbours: neighbours(document),
+        width,
+        height: &height,
+    };
+    let mut placed = vec![None; pages.len()];
     let mut next_y = 0;
-    for page in document.pages() {
-        if !placed.contains_key(page.id()) {
-            let size = (width, &height as &dyn Fn(&Page) -> i64);
-            next_y = place(document, page, 0, next_y, size, &mut placed);
+    for i in 0..pages.len() {
+        if placed[i].is_none() {
+            next_y = tree.place(i, 0, next_y, &mut placed);
         }
     }
-    placed
+    pages
+        .iter()
+        .zip(placed)
+        .filter_map(|(page, rect)| Some((page.id().clone(), rect?)))
+        .collect()
 }
 
-/// The pages linked to `page`, in link order.
-fn neighbours<'d>(document: &'d Document, page: &'d NodeId) -> impl Iterator<Item = &'d Page> {
-    document.links().iter().filter_map(move |link| {
+/// For each page, by index, the pages linked to it, in link order. Built
+/// once, so laying out is linear in pages and links.
+fn neighbours(document: &Document) -> Vec<Vec<usize>> {
+    let pages = document.pages();
+    let index: HashMap<&NodeId, usize> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, page)| (page.id(), i))
+        .collect();
+    let mut neighbours = vec![Vec::new(); pages.len()];
+    for link in document.links() {
         let [a, b]: &[End; 2] = &link.ends;
-        let other = if a.page == *page {
-            b
-        } else if b.page == *page {
-            a
-        } else {
-            return None;
-        };
-        document.page(&other.page)
-    })
-}
-
-/// Places `page` at `depth`, `y` and its unplaced children to the right.
-/// Returns the y just below everything placed.
-fn place(
-    document: &Document,
-    page: &Page,
-    depth: i64,
-    y: i64,
-    (width, height_of): (i64, &dyn Fn(&Page) -> i64),
-    placed: &mut HashMap<NodeId, Rect>,
-) -> i64 {
-    let height = height_of(page);
-    placed.insert(
-        page.id().clone(),
-        Rect {
-            x: depth * (width + COLUMN_GAP),
-            y,
-            width,
-            height,
-        },
-    );
-    let mut child_y = y;
-    for child in neighbours(document, page.id()) {
-        if !placed.contains_key(child.id()) {
-            child_y = place(
-                document,
-                child,
-                depth + 1,
-                child_y,
-                (width, height_of),
-                placed,
-            );
+        if let (Some(&i), Some(&j)) = (index.get(&a.page), index.get(&b.page)) {
+            neighbours[i].push(j);
+            if i != j {
+                neighbours[j].push(i);
+            }
         }
     }
-    (y + height + ROW_GAP).max(child_y)
+    neighbours
+}
+
+/// What the tree layout places, and how big.
+struct Tree<'a> {
+    pages: &'a [Page],
+    neighbours: Vec<Vec<usize>>,
+    width: i64,
+    height: &'a dyn Fn(&Page) -> i64,
+}
+
+impl Tree<'_> {
+    /// Places page `i` at `depth`, `y` and its unplaced children to the
+    /// right. Returns the y just below everything placed.
+    fn place(&self, i: usize, depth: i64, y: i64, placed: &mut [Option<Rect>]) -> i64 {
+        let height = (self.height)(&self.pages[i]);
+        placed[i] = Some(Rect {
+            x: depth * (self.width + COLUMN_GAP),
+            y,
+            width: self.width,
+            height,
+        });
+        let mut child_y = y;
+        for &child in &self.neighbours[i] {
+            if placed[child].is_none() {
+                child_y = self.place(child, depth + 1, child_y, placed);
+            }
+        }
+        (y + height + ROW_GAP).max(child_y)
+    }
 }
 
 /// Each page's cell in the tree layout, one row to a page (see
@@ -730,6 +740,32 @@ mod tests {
         assert_eq!(positions[child].x, 300 + COLUMN_GAP);
         assert_eq!(positions[child].y, 0);
         assert_eq!(positions[second].y, 10 + ROW_GAP);
+    }
+
+    #[test]
+    fn layout_stacks_children_in_link_order_whichever_end_they_are() {
+        let mut document = Document::new();
+        let root = document.pages()[0].id().clone();
+        document.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let first = document.create_linked_page(&root, 1).unwrap();
+        let second = document.create_page();
+        document
+            .page_mut(&second)
+            .unwrap()
+            .insert("Second\nto root");
+        // Linked from the child's end, and a link of the root to itself.
+        document.add_link((&second, 1), (&root, 2), "");
+        document.add_link((&root, 1), (&root, 2), "");
+
+        let positions = layout_with(&document, 100, |_| 10);
+        let column = 100 + COLUMN_GAP;
+        assert_eq!((positions[&root].x, positions[&root].y), (0, 0));
+        assert_eq!((positions[&first].x, positions[&first].y), (column, 0));
+        assert_eq!(
+            (positions[&second].x, positions[&second].y),
+            (column, 10 + ROW_GAP),
+            "below the first child"
+        );
     }
 
     #[test]

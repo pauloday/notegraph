@@ -6,6 +6,7 @@
 //! by default `$XDG_DATA_HOME/notegraph/notes.canvas`.
 
 mod app;
+mod backdrop;
 mod blink;
 mod canvas;
 mod dialog;

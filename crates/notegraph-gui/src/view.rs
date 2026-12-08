@@ -5537,4 +5537,104 @@ mod tests {
         assert!(screen.scroll_of(Pane::Primary, &root) > 0.0);
         assert!(!screen.follow_cursor);
     }
+
+    /// Times a map pan frame on a large document at 2560×1440, for each
+    /// renderer: what one pointer move costs (pan, hover), and a redraw.
+    /// Run with `cargo test --release -p notegraph-gui bench_map_pan --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "a benchmark"]
+    fn bench_map_pan() {
+        use crate::canvas::Recording;
+        use notegraph_core::settings::Wallpaper;
+        use std::time::Instant;
+
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let sentence = "The quick brown fox jumps over the lazy dog, *again* and **again**. ";
+        let mut parent = root.clone();
+        for i in 0..80 {
+            let page = doc.page_mut(&parent).unwrap();
+            for _ in 0..8 {
+                page.apply(EditCommand::Newline, 90);
+                page.insert(&sentence.repeat(3));
+            }
+            let line = page.cursor().line;
+            let child = doc.create_linked_page(&parent, line).unwrap();
+            doc.page_mut(&child).unwrap().insert(&format!("Note {i}"));
+            if i % 3 == 0 {
+                parent = child;
+            }
+        }
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        for wallpaper in [
+            Wallpaper::Stipple,
+            Wallpaper::Starfield,
+            Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface")),
+        ] {
+            let scene = Scene {
+                width: 2560.0,
+                height: 1440.0,
+                wallpaper,
+                ..scene(&doc, &ws, &m, &theme)
+            };
+            let (w, h) = (2560, 1440);
+            let mut view = GraphView::new(&scene);
+            let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+            let editing = Editing {
+                backdrop: Some(&cache),
+                ..Editing::default()
+            };
+            let mut pixels = vec![0; w * h];
+            let mut recording = Recording::default();
+            let frames = std::env::var("BENCH_FRAMES").map_or(30, |f| f.parse().unwrap());
+            let (mut moves, mut cpu, mut gpu) = (0.0, 0.0, 0.0);
+            // The first frame draws the whole background; later ones only
+            // what panning brings into view.
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            for frame in 0..frames {
+                // A quick pan: 40 pixels a frame is 2400 a second at 60 Hz.
+                let step = if frame % 20 < 10 { 40.0 } else { -40.0 };
+                let start = Instant::now();
+                view.pan(&scene, step, step / 2.0);
+                let _ = view.hit(&scene, 500.0, 500.0, None);
+                moves += start.elapsed().as_secs_f64();
+                let start = Instant::now();
+                view.draw(
+                    &mut Canvas::new(&mut pixels, w, h),
+                    &mut fonts,
+                    &scene,
+                    &editing,
+                );
+                cpu += start.elapsed().as_secs_f64();
+                let start = Instant::now();
+                view.draw(
+                    &mut Canvas::record(&mut recording, w, h),
+                    &mut fonts,
+                    &scene,
+                    &editing,
+                );
+                gpu += start.elapsed().as_secs_f64();
+            }
+            let ms = |t: f64| t * 1000.0 / frames as f64;
+            println!(
+                "{wallpaper:?}: pointer move {:.2} ms, CPU frame {:.2} ms, GPU recording {:.2} ms ({} ops, atlas {} rows, {} tiles)",
+                ms(moves),
+                ms(cpu),
+                ms(gpu),
+                recording.ops.len(),
+                recording.atlas_height,
+                recording.tiles.len(),
+            );
+        }
+    }
 }
