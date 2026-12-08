@@ -72,7 +72,9 @@ file, created if missing), by default
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Right-click for the menu: +Note, Map and Index (pages by last edit)
-  in its top row, Cut, Copy, Paste, Delete (with confirmation), Open…
+  in its top row, Cut, Copy, Paste, Create new note and Create new
+  linked note (titled with the selected text, when there is some),
+  Delete (with confirmation), Open…
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as

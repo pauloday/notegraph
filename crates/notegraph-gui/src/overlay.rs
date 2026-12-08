@@ -32,6 +32,11 @@ pub enum MenuAction {
     Map,
     /// Make an empty note and open it.
     NewNote,
+    /// Make a note titled with the selected text and open it; `linked`,
+    /// linked as a whole to the selection's paragraph.
+    NoteFromSelection {
+        linked: bool,
+    },
     /// Pick a note to open, most recently edited first.
     Index,
     Open,
@@ -211,6 +216,25 @@ impl Menu {
             item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
         ];
+        if spec.can_copy {
+            entries.extend([
+                Entry::Items(vec![
+                    command(
+                        "Create new note",
+                        "",
+                        MenuAction::NoteFromSelection { linked: false },
+                        true,
+                    ),
+                    command(
+                        "Create new linked note",
+                        "",
+                        MenuAction::NoteFromSelection { linked: true },
+                        true,
+                    ),
+                ]),
+                Entry::Separator,
+            ]);
+        }
         if let Some((_, columns)) = spec.table {
             entries.extend([
                 item("Add row", "Enter", MenuAction::AddRow, true),
@@ -1114,6 +1138,8 @@ mod tests {
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
+                MenuAction::NoteFromSelection { linked: false },
+                MenuAction::NoteFromSelection { linked: true },
                 MenuAction::DeleteNote,
                 MenuAction::Open,
                 MenuAction::Help,
@@ -1134,7 +1160,7 @@ mod tests {
         };
         let table = actions(Some((0, 2)));
         assert_eq!(
-            table[6..10],
+            table[8..12],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -1168,6 +1194,36 @@ mod tests {
             "separator"
         );
         assert_eq!(menu.item_at(x, menu.rect.y + menu.rect.h + 5.0, &m), None);
+    }
+
+    #[test]
+    fn selected_text_offers_new_notes_side_by_side() {
+        let m = metrics();
+        let menu = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
+        let row = menu.entries.iter().position(|e| {
+            matches!(e, Entry::Items(items)
+                if items[0].action == MenuAction::NoteFromSelection { linked: false })
+        });
+        let Some(Entry::Items(items)) = row.map(|r| &menu.entries[r]) else {
+            panic!("no row of new notes");
+        };
+        let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Create new note", "Create new linked note"]);
+        let plain = Menu::new(
+            &MenuSpec {
+                can_copy: false,
+                ..spec()
+            },
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        let actions: Vec<_> = (0..plain.commands().count())
+            .filter_map(|i| plain.action(i))
+            .collect();
+        assert!(!actions.contains(&MenuAction::NoteFromSelection { linked: true }));
     }
 
     #[test]

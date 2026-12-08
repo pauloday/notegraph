@@ -214,6 +214,7 @@ impl App {
                     self.blink.restart(now);
                 }
             }
+            MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
                 let picker =
@@ -389,6 +390,34 @@ impl App {
             } else if end.page == expanded.page {
                 expanded.line = line;
             }
+        }
+    }
+
+    /// A new note titled with the focused editor's selected text (its
+    /// lines joined by spaces), opened in the main panel; if `linked`,
+    /// linked as a whole to the paragraph the selection starts in.
+    pub(super) fn note_from_selection(&mut self, linked: bool, now: Instant) {
+        let (Some(id), Some(text)) = (self.focused_page(), self.selected_text()) else {
+            return;
+        };
+        let title = title_from(&text);
+        let Some(page) = self.file.document.page_mut(&id) else {
+            return;
+        };
+        let line = page.buffer().selection().map_or(0, |(start, _)| start.line);
+        // The selection is spent: the text stays as it was, unselected.
+        page.set_cursor(page.cursor());
+        if linked {
+            self.new_linked_note((id, line), &title, now);
+        } else {
+            let document = &mut self.file.document;
+            let target = document.create_page();
+            if let Some(page) = document.page_mut(&target) {
+                page.insert(&title);
+            }
+            self.workspace.touch(&target);
+            self.open_page(&target, now);
+            self.vim.insert();
         }
     }
 
@@ -632,5 +661,21 @@ impl App {
                 self.request_redraw();
             }
         }
+    }
+}
+
+/// A note title from selected `text`: its words, on one line.
+fn title_from(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title_from;
+
+    #[test]
+    fn a_selection_becomes_a_one_line_title() {
+        assert_eq!(title_from("  two\nlines  of\ttext "), "two lines of text");
+        assert_eq!(title_from("word"), "word");
     }
 }
