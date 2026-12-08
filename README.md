@@ -88,7 +88,16 @@ file, created if missing), by default
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as
-  its dashes beside its section and its line on the map.
+  its dashes beside its section and its line on the map. On the map,
+  a note's, label's or group's menu holds only what is for it.
+- Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
+  it at the cursor or on the map's selected note, the arrows choose,
+  Enter runs, and typing finds any command, even ones the menu does not
+  show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
+  the command palette: every command there, one a row, to find by
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+M
+  the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
+  each command's key beside it.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,

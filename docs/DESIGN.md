@@ -301,7 +301,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
-- **Right-click menu** holds every command for now: a top row
+- **Right-click menu** holds the editor's commands: a top row
   "+Note | Map | Index" (+Note makes an empty page, opened in the main
   panel), Cut, Copy (the selection), Paste, then, with text selected, a
   row "Create new note | Create new linked note" (a note titled with
@@ -329,6 +329,38 @@ prompt, verbatim). This document summarizes the design derived from it.
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
+- **Menus from the keyboard.** Shift+F10 or the Menu key opens the menu
+  for the cursor's place (in the editor, under the cursor; on the map,
+  for the selected note, else the background), its first command
+  chosen. In any menu Up and Down (or Ctrl+J and Ctrl+K) choose by row,
+  keeping as far along it as they can; Left and Right move along a row
+  (a color or size row); Tab and Shift+Tab go through every command,
+  round from the last; Enter runs the chosen one. The pointer chooses
+  only once it moves, so a choice made with keys stays until then; a
+  chosen color or size is previewed as a hovered one is.
+- **Typing in a menu finds commands.** The first key typed adds a line
+  for what is typed at the top (with a text cursor), and the menu
+  shows only rows with a command whose words hold every word typed,
+  in any order and case, choosing the first such command. A command's
+  words are its label, its row's heading ("Note:", "Width:"), its key
+  ("ctrl+o") and, for a color swatch, the JSON Canvas name of its
+  preset (red, orange, yellow, green, cyan, purple) and "color". It
+  also finds the commands a menu does not show: on the map, a note's,
+  label's or group's menu finds the background's (Settings, Help,
+  sizes...). Backspace edits what is typed; Esc clears it, then closes
+  the menu. The menu keeps its width while it is filtered.
+- **Command palette** (Ctrl+Shift+P): every command the menu for the
+  cursor's place offers or finds, one a row (commands that share a row
+  in the menu get one each; color and size rows stay whole), centred at
+  the top of the window as wide as a picker, below a line to type into.
+  It finds commands as menus do.
+- **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
+  has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
+  note, Ctrl+P the index (on the map, the picker that centres a note),
+  Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
+  Ctrl+, settings. Menus show a command's key at the right of its row
+  (in a row of several, the chosen command's); the same table makes
+  the help page's key list, so neither can drift from the keys.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -402,9 +434,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `panel_help` (`true` or `false`, default `true`, beside `vim`): show
-    the hint and help in the right panel while it has no sections; off,
-    the panel is left blank.
+  - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
+    the whole help in the right panel while it has no sections; off,
+    only its hint and "F1: help".
   - `settings_bg` (called `wallpaper` before, which is still read and
     renamed when the settings are next saved): the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
@@ -660,11 +692,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
     steps, to the nearest place clear of them all.
-  - *Menu.* Right-click shows a top row "+Note | Index" ("+Note |
+  - *Menu.* Right-click shows only what is for what is under the
+    pointer (the rest is found by typing, see *Typing in a menu*). On
+    the background: a top row "+Note | Index" ("+Note |
     +Group | Index" in the overview): +Note makes a
     note, centred, selected and ready to type into; Index is a picker
     whose choice is centred in the view; +Group draws a group (below).
-    Then, on a note or label, the
+    On a note or label, the
     color rows of the editor's menu for it; on a group's background
     (inside its box, off any note) a "Group:" color row, "Group
     name…" (a picker to type its label into; empty clears it), "Group
@@ -672,8 +706,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen) and
     "Delete group", which removes the box and never its notes; and on a note
     "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
-    dialog over the map); on the
-    background, a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
@@ -767,14 +800,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     panel; to the right panel (expanding its first section); to the next
     and previous section while one is expanded, else to the main note's
     next and previous linked paragraph.
-- **Help** (above Settings, last in every right-click menu) shows the mouse and key
+- **Help** (F1, or above Settings in the editor's and map background's
+  menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
   and any other key or a click closes it. The text is an item to a line,
-  wrapped to fit (further rows hang two columns under their item). The
-  same text, all `dim` and italic with bold headings, fills the right
-  panel under "Notes linked to this paragraph appear here." (also
-  italic) while the main paragraph has no links, and scrolls with the
-  panel's scrollbar when it does not fit.
+  wrapped to fit (further rows hang two columns under their item); it
+  starts with the command keys, made from `keymap::COMMAND_KEYS`. While
+  the main paragraph has no links the right panel shows "Notes linked
+  to this paragraph appear here." and, below, "F1: help", all `dim` and
+  italic; with `panel_help` on, the help text itself (bold headings) in
+  place of that line, scrolling with the panel's scrollbar when it does
+  not fit.
 
 ## Text rendering
 

@@ -103,26 +103,42 @@ impl App {
         self.changed(now);
     }
 
-    /// Opens the right-click menu at the pointer.
-    /// The canvas view's menu, recoloring the note or label under the
-    /// pointer.
-    pub(super) fn open_map_menu(&mut self) {
+    /// The canvas view's menu: at the pointer, for the note, label or
+    /// group under it; or, from the `keyboard`, for the selected note
+    /// (the background, with none).
+    pub(super) fn open_map_menu(&mut self, keyboard: bool) {
         let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
-        let (x, y) = self.pointer_xy();
-        let page = view
-            .nodes(&self.scene())
-            .into_iter()
-            .find(|n| n.rect.contains(x, y))
-            .map(|n| n.page);
-        let link = match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
-            crate::graph::MapHit::Label(link, _) => Some(link),
-            _ => None,
+        let nodes = view.nodes(&self.scene());
+        let ((x, y), page, link) = if keyboard {
+            let (width, height) = self.window_size();
+            let selected = self
+                .map_note
+                .as_ref()
+                .and_then(|id| nodes.iter().find(|n| n.page == *id));
+            let inset = self.metrics.px(8.0);
+            let at = selected.map_or((width / 3.0, height / 3.0), |n| {
+                (n.rect.x.max(0.0) + inset, n.rect.y.max(0.0) + inset)
+            });
+            (at, selected.map(|n| n.page.clone()), None)
+        } else {
+            let (x, y) = self.pointer_xy();
+            // The topmost note there: pinned ones are drawn last.
+            let page = nodes
+                .iter()
+                .rev()
+                .find(|n| n.rect.contains(x, y))
+                .map(|n| n.page.clone());
+            let link = match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
+                crate::graph::MapHit::Label(link, _) => Some(link),
+                _ => None,
+            };
+            ((x, y), page, link)
         };
         // On the background of a group: its color, and deleting it.
         self.grouping = None;
-        self.menu_group = (page.is_none() && link.is_none())
+        self.menu_group = (!keyboard && page.is_none() && link.is_none())
             .then(|| view.group_at(&self.scene(), x, y))
             .flatten();
         let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
@@ -135,11 +151,9 @@ impl App {
             .as_ref()
             .is_some_and(|id| self.pins.iter().any(|p| p.note == *id));
         let note = title.as_deref().map(|title| MapNote { title, pinned });
-        // On the background it offers the notes' sizes; the overview has
-        // no use for their height.
+        // The notes' sizes; the overview has no use for their height.
         let note_height = (!view.reflowed()).then_some(self.settings.note_height);
-        let sizes =
-            (page.is_none() && link.is_none()).then_some((self.settings.note_width, note_height));
+        let sizes = Some((self.settings.note_width, note_height));
         let menu = Menu::map(
             &colors,
             note,
@@ -150,16 +164,33 @@ impl App {
             width,
             height,
             &self.metrics,
-        );
+        )
+        .with_pointer(self.pointer_xy());
         self.map = Some(view);
         self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
 
-    pub(super) fn open_menu(&mut self) {
-        let (x, y) = self.pointer_xy();
-        let hit = self.screen.hit(&self.scene(), x, y);
+    /// The editor's menu: at the pointer, for what is under it; or, from
+    /// the `keyboard`, at the focused editor's cursor.
+    pub(super) fn open_menu(&mut self, keyboard: bool) {
+        let typed = keyboard
+            .then(|| {
+                let pane = self.focused_pane().unwrap_or(Pane::Primary);
+                let scene = self.scene();
+                let cursor = scene.page_in(pane)?.cursor();
+                let cell = self.screen.cursor_cell(&scene, pane)?;
+                Some(((cell.x, cell.bottom()), Hit::Text { pane, cursor }))
+            })
+            .flatten();
+        let ((x, y), hit) = match typed {
+            Some(typed) => typed,
+            None => {
+                let (x, y) = self.pointer_xy();
+                ((x, y), self.screen.hit(&self.scene(), x, y))
+            }
+        };
         self.leave_label();
         if let Hit::Text { pane, cursor } = hit {
             self.focus = Focus::Pane(pane);
@@ -184,7 +215,8 @@ impl App {
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
-        let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
+        let menu =
+            Menu::new(&spec, x, y, width, height, &self.metrics).with_pointer(self.pointer_xy());
         self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
@@ -218,6 +250,13 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
+            MenuAction::Palette => {
+                // From the map, the palette is for it.
+                if let Some(view) = self.map.take() {
+                    self.mode = Mode::Graph(view);
+                }
+                self.open_keyboard_menu(true);
+            }
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
             MenuAction::AddGroup => self.grouping = Some(None),

@@ -997,7 +997,7 @@ impl Default for Settings {
             },
             dim_others: true,
             vim: true,
-            panel_help: true,
+            panel_help: false,
             wallpaper: Wallpaper::default(),
             border_width: 2.0,
             note_width: 30.0,

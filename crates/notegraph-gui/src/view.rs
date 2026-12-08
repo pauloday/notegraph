@@ -1588,6 +1588,13 @@ impl Screen {
         Some((frame, page, layout))
     }
 
+    /// The character cell `pane`'s cursor is on, on screen.
+    pub fn cursor_cell(&self, scene: &Scene, pane: Pane) -> Option<Rect> {
+        let (frame, page, layout) = self.editor(scene, pane)?;
+        let area = self.area(&frame, page, &layout);
+        Some(area.cursor_cell(scene.metrics, page.buffer()))
+    }
+
     fn area<'l>(&self, frame: &Frame, page: &Page, layout: &'l TextLayout) -> TextArea<'l> {
         TextArea {
             layout,
@@ -1912,9 +1919,10 @@ impl Screen {
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
         let sections = self.sections(scene, layout);
         match (sections.is_empty(), layout.right) {
-            (true, Some(right)) if scene.panel_help => {
+            (true, Some(right)) => {
                 let m = scene.metrics;
-                let rows = empty_panel_rows(empty_panel_columns(right, m)).len();
+                let columns = empty_panel_columns(right, m);
+                let rows = empty_panel_rows(columns, scene.panel_help).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2365,16 +2373,14 @@ impl Screen {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut pins = Vec::new();
         let sections = self.sections(scene, layout);
-        if sections.is_empty() && !scene.panel_help {
-            return pins;
-        }
         if sections.is_empty() {
             panel.clip(canvas);
             let pad = m.px(PADDING);
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            for (i, (heading, text)) in empty_panel_rows(max).into_iter().enumerate() {
+            let rows = empty_panel_rows(max, scene.panel_help);
+            for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
                     continue;
@@ -2875,12 +2881,22 @@ fn empty_panel_columns(panel: Rect, m: &Metrics) -> usize {
 }
 
 /// What the right panel shows without sections, wrapped at `columns`:
-/// a hint, a blank row, then the help, each row with whether it is a
-/// heading.
-fn empty_panel_rows(columns: usize) -> Vec<(bool, String)> {
+/// a hint, a blank row, then the help (with `help`) or the key for it,
+/// each row with whether it is a heading.
+fn empty_panel_rows(columns: usize, help: bool) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
-    hint.chain(crate::help::wrapped(columns)).collect()
+    let help = match help {
+        true => crate::help::wrapped(columns),
+        false => vec![(
+            false,
+            format!(
+                "{}: help",
+                crate::keymap::key_for(&crate::overlay::MenuAction::Help)
+            ),
+        )],
+    };
+    hint.chain(help).collect()
 }
 
 pub(crate) fn truncate(text: &str, max: usize) -> String {
@@ -5952,7 +5968,8 @@ mod tests {
         let (m, theme) = (test_metrics(), Theme::default());
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
-        let rows = empty_panel_rows(empty_panel_columns(scene.layout().right.unwrap(), &m));
+        let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
+        let rows = empty_panel_rows(columns, true);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -5960,17 +5977,17 @@ mod tests {
             .expect("too tall to fit");
         screen.set_scroll(&scene, Panel::Right, 1e6);
         assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
-        // Hidden by the setting: a blank panel, with nothing to scroll.
+        // Hidden by the setting: the hint and the key for the help,
+        // with nothing to scroll.
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let mut fonts = fonts();
-        let mut screen = Screen::default();
+        let rows = empty_panel_rows(columns, false);
+        assert_eq!(rows.last().unwrap().1, "F1: help");
+        assert_eq!(rows.len(), 4);
+        let screen = Screen::default();
         assert_eq!(screen.scrollbar(&hidden, Panel::Right), None);
-        let pixels = render(&hidden, &mut fonts, &mut screen, &Hit::Nothing);
-        let right = hidden.layout().right.unwrap();
-        assert!(!any_in(&pixels, hidden.width, right, theme.dim.0));
     }
 
     #[test]

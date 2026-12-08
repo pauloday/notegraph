@@ -1459,8 +1459,7 @@ impl App {
         };
         let icon = match &mut self.mode {
             Mode::Menu { menu, .. } => {
-                let item = menu.item_at(x, y, &self.metrics);
-                menu.set_hover(item);
+                menu.point(x, y, &self.metrics);
                 CursorIcon::Default
             }
             Mode::PickNote { picker, .. } => {
@@ -1623,10 +1622,111 @@ impl App {
         self.update_hover();
     }
 
+    /// Runs the command `event`'s key has (see `keymap::COMMAND_KEYS`),
+    /// or opens the menu from the keyboard. Returns whether it did.
+    fn command_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
+        let mods = self.mods();
+        if crate::keymap::is_menu_key(&event.logical_key, mods) {
+            self.open_keyboard_menu(false);
+            return true;
+        }
+        let Some(action) = crate::keymap::command_key(&event.logical_key, mods) else {
+            return false;
+        };
+        match action {
+            MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
+                // The map's key leaves it again.
+                self.map_note = None;
+                self.grouping = None;
+                self.leave_label();
+                self.mode = Mode::Normal;
+                self.after_input(now);
+            }
+            action => {
+                // Run as from the menu, which keeps the map aside.
+                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                    self.map = Some(view);
+                }
+                self.run_menu_action(action, None, None, now);
+            }
+        }
+        true
+    }
+
+    /// Opens the menu, or the command palette, from the keyboard: for
+    /// the editor's cursor or the map's selected note, its first command
+    /// chosen.
+    fn open_keyboard_menu(&mut self, palette: bool) {
+        self.leave_label();
+        match self.mode {
+            Mode::Graph(_) => self.open_map_menu(true),
+            Mode::Normal => self.open_menu(true),
+            _ => return,
+        }
+        let at = self.pointer_xy();
+        if let Mode::Menu { menu, .. } = &mut self.mode {
+            if palette {
+                *menu = Menu::palette(menu.clone(), &self.metrics).with_pointer(at);
+            } else {
+                menu.select_first();
+            }
+        }
+    }
+
+    /// A key while the menu is open: typing finds commands, the arrows
+    /// (or Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one, Enter runs
+    /// it, Esc forgets what was typed and then closes the menu.
+    fn menu_key(
+        &mut self,
+        mut menu: Menu,
+        page: Option<NodeId>,
+        link: Option<LinkId>,
+        event: &KeyEvent,
+        now: Instant,
+    ) {
+        let mods = self.mods();
+        let m = &self.metrics;
+        let ctrl_letter = |letter: &str| {
+            mods.ctrl
+                && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(letter))
+        };
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => {
+                if !menu.clear_filter(m) {
+                    return;
+                }
+            }
+            Key::Named(NamedKey::Enter) => {
+                if let Some(action) = menu.hovered() {
+                    self.run_menu_action(action, page, link, now);
+                    return;
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) => menu.move_rows(1),
+            Key::Named(NamedKey::ArrowUp) => menu.move_rows(-1),
+            Key::Named(NamedKey::ArrowRight) => menu.move_items(1, false),
+            Key::Named(NamedKey::ArrowLeft) => menu.move_items(-1, false),
+            Key::Named(NamedKey::Tab) => menu.move_items(if mods.shift { -1 } else { 1 }, true),
+            Key::Named(NamedKey::Backspace) => {
+                menu.backspace(m);
+            }
+            _ if ctrl_letter("j") => menu.move_rows(1),
+            _ if ctrl_letter("k") => menu.move_rows(-1),
+            _ if mods.ctrl || mods.other => {}
+            _ => {
+                if let Some(text) = event.text.as_deref() {
+                    menu.type_text(text, m);
+                }
+            }
+        }
+        self.mode = Mode::Menu { menu, page, link };
+    }
+
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
         let enter = event.logical_key == Key::Named(NamedKey::Enter);
         match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Normal if self.command_key(event, now) => {}
             Mode::Normal if escape && self.label.is_some() => self.escape(now),
             Mode::Normal if self.label.is_some() => self.label_key(event, now),
             Mode::Normal if self.panel_key(event, now) => {}
@@ -1658,12 +1758,7 @@ impl App {
                     self.mode = Mode::ConfirmUnlink { dialog, link };
                 }
             }
-            menu @ Mode::Menu { .. } => {
-                // Escape closes the menu; other keys are ignored.
-                if !escape {
-                    self.mode = menu;
-                }
-            }
+            Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
             Mode::PickNote {
                 mut picker,
                 purpose,
@@ -1692,7 +1787,8 @@ impl App {
                 // Esc stops drawing a group or typing first, then leaves
                 // the canvas.
                 self.mode = Mode::Graph(view.clone());
-                if self.grouping.is_some() {
+                if self.command_key(event, now) {
+                } else if self.grouping.is_some() {
                     if escape {
                         self.grouping = None;
                     }
@@ -2040,11 +2136,11 @@ impl ApplicationHandler<UserEvent> for App {
                     self.middle_press(now);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
-                    self.open_map_menu();
+                    self.open_map_menu(false);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Normal | Mode::Menu { .. }) => {
                     self.mode = Mode::Normal;
-                    self.open_menu();
+                    self.open_menu(false);
                 }
                 _ => {}
             },

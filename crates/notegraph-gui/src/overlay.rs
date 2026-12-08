@@ -77,6 +77,8 @@ pub enum MenuAction {
     GroupLabel,
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
+    /// Show every command there, one a row, to find by typing.
+    Palette,
 }
 
 /// The note the map's menu was opened on.
@@ -143,6 +145,31 @@ struct Item {
     swatch: Option<Swatch>,
 }
 
+/// The names of the canvas preset colors `1` to `6`, as JSON Canvas
+/// suggests them; typing one finds its swatch.
+const PRESET_NAMES: [&str; 6] = ["red", "orange", "yellow", "green", "cyan", "purple"];
+
+impl Item {
+    /// The words typing finds the item by.
+    fn words(&self) -> String {
+        match self.swatch {
+            Some(swatch) => {
+                let name = PRESET_NAMES[usize::from(swatch.preset) - 1];
+                format!("{name} color")
+            }
+            None => self.label.clone(),
+        }
+    }
+}
+
+/// Whether every word typed in `query` is in `text`, ignoring case.
+fn finds(query: &str, text: &str) -> bool {
+    let text = text.to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| text.contains(&word.to_lowercase()))
+}
+
 /// A color choice drawn in a menu row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Swatch {
@@ -174,6 +201,40 @@ fn color_row(label: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuA
         items.push(item("  ", action(Some(preset)), true, Some(swatch)));
     }
     Entry::Items(items)
+}
+
+/// A menu command, with its key beside it if it has one.
+fn command(label: &str, action: MenuAction, enabled: bool) -> Item {
+    Item {
+        label: label.to_owned(),
+        hint: crate::keymap::key_for(&action),
+        action,
+        enabled,
+        swatch: None,
+    }
+}
+
+/// Whether a row's commands are separate commands sharing it (split one
+/// a row in the palette), not the choices of one color or size row.
+fn splits(items: &[Item]) -> bool {
+    row_bar(items) == ROW_BAR
+}
+
+/// What typing finds `item` of row `items` by: its words, after the
+/// row's heading ("Note:", "Width:"), and its key.
+fn item_text(items: &[Item], item: &Item) -> String {
+    let heading = items
+        .first()
+        .filter(|i| !i.enabled && i.swatch.is_none() && !splits(items))
+        .map_or("", |i| i.label.as_str());
+    format!("{heading} {} {}", item.words(), item.hint)
+}
+
+/// The first enabled command of row `items` that `query` finds.
+fn row_finds<'a>(items: &'a [Item], query: &str) -> Option<&'a Item> {
+    items
+        .iter()
+        .find(|item| item.enabled && finds(query, &item_text(items, item)))
 }
 
 /// What is drawn between the commands sharing `items`' row: a bar, or a
@@ -247,38 +308,45 @@ impl ColorChoices {
     }
 }
 
-/// The right-click menu: every application command.
+/// The right-click menu: the commands for where it was opened, and every
+/// other found by typing. Also the command palette.
 #[derive(Debug, Clone)]
 pub struct Menu {
+    /// The entries shown.
     entries: Vec<Entry>,
+    /// The entries offered before anything is typed.
+    offered: Vec<Entry>,
+    /// Entries found only by typing: those of the menus elsewhere.
+    more: Vec<Entry>,
+    /// What is typed to find a command.
+    filter: String,
+    /// Whether this is the command palette.
+    palette: bool,
+    /// Where it was opened, and the window's width and height.
+    at: (f32, f32, f32, f32),
     rect: Rect,
     hover: Option<usize>,
+    /// Where the pointer was when last followed; `None` until it is.
+    pointer: Option<(f32, f32)>,
 }
 
 impl Menu {
     /// A menu with its top-left corner at the pointer (`x`, `y`), moved
     /// as needed to fit in a `width`×`height` window.
     pub fn new(spec: &MenuSpec, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
-        let command = |label: &str, hint, action, enabled| Item {
-            label: label.to_owned(),
-            hint,
-            action,
-            enabled,
-            swatch: None,
-        };
-        let item = |label: &str, hint, action, enabled| {
-            Entry::Items(vec![command(label, hint, action, enabled)])
-        };
+        let command = |label: &str, action, enabled| command(label, action, enabled);
+        let item =
+            |label: &str, action, enabled| Entry::Items(vec![command(label, action, enabled)]);
         let mut entries = vec![
             Entry::Items(vec![
-                command("+Note", "", MenuAction::NewNote, true),
-                command("Map", "", MenuAction::Map, true),
-                command("Index", "", MenuAction::Index, true),
+                command("+Note", MenuAction::NewNote, true),
+                command("Map", MenuAction::Map, true),
+                command("Index", MenuAction::Index, true),
             ]),
             Entry::Separator,
-            item("Cut", "Ctrl+X", MenuAction::Cut, spec.can_copy),
-            item("Copy", "Ctrl+C", MenuAction::Copy, spec.can_copy),
-            item("Paste", "Ctrl+V", MenuAction::Paste, spec.can_paste),
+            item("Cut", MenuAction::Cut, spec.can_copy),
+            item("Copy", MenuAction::Copy, spec.can_copy),
+            item("Paste", MenuAction::Paste, spec.can_paste),
             Entry::Separator,
         ];
         if spec.can_copy {
@@ -286,13 +354,11 @@ impl Menu {
                 Entry::Items(vec![
                     command(
                         "Create new note",
-                        "",
                         MenuAction::NoteFromSelection { linked: false },
                         true,
                     ),
                     command(
                         "Create new linked note",
-                        "",
                         MenuAction::NoteFromSelection { linked: true },
                         true,
                     ),
@@ -302,10 +368,10 @@ impl Menu {
         }
         if let Some((_, columns)) = spec.table {
             entries.extend([
-                item("Add row", "Enter", MenuAction::AddRow, true),
-                item("Delete row", "", MenuAction::DeleteRow, true),
-                item("Add column", "|", MenuAction::AddColumn, true),
-                item("Delete column", "", MenuAction::DeleteColumn, columns > 1),
+                item("Add row", MenuAction::AddRow, true),
+                item("Delete row", MenuAction::DeleteRow, true),
+                item("Add column", MenuAction::AddColumn, true),
+                item("Delete column", MenuAction::DeleteColumn, columns > 1),
                 Entry::Separator,
             ]);
         }
@@ -317,49 +383,315 @@ impl Menu {
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
-            item("Open…", "", MenuAction::Open, true),
-            item("Help", "", MenuAction::Help, true),
-            item("Settings", "", MenuAction::Settings, true),
+            item("Open…", MenuAction::Open, true),
+            item("Help", MenuAction::Help, true),
+            item("Settings", MenuAction::Settings, true),
         ]);
-        Self::place(entries, x, y, width, height, m)
+        Self::place(entries, Vec::new(), x, y, width, height, m)
     }
 
-    /// A menu of `entries` with its top-left corner at (`x`, `y`), moved
-    /// as needed to fit in a `width`×`height` window.
-    fn place(entries: Vec<Entry>, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Self {
-        let widest = entries
-            .iter()
-            .map(|e| match e {
-                Entry::Items(items) => row_columns(items),
-                Entry::Separator => 0,
+    /// A menu of `offered` entries, and `more` found only by typing, with
+    /// its top-left corner at (`x`, `y`), moved as needed to fit in a
+    /// `width`×`height` window.
+    fn place(
+        offered: Vec<Entry>,
+        more: Vec<Entry>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        m: &Metrics,
+    ) -> Self {
+        let mut menu = Self {
+            entries: Vec::new(),
+            offered,
+            more,
+            filter: String::new(),
+            palette: false,
+            at: (x, y, width, height),
+            rect: Rect::default(),
+            hover: None,
+            pointer: None,
+        };
+        menu.lay_out(m);
+        menu
+    }
+
+    /// The command palette: every command `menu` offers or finds by
+    /// typing, one a row, centred at the top of the window like a picker,
+    /// with a line for what is typed.
+    pub fn palette(menu: Menu, m: &Metrics) -> Self {
+        let (_, _, width, height) = menu.at;
+        let rows = |entries: Vec<Entry>| {
+            entries.into_iter().flat_map(|entry| match entry {
+                Entry::Items(items) if splits(&items) => {
+                    items.into_iter().map(|i| Entry::Items(vec![i])).collect()
+                }
+                Entry::Items(items) => vec![Entry::Items(items)],
+                Entry::Separator => Vec::new(),
             })
-            .max()
-            .unwrap_or(0);
-        let w = (widest as f32 * m.advance() + 2.0 * m.px(MENU_PAD_X)).max(m.px(MENU_MIN_WIDTH));
+        };
+        let mut offered: Vec<Entry> = rows(menu.offered).chain(rows(menu.more)).collect();
+        // A command in both lists once.
+        let mut seen = Vec::new();
+        offered.retain(|entry| match entry {
+            Entry::Items(items) if items.len() == 1 => {
+                let new = !seen.contains(&items[0].action);
+                seen.push(items[0].action.clone());
+                new
+            }
+            _ => true,
+        });
+        let w = m.px(PICKER_WIDTH).min(width);
+        let mut palette = Self {
+            palette: true,
+            ..Self::place(offered, Vec::new(), 0.0, 0.0, width, height, m)
+        };
+        palette.at = (((width - w) / 2.0).round(), m.px(PICKER_TOP), width, height);
+        palette.lay_out(m);
+        palette.select_first();
+        palette
+    }
+
+    /// Shows the entries for what is typed, sized and placed to fit.
+    fn lay_out(&mut self, m: &Metrics) {
+        self.entries = self.shown();
+        let widest = |entries: &[Entry]| {
+            entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Items(items) => row_columns(items),
+                    Entry::Separator => 0,
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        // As wide as the full menu, so typing does not narrow it.
+        let columns = widest(&self.entries).max(widest(&self.offered));
+        let (x, y, width, height) = self.at;
+        let least = match self.palette {
+            true => m.px(PICKER_WIDTH),
+            false => m.px(MENU_MIN_WIDTH),
+        };
+        let w = (columns as f32 * m.advance() + 2.0 * m.px(MENU_PAD_X)).max(least);
         let w = w.min(width);
         let h: f32 =
-            entries.iter().map(|e| entry_height(e, m)).sum::<f32>() + 2.0 * m.px(MENU_PAD_Y);
-        let rect = Rect {
+            self.entries.iter().map(|e| entry_height(e, m)).sum::<f32>() + 2.0 * m.px(MENU_PAD_Y);
+        self.rect = Rect {
             x: x.min(width - w).max(0.0),
             y: y.min(height - h).max(0.0),
             w,
-            h,
+            h: h.min(height),
         };
-        Self {
-            entries,
-            rect,
-            hover: None,
-        }
     }
 
-    /// The canvas view's menu: start a note, find one, recolor the note
-    /// or label under the pointer, size the notes (given their current
-    /// `sizes`, width and height in percent, when opened on the
-    /// background; no height in the overview, which ignores it), draw a
-    /// group (`grouping`, in the overview), delete the group it was
-    /// opened in (one with a color in `colors`), pin or unpin and delete
-    /// the `note` it was opened on, open a file, pick the background or
-    /// change the settings.
+    /// The entries shown: those offered until something is typed (always
+    /// below a line for it in the palette), then the line typed and every
+    /// row, offered or not, with a command it finds.
+    fn shown(&self) -> Vec<Entry> {
+        let line = || {
+            Entry::Items(vec![Item {
+                label: self.filter.clone(),
+                hint: "",
+                action: MenuAction::Help,
+                enabled: false,
+                swatch: None,
+            }])
+        };
+        if self.filter.is_empty() {
+            let mut entries = self.offered.clone();
+            if self.palette {
+                entries.splice(0..0, [line(), Entry::Separator]);
+            }
+            return entries;
+        }
+        let found = self
+            .offered
+            .iter()
+            .chain(&self.more)
+            .filter(|entry| match entry {
+                Entry::Items(items) => row_finds(items, &self.filter).is_some(),
+                Entry::Separator => false,
+            })
+            .cloned();
+        let mut entries = vec![line(), Entry::Separator];
+        let mut actions = Vec::new();
+        for entry in found {
+            // A row in both lists once.
+            if let Entry::Items(items) = &entry {
+                let key: Vec<_> = items.iter().map(|i| i.action.clone()).collect();
+                if actions.contains(&key) {
+                    continue;
+                }
+                actions.push(key);
+            }
+            entries.push(entry);
+        }
+        entries
+    }
+
+    /// Whether a line for what is typed shows at the top.
+    fn has_line(&self) -> bool {
+        self.palette || !self.filter.is_empty()
+    }
+
+    /// Types `text` into what the menu finds commands by, choosing the
+    /// first command found.
+    pub fn type_text(&mut self, text: &str, m: &Metrics) {
+        if text.chars().any(char::is_control) {
+            return;
+        }
+        self.filter.push_str(text);
+        self.refind(m);
+    }
+
+    /// Deletes the last character typed. Returns whether there was one.
+    pub fn backspace(&mut self, m: &Metrics) -> bool {
+        if self.filter.pop().is_none() {
+            return false;
+        }
+        self.refind(m);
+        true
+    }
+
+    /// Forgets what was typed. Returns whether anything was.
+    pub fn clear_filter(&mut self, m: &Metrics) -> bool {
+        if self.filter.is_empty() {
+            return false;
+        }
+        self.filter.clear();
+        self.refind(m);
+        true
+    }
+
+    fn refind(&mut self, m: &Metrics) {
+        self.lay_out(m);
+        self.hover = None;
+        if self.filter.is_empty() {
+            if self.palette {
+                self.select_first();
+            }
+            return;
+        }
+        // The first command found, not just the first in its row.
+        let found = self
+            .commands()
+            .enumerate()
+            .find(|(_, (row, item, _))| {
+                let Entry::Items(items) = &self.entries[*row] else {
+                    return false;
+                };
+                item.enabled && finds(&self.filter, &item_text(items, item))
+            })
+            .map(|(i, _)| i);
+        self.hover = found;
+    }
+
+    /// Chooses the first command, as when the menu opens from the
+    /// keyboard.
+    pub fn select_first(&mut self) {
+        let first = self.enabled().next().map(|(i, _)| i);
+        self.hover = first;
+    }
+
+    /// The enabled commands, by menu order, with their rows.
+    fn enabled(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.commands()
+            .enumerate()
+            .filter(|(_, (_, item, _))| item.enabled)
+            .map(|(i, (row, _, _))| (i, row))
+    }
+
+    /// Moves the choice `rows` rows down (up if negative), to the command
+    /// as far along its row as the one chosen, or as near as there is.
+    pub fn move_rows(&mut self, rows: i32) {
+        let enabled: Vec<(usize, usize)> = self.enabled().collect();
+        let Some(&(_, last_row)) = enabled.last() else {
+            return;
+        };
+        let mut row_list: Vec<usize> = enabled.iter().map(|&(_, r)| r).collect();
+        row_list.dedup();
+        let Some(current) = self.hover.filter(|h| enabled.iter().any(|&(i, _)| i == *h)) else {
+            let pick = if rows >= 0 {
+                enabled.first()
+            } else {
+                enabled.last()
+            };
+            self.hover = pick.map(|&(i, _)| i);
+            return;
+        };
+        let row = enabled
+            .iter()
+            .find(|&&(i, _)| i == current)
+            .map_or(last_row, |&(_, r)| r);
+        let in_row = |row: usize| {
+            enabled
+                .iter()
+                .filter(move |&&(_, r)| r == row)
+                .map(|&(i, _)| i)
+        };
+        let along = in_row(row).position(|i| i == current).unwrap_or(0);
+        let at = row_list.iter().position(|&r| r == row).unwrap_or(0) as i32;
+        let to = (at + rows).clamp(0, row_list.len() as i32 - 1) as usize;
+        let target: Vec<usize> = in_row(row_list[to]).collect();
+        self.hover = target.get(along.min(target.len() - 1)).copied();
+    }
+
+    /// Moves the choice `steps` commands along (back if negative):
+    /// within its row, or, `across` rows, through every command, round
+    /// from the last to the first.
+    pub fn move_items(&mut self, steps: i32, across: bool) {
+        let enabled: Vec<(usize, usize)> = self.enabled().collect();
+        if enabled.is_empty() {
+            return;
+        }
+        let Some(at) = self
+            .hover
+            .and_then(|h| enabled.iter().position(|&(i, _)| i == h))
+        else {
+            self.move_rows(steps);
+            return;
+        };
+        let to = if across {
+            (at as i32 + steps).rem_euclid(enabled.len() as i32) as usize
+        } else {
+            let row = enabled[at].1;
+            let to = (at as i32 + steps).clamp(0, enabled.len() as i32 - 1) as usize;
+            if enabled[to].1 == row {
+                to
+            } else {
+                at
+            }
+        };
+        self.hover = Some(enabled[to].0);
+    }
+
+    /// Notes the pointer is at `at` as the menu opens: it chooses
+    /// nothing until it moves.
+    pub fn with_pointer(mut self, at: (f32, f32)) -> Self {
+        self.pointer = Some(at);
+        self
+    }
+
+    /// Follows the pointer to (`x`, `y`): the command under it is chosen,
+    /// once it has moved, so a choice made with keys stays until then.
+    /// Returns whether that changed anything.
+    pub fn point(&mut self, x: f32, y: f32, m: &Metrics) -> bool {
+        if self.pointer.replace((x, y)).is_none_or(|was| was == (x, y)) {
+            return false;
+        }
+        let item = self.item_at(x, y, m);
+        self.set_hover(item)
+    }
+
+    /// The canvas view's menu. On a note, label or group, only what is
+    /// for it: recolor it (`colors`), pin or unpin and delete the `note`,
+    /// name, give a background to or delete the group. On the
+    /// background: start a note, draw a group (`grouping`, in the
+    /// overview), find a note, size the notes (given their current
+    /// `sizes`, width and height in percent; no height in the overview,
+    /// which ignores it), pick the background, open a file, help and
+    /// settings, all of which typing finds elsewhere too.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
@@ -372,63 +704,59 @@ impl Menu {
         height: f32,
         m: &Metrics,
     ) -> Self {
-        let command = |label: &str, action| Item {
-            label: label.to_owned(),
-            hint: "",
-            action,
-            enabled: true,
-            swatch: None,
-        };
+        let command = |label: &str, action| command(label, action, true);
         let item = |label: &str, action| Entry::Items(vec![command(label, action)]);
+        // What the background offers; elsewhere, found by typing.
         let mut top = vec![command("+Note", MenuAction::NewNote)];
         if grouping {
             top.push(command("+Group", MenuAction::AddGroup));
         }
         top.push(command("Index", MenuAction::Index));
-        let mut entries = vec![Entry::Items(top), Entry::Separator];
-        let rows = colors.rows();
-        if !rows.is_empty() {
-            entries.extend(rows);
-            if colors.group.is_some() {
-                entries.extend([
-                    item("Group name…", MenuAction::GroupLabel),
-                    item("Group background…", MenuAction::GroupBackground),
-                    item("Delete group", MenuAction::DeleteGroup),
-                ]);
-            }
-            entries.push(Entry::Separator);
-        }
-        if let Some(note) = note {
-            let pin = match note.pinned {
-                false => item("Pin", MenuAction::Pin),
-                true => item("Unpin", MenuAction::Unpin),
-            };
-            entries.extend([pin, delete_item(Some(note.title)), Entry::Separator]);
-        }
+        let mut background = vec![Entry::Items(top), Entry::Separator];
         if let Some((width, height)) = sizes {
-            entries.push(size_row(
+            background.push(size_row(
                 "Width: ",
                 width,
                 &NOTE_WIDTHS,
                 MenuAction::NoteWidth,
             ));
             if let Some(height) = height {
-                entries.push(size_row(
+                background.push(size_row(
                     "Height:",
                     height,
                     &NOTE_HEIGHTS,
                     MenuAction::NoteHeight,
                 ));
             }
-            entries.push(Entry::Separator);
+            background.push(Entry::Separator);
         }
-        entries.extend([
+        background.extend([
             item("Background…", MenuAction::Background),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
         ]);
-        Self::place(entries, x, y, width, height, m)
+        // On a note, label or group: only what is for it.
+        let mut entries = colors.rows();
+        if colors.group.is_some() {
+            entries.extend([
+                item("Group name…", MenuAction::GroupLabel),
+                item("Group background…", MenuAction::GroupBackground),
+                item("Delete group", MenuAction::DeleteGroup),
+            ]);
+        }
+        if let Some(note) = note {
+            let pin = match note.pinned {
+                false => item("Pin", MenuAction::Pin),
+                true => item("Unpin", MenuAction::Unpin),
+            };
+            entries.extend([pin, delete_item(Some(note.title))]);
+        }
+        if entries.is_empty() {
+            Self::place(background, Vec::new(), x, y, width, height, m)
+        } else {
+            Self::place(entries, background, x, y, width, height, m)
+        }
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -558,7 +886,8 @@ impl Menu {
                 let (l, rr) = (left.round() as i32, right.round() as i32);
                 canvas.fill_rect(l, top as i32, rr - l, height as i32, theme.selection.0);
             }
-            let color = if item.enabled {
+            let typed_line = i == 0 && self.has_line();
+            let color = if item.enabled || typed_line {
                 theme.text.0
             } else {
                 theme.dim.0
@@ -587,6 +916,13 @@ impl Menu {
                 text_top,
                 color,
             );
+            if typed_line {
+                // The text cursor, after what is typed.
+                let cx = text_x + label.chars().count() as f32 * m.advance();
+                let cw = m.px(2.0).round().max(1.0) as i32;
+                let ch = m.line_height() as i32;
+                canvas.fill_rect(cx.round() as i32, text_top as i32, cw, ch, theme.text.0);
+            }
             if !last {
                 let bar_x = r.x + pad_x + cols.end as f32 * m.advance();
                 draw_chars(
@@ -599,7 +935,7 @@ impl Menu {
                     theme.dim.0,
                 );
             }
-            if !item.hint.is_empty() {
+            if !item.hint.is_empty() && ((first && last) || self.hover == Some(i)) {
                 let hint_x = r.x + r.w - pad_x - item.hint.chars().count() as f32 * m.advance();
                 let color = theme.dim.0;
                 draw_chars(
@@ -617,16 +953,18 @@ impl Menu {
     }
 }
 
-/// Columns a row of commands takes: their labels with bars between, or
-/// one label and its hint.
+/// Columns a row of commands takes: their labels with bars between, and
+/// room for the longest key.
 fn row_columns(items: &[Item]) -> usize {
     let labels: usize = items.iter().map(|i| i.label.chars().count()).sum();
     let bars = row_bar(items).len() * items.len().saturating_sub(1);
-    let hints: usize = items
+    // A row of several shows the chosen one's key.
+    let hints = items
         .iter()
         .filter(|i| !i.hint.is_empty())
         .map(|i| 4 + i.hint.chars().count())
-        .sum();
+        .max()
+        .unwrap_or(0);
     labels + bars + hints
 }
 
@@ -1391,8 +1729,12 @@ mod tests {
             600.0,
             &m,
         );
-        assert!(actions(&on_note).contains(&MenuAction::DeleteNote));
-        assert!(actions(&on_note).contains(&MenuAction::Pin));
+        // Only what is for the note: no file commands.
+        assert_eq!(
+            actions(&on_note),
+            [MenuAction::Pin, MenuAction::DeleteNote],
+            "only what is for the note"
+        );
         let pinned = Menu::map(
             &ColorChoices::default(),
             Some(MapNote {
@@ -1437,6 +1779,144 @@ mod tests {
         );
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
+    }
+
+    /// The commands `menu` shows, in order.
+    fn shown_actions(menu: &Menu) -> Vec<MenuAction> {
+        (0..menu.commands().count())
+            .filter_map(|i| menu.action(i))
+            .collect()
+    }
+
+    /// The map's menu on a note, with its color row.
+    fn note_menu(m: &Metrics) -> Menu {
+        let colors = ColorChoices {
+            note: Some(None),
+            ..ColorChoices::default()
+        };
+        let note = MapNote {
+            title: "A",
+            pinned: false,
+        };
+        let sizes = Some((30.0, Some(80.0)));
+        Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 600.0, m)
+    }
+
+    #[test]
+    fn typing_in_a_menu_finds_its_commands_and_those_of_the_background() {
+        let m = metrics();
+        let mut menu = note_menu(&m);
+        assert!(!shown_actions(&menu).contains(&MenuAction::Settings));
+        menu.type_text("set", &m);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::Settings),
+            "found and chosen"
+        );
+        assert!(!shown_actions(&menu).contains(&MenuAction::Pin));
+        // The line typed comes first, then what it finds.
+        assert!(matches!(&menu.entries[0], Entry::Items(items) if items[0].label == "set"));
+        // A color by its name, in the row it is in.
+        menu.clear_filter(&m);
+        menu.type_text("purple", &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::NoteColor(Some(6))));
+        // Words in any order; a key finds its command.
+        menu.clear_filter(&m);
+        menu.type_text("width 40", &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::NoteWidth(40)));
+        menu.clear_filter(&m);
+        menu.type_text("ctrl+o", &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::Open));
+        // Nothing found: nothing to run.
+        menu.type_text("zzz", &m);
+        assert_eq!(menu.hovered(), None);
+        assert!(menu.backspace(&m));
+        assert_eq!(menu.filter, "ctrl+ozz");
+        assert!(menu.clear_filter(&m));
+        assert!(!menu.clear_filter(&m), "nothing typed");
+        assert!(!menu.backspace(&m));
+        assert_eq!(shown_actions(&menu)[0], MenuAction::NoteColor(None));
+    }
+
+    #[test]
+    fn keys_choose_by_row_and_along_it() {
+        let m = metrics();
+        let mut menu = note_menu(&m);
+        menu.select_first();
+        assert_eq!(menu.hovered(), Some(MenuAction::NoteColor(None)));
+        menu.move_items(2, false);
+        assert_eq!(menu.hovered(), Some(MenuAction::NoteColor(Some(2))));
+        menu.move_items(10, false);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::NoteColor(Some(2))),
+            "Left and Right stay in the row"
+        );
+        menu.move_rows(1);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::Pin),
+            "as far along as it goes"
+        );
+        menu.move_rows(5);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::DeleteNote),
+            "stops at the last"
+        );
+        menu.move_items(1, true);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::NoteColor(None)),
+            "Tab goes round"
+        );
+        menu.move_items(-1, true);
+        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        // The pointer takes over once it moves, not before.
+        let x = menu.rect.x + 20.0;
+        let y = entry_y(&menu, 0, &m);
+        assert!(!menu.point(x, y, &m), "where it was when the menu opened");
+        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        assert!(menu.point(x + 1.0, y, &m));
+        assert_eq!(menu.hovered(), None, "the row's heading");
+    }
+
+    #[test]
+    fn the_palette_lists_every_command_a_row_with_its_key() {
+        let m = metrics();
+        let palette = Menu::palette(note_menu(&m), &m);
+        let actions = shown_actions(&palette);
+        for action in [
+            MenuAction::Pin,
+            MenuAction::DeleteNote,
+            MenuAction::NewNote,
+            MenuAction::Index,
+            MenuAction::Settings,
+            MenuAction::Help,
+        ] {
+            assert!(actions.contains(&action), "{action:?}");
+        }
+        assert_eq!(palette.hovered(), Some(MenuAction::NoteColor(None)));
+        // Commands that shared a row have one each, and show their keys.
+        let row_of = |action: MenuAction| {
+            palette.entries.iter().find_map(|e| match e {
+                Entry::Items(items) if items.iter().any(|i| i.action == action) => Some(items),
+                _ => None,
+            })
+        };
+        let new_note = row_of(MenuAction::NewNote).unwrap();
+        assert_eq!(new_note.len(), 1);
+        assert_eq!(new_note[0].hint, "Ctrl+N");
+        assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 8);
+        // Centred at the top, with a line to type into first.
+        assert_eq!(palette.rect.y, m.px(PICKER_TOP));
+        assert!((palette.rect.x + palette.rect.w / 2.0 - 400.0).abs() <= 1.0);
+        assert!(matches!(&palette.entries[0], Entry::Items(i) if i[0].label.is_empty()));
+        let mut typed = palette;
+        typed.type_text("del", &m);
+        assert_eq!(typed.hovered(), Some(MenuAction::DeleteNote));
+        typed.clear_filter(&m);
+        assert_eq!(typed.hovered(), Some(MenuAction::NoteColor(None)));
     }
 
     #[test]
