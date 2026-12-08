@@ -18,6 +18,14 @@
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
 //!
+//! A log note (see [`crate::log`]) is a node of `type` `log`, which
+//! other canvas viewers skip: its `title`, its `inputFile` (string) and
+//! its `sessions` (object): each key the time a session started, as
+//! [`crate::log::timestamp`] writes it, each value an object with the
+//! session's `text` (string) and, once the user names it, its `name`.
+//! Link ends in a log note count paragraphs from the first line of its
+//! session's text.
+//!
 //! Standard `group` nodes are read as [`grid::Group`]s, boxes round
 //! cells, when the file has a `notegraph.grid` (otherwise they are kept
 //! as they are): written round their cells' notes with
@@ -42,6 +50,7 @@ use serde_json::{json, Map, Value};
 use crate::document::{Document, End, Link, LinkId};
 use crate::grid::{self, Cell, Group};
 use crate::id::NodeId;
+use crate::log::{Log, Session as LogSession};
 use crate::page::Page;
 use crate::session::Session;
 use crate::settings::{Values, Wallpaper};
@@ -59,8 +68,18 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 9] = [
-    "id", "type", "x", "y", "width", "height", "text", "title", "color",
+const PAGE_FIELDS: [&str; 11] = [
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "text",
+    "title",
+    "color",
+    "inputFile",
+    "sessions",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
 const GROUP_FIELDS: [&str; 9] = [
@@ -317,14 +336,35 @@ impl Canvas {
             .get(page.id())
             .cloned()
             .unwrap_or_default();
-        let text: Vec<&str> = page.paragraphs().collect();
         node.insert("id".into(), json!(page.id().as_str()));
-        node.insert("type".into(), json!("text"));
+        match page.log() {
+            Some(log) => {
+                node.insert("type".into(), json!("log"));
+                node.insert("inputFile".into(), json!(log.input));
+                let sessions: Map<String, Value> = page
+                    .log_sessions()
+                    .into_iter()
+                    .map(|(key, session)| {
+                        let mut fields = Map::new();
+                        if let Some(name) = session.name {
+                            fields.insert("name".into(), json!(name));
+                        }
+                        fields.insert("text".into(), json!(session.text));
+                        (key, Value::Object(fields))
+                    })
+                    .collect();
+                node.insert("sessions".into(), Value::Object(sessions));
+            }
+            None => {
+                let text: Vec<&str> = page.paragraphs().collect();
+                node.insert("type".into(), json!("text"));
+                node.insert("text".into(), json!(text.join("\n")));
+            }
+        }
         node.insert("x".into(), json!(rect.x));
         node.insert("y".into(), json!(rect.y));
         node.insert("width".into(), json!(rect.width));
         node.insert("height".into(), json!(rect.height));
-        node.insert("text".into(), json!(text.join("\n")));
         if !page.title().is_empty() {
             node.insert("title".into(), json!(page.title()));
         }
@@ -338,6 +378,8 @@ impl Canvas {
     fn link_edge(&self, document: &Document, link: &Link) -> Option<Value> {
         let [a, b] = &link.ends;
         let (from, to) = (document.line_of(a)?, document.line_of(b)?);
+        let paragraph = |end: &End, line| document.page(&end.page)?.paragraph_index(line);
+        let (from_paragraph, to_paragraph) = (paragraph(a, from), paragraph(b, to));
         let mut edge = self
             .extra_link_fields
             .get(&link.id)
@@ -353,12 +395,13 @@ impl Canvas {
         edge.entry("toSide").or_insert(json!("left"));
         edge.insert("fromNode".into(), json!(a.page.as_str()));
         edge.insert("toNode".into(), json!(b.page.as_str()));
-        // Paragraph indices count from the first paragraph after the title.
-        if from > 0 {
-            edge.insert("fromParagraph".into(), json!(from - 1));
+        // Paragraph indices count from the first paragraph after the title
+        // (and a log note's header).
+        if let Some(from) = from_paragraph {
+            edge.insert("fromParagraph".into(), json!(from));
         }
-        if to > 0 {
-            edge.insert("toParagraph".into(), json!(to - 1));
+        if let Some(to) = to_paragraph {
+            edge.insert("toParagraph".into(), json!(to));
         }
         if !link.label.is_empty() {
             edge.insert("label".into(), json!(link.label));
@@ -377,11 +420,12 @@ impl Canvas {
         };
         let end = |node: &str, paragraph: &str| -> Option<(NodeId, usize)> {
             let page = NodeId::from(fields.get(node)?.as_str()?);
+            let p = self.document.page(&page)?;
             let line = match fields.get(paragraph) {
                 None => 0,
-                Some(index) => index.as_u64()? as usize + 1,
+                Some(index) => p.line_of_paragraph(index.as_u64()? as usize),
             };
-            let lines = self.document.page(&page)?.buffer().line_count();
+            let lines = p.buffer().line_count();
             (line < lines).then_some((page, line))
         };
         let (Some(a), Some(b)) = (
@@ -467,11 +511,29 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
 /// A page from a `text` node, plus the node's fields notegraph does not use.
 fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
     let fields = node.as_object()?;
-    if fields.get("type")?.as_str()? != "text" {
+    let kind = fields.get("type")?.as_str()?;
+    if kind != "text" && kind != "log" {
         return None;
     }
     let id = NodeId::from(fields.get("id")?.as_str()?);
     let title = fields.get("title").and_then(Value::as_str).unwrap_or("");
+    let extra = || {
+        fields
+            .iter()
+            .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    if kind == "log" {
+        let mut page = Page::from_log(id, title.to_owned(), parse_log(fields));
+        page.set_color(
+            fields
+                .get("color")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        );
+        return Some((page, extra()));
+    }
     let text = fields.get("text").and_then(Value::as_str).unwrap_or("");
     let paragraphs = if text.is_empty() {
         Vec::new()
@@ -486,12 +548,34 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
         .and_then(Value::as_str)
         .map(str::to_owned);
     page.set_color(color);
-    let extra = fields
-        .iter()
-        .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
+    Some((page, extra()))
+}
+
+/// The input file and sessions of a `log` node.
+fn parse_log(fields: &Map<String, Value>) -> Log {
+    let input = fields
+        .get("inputFile")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let sessions = fields
+        .get("sessions")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, session)| {
+            let session = session.as_object()?;
+            let text = session.get("text").and_then(Value::as_str).unwrap_or("");
+            let name = session.get("name").and_then(Value::as_str);
+            Some((
+                key.clone(),
+                LogSession {
+                    name: name.filter(|n| !n.is_empty()).map(str::to_owned),
+                    text: text.to_owned(),
+                },
+            ))
+        })
         .collect();
-    Some((page, extra))
+    Log::new(input.to_owned(), sessions)
 }
 
 /// A node's position and size on the canvas.
@@ -984,5 +1068,42 @@ mod tests {
         let loaded = Canvas::from_json(&json).unwrap();
         assert_eq!(loaded.document.pages().len(), 3);
         assert_eq!(loaded.document.links().len(), 3);
+    }
+
+    #[test]
+    fn log_notes_round_trip_with_their_sessions_and_links() {
+        let json = r#"{"nodes":[
+            {"id":"l","type":"log","title":"Build","inputFile":"./b.log","x":0,"y":0,"width":1,"height":1,
+             "sessions":{"2026-01-01T09:00:00Z":{"name":"first","text":"a\nb"},
+                         "2026-01-02T09:00:00Z":{"text":"c"}}},
+            {"id":"n","type":"text","title":"Note","text":"x","x":0,"y":0,"width":1,"height":1}],
+          "edges":[{"id":"e","fromNode":"n","fromParagraph":0,"toNode":"l","toParagraph":0}]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let log = canvas.document.page(&NodeId::from("l")).unwrap();
+        assert_eq!(log.buffer().line(1), "input file: ./b.log");
+        assert_eq!(
+            log.paragraphs().collect::<Vec<_>>(),
+            ["c"],
+            "the newest shown"
+        );
+        assert_eq!(
+            titles(&canvas.document, &NodeId::from("n"), 1),
+            [("Build", 4)]
+        );
+        let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let node = &saved["nodes"][0];
+        assert_eq!(node["type"], "log");
+        assert_eq!(node["inputFile"], "./b.log");
+        assert_eq!(node.get("text"), None);
+        assert_eq!(
+            node["sessions"],
+            json!({"2026-01-01T09:00:00Z": {"name": "first", "text": "a\nb"},
+                   "2026-01-02T09:00:00Z": {"text": "c"}})
+        );
+        let edge = &saved["edges"][0];
+        assert_eq!(
+            (edge["fromParagraph"].clone(), edge["toParagraph"].clone()),
+            (json!(0), json!(0))
+        );
     }
 }

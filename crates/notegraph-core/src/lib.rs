@@ -12,6 +12,7 @@
 //!   were opened and edited most recently.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
 //! - [`grid`]: the grid notes are arranged on by hand.
+//! - [`log`]: log notes, fed by an input file a session at a time.
 //! - [`wrap`]: word wrapping in character columns.
 //! - [`markdown`]: the headings, list items and emphasis a paragraph is
 //!   drawn with.
@@ -26,6 +27,7 @@ pub mod fuzzy;
 pub mod grid;
 pub mod id;
 pub mod jsoncanvas;
+pub mod log;
 pub mod map_keys;
 pub mod markdown;
 pub mod page;

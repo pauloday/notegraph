@@ -168,6 +168,18 @@ impl History {
     }
 }
 
+/// A buffer's state at one moment, from [`TextBuffer::checkpoint`].
+#[derive(Debug, Clone)]
+pub struct Checkpoint {
+    snapshot: Snapshot,
+    next_key: u32,
+    merged: Vec<(ParagraphKey, ParagraphKey)>,
+    preferred_col: usize,
+    undo_len: usize,
+    redo: Vec<Snapshot>,
+    group: Option<Group>,
+}
+
 /// Editable text with a cursor and an optional selection.
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
@@ -472,6 +484,109 @@ impl TextBuffer {
             b.anchor = None;
             b.place(b.cursor);
         });
+    }
+
+    /// The buffer as it is now, to [`Self::roll_back`] to if an edit
+    /// turns out not to be allowed.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            snapshot: self.snapshot(),
+            next_key: self.next_key,
+            merged: self.merged.clone(),
+            preferred_col: self.preferred_col,
+            undo_len: self.history.undo.len(),
+            redo: self.history.redo.clone(),
+            group: self.history.group,
+        }
+    }
+
+    /// Puts the text, cursor and history back as they were at
+    /// `checkpoint`, as if the edits since never happened.
+    pub fn roll_back(&mut self, checkpoint: Checkpoint) {
+        self.restore(checkpoint.snapshot);
+        self.next_key = checkpoint.next_key;
+        self.merged = checkpoint.merged;
+        self.preferred_col = checkpoint.preferred_col;
+        self.history.undo.truncate(checkpoint.undo_len);
+        self.history.redo = checkpoint.redo;
+        self.history.group = checkpoint.group;
+    }
+
+    /// Replaces the text of `line` outside the history: undo neither
+    /// records nor reverts it. For text the program keeps up to date
+    /// itself.
+    pub fn set_line_quietly(&mut self, line: usize, text: String) {
+        self.lines[line] = text;
+        self.place(self.cursor);
+    }
+
+    /// Replaces the lines from `start` on with `lines` (at least one)
+    /// outside the history. Lines keep their keys by position; extra ones
+    /// get new keys, and the keys of lines gone resolve to the last one
+    /// left.
+    pub fn replace_lines_quietly(&mut self, start: usize, mut lines: Vec<String>) {
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        let old = self.lines.len() - start;
+        if lines.len() < old {
+            let gone = self.keys.drain(start + lines.len()..).collect();
+            self.merge_keys(gone, self.keys[start + lines.len() - 1]);
+        }
+        for _ in old..lines.len() {
+            let key = self.fresh_key();
+            self.keys.push(key);
+        }
+        self.lines.truncate(start);
+        self.lines.extend(lines);
+        self.anchor = None;
+        self.place(self.cursor);
+    }
+
+    /// Inserts a line with `text` and a new key before line `at`, outside
+    /// the history, which it clears: older steps would not fit.
+    pub fn insert_line_quietly(&mut self, at: usize, text: String) {
+        let key = self.fresh_key();
+        self.lines.insert(at, text);
+        self.keys.insert(at, key);
+        self.shift_cursor(at, 1);
+        self.clear_history();
+    }
+
+    /// Removes `line` (not the only one) outside the history, which it
+    /// clears; its key resolves to the line before it.
+    pub fn remove_line_quietly(&mut self, line: usize) {
+        if self.lines.len() < 2 {
+            return;
+        }
+        self.lines.remove(line);
+        let gone = self.keys.remove(line);
+        let into = self.keys[line.saturating_sub(1)];
+        self.merge_keys(vec![gone], into);
+        self.shift_cursor(line + 1, -1);
+        self.clear_history();
+    }
+
+    /// Moves the cursor (and the selection's start) down `by` lines if
+    /// it is at or below `from`, as when lines are added or taken above.
+    fn shift_cursor(&mut self, from: usize, by: isize) {
+        let shift = |c: Cursor| match c.line >= from {
+            true => Cursor {
+                line: c.line.saturating_add_signed(by),
+                col: c.col,
+            },
+            false => c,
+        };
+        self.anchor = self.anchor.map(shift);
+        let cursor = shift(self.cursor);
+        self.place(cursor);
+    }
+
+    /// Forgets every undo and redo step.
+    pub fn clear_history(&mut self) {
+        self.history.undo.clear();
+        self.history.redo.clear();
+        self.history.group = None;
     }
 
     /// Reverts the last edit, putting the cursor where it was before it.
