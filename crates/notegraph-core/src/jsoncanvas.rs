@@ -12,11 +12,15 @@
 //!   first; `notegraph.edited`: most recently edited first;
 //! - top-level `settings` (object): the user settings that differ from
 //!   their defaults (see [`crate::settings`]). Optional.
+//! - top-level `notegraph.grid` (object, `width` and `height`): present
+//!   once notes are arranged by hand (see [`crate::grid`]); each page
+//!   node's `x` and `y` are then its cell's column and row times these.
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
-//! unchanged. Node positions are recomputed on save by
-//! [`layout`], so the file looks sensible in other canvas viewers.
+//! unchanged. Node positions are recomputed on save: by [`layout`], or
+//! from the notes' cells once arranged by hand, so the file looks
+//! sensible in other canvas viewers.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,6 +28,7 @@ use std::fmt;
 use serde_json::{json, Map, Value};
 
 use crate::document::{Document, End, Link, LinkId};
+use crate::grid::{self, Cell};
 use crate::id::NodeId;
 use crate::page::Page;
 use crate::settings::Values;
@@ -31,8 +36,10 @@ use crate::settings::Values;
 /// Size and spacing of page nodes on the canvas, in canvas units.
 /// Width of every node the layout places, in canvas units.
 pub const NODE_WIDTH: i64 = 400;
-const COLUMN_GAP: i64 = 200;
-const ROW_GAP: i64 = 60;
+/// Space between columns of nodes, in canvas units.
+pub const COLUMN_GAP: i64 = 200;
+/// Space between nodes one above another, in canvas units.
+pub const ROW_GAP: i64 = 60;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
@@ -114,6 +121,11 @@ impl Canvas {
                 .unwrap_or_default()
         };
         let (open, edited) = (ids("open"), ids("edited"));
+        let pitch = |key: &str| -> Option<f64> {
+            let size = top.get("notegraph")?.get("grid")?.get(key)?.as_f64()?;
+            (size > 0.0).then_some(size)
+        };
+        let grid = pitch("width").zip(pitch("height"));
         top.remove("notegraph");
         let settings = match top.remove("settings") {
             Some(Value::Object(settings)) => settings,
@@ -131,7 +143,15 @@ impl Canvas {
         let mut pages = Vec::new();
         for node in nodes {
             match parse_page(&node) {
-                Some((page, extra)) => {
+                Some((mut page, extra)) => {
+                    if let Some((width, height)) = grid {
+                        let at = |key: &str| node.get(key).and_then(Value::as_f64);
+                        let cell = at("x").zip(at("y")).map(|(x, y)| Cell {
+                            col: (x / width).round() as i64,
+                            row: (y / height).round() as i64,
+                        });
+                        page.set_cell(cell);
+                    }
                     canvas.extra_page_fields.insert(page.id().clone(), extra);
                     pages.push(page);
                 }
@@ -151,7 +171,23 @@ impl Canvas {
     /// Empty pages are left out (see [`Page::is_empty`]).
     pub fn to_json(&self) -> String {
         let document = self.document.without_empty_pages();
-        let positions = layout(&document);
+        let grid = grid::arranged(&document).then(|| grid_pitch(&document));
+        let positions = match grid {
+            Some((width, height)) => grid::cells(&document)
+                .into_iter()
+                .map(|(id, cell)| {
+                    let page = document.page(&id).expect("cells are of pages");
+                    let rect = Rect {
+                        x: cell.col * width,
+                        y: cell.row * height,
+                        width: NODE_WIDTH,
+                        height: node_height(page),
+                    };
+                    (id, rect)
+                })
+                .collect(),
+            None => layout(&document),
+        };
         let mut nodes: Vec<Value> = document
             .pages()
             .iter()
@@ -175,10 +211,12 @@ impl Canvas {
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
-        top.insert(
-            "notegraph".into(),
-            json!({ "open": existing(&self.open), "edited": existing(&self.edited) }),
-        );
+        let mut notegraph =
+            json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
+        if let Some((width, height)) = grid {
+            notegraph["grid"] = json!({ "width": width, "height": height });
+        }
+        top.insert("notegraph".into(), notegraph);
         if !self.settings.is_empty() {
             top.insert("settings".into(), Value::Object(self.settings.clone()));
         }
@@ -411,6 +449,32 @@ fn place(
     (y + height + ROW_GAP).max(child_y)
 }
 
+/// Each page's cell in the tree layout, one row to a page (see
+/// [`crate::grid`]).
+pub fn tree_cells(document: &Document) -> HashMap<NodeId, Cell> {
+    layout_with(document, 0, |_| 0)
+        .into_iter()
+        .map(|(id, rect)| {
+            let cell = Cell {
+                col: rect.x / COLUMN_GAP,
+                row: rect.y / ROW_GAP,
+            };
+            (id, cell)
+        })
+        .collect()
+}
+
+/// The grid's column and row pitch in the file: a column a node and a
+/// gap wide, a row the tallest node and a gap tall, so nodes never
+/// overlap in other viewers.
+fn grid_pitch(document: &Document) -> (i64, i64) {
+    let tallest = document.pages().iter().map(node_height).max();
+    (
+        NODE_WIDTH + COLUMN_GAP,
+        tallest.unwrap_or(NODE_BASE_HEIGHT) + ROW_GAP,
+    )
+}
+
 fn node_height(page: &Page) -> i64 {
     let rows: usize = std::iter::once(page.title())
         .chain(page.paragraphs())
@@ -570,6 +634,48 @@ mod tests {
         assert!(Canvas::from_json("[1, 2]").is_err());
         assert!(Canvas::from_json(r#"{"nodes": 3}"#).is_err());
         assert!(Canvas::from_json("not json").is_err());
+    }
+
+    #[test]
+    fn notes_arranged_by_hand_keep_their_cells_through_the_file() {
+        let mut canvas = sample();
+        let unarranged: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        assert!(unarranged["notegraph"].get("grid").is_none());
+        let reread = Canvas::from_json(&canvas.to_json()).unwrap();
+        assert!(!grid::arranged(&reread.document), "laid out, not arranged");
+
+        let child = canvas.document.pages()[1].id().clone();
+        grid::move_note(&mut canvas.document, &child, Cell { col: 3, row: 4 });
+        let json = canvas.to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let grid = &value["notegraph"]["grid"];
+        let (width, height) = (
+            grid["width"].as_i64().unwrap(),
+            grid["height"].as_i64().unwrap(),
+        );
+        assert_eq!(width, NODE_WIDTH + COLUMN_GAP);
+        let node = value["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == json!(child.as_str()))
+            .unwrap();
+        assert_eq!(
+            (node["x"].as_i64(), node["y"].as_i64()),
+            (Some(3 * width), Some(4 * height))
+        );
+        // Rows are taller than any node, so none overlap in other viewers.
+        let tallest = value["nodes"].as_array().unwrap().iter();
+        assert!(tallest
+            .map(|n| n["height"].as_i64().unwrap())
+            .all(|h| h < height));
+
+        let reread = Canvas::from_json(&json).unwrap();
+        assert_eq!(grid::cells(&reread.document), grid::cells(&canvas.document));
+        assert_eq!(
+            reread.document.page(&child).unwrap().cell(),
+            Some(Cell { col: 3, row: 4 })
+        );
     }
 
     #[test]

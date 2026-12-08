@@ -11,6 +11,7 @@
 //! - [`Workspace`]: which page is in the primary editor, and which pages
 //!   were opened and edited most recently.
 //! - [`jsoncanvas`]: reading and writing the JSON Canvas file format.
+//! - [`grid`]: the grid notes are arranged on by hand.
 //! - [`wrap`]: word wrapping in character columns.
 //! - [`markdown`]: the headings, list items and emphasis a paragraph is
 //!   drawn with.
@@ -22,6 +23,7 @@
 pub mod buffer;
 pub mod document;
 pub mod fuzzy;
+pub mod grid;
 pub mod id;
 pub mod jsoncanvas;
 pub mod markdown;
