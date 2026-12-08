@@ -12,7 +12,9 @@ use winit::window::CursorIcon;
 use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
-use crate::overlay::{Choice, ColorChoices, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+use crate::overlay::{
+    Choice, ColorChoices, Confirm, MapNote, Menu, MenuAction, MenuSpec, PickItem, Picker,
+};
 
 use crate::view::{Expanded, Focus, Hit, Pane, Side};
 
@@ -129,6 +131,10 @@ impl App {
             .as_ref()
             .and_then(|id| self.file.document.page(id))
             .map(|p| p.title().to_owned());
+        let pinned = page
+            .as_ref()
+            .is_some_and(|id| self.pins.iter().any(|p| p.note == *id));
+        let note = title.as_deref().map(|title| MapNote { title, pinned });
         // On the background it offers the notes' sizes; the overview has
         // no use for their height.
         let note_height = (!view.reflowed()).then_some(self.settings.note_height);
@@ -136,7 +142,7 @@ impl App {
             (page.is_none() && link.is_none()).then_some((self.settings.note_width, note_height));
         let menu = Menu::map(
             &colors,
-            title.as_deref(),
+            note,
             sizes,
             view.reflowed(),
             x,
@@ -184,6 +190,25 @@ impl App {
         self.request_redraw();
     }
 
+    /// Pins `page` on the map's screen where it is drawn now; the file
+    /// keeps its place on the grid.
+    fn pin_note(&mut self, page: NodeId) {
+        let view = match &self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_ref(),
+        };
+        let scene = self.scene();
+        let Some(node) = view.and_then(|v| v.nodes(&scene).into_iter().find(|n| n.page == page))
+        else {
+            return;
+        };
+        let at = pin_fraction((node.rect.x, node.rect.y), (scene.width, scene.height));
+        self.pins.retain(|p| p.note != page);
+        self.pins
+            .push(notegraph_core::session::Pin { note: page, at });
+        self.request_redraw();
+    }
+
     pub(super) fn run_menu_action(
         &mut self,
         action: MenuAction,
@@ -222,6 +247,15 @@ impl App {
                 let current = current.and_then(|g| g.label.clone()).unwrap_or_default();
                 let picker = super::settings_mode::group_label_picker(&current);
                 self.open_picker(picker, Purpose::GroupLabel(group), now);
+            }
+            MenuAction::Pin => {
+                if let Some(page) = page {
+                    self.pin_note(page);
+                }
+            }
+            MenuAction::Unpin => {
+                self.pins.retain(|p| Some(&p.note) != page.as_ref());
+                self.request_redraw();
             }
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
@@ -731,13 +765,32 @@ fn title_from(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A point on screen as a fraction of the window's `size`.
+pub(super) fn pin_fraction((x, y): (f32, f32), (w, h): (f32, f32)) -> (f64, f64) {
+    let part = |at: f32, of: f32| {
+        if of > 0.0 {
+            f64::from(at) / f64::from(of)
+        } else {
+            0.0
+        }
+    };
+    (part(x, w), part(y, h))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::title_from;
+    use super::{pin_fraction, title_from};
 
     #[test]
     fn a_selection_becomes_a_one_line_title() {
         assert_eq!(title_from("  two\nlines  of\ttext "), "two lines of text");
         assert_eq!(title_from("word"), "word");
+    }
+
+    #[test]
+    fn a_pin_is_kept_as_a_fraction_of_the_window() {
+        assert_eq!(pin_fraction((250.0, 150.0), (1000.0, 600.0)), (0.25, 0.25));
+        assert_eq!(pin_fraction((-100.0, 0.0), (1000.0, 600.0)), (-0.1, 0.0));
+        assert_eq!(pin_fraction((5.0, 5.0), (0.0, 0.0)), (0.0, 0.0));
     }
 }

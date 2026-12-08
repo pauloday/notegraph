@@ -58,7 +58,9 @@ file, created if missing), by default
   file keeps the arrangement). Right-click there and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
-  delete it (its notes stay). Notes are 30% of the window wide and at most 80% tall
+  delete it (its notes stay). Right-click a note and choose Pin to keep it
+  where it is on screen while the map moves under it, until you choose
+  Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
   (settings `note_width` and `note_height`);
   longer ones scroll (the wheel over the note you're typing in scrolls it,
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,

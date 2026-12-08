@@ -9,6 +9,16 @@ use crate::graph::GraphView;
 use crate::view::Expanded;
 
 impl App {
+    /// The pins whose notes still exist.
+    pub(super) fn live_pins(&self) -> Vec<session::Pin> {
+        let document = &self.file.document;
+        let pins = self
+            .pins
+            .iter()
+            .filter(|p| document.page(&p.note).is_some());
+        pins.cloned().collect()
+    }
+
     /// What the app shows now, to keep in the notes file.
     pub(super) fn session(&self) -> Session {
         let map = match &self.mode {
@@ -37,12 +47,15 @@ impl App {
                 Mode::Settings(editor) => Some(editor.cursor()),
                 _ => None,
             },
+            pins: self.live_pins(),
         }
     }
 
     /// Shows what `session` kept, as far as the notes still allow: a note
     /// or link that is gone is left out.
     pub(super) fn restore(&mut self, session: &Session) {
+        self.pins = session.pins.clone();
+        self.pins = self.live_pins();
         let primary = self.workspace.primary().cloned();
         if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
             if let Some(page) = self.file.document.page_mut(primary) {

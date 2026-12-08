@@ -1067,6 +1067,8 @@ pub struct Scene<'a> {
     /// A background shown inside a group (`None`: the map's) in place of
     /// its own while it is chosen in its picker.
     pub group_background: Option<(&'a NodeId, Option<notegraph_core::settings::Wallpaper>)>,
+    /// Notes pinned on the map's screen, wherever it pans or zooms.
+    pub pins: &'a [notegraph_core::session::Pin],
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1107,6 +1109,16 @@ impl Scene<'_> {
             Some((id, wallpaper)) if *id == group.id => wallpaper,
             _ => group.background,
         }
+    }
+
+    /// Where `note` is pinned on the map's screen, if it is: its top left
+    /// corner, in pixels.
+    pub fn pinned_at(&self, note: &NodeId) -> Option<(f32, f32)> {
+        let pin = self.pins.iter().find(|p| p.note == *note)?;
+        Some((
+            (pin.at.0 as f32 * self.width).round(),
+            (pin.at.1 as f32 * self.height).round(),
+        ))
     }
 
     /// `link`'s color as shown: its own, or the one previewed for it.
@@ -2975,6 +2987,7 @@ mod tests {
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
             group_background: None,
+            pins: &[],
         }
     }
 
@@ -3020,6 +3033,59 @@ mod tests {
             (rect.x as usize..rect.right() as usize)
                 .all(|x| pixels[y * width as usize + x] == color)
         })
+    }
+
+    #[test]
+    fn a_pinned_note_stays_where_it_is_pinned_on_screen() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let pins = [notegraph_core::session::Pin {
+            note: child.clone(),
+            at: (0.1, 0.5),
+        }];
+        let scene = Scene {
+            pins: &pins,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        let at = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            // Drawn last, over the others.
+            assert_eq!(nodes.last().unwrap().page, child);
+            let rect = nodes.last().unwrap().rect;
+            (rect.x, rect.y)
+        };
+        assert_eq!(at(&view), (100.0, 300.0));
+        let main = view.nodes(&scene)[0].rect;
+        view.pan(&scene, -30.0, 10.0);
+        assert_eq!(at(&view), (100.0, 300.0), "panning leaves it");
+        assert_eq!(view.nodes(&scene)[0].rect.x, main.x - 30.0);
+        view.zoom_at(&scene, 0.5, (500.0, 300.0));
+        assert_eq!(at(&view), (100.0, 300.0), "zooming leaves it");
+        // It is hit there, even over another note.
+        assert!(matches!(
+            view.hit(&scene, 101.0, 301.0, None, None),
+            crate::graph::MapHit::Note(page, _) if page == child
+        ));
+        // Panning keeps the other notes, not the pinned one, in frame.
+        view.pan(&scene, 50000.0, 0.0);
+        let main = view.nodes(&scene)[0].rect;
+        assert!(main.x < 1000.0, "{main:?}");
+        assert_eq!(at(&view), (100.0, 300.0));
+        // A pin off the window still leaves part of the note in it.
+        let far = [notegraph_core::session::Pin {
+            note: child.clone(),
+            at: (2.0, -1.0),
+        }];
+        let off = Scene {
+            pins: &far,
+            ..scene
+        };
+        let rect = view.nodes(&off).last().unwrap().rect;
+        assert!(rect.x < 1000.0 && rect.bottom() > 0.0, "{rect:?}");
     }
 
     #[test]

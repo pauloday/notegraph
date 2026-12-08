@@ -103,7 +103,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     editor), the main note's `cursor` (`[line, col]`), the `expanded`
     section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
-    scrolled note's `scroll`), and the settings view's `settings_cursor`.
+    scrolled note's `scroll`), the settings view's `settings_cursor`,
+    and the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
+    pinned note's top left corner as a fraction of the window).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -669,7 +671,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     background…" (the backgrounds picker, led by "same as the map",
     the hovered or typed one shown in the group until chosen) and
     "Delete group", which removes the box and never its notes; and on a note
-    "Delete "title"…" (confirmed in a dialog over the map); on the
+    "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
+    dialog over the map); on the
     background, a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
@@ -682,6 +685,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     `settings_bg`) or the list closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
+  - *Pins.* A pinned note stays where it was on screen, its top left
+    corner kept as a fraction of the window, while the canvas pans and
+    zooms under it: it is drawn at the current zoom, over the other
+    notes, its links following it, and at least
+    `MIN_VISIBLE_PX` of it stays in the window. Panning keeps the other
+    notes in frame, not it. Its `x` and `y` in the file never change:
+    dragging it in the overview moves its pin, not its cell. Pins last
+    until unpinned (in the session state), and a note deleted loses its pin.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
     zoom, a quarter of the gaps outside their notes. +Group shows the

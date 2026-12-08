@@ -43,6 +43,10 @@ pub enum MenuAction {
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
+    /// Pin the note the map's menu was opened on where it is on screen.
+    Pin,
+    /// Let it move with the map again.
+    Unpin,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -73,6 +77,14 @@ pub enum MenuAction {
     GroupLabel,
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
+}
+
+/// The note the map's menu was opened on.
+#[derive(Debug, Clone, Copy)]
+pub struct MapNote<'a> {
+    pub title: &'a str,
+    /// Whether it is pinned on screen.
+    pub pinned: bool,
 }
 
 /// The note widths the map's menu offers, in percent of the window.
@@ -345,12 +357,13 @@ impl Menu {
     /// `sizes`, width and height in percent, when opened on the
     /// background; no height in the overview, which ignores it), draw a
     /// group (`grouping`, in the overview), delete the group it was
-    /// opened in (one with a color in `colors`), open a file, pick the background or change the
-    /// settings.
+    /// opened in (one with a color in `colors`), pin or unpin and delete
+    /// the `note` it was opened on, open a file, pick the background or
+    /// change the settings.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
-        delete: Option<&str>,
+        note: Option<MapNote>,
         sizes: Option<(f32, Option<f32>)>,
         grouping: bool,
         x: f32,
@@ -385,8 +398,12 @@ impl Menu {
             }
             entries.push(Entry::Separator);
         }
-        if delete.is_some() {
-            entries.extend([delete_item(delete), Entry::Separator]);
+        if let Some(note) = note {
+            let pin = match note.pinned {
+                false => item("Pin", MenuAction::Pin),
+                true => item("Unpin", MenuAction::Unpin),
+            };
+            entries.extend([pin, delete_item(Some(note.title)), Entry::Separator]);
         }
         if let Some((width, height)) = sizes {
             entries.push(size_row(
@@ -1362,7 +1379,10 @@ mod tests {
         };
         let on_note = Menu::map(
             &ColorChoices::default(),
-            Some("A"),
+            Some(MapNote {
+                title: "A",
+                pinned: false,
+            }),
             None,
             false,
             0.0,
@@ -1372,6 +1392,23 @@ mod tests {
             &m,
         );
         assert!(actions(&on_note).contains(&MenuAction::DeleteNote));
+        assert!(actions(&on_note).contains(&MenuAction::Pin));
+        let pinned = Menu::map(
+            &ColorChoices::default(),
+            Some(MapNote {
+                title: "A",
+                pinned: true,
+            }),
+            None,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(actions(&pinned).contains(&MenuAction::Unpin));
+        assert!(!actions(&pinned).contains(&MenuAction::Pin));
         let menu = Menu::map(
             &ColorChoices::default(),
             None,
@@ -1443,7 +1480,11 @@ mod tests {
         assert_eq!(pick(18.5, height_row), Some(MenuAction::NoteHeight(80)));
         assert_eq!(pick(8.5, width_row), Some(MenuAction::NoteWidth(20)));
         assert_eq!(pick(2.0, width_row), None, "the label is not a command");
-        let on_note = Menu::map(&none, Some("A"), None, false, 0.0, 0.0, 800.0, 600.0, &m);
+        let note = MapNote {
+            title: "A",
+            pinned: false,
+        };
+        let on_note = Menu::map(&none, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let sizes = (0..on_note.commands().count())
             .filter_map(|i| on_note.action(i))
             .any(|a| matches!(a, MenuAction::NoteWidth(_) | MenuAction::NoteHeight(_)));

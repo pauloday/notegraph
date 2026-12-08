@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use notegraph_core::grid;
-use notegraph_core::session::Session;
+use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -192,6 +192,8 @@ pub struct App {
     grouping: Option<Option<(f32, f32)>>,
     /// The group the canvas view's menu was opened in.
     menu_group: Option<NodeId>,
+    /// Notes pinned on the map's screen, kept while the map is closed.
+    pins: Vec<Pin>,
     /// When the last left click on a note in the canvas view was, and
     /// the note, to detect double-clicks.
     map_last_click: Option<(Instant, NodeId)>,
@@ -306,6 +308,7 @@ impl App {
             map_note: None,
             grouping: None,
             menu_group: None,
+            pins: Vec::new(),
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -403,6 +406,7 @@ impl App {
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
+            pins: &self.pins,
         })
     }
 
@@ -469,6 +473,7 @@ impl App {
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
+            pins: &self.pins,
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -881,6 +886,7 @@ impl App {
 
     /// Drops the note being moved in the canvas view into the cell under
     /// it, swapping with the note there; the file keeps the new places.
+    /// A pinned note moves its pin instead, leaving the file alone.
     fn drop_note(&mut self, now: Instant) {
         let (Mode::Graph(view), Some(id), Some(offset)) =
             (&self.mode, self.map_note.clone(), self.moving_offset())
@@ -888,6 +894,25 @@ impl App {
             return;
         };
         let mut view = view.clone();
+        if self.pins.iter().any(|p| p.note == id) {
+            let scene = self.scene();
+            let at = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == id)
+                .map(|n| {
+                    links::pin_fraction(
+                        (n.rect.x + offset.0, n.rect.y + offset.1),
+                        (scene.width, scene.height),
+                    )
+                });
+            if let (Some(at), Some(pin)) = (at, self.pins.iter_mut().find(|p| p.note == id)) {
+                pin.at = at;
+            }
+            self.drag = None;
+            self.request_redraw();
+            return;
+        }
         let cell = view.drop_cell(&self.scene(), &id, offset);
         self.drag = None;
         let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
@@ -1710,6 +1735,7 @@ struct SceneParts<'a> {
     blinking: bool,
     /// The group the canvas view's menu was opened in.
     menu_group: Option<&'a NodeId>,
+    pins: &'a [Pin],
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -1757,6 +1783,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
+        pins: parts.pins,
     }
 }
 

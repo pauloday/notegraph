@@ -294,8 +294,10 @@ impl GraphView {
             let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
             (min - start - size, window - min - start)
         };
+        // Pinned notes stay put whatever the canvas does.
         let best = nodes
             .iter()
+            .filter(|n| scene.pinned_at(&n.page).is_none())
             .map(|n| {
                 let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
                 let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
@@ -345,6 +347,10 @@ impl GraphView {
         let Some((node, top, column, height, advance)) = row(self) else {
             return;
         };
+        if scene.pinned_at(note).is_some() {
+            // Panning would not move it.
+            return;
+        }
         let y = node.text_top(&m) + top;
         let x = node.rect.x + m.px(NODE_PAD) + column as f32 * advance;
         let margin = scene.metrics.px(AUTOPAN_MARGIN);
@@ -648,7 +654,7 @@ impl GraphView {
                 })
             })
             .collect();
-        (nodes, groups)
+        (pin_nodes(scene, nodes), groups)
     }
 
     /// How big text is drawn at this zoom, against its usual size, in
@@ -961,9 +967,9 @@ impl GraphView {
 
     /// The cell `page`'s note would drop into, moved by `offset` on
     /// screen: the nearest to its top left corner. Notes are moved only
-    /// in the overview.
+    /// in the overview, and pinned notes not at all.
     pub fn drop_cell(&self, scene: &Scene, page: &NodeId, offset: (f32, f32)) -> Option<Cell> {
-        if self.stage() != Stage::Overview {
+        if self.stage() != Stage::Overview || scene.pinned_at(page).is_some() {
             return None;
         }
         let node = self.nodes(scene).into_iter().find(|n| n.page == *page)?;
@@ -1173,7 +1179,9 @@ impl GraphView {
             }
         }
         if overview {
-            if let (Some(offset), Some(note)) = (editing.moving, editing.note) {
+            // A pinned note moves its pin, not into a cell.
+            let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
+            if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
                 let target = self.drop_cell(scene, note, offset);
                 let at_target = |cell: Cell| Some(cell) == target;
                 self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
@@ -1341,6 +1349,23 @@ fn draw_group_label(
         tab.y + pad,
         theme.text.0,
     );
+}
+
+/// `nodes` with the pinned ones moved to where they are pinned on
+/// screen (at least [`MIN_VISIBLE_PX`] of them kept in the window) and
+/// last, so they are drawn over the others.
+fn pin_nodes(scene: &Scene, mut nodes: Vec<Node>) -> Vec<Node> {
+    let least = scene.metrics.px(MIN_VISIBLE_PX);
+    let keep = |at: f32, size: f32, window: f32| at.min(window - least).max(least - size);
+    for node in &mut nodes {
+        if let Some((x, y)) = scene.pinned_at(&node.page) {
+            node.rect.x = keep(x, node.rect.w, scene.width);
+            node.rect.y = keep(y, node.rect.h, scene.height);
+        }
+    }
+    // Stable: the others keep their order.
+    nodes.sort_by_key(|n| scene.pinned_at(&n.page).is_some());
+    nodes
 }
 
 /// Each note's height at full size, in canvas units: from `heights` (on
