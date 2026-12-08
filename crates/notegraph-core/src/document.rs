@@ -5,6 +5,7 @@
 //! carry a short text label.
 
 use crate::buffer::ParagraphKey;
+use crate::grid::Group;
 use crate::id::NodeId;
 use crate::page::Page;
 
@@ -44,6 +45,8 @@ pub struct Document {
     pages: Vec<Page>,
     links: Vec<Link>,
     next_link: u32,
+    /// Boxes round cells of the grid, drawn behind the notes.
+    groups: Vec<Group>,
 }
 
 impl Default for Document {
@@ -68,6 +71,33 @@ impl Document {
             pages,
             links: Vec::new(),
             next_link: 0,
+            groups: Vec::new(),
+        }
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub(crate) fn groups_mut(&mut self) -> &mut [Group] {
+        &mut self.groups
+    }
+
+    /// Adds `group`, under any it overlaps.
+    pub fn add_group(&mut self, group: Group) {
+        self.groups.push(group);
+    }
+
+    /// Removes group `id`, never the notes in it. Whether it existed.
+    pub fn remove_group(&mut self, id: &NodeId) -> bool {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != *id);
+        self.groups.len() != before
+    }
+
+    pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.color = color;
         }
     }
 
