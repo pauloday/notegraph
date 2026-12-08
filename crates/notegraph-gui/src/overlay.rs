@@ -62,6 +62,13 @@ pub enum MenuAction {
     NoteWidth(u8),
     /// The same for their greatest height.
     NoteHeight(u8),
+    /// Draw a group's box on the overview's grid.
+    AddGroup,
+    /// Give the group the menu was opened in a canvas preset color, or
+    /// none.
+    GroupColor(Option<u8>),
+    /// Remove the group the menu was opened in: its box, never its notes.
+    DeleteGroup,
 }
 
 /// The note widths the map's menu offers, in percent of the window.
@@ -200,6 +207,7 @@ pub struct MenuSpec {
 pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
+    pub group: Option<Option<String>>,
 }
 
 impl ColorChoices {
@@ -211,6 +219,13 @@ impl ColorChoices {
         }
         if let Some(color) = &self.link {
             rows.push(color_row("Link:", color.as_deref(), MenuAction::LinkColor));
+        }
+        if let Some(color) = &self.group {
+            rows.push(color_row(
+                "Group:",
+                color.as_deref(),
+                MenuAction::GroupColor,
+            ));
         }
         rows
     }
@@ -324,13 +339,16 @@ impl Menu {
     /// The canvas view's menu: start a note, find one, recolor the note
     /// or label under the pointer, size the notes (given their current
     /// `sizes`, width and height in percent, when opened on the
-    /// background; no height in the overview, which ignores it), open a file, pick the background or change the
+    /// background; no height in the overview, which ignores it), draw a
+    /// group (`grouping`, in the overview), delete the group it was
+    /// opened in (one with a color in `colors`), open a file, pick the background or change the
     /// settings.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
         delete: Option<&str>,
         sizes: Option<(f32, Option<f32>)>,
+        grouping: bool,
         x: f32,
         y: f32,
         width: f32,
@@ -345,16 +363,18 @@ impl Menu {
             swatch: None,
         };
         let item = |label: &str, action| Entry::Items(vec![command(label, action)]);
-        let mut entries = vec![
-            Entry::Items(vec![
-                command("+Note", MenuAction::NewNote),
-                command("Index", MenuAction::Index),
-            ]),
-            Entry::Separator,
-        ];
-        let colors = colors.rows();
-        if !colors.is_empty() {
-            entries.extend(colors);
+        let mut top = vec![command("+Note", MenuAction::NewNote)];
+        if grouping {
+            top.push(command("+Group", MenuAction::AddGroup));
+        }
+        top.push(command("Index", MenuAction::Index));
+        let mut entries = vec![Entry::Items(top), Entry::Separator];
+        let rows = colors.rows();
+        if !rows.is_empty() {
+            entries.extend(rows);
+            if colors.group.is_some() {
+                entries.push(item("Delete group", MenuAction::DeleteGroup));
+            }
             entries.push(Entry::Separator);
         }
         if delete.is_some() {
@@ -1304,6 +1324,7 @@ mod tests {
             &ColorChoices::default(),
             None,
             None,
+            false,
             0.0,
             0.0,
             800.0,
@@ -1326,6 +1347,7 @@ mod tests {
             &ColorChoices::default(),
             Some("A"),
             None,
+            false,
             0.0,
             0.0,
             800.0,
@@ -1337,6 +1359,7 @@ mod tests {
             &ColorChoices::default(),
             None,
             None,
+            false,
             0.0,
             0.0,
             800.0,
@@ -1370,6 +1393,7 @@ mod tests {
             &none,
             None,
             Some((30.0, Some(80.0))),
+            false,
             0.0,
             0.0,
             800.0,
@@ -1402,12 +1426,22 @@ mod tests {
         assert_eq!(pick(18.5, height_row), Some(MenuAction::NoteHeight(80)));
         assert_eq!(pick(8.5, width_row), Some(MenuAction::NoteWidth(20)));
         assert_eq!(pick(2.0, width_row), None, "the label is not a command");
-        let on_note = Menu::map(&none, Some("A"), None, 0.0, 0.0, 800.0, 600.0, &m);
+        let on_note = Menu::map(&none, Some("A"), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let sizes = (0..on_note.commands().count())
             .filter_map(|i| on_note.action(i))
             .any(|a| matches!(a, MenuAction::NoteWidth(_) | MenuAction::NoteHeight(_)));
         assert!(!sizes, "only on the background");
-        let overview = Menu::map(&none, None, Some((30.0, None)), 0.0, 0.0, 800.0, 600.0, &m);
+        let overview = Menu::map(
+            &none,
+            None,
+            Some((30.0, None)),
+            true,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
         let actions: Vec<_> = (0..overview.commands().count())
             .filter_map(|i| overview.action(i))
             .collect();
@@ -1421,11 +1455,62 @@ mod tests {
     }
 
     #[test]
+    fn the_overview_menu_adds_groups_and_a_groups_background_colors_or_deletes_it() {
+        let m = metrics();
+        let actions = |menu: &Menu| -> Vec<_> {
+            (0..menu.commands().count())
+                .filter_map(|i| menu.action(i))
+                .collect()
+        };
+        let none = ColorChoices::default();
+        let overview = Menu::map(
+            &none,
+            None,
+            Some((30.0, None)),
+            true,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert_eq!(
+            actions(&overview)[..3],
+            [MenuAction::NewNote, MenuAction::AddGroup, MenuAction::Index]
+        );
+        let full = Menu::map(
+            &none,
+            None,
+            Some((30.0, Some(80.0))),
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(
+            !actions(&full).contains(&MenuAction::AddGroup),
+            "the overview only"
+        );
+        let in_group = ColorChoices {
+            group: Some(Some("2".into())),
+            ..ColorChoices::default()
+        };
+        let menu = Menu::map(&in_group, None, None, true, 0.0, 0.0, 800.0, 600.0, &m);
+        let offered = actions(&menu);
+        assert!(offered.contains(&MenuAction::GroupColor(Some(2))));
+        assert!(offered.contains(&MenuAction::DeleteGroup));
+        assert!(!actions(&full).contains(&MenuAction::DeleteGroup));
+    }
+
+    #[test]
     fn color_rows_recolor_the_note_and_link_the_menu_was_opened_on() {
         let m = metrics();
         let colors = ColorChoices {
             note: Some(Some("3".into())),
             link: Some(None),
+            group: None,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);

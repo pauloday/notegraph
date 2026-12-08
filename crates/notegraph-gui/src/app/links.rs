@@ -60,9 +60,17 @@ impl App {
     }
 
     /// The menu rows recoloring `page` and `link`, with their colors now.
-    fn color_choices(&self, page: Option<&NodeId>, link: Option<LinkId>) -> ColorChoices {
+    fn color_choices(
+        &self,
+        page: Option<&NodeId>,
+        link: Option<LinkId>,
+        group: Option<&NodeId>,
+    ) -> ColorChoices {
         let document = &self.file.document;
         ColorChoices {
+            group: group
+                .and_then(|id| document.groups().iter().find(|g| g.id == *id))
+                .map(|g| g.color.clone()),
             note: page
                 .and_then(|id| document.page(id))
                 .map(|p| p.color().map(str::to_owned)),
@@ -110,7 +118,12 @@ impl App {
             crate::graph::MapHit::Label(link, _) => Some(link),
             _ => None,
         };
-        let colors = self.color_choices(page.as_ref(), link);
+        // On the background of a group: its color, and deleting it.
+        self.grouping = None;
+        self.menu_group = (page.is_none() && link.is_none())
+            .then(|| view.group_at(&self.scene(), x, y))
+            .flatten();
+        let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
         let (width, height) = self.window_size();
         let title = page
             .as_ref()
@@ -125,6 +138,7 @@ impl App {
             &colors,
             title.as_deref(),
             sizes,
+            view.reflowed(),
             x,
             y,
             width,
@@ -147,7 +161,7 @@ impl App {
         }
         let page = self.paragraph_at(&hit).map(|(page, _)| page);
         let link = self.link_at(&hit);
-        let colors = self.color_choices(page.as_ref(), link);
+        let colors = self.color_choices(page.as_ref(), link, None);
         let document = &self.file.document;
         let spec = MenuSpec {
             can_copy: self.selected_text().is_some(),
@@ -181,6 +195,20 @@ impl App {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
+            MenuAction::AddGroup => self.grouping = Some(None),
+            MenuAction::GroupColor(preset) => {
+                if let Some(group) = self.menu_group.take() {
+                    let color = preset.map(|n| n.to_string());
+                    self.file.document.set_group_color(&group, color);
+                    self.changed(now);
+                }
+            }
+            MenuAction::DeleteGroup => {
+                if let Some(group) = self.menu_group.take() {
+                    self.file.document.remove_group(&group);
+                    self.changed(now);
+                }
+            }
             MenuAction::NoteWidth(percent) => self.set_note_size(NOTE_WIDTH, percent),
             MenuAction::NoteHeight(percent) => self.set_note_size(NOTE_HEIGHT, percent),
             MenuAction::Cut => self.copy_selection(true, now),

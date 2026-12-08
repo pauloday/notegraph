@@ -183,6 +183,10 @@ pub struct Editing<'a> {
     /// How far the note being moved has been dragged, on screen: it is
     /// drawn there, over the others.
     pub moving: Option<(f32, f32)>,
+    /// While a group is being drawn in the overview: the snap grid is
+    /// shown, the cells the rectangle dragged so far (on screen) touches
+    /// highlighted.
+    pub grouping: Option<Option<Rect>>,
 }
 
 /// What decides how the map's background looks, apart from where it is.
@@ -519,6 +523,32 @@ impl GraphView {
 
     /// Every note's frame on screen, as tall as the text it shows.
     pub fn nodes(&self, scene: &Scene) -> Vec<Node> {
+        self.layout(scene).0
+    }
+
+    /// The groups' boxes on screen, in the order drawn (the last on
+    /// top), once notes keep to the grid.
+    #[cfg(test)]
+    pub fn groups(&self, scene: &Scene) -> Vec<(NodeId, Rect)> {
+        self.layout(scene).1
+    }
+
+    /// The group whose box holds (`x`, `y`), the topmost, if no note is
+    /// there.
+    pub fn group_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
+        let (nodes, groups) = self.layout(scene);
+        if nodes.iter().any(|n| n.rect.contains(x, y)) {
+            return None;
+        }
+        groups
+            .into_iter()
+            .rev()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(id, _)| id)
+    }
+
+    /// The notes and the groups' boxes on screen.
+    fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
@@ -547,14 +577,33 @@ impl GraphView {
         };
         // The overview, where notes are moved, is a grid of equal cells;
         // once notes are arranged by hand, every zoom keeps to the grid.
-        let places = if stage == Stage::Overview || grid::arranged(scene.document) {
-            table_layout(&grid::cells(scene.document), node_units(scene), |id| {
-                slots[id]
-            })
+        let (places, groups) = if stage == Stage::Overview || grid::arranged(scene.document) {
+            let cells = grid::cells(scene.document);
+            let units = node_units(scene);
+            let places = table_layout(&cells, units, |id| slots[id]);
+            let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
+            (places, groups)
         } else {
-            layout_with(scene.document, node_units(scene), |page| slots[page.id()])
+            let places = layout_with(scene.document, node_units(scene), |page| slots[page.id()]);
+            (places, Vec::new())
         };
-        scene
+        let groups = groups
+            .into_iter()
+            .map(|(id, r)| {
+                let x = (self.origin.0 + r.x as f32 * scale).round();
+                let y = (self.origin.1 + r.y as f32 * scale).round();
+                let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
+                let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
+                let rect = Rect {
+                    x,
+                    y,
+                    w: right - x,
+                    h: bottom - y,
+                };
+                (id, rect)
+            })
+            .collect();
+        let nodes = scene
             .document
             .pages()
             .iter()
@@ -592,7 +641,8 @@ impl GraphView {
                     range,
                 })
             })
-            .collect()
+            .collect();
+        (nodes, groups)
     }
 
     /// How big text is drawn at this zoom, against its usual size, in
@@ -691,19 +741,15 @@ impl GraphView {
         canvas: &mut Canvas,
         scene: &Scene,
         nodes: &[Node],
-        moving: (&NodeId, (f32, f32)),
+        (marked, fill): (&dyn Fn(Cell) -> bool, bool),
         window: &Rect,
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
-        let Some(size) = nodes.first().map(|n| (n.rect.w, n.rect.h)) else {
+        let Some(((pitch_x, pitch_y), size)) = self.snap_grid(scene, nodes) else {
             return;
         };
-        let scale = unit(m) * self.zoom;
-        let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
-        let pitch_y = size.1 + ROW_GAP as f32 * scale;
         let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
-        let target = self.drop_cell(scene, moving.0, moving.1);
         // As thick as the notes' frames, inverting the background, so
         // they show on any.
         let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
@@ -712,7 +758,10 @@ impl GraphView {
                 let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
                 let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
                 let (w, h) = (size.0 as i32, size.1 as i32);
-                if target == Some(Cell { col, row }) {
+                if marked(Cell { col, row }) {
+                    if fill {
+                        canvas.fill_rect(x, y, w, h, theme.selection.0);
+                    }
                     canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
                     continue;
                 }
@@ -722,6 +771,63 @@ impl GraphView {
                 canvas.inverted_dashed_vline(x + w - bw, y + bw, y + h - bw, bw, dash);
             }
         }
+    }
+
+    /// Outlines the overview's cells from `span.0` to `span.1` in the
+    /// selection, just outside each, so it shows round a note there.
+    fn outline_cells(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        nodes: &[Node],
+        span: (Cell, Cell),
+    ) {
+        let Some(((px, py), (w, h))) = self.snap_grid(scene, nodes) else {
+            return;
+        };
+        let bw = frame_width(scene.metrics).max(1.0);
+        for row in span.0.row..=span.1.row {
+            for col in span.0.col..=span.1.col {
+                let x = (self.origin.0 + col as f32 * px - bw).round() as i32;
+                let y = (self.origin.1 + row as f32 * py - bw).round() as i32;
+                let (cw, ch) = ((w + 2.0 * bw) as i32, (h + 2.0 * bw) as i32);
+                canvas.stroke_rect(x, y, cw, ch, bw as i32, scene.theme.selection.0);
+            }
+        }
+    }
+
+    /// The overview's snap grid: how far apart its cells are across and
+    /// down, and their size, on screen.
+    fn snap_grid(&self, scene: &Scene, nodes: &[Node]) -> Option<((f32, f32), (f32, f32))> {
+        let size = nodes.first().map(|n| (n.rect.w, n.rect.h))?;
+        let scale = unit(scene.metrics) * self.zoom;
+        let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
+        let pitch_y = size.1 + ROW_GAP as f32 * scale;
+        Some(((pitch_x, pitch_y), size))
+    }
+
+    /// The first and last of the overview's cells that `rect` (on screen)
+    /// touches, if any.
+    fn cells_within(&self, scene: &Scene, nodes: &[Node], rect: &Rect) -> Option<(Cell, Cell)> {
+        let ((px, py), (w, h)) = self.snap_grid(scene, nodes)?;
+        // Cell i spans origin + i * pitch to that plus its size.
+        let span = |origin: f32, pitch: f32, size: f32, from: f32, to: f32| {
+            let first = ((from - origin - size) / pitch).floor() as i64 + 1;
+            let last = ((to - origin) / pitch).ceil() as i64 - 1;
+            (first <= last).then_some((first, last))
+        };
+        let (c0, c1) = span(self.origin.0, px, w, rect.x, rect.right())?;
+        let (r0, r1) = span(self.origin.1, py, h, rect.y, rect.bottom())?;
+        Some((Cell { col: c0, row: r0 }, Cell { col: c1, row: r1 }))
+    }
+
+    /// The cells a group dragged over `rect` (on screen) in the overview
+    /// would span.
+    pub fn group_cells(&self, scene: &Scene, rect: &Rect) -> Option<(Cell, Cell)> {
+        if self.stage() != Stage::Overview {
+            return None;
+        }
+        self.cells_within(scene, &self.nodes(scene), rect)
     }
 
     /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
@@ -913,7 +1019,7 @@ impl GraphView {
             w: scene.width,
             h: scene.height,
         };
-        let mut nodes = self.nodes(scene);
+        let (mut nodes, groups) = self.layout(scene);
         // The note being moved follows the pointer, over the others, its
         // links with it.
         if let (Some((dx, dy)), Some(note)) = (editing.moving, editing.note) {
@@ -947,11 +1053,38 @@ impl GraphView {
             }
         };
         let overview = self.stage() == Stage::Overview;
+        // The cells a group being drawn would take.
+        let grouped = editing
+            .grouping
+            .flatten()
+            .filter(|_| overview)
+            .and_then(|r| self.cells_within(scene, &nodes, &r));
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
+        // Groups under everything else, framed in their color.
+        for (id, rect) in &groups {
+            if rect.intersect(&window).w <= 0.0 || rect.intersect(&window).h <= 0.0 {
+                continue;
+            }
+            let color = scene
+                .document
+                .groups()
+                .iter()
+                .find(|g| g.id == *id)
+                .and_then(|g| scene.group_color(g))
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            canvas.stroke_rect(x, y, w, h, bw as i32, color);
+        }
         if overview {
             if let (Some(offset), Some(note)) = (editing.moving, editing.note) {
-                self.draw_grid(canvas, scene, &nodes, (note, offset), &window);
+                let target = self.drop_cell(scene, note, offset);
+                let at_target = |cell: Cell| Some(cell) == target;
+                self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
+            } else if editing.grouping.is_some() {
+                let inside = |cell: Cell| within(grouped, cell);
+                self.draw_grid(canvas, scene, &nodes, (&inside, true), &window);
             }
         }
         let dash = m.px(DASH).max(1.0);
@@ -1009,6 +1142,10 @@ impl GraphView {
                     draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
                 }
             }
+        }
+        // Over the notes too, outlined just outside them.
+        if let Some(span) = grouped {
+            self.outline_cells(canvas, scene, &nodes, span);
         }
         let labelled = edges
             .iter()
@@ -1218,6 +1355,13 @@ fn side_mark(
     } else {
         canvas.dashed_vline(x, y0, y1, t, dash, color);
     }
+}
+
+/// Whether `cell` is in the rectangle of cells `span`, if any.
+fn within(span: Option<(Cell, Cell)>, cell: Cell) -> bool {
+    span.is_some_and(|(a, b)| {
+        (a.col..=b.col).contains(&cell.col) && (a.row..=b.row).contains(&cell.row)
+    })
 }
 
 /// Thickness of the graph's frames and links: twice the borders'.

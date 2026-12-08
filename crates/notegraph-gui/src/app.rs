@@ -46,6 +46,7 @@ use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, MenuActi
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
+use crate::view::Rect;
 use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
     Side, PRESETS,
@@ -181,6 +182,11 @@ pub struct App {
     map: Option<GraphView>,
     /// The note being typed into in the canvas view.
     map_note: Option<NodeId>,
+    /// While a group is drawn in the overview: where the pointer was
+    /// pressed, once it has been.
+    grouping: Option<Option<(f32, f32)>>,
+    /// The group the canvas view's menu was opened in.
+    menu_group: Option<NodeId>,
     /// When the last left click on a note in the canvas view was, and
     /// the note, to detect double-clicks.
     map_last_click: Option<(Instant, NodeId)>,
@@ -293,6 +299,8 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            grouping: None,
+            menu_group: None,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -389,6 +397,7 @@ impl App {
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
+            menu_group: self.menu_group.as_ref(),
         })
     }
 
@@ -437,6 +446,10 @@ impl App {
         self.drawn_size = (w, h);
         let size = self.window_size();
         let moving = self.moving_offset();
+        let pointer = self.pointer_xy();
+        let grouping = self
+            .grouping
+            .map(|start| start.map(|start| rect_between(start, pointer)));
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,
@@ -450,6 +463,7 @@ impl App {
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
+            menu_group: self.menu_group.as_ref(),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -485,6 +499,7 @@ impl App {
                 cursor,
                 backdrop: Some(&self.backdrop),
                 moving,
+                grouping,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
             // Menus and pickers over it are drawn at full size.
@@ -973,6 +988,24 @@ impl App {
         true
     }
 
+    /// Ends drawing a group, dragged from `start` to the pointer: a group
+    /// round the overview's cells the rectangle touches, if any.
+    fn finish_group(&mut self, start: (f32, f32), now: Instant) {
+        self.grouping = None;
+        let Mode::Graph(view) = &self.mode else {
+            return;
+        };
+        let rect = rect_between(start, self.pointer_xy());
+        let Some((a, b)) = view.group_cells(&self.scene(), &rect) else {
+            return;
+        };
+        let mut view = view.clone();
+        let (_, shift) = grid::add_group(&mut self.file.document, a, b);
+        view.follow_shift(&self.scene(), shift);
+        self.mode = Mode::Graph(view);
+        self.changed(now);
+    }
+
     /// Drags the selected map note's scrollbar thumb, held `grab` below
     /// its top.
     fn drag_map_thumb(&mut self, grab: f32) {
@@ -1209,6 +1242,12 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        // Drawing a group: the press starts its rectangle, in the
+        // overview only.
+        if self.grouping.is_some() {
+            self.grouping = (view.stage() == Stage::Overview).then_some(Some((x, y)));
+            return;
+        }
         if self.map_scrollbar_press(view, x, y) {
             return;
         }
@@ -1383,6 +1422,7 @@ impl App {
             bar.track.contains(x, y).then_some(())
         };
         let map_icon = match &self.mode {
+            Mode::Graph(_) if self.grouping.is_some() => CursorIcon::Crosshair,
             Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
             Mode::Graph(view) => {
                 match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
@@ -1624,9 +1664,14 @@ impl App {
                 }
             }
             Mode::Graph(view) => {
-                // Esc stops typing first, then leaves the canvas.
+                // Esc stops drawing a group or typing first, then leaves
+                // the canvas.
                 self.mode = Mode::Graph(view.clone());
-                if self.label.is_some() {
+                if self.grouping.is_some() {
+                    if escape {
+                        self.grouping = None;
+                    }
+                } else if self.label.is_some() {
                     if escape {
                         self.leave_label();
                     } else {
@@ -1663,6 +1708,18 @@ struct SceneParts<'a> {
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
     blinking: bool,
+    /// The group the canvas view's menu was opened in.
+    menu_group: Option<&'a NodeId>,
+}
+
+/// The rectangle with corners `a` and `b`.
+fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
+    Rect {
+        x: a.0.min(b.0),
+        y: a.1.min(b.1),
+        w: (a.0 - b.0).abs(),
+        h: (a.1 - b.1).abs(),
+    }
 }
 
 /// What the panels show, from the app's state.
@@ -1698,7 +1755,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
-        recolor: menu_recolor(parts.mode),
+        recolor: menu_recolor(parts.mode, parts.menu_group),
     }
 }
 
@@ -1733,7 +1790,7 @@ fn previewed_note_size(mode: &Mode, settings: &Settings) -> Option<(f32, f32)> {
 
 /// The color hovered in the right-click menu, previewed on the note or
 /// link it was opened on.
-fn menu_recolor(mode: &Mode) -> Option<Recolor<'_>> {
+fn menu_recolor<'a>(mode: &'a Mode, group: Option<&'a NodeId>) -> Option<Recolor<'a>> {
     let Mode::Menu { menu, page, link } = mode else {
         return None;
     };
@@ -1744,11 +1801,19 @@ fn menu_recolor(mode: &Mode) -> Option<Recolor<'_>> {
         MenuAction::NoteColor(preset) => Some(Recolor {
             page: Some(page.as_ref()?),
             link: None,
+            group: None,
             color: name(preset),
         }),
         MenuAction::LinkColor(preset) => Some(Recolor {
             page: None,
             link: Some((*link)?),
+            group: None,
+            color: name(preset),
+        }),
+        MenuAction::GroupColor(preset) => Some(Recolor {
+            page: None,
+            link: None,
+            group: Some(group?),
             color: name(preset),
         }),
         _ => None,
@@ -1911,6 +1976,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(Target::MoveNote(..)) = self.drag {
                     self.drop_note(now);
                 }
+                if let Some(Some(start)) = self.grouping {
+                    self.finish_group(start, now);
+                }
                 self.catch_up_pan();
                 self.drag = None;
                 self.update_hover();
@@ -1992,6 +2060,7 @@ mod tests {
             &ColorChoices::default(),
             None,
             sizes,
+            false,
             0.0,
             0.0,
             800.0,

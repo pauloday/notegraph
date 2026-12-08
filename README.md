@@ -55,7 +55,9 @@ file, created if missing), by default
   to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
   overview (titles and their first lines) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Notes are 30% of the window wide and at most 80% tall
+  file keeps the arrangement). Right-click there and choose +Group, then
+  drag across the grid to box notes in a group (a JSON Canvas group);
+  right-click inside a group to color or delete it (its notes stay). Notes are 30% of the window wide and at most 80% tall
   (settings `note_width` and `note_height`);
   longer ones scroll (the wheel over the note you're typing in scrolls it,
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,

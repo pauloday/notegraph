@@ -77,6 +77,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     wide; the tallest node plus 80 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
+  - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
+    round a rectangle of grid cells. Written first (so other viewers
+    draw them under the notes) round their cells' nodes with a quarter
+    of each gap to spare (60 across, 20 down), and read back as the
+    cells they wrap; their `color` is theirs, other fields (`label`,
+    `background`, ...) are kept. Without a `notegraph.grid`, groups are
+    kept as they are and not shown.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
@@ -636,10 +643,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
     steps, to the nearest place clear of them all.
-  - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
+  - *Menu.* Right-click shows a top row "+Note | Index" ("+Note |
+    +Group | Index" in the overview): +Note makes a
     note, centred, selected and ready to type into; Index is a picker
-    whose choice is centred in the view. Then, on a note or label, the
-    color rows of the editor's menu for it, and on a note
+    whose choice is centred in the view; +Group draws a group (below).
+    Then, on a note or label, the
+    color rows of the editor's menu for it; on a group's background
+    (inside its box, off any note) a "Group:" color row and "Delete
+    group", which removes the box and never its notes; and on a note
     "Delete "title"…" (confirmed in a dialog over the map); on the
     background, a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
@@ -653,6 +664,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     `settings_bg`) or the list closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
+  - *Groups.* Boxes round rectangles of the overview's cells, framed
+    in their color (else `border`) under the links and notes, at every
+    zoom, a quarter of the gaps outside their notes. +Group shows the
+    snap grid (the pointer a crosshair); dragging a rectangle across it
+    highlights the cells it touches (filled, and outlined just outside
+    any note in them), and releasing makes the group round them. Esc,
+    a right-click or a click outside the overview gives up. Adding a
+    group fixes every note's cell, as moving one does, so the box keeps
+    round the same notes; groups move with the grid when it shifts.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is

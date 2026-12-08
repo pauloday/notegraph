@@ -25,6 +25,7 @@
 
 use std::collections::HashMap;
 
+use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
@@ -1071,6 +1072,8 @@ pub struct Scene<'a> {
 pub struct Recolor<'a> {
     pub page: Option<&'a NodeId>,
     pub link: Option<LinkId>,
+    /// A group's color, previewed when neither page nor link is given.
+    pub group: Option<&'a NodeId>,
     pub color: Option<&'static str>,
 }
 
@@ -1083,6 +1086,14 @@ impl Scene<'_> {
         match self.recolor {
             Some(r) if r.page == Some(page.id()) => r.color,
             _ => page.color(),
+        }
+    }
+
+    /// `group`'s color as shown: its own, or the one previewed for it.
+    pub fn group_color<'s>(&'s self, group: &'s Group) -> Option<&'s str> {
+        match self.recolor {
+            Some(r) if r.group == Some(&group.id) => r.color,
+            _ => group.color.as_deref(),
         }
     }
 
@@ -4082,6 +4093,145 @@ mod tests {
     }
 
     #[test]
+    fn groups_are_boxes_round_their_cells_at_every_zoom() {
+        use notegraph_core::grid::{self, Cell};
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.5, (0.0, 0.0));
+        for overview in [false, true] {
+            if overview {
+                view.zoom_at(&scene, 0.3, (0.0, 0.0));
+                assert!(view.reflowed());
+            }
+            let nodes = view.nodes(&scene);
+            let groups = view.groups(&scene);
+            assert_eq!(groups.len(), 1);
+            let (gid, rect) = &groups[0];
+            assert_eq!(gid, &id);
+            for note in [&root, &child] {
+                let r = nodes.iter().find(|n| n.page == *note).unwrap().rect;
+                assert!(rect.x < r.x && rect.right() > r.right(), "round {note:?}");
+                assert!(rect.y < r.y && rect.bottom() > r.bottom());
+            }
+            // Its background is the group; a note in it is not.
+            let inside = (rect.x + 2.0, rect.y + 2.0);
+            assert_eq!(view.group_at(&scene, inside.0, inside.1), Some(id.clone()));
+            let note = nodes[0].rect;
+            assert_eq!(view.group_at(&scene, note.x + 5.0, note.y + 5.0), None);
+            // Framed in the border color, as it has none of its own.
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &Editing::default(),
+            );
+            let top = Rect {
+                h: 1.0,
+                w: 20.0,
+                x: rect.x + 10.0,
+                ..*rect
+            };
+            assert!(any_in(&pixels, scene.width, top, theme.border.0), "framed");
+        }
+    }
+
+    #[test]
+    fn a_group_drawn_in_the_overview_takes_the_cells_its_rectangle_touches() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        assert_eq!(
+            view.group_cells(
+                &scene,
+                &Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 9.0,
+                    h: 9.0
+                }
+            ),
+            None,
+            "full size"
+        );
+        view.zoom_at(&scene, 0.3, (0.0, 0.0));
+        let nodes = view.nodes(&scene);
+        let (a, b) = (
+            nodes.iter().find(|n| n.page == root).unwrap().rect,
+            nodes.iter().find(|n| n.page == child).unwrap().rect,
+        );
+        // From inside the root's cell to just inside the child's: both.
+        let drag = Rect {
+            x: a.x + a.w / 2.0,
+            y: a.y + 1.0,
+            w: b.x + 2.0 - (a.x + a.w / 2.0),
+            h: 2.0,
+        };
+        let cells = view.group_cells(&scene, &drag).unwrap();
+        use notegraph_core::grid::Cell;
+        assert_eq!(cells, (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 }));
+        // In the gap between them: none.
+        let gap = Rect {
+            x: a.right() + 2.0,
+            w: 2.0,
+            ..drag
+        };
+        assert_eq!(view.group_cells(&scene, &gap), None);
+        // While drawn, those cells are highlighted on the snap grid.
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        let editing = Editing {
+            grouping: Some(Some(drag)),
+            ..Editing::default()
+        };
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &editing,
+        );
+        let gap_between = Rect {
+            x: (a.right() + b.x) / 2.0 - 1.0,
+            w: 3.0,
+            y: a.y + 4.0,
+            h: 3.0,
+        };
+        assert!(!any_in(
+            &pixels,
+            scene.width,
+            gap_between,
+            theme.selection.0
+        ));
+        let edge = Rect {
+            x: a.x - 2.0,
+            w: 2.0,
+            y: a.y + 4.0,
+            h: 3.0,
+        };
+        assert!(
+            any_in(&pixels, scene.width, edge, theme.selection.0),
+            "highlighted"
+        );
+    }
+
+    #[test]
     fn dragging_a_map_notes_thumb_scrolls_it() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -4256,6 +4406,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: Some(&root),
                 link: None,
+                group: None,
                 color: Some(PRESETS[4]),
             }),
             ..scene
@@ -4267,6 +4418,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: None,
                 link: Some(link),
+                group: None,
                 color: None,
             }),
             ..scene
@@ -4277,6 +4429,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: None,
                 link: Some(link),
+                group: None,
                 color: Some(PRESETS[0]),
             }),
             ..scene
