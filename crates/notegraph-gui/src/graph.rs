@@ -635,11 +635,12 @@ impl GraphView {
             shift: self.pattern_shift(),
         };
         let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
+        // Painted on several threads at once: only plain data is shared.
+        let (wallpaper, shift) = (scene.wallpaper, key.shift);
         let paint = |tile: &mut Canvas, origin: (i32, i32)| {
             tile.clear(theme.surface.0);
-            let shift = key.shift;
-            match scene.wallpaper {
-                Wallpaper::Stipple => draw_stipple(tile, scene, origin, shift),
+            match wallpaper {
+                Wallpaper::Stipple => draw_stipple(tile, (m, theme), origin, shift),
                 wallpaper => {
                     let texel = m.px(1.0).max(1.0) as i32;
                     let mut cache = wallpaper::Cache::default();
@@ -1407,11 +1408,14 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
 /// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
 /// an L or four in a square.
 /// Stipples the canvas, the canvas origin at `origin` on it.
-fn draw_stipple(canvas: &mut Canvas, scene: &Scene, origin: (i32, i32), shift: (i64, i64)) {
-    let m = scene.metrics;
+fn draw_stipple(
+    canvas: &mut Canvas,
+    (m, t): (&Metrics, &Theme),
+    origin: (i32, i32),
+    shift: (i64, i64),
+) {
     let cell = m.px(STIPPLE_CELL).max(3.0);
     let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
-    let t = scene.theme;
     let mut colors = [t.background, t.border, t.selection, t.info, t.important];
     let surface = luminance(t.surface.0);
     colors.sort_by(|a, b| {

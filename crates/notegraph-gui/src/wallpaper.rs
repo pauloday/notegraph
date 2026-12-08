@@ -443,11 +443,40 @@ pub(crate) fn value_noise(x: f32, y: f32, seed: i64) -> f32 {
     let (fx, fy) = (x - x0, y - y0);
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
     let (ux, uy) = (ease(fx), ease(fy));
-    let (i, j) = (x0 as i64, y0 as i64);
-    let at = |di: i64, dj: i64| unit(hash(i + di + seed * 0x10_0000, j + dj));
-    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * ux;
-    let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * ux;
+    let [a, b, c, d] = lattice_corners(x0 as i64, y0 as i64, seed);
+    let top = a + (b - a) * ux;
+    let bottom = c + (d - c) * ux;
     top + (bottom - top) * uy
+}
+
+/// Slots in the lattice memo: one field (`seed`) to a slot, mostly.
+const LATTICE_SLOTS: usize = 32;
+
+/// A lattice cell of a noise field, and its corners.
+type LatticeEntry = std::cell::Cell<((i64, i64, i64), [f32; 4])>;
+
+thread_local! {
+    /// The last lattice cell worked out per noise field: texels side by
+    /// side mostly fall in the same cell, so its corners are kept rather
+    /// than hashed again.
+    static LATTICE: [LatticeEntry; LATTICE_SLOTS] =
+        const { [const { std::cell::Cell::new(((i64::MIN, 0, 0), [0.0; 4])) }; LATTICE_SLOTS] };
+}
+
+/// The random values at the corners of lattice cell (`i`, `j`) of
+/// field `seed`: top left, top right, bottom left, bottom right.
+fn lattice_corners(i: i64, j: i64, seed: i64) -> [f32; 4] {
+    let slot = seed.rem_euclid(LATTICE_SLOTS as i64) as usize;
+    LATTICE.with(|memo| {
+        let (key, corners) = memo[slot].get();
+        if key == (i, j, seed) {
+            return corners;
+        }
+        let at = |di: i64, dj: i64| unit(hash(i + di + seed * 0x10_0000, j + dj));
+        let corners = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+        memo[slot].set(((i, j, seed), corners));
+        corners
+    })
 }
 
 /// The low 16 bits of `h` as a number from 0 to 1.
@@ -723,6 +752,43 @@ mod tests {
                 )
                 .unwrap();
             }
+        }
+    }
+
+    /// Prints how long a 256-texel tile of each texture takes; run with
+    /// `cargo test --release -p notegraph-gui time_tiles -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_tiles() {
+        let mut rows = Vec::new();
+        for wallpaper in Wallpaper::ALL {
+            let shade: Shade = match wallpaper {
+                Wallpaper::Weave => weave,
+                Wallpaper::Bubbles => bubbles,
+                Wallpaper::Arcs => arcs,
+                Wallpaper::Starfield => starfield,
+                Wallpaper::Granite => granite,
+                Wallpaper::Static => snow,
+                other => match extra::shade(other) {
+                    Some(shade) => shade,
+                    None => continue,
+                },
+            };
+            let started = std::time::Instant::now();
+            let mut sum = 0u64;
+            for tile in 0..8i64 {
+                for y in 0..256 {
+                    for x in 0..256 {
+                        sum += u64::from(shade(x + tile * 256, y + tile * 97, &TONES));
+                    }
+                }
+            }
+            let ms = started.elapsed().as_secs_f64() * 1000.0 / 8.0;
+            rows.push((ms, wallpaper.name(), sum));
+        }
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (ms, name, _) in rows {
+            println!("{ms:7.2} ms  {name}");
         }
     }
 

@@ -119,8 +119,6 @@ pub struct Backdrop<K> {
     key: Option<K>,
     tiles: HashMap<(i64, i64), Rc<Tile>>,
     next_id: u64,
-    /// Where a tile is drawn before it is indexed, kept to reuse.
-    scratch: Vec<u32>,
 }
 
 impl<K> Default for Backdrop<K> {
@@ -129,7 +127,6 @@ impl<K> Default for Backdrop<K> {
             key: None,
             tiles: HashMap::new(),
             next_id: 0,
-            scratch: Vec::new(),
         }
     }
 }
@@ -144,7 +141,7 @@ impl<K: PartialEq> Backdrop<K> {
         canvas: &mut Canvas,
         key: K,
         origin: (i32, i32),
-        mut paint: impl FnMut(&mut Canvas, (i32, i32)),
+        paint: impl Fn(&mut Canvas, (i32, i32)) + Sync,
     ) {
         if self.key.as_ref() != Some(&key) {
             self.tiles.clear();
@@ -156,17 +153,19 @@ impl<K: PartialEq> Backdrop<K> {
         self.tiles.retain(|&(tx, ty), _| {
             (x0 - 1..=x1 + 1).contains(&tx) && (y0 - 1..=y1 + 1).contains(&ty)
         });
+        let missing: Vec<(i64, i64)> = (y0..=y1)
+            .flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)))
+            .filter(|at| !self.tiles.contains_key(at))
+            .collect();
+        for (at, pixels) in paint_tiles(&missing, &paint) {
+            self.next_id += 1;
+            let tile = Rc::new(Tile::new(self.next_id, TILE, &pixels));
+            self.tiles.insert(at, tile);
+        }
         let size = TILE as i64;
         for ty in y0..=y1 {
             for tx in x0..=x1 {
-                let tile = self.tiles.entry((tx, ty)).or_insert_with(|| {
-                    let pixels = &mut self.scratch;
-                    pixels.resize(TILE * TILE, 0);
-                    let mut tile_canvas = Canvas::new(pixels, TILE, TILE);
-                    paint(&mut tile_canvas, ((-tx * size) as i32, (-ty * size) as i32));
-                    self.next_id += 1;
-                    Rc::new(Tile::new(self.next_id, TILE, pixels))
-                });
+                let tile = &self.tiles[&(tx, ty)];
                 let x = origin.0 as i64 + tx * size;
                 let y = origin.1 as i64 + ty * size;
                 canvas.draw_tile(x as i32, y as i32, tile);
@@ -179,6 +178,41 @@ impl<K: PartialEq> Backdrop<K> {
     fn len(&self) -> usize {
         self.tiles.len()
     }
+}
+
+/// Most threads painting tiles at once.
+const MAX_THREADS: usize = 8;
+
+/// Paints the tiles at `coords` with `paint`, side by side on as many
+/// threads as there are cores (a fast pan or a new background brings in
+/// a whole row or screen of them at once, each costly to work out).
+fn paint_tiles<P>(coords: &[(i64, i64)], paint: &P) -> Vec<((i64, i64), Vec<u32>)>
+where
+    P: Fn(&mut Canvas, (i32, i32)) + Sync,
+{
+    let size = TILE as i64;
+    let one = |&(tx, ty): &(i64, i64)| {
+        let mut pixels = vec![0; TILE * TILE];
+        let origin = ((-tx * size) as i32, (-ty * size) as i32);
+        paint(&mut Canvas::new(&mut pixels, TILE, TILE), origin);
+        ((tx, ty), pixels)
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = cores.min(MAX_THREADS).min(coords.len());
+    if threads <= 1 {
+        return coords.iter().map(one).collect();
+    }
+    let one = &one;
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = coords
+            .chunks(coords.len().div_ceil(threads))
+            .map(|chunk| scope.spawn(move || chunk.iter().map(one).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a tile painter panicked"))
+            .collect()
+    })
 }
 
 /// The first and last tile, along one axis, of a window `pixels` long
@@ -241,14 +275,14 @@ mod tests {
         let (w, h) = (300, 200);
         let mut backdrop = Backdrop::default();
         let mut pixels = vec![0; w * h];
-        let count = std::cell::Cell::new(0);
+        let count = std::sync::atomic::AtomicUsize::new(0);
         let mut draw = |backdrop: &mut Backdrop<u8>, origin, key| {
             let mut canvas = Canvas::new(&mut pixels, w, h);
             backdrop.draw(&mut canvas, key, origin, |c, o| {
-                count.set(count.get() + 1);
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 pattern(c, o);
             });
-            count.get()
+            count.load(std::sync::atomic::Ordering::Relaxed)
         };
         let first = draw(&mut backdrop, (0, 0), 1);
         assert_eq!(first, 2, "two tiles across, one down");

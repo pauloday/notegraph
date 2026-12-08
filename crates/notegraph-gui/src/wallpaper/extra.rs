@@ -67,6 +67,23 @@ fn fbm(x: f32, y: f32, seed: i64, octaves: u32) -> f32 {
     sum / norm
 }
 
+/// `sin(TAU * turns)`, to within about 0.001: a parabola refined once,
+/// several times cheaper than `f32::sin` and plenty for textures that
+/// only compare it against thresholds.
+fn sin_turns(turns: f32) -> f32 {
+    // -PI..PI, where sin(x) = -sin(TAU * turns).
+    let x = (turns - turns.floor() - 0.5) * TAU;
+    const B: f32 = 4.0 / PI;
+    const C: f32 = -4.0 / (PI * PI);
+    let y = B * x + C * x * x.abs();
+    -(0.225 * (y * y.abs() - y) + y)
+}
+
+/// `cos(TAU * turns)`, as [`sin_turns`].
+fn cos_turns(turns: f32) -> f32 {
+    sin_turns(turns + 0.25)
+}
+
 /// A random number from 0 to 1 for cell (`i`, `j`) and `salt`.
 fn rnd(i: i64, j: i64, salt: i64) -> f32 {
     unit(hash(i.wrapping_mul(31).wrapping_add(salt), j))
@@ -238,14 +255,16 @@ fn craquelure(x: i64, y: i64, t: &Tones) -> u8 {
 fn marble(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     let n = fbm(fx / 80.0, fy / 80.0, 61, 4);
-    let vein = ((fx * 0.011 + fy * 0.006 + 5.0 * n) * PI).sin().abs();
-    let fine = ((fx * 0.004 - fy * 0.017 + 7.0 * fbm(fx / 50.0, fy / 50.0, 62, 3)) * PI)
-        .sin()
-        .abs();
+    // sin(k * PI) is sin_turns(k / 2).
+    let vein = sin_turns((fx * 0.011 + fy * 0.006 + 5.0 * n) / 2.0).abs();
     if vein < 0.025 {
         return t.deep;
     }
-    if vein < 0.08 || fine < 0.02 {
+    if vein < 0.08 {
+        return t.dark;
+    }
+    let fine = fbm(fx / 50.0, fy / 50.0, 62, 3);
+    if sin_turns((fx * 0.004 - fy * 0.017 + 7.0 * fine) / 2.0).abs() < 0.02 {
         return t.dark;
     }
     if vein < 0.16 {
@@ -750,6 +769,7 @@ fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
     const PITCH: f32 = 5.0;
     let p = (x as f32, y as f32);
     let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    const REACH: f32 = CELL * 1.4;
     let mut sum = 0.0;
     for j in gy - 1..=gy + 1 {
         for i in gx - 1..=gx + 1 {
@@ -758,9 +778,15 @@ fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
                 (i as f32 + unit(h)) * CELL,
                 (j as f32 + unit(h >> 16)) * CELL,
             );
-            let d = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
-            let fade = (1.0 - d / (CELL * 1.4)).max(0.0);
-            sum += fade * fade * (TAU * d / PITCH + unit(h >> 32) * TAU).cos();
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let d2 = dx * dx + dy * dy;
+            // Past its reach a drop's rings have faded out.
+            if d2 >= REACH * REACH {
+                continue;
+            }
+            let d = d2.sqrt();
+            let fade = 1.0 - d / REACH;
+            sum += fade * fade * cos_turns(d / PITCH + unit(h >> 32));
         }
     }
     if sum > 0.45 {
@@ -930,5 +956,20 @@ mod tests {
         let half: Vec<u8> = (0..16).map(|i| pick(i % 4, i / 4, 0.25, &tones)).collect();
         assert!(half.iter().all(|t| *t == 3 || *t == 8));
         assert_eq!(half.iter().filter(|t| **t == 8).count(), 8);
+    }
+}
+
+#[cfg(test)]
+mod trig_tests {
+    use super::*;
+
+    #[test]
+    fn the_cheap_sine_and_cosine_are_within_a_thousandth() {
+        for i in -2000..2000 {
+            let turns = i as f32 / 997.0;
+            let (sin, cos) = ((turns * TAU).sin(), (turns * TAU).cos());
+            assert!((sin_turns(turns) - sin).abs() < 0.0011, "sin {turns}");
+            assert!((cos_turns(turns) - cos).abs() < 0.0011, "cos {turns}");
+        }
     }
 }
