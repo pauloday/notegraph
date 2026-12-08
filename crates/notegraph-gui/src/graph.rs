@@ -13,22 +13,35 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::settings::Wallpaper;
+use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color,
-    truncate, Fonts, Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
+    border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color, Fonts,
+    Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
 /// Space between a label's frame and its text, in logical pixels.
 const MAP_LABEL_PAD: f32 = 8.0;
+
+/// The least room kept between a label and any note, in logical pixels.
+const LABEL_CLEARANCE: f32 = 16.0;
+
+/// The fewest columns a label wraps to, however little room its link
+/// leaves.
+const LABEL_MIN_COLUMNS: usize = 8;
+
+/// How many half-label steps up and down a label is tried at to find a
+/// place clear of notes.
+const LABEL_TRIES: usize = 24;
 
 /// The narrowest a note is at full size, in canvas units, whatever its
 /// width setting and the window's.
@@ -540,18 +553,14 @@ impl GraphView {
         let m = &self.text_metrics(scene);
         let nodes = self.nodes(scene);
         let edges = self.edges(scene, &nodes);
-        let grid = m.info_grid();
         let labelled = edges
             .iter()
             .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
         for edge in labelled {
-            let r = label_rect(edge, m);
-            if r.contains(x, y) {
-                let col = ((x - r.x - m.px(MAP_LABEL_PAD)) / grid.advance())
-                    .round()
-                    .max(0.0);
-                let col = (col as usize).min(edge.label.chars().count());
-                return MapHit::Label(edge.link, col);
+            let label = label_box(edge, &nodes, m);
+            if label.rect.contains(x, y) {
+                let col = label.column_at(x, y, m);
+                return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
             }
         }
         let pad = m.px(NODE_PAD);
@@ -820,7 +829,8 @@ impl GraphView {
             .iter()
             .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
         for edge in labelled {
-            let r = label_rect(edge, &tm);
+            let label = label_box(edge, &nodes, &tm);
+            let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
@@ -838,23 +848,19 @@ impl GraphView {
             };
             inner.fill(canvas, theme.background.0);
             let grid = tm.info_grid();
-            let text = truncate(&edge.label, LABEL_MAX_COLUMNS);
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
-            draw_chars(
-                canvas,
-                fonts.face(Face::Info),
-                &grid,
-                &text,
-                x,
-                y,
-                theme.text.0,
-            );
+            for (i, row) in label.rows.iter().enumerate() {
+                let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
+                let top = y + i as f32 * grid.line_height();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
+            }
             if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
                 if editing.cursor {
-                    let col = buffer.cursor().col.min(LABEL_MAX_COLUMNS) as f32;
+                    let (row, col) = label.locate(buffer.cursor().col);
                     let bar = Rect {
-                        x: (x + col * grid.advance()).round(),
-                        y,
+                        x: (x + col as f32 * grid.advance()).round(),
+                        y: y + row as f32 * grid.line_height(),
                         w: bw,
                         h: grid.line_height(),
                     };
@@ -1038,23 +1044,96 @@ fn draw_note_scrollbar(canvas: &mut Canvas, node: &Node, color: Rgb, width: f32,
     bar.thumb.fill(canvas, color);
 }
 
-/// The box a link's label is drawn in, centred on the middle of its
-/// curve.
-pub fn label_rect(edge: &Edge, m: &Metrics) -> Rect {
-    let grid = m.info_grid();
-    let chars = edge.label.chars().count().clamp(1, LABEL_MAX_COLUMNS);
-    let pad = m.px(MAP_LABEL_PAD);
-    let (w, h) = (
-        chars as f32 * grid.advance() + 2.0 * pad,
-        grid.line_height() + 2.0 * pad,
-    );
-    let (x, y) = edge.at(0.5);
-    Rect {
-        x: (x - w / 2.0).round(),
-        y: (y - h / 2.0).round(),
-        w: w.round(),
-        h: h.round(),
+/// A link's label as the map draws it: its box, and the rows its text
+/// wraps into, as char ranges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub rect: Rect,
+    pub rows: Vec<Range<usize>>,
+}
+
+impl Label {
+    /// The column of the label's text at screen point (`x`, `y`) in it.
+    fn column_at(&self, x: f32, y: f32, m: &Metrics) -> usize {
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let row = ((y - self.rect.y - pad) / grid.line_height())
+            .floor()
+            .max(0.0) as usize;
+        let row = &self.rows[row.min(self.rows.len() - 1)];
+        let col = ((x - self.rect.x - pad) / grid.advance()).round().max(0.0) as usize;
+        (row.start + col).min(row.end)
     }
+
+    /// The row holding char `col` of the text, and where in it.
+    fn locate(&self, col: usize) -> (usize, usize) {
+        let row = self.rows.iter().rposition(|r| r.start <= col).unwrap_or(0);
+        (row, col - self.rows[row].start)
+    }
+}
+
+/// `edge`'s label laid out between the notes it joins, clear of every
+/// one of `nodes` by [`LABEL_CLEARANCE`]: wrapped to the room between
+/// its ends, centred on the curve, then moved up or down as little as
+/// needed should it still touch a note.
+pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
+    let grid = m.info_grid();
+    let pad = m.px(MAP_LABEL_PAD);
+    let clear = m.px(LABEL_CLEARANCE);
+    let (a, b) = (edge.points[0].0, edge.points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    let room = ((right - left - 2.0 * pad) / grid.advance())
+        .floor()
+        .max(0.0) as usize;
+    let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
+    let rows = wrap(&edge.label, columns);
+    let widest = rows
+        .iter()
+        .map(|r| {
+            edge.label
+                .chars()
+                .skip(r.start)
+                .take(r.len())
+                .collect::<String>()
+        })
+        .map(|row| row.trim_end().chars().count())
+        .max()
+        .unwrap_or(0);
+    // One column more than the text, so the cursor fits after it.
+    let chars = (widest + 1).min(columns.max(1));
+    let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
+    let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
+    let (cx, cy) = edge.at(0.5);
+    let mut x = cx - w / 2.0;
+    if w <= right - left {
+        x = x.clamp(left, right - w);
+    }
+    let at = |y: f32| Rect {
+        x: x.round(),
+        y: y.round(),
+        w,
+        h,
+    };
+    let touches = |r: &Rect| {
+        let around = Rect {
+            x: r.x - clear,
+            y: r.y - clear,
+            w: r.w + 2.0 * clear,
+            h: r.h + 2.0 * clear,
+        };
+        nodes.iter().any(|n| {
+            let o = n.rect.intersect(&around);
+            o.w > 0.0 && o.h > 0.0
+        })
+    };
+    let top = cy - h / 2.0;
+    let step = (h / 2.0).max(1.0);
+    let rect = (0..=LABEL_TRIES)
+        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
+        .map(at)
+        .find(|r| !touches(r))
+        .unwrap_or_else(|| at(top));
+    Label { rect, rows }
 }
 
 /// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes

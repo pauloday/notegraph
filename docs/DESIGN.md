@@ -606,7 +606,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     that color, and so are their label boxes' frames. They are drawn
     under the notes; a label sits over the middle of its curve in a box
     framed in the link's color, padded by 8 logical pixels, in the info
-    face and `text`.
+    face and `text`. A label keeps 16 logical pixels clear of every note:
+    it wraps (at 8 to 40 columns) to the room between the notes it joins,
+    and should it still touch a note it moves up or down, in half-box
+    steps, to the nearest place clear of them all.
   - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
     note, centred, selected and ready to type into; Index is a picker
     whose choice is centred in the view. Then, on a note or label, the

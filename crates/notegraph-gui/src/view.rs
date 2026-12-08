@@ -2898,7 +2898,7 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_rect, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
+    use crate::graph::{label_box, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -3411,8 +3411,45 @@ mod tests {
             h: main.rect.h,
         };
         assert!(any_in(&pixels, scene.width, gap, theme.info.0), "curve");
-        let label = label_rect(edge, &m);
+        let label = label_box(edge, &nodes, &m).rect;
         assert!(any_in(&pixels, scene.width, label, theme.info.0), "label");
+    }
+
+    #[test]
+    fn long_labels_wrap_between_their_notes_and_keep_clear_of_every_note() {
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        let link = doc.links()[0].id;
+        let long = "because this one explains at some length why these two notes belong together";
+        doc.set_label(link, long);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes);
+        let label = label_box(&edges[0], &nodes, &m);
+        assert!(label.rows.len() > 1, "wrapped");
+        let text: String = label
+            .rows
+            .iter()
+            .map(|r| long.chars().skip(r.start).take(r.len()).collect::<String>())
+            .collect();
+        assert_eq!(text, long, "every word, once");
+        let clear = m.px(16.0);
+        let r = label.rect;
+        assert!(r.x >= nodes[0].rect.right() + clear, "{r:?}");
+        assert!(r.right() <= nodes[1].rect.x - clear, "{r:?}");
+        for n in &nodes {
+            let around = Rect {
+                x: r.x - clear + 1.0,
+                y: r.y - clear + 1.0,
+                w: r.w + 2.0 * clear - 2.0,
+                h: r.h + 2.0 * clear - 2.0,
+            };
+            let o = n.rect.intersect(&around);
+            assert!(o.w <= 0.0 || o.h <= 0.0, "clear of {:?}", n.rect);
+        }
     }
 
     #[test]
@@ -3576,7 +3613,7 @@ mod tests {
         let mut view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
         let edges = view.edges(&scene, &nodes);
-        let label = label_rect(&edges[0], &m);
+        let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
         assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 0));
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
@@ -3865,7 +3902,6 @@ mod tests {
         assert!(any_in(&pixels, scene.width, gap, theme.info.0), "dashed");
 
         // Zoomed out the note stays selected.
-        let mut view = view;
         view.zoom_at(&scene, 0.3, (0.0, 0.0));
         assert!(view.reflowed());
         let mut pixels = vec![0; w * h];
