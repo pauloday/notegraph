@@ -29,8 +29,9 @@ use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::blink::Blink;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Recording};
 use crate::dialog;
+use crate::gpu::GpuSurface;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, Picker};
@@ -61,10 +62,26 @@ pub enum UserEvent {
     FileChosen(Result<Option<PathBuf>, String>),
 }
 
+/// How frames reach the window.
+enum Presenter {
+    /// Drawn on the CPU into a shared-memory buffer.
+    Software(Surface<Rc<Window>, Rc<Window>>),
+    /// Recorded, then drawn with OpenGL.
+    Gpu(Box<GpuSurface>, Recording),
+}
+
+/// A frame being drawn: the buffer to draw into, or the recording to
+/// draw with the GPU.
+enum Frame<'a> {
+    Software(softbuffer::Buffer<'a, Rc<Window>, Rc<Window>>),
+    Gpu(&'a mut GpuSurface, &'a mut Recording),
+}
+
 /// Window resources, which exist only while the application is resumed.
 struct Gui {
+    // Declared before the window, so dropped before it.
+    presenter: Presenter,
     window: Rc<Window>,
-    surface: Surface<Rc<Window>, Rc<Window>>,
     clipboard: Option<Clipboard>,
 }
 
@@ -163,6 +180,12 @@ pub struct App {
     dialog_open: bool,
     /// When the document first changed since the last save.
     unsaved_since: Option<Instant>,
+    /// Whether the GPU renderer was asked for at start. The renderer is
+    /// chosen once; when the setting changes the app restarts.
+    gpu_at_start: bool,
+    /// Set when the app should exit and start again (on the current
+    /// file), to switch renderer.
+    restart: bool,
 }
 
 impl App {
@@ -196,6 +219,7 @@ impl App {
         let system_font =
             crate::fonts::locate("").map_or_else(|| fonts.family.clone(), |f| f.family);
         let workspace = Workspace::new(&file.document, &file.open, &file.edited);
+        let gpu_at_start = settings.gpu_rendering;
         let mut app = Self {
             gui: None,
             proxy,
@@ -223,6 +247,8 @@ impl App {
             status,
             dialog_open: false,
             unsaved_since: None,
+            gpu_at_start,
+            restart: false,
         };
         app.set_scale(1.0);
         Ok(app)
@@ -263,6 +289,8 @@ impl App {
                 }
             }
         }
+        // The renderer cannot be swapped under a live window: start again.
+        self.restart = settings.gpu_rendering != self.gpu_at_start;
         self.settings = settings;
         self.set_scale(self.scale);
         self.screen.follow_cursor = true;
@@ -337,15 +365,23 @@ impl App {
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
         let cursor = self.blink.visible();
-        let fail = |err: softbuffer::SoftBufferError| eprintln!("notegraph: failed to draw: {err}");
-        if let Err(err) = gui.surface.resize(width, height) {
-            return fail(err);
-        }
-        let mut buffer = match gui.surface.buffer_mut() {
-            Ok(buffer) => buffer,
-            Err(err) => return fail(err),
+        let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
+        let mut frame = match &mut gui.presenter {
+            Presenter::Software(surface) => {
+                if let Err(err) = surface.resize(width, height) {
+                    return fail(&err);
+                }
+                match surface.buffer_mut() {
+                    Ok(buffer) => Frame::Software(buffer),
+                    Err(err) => return fail(&err),
+                }
+            }
+            Presenter::Gpu(surface, recording) => Frame::Gpu(surface, recording),
         };
-        let mut canvas = Canvas::new(&mut buffer, w as usize, h as usize);
+        let mut canvas = match &mut frame {
+            Frame::Software(buffer) => Canvas::new(buffer, w as usize, h as usize),
+            Frame::Gpu(_, recording) => Canvas::record(recording, w as usize, h as usize),
+        };
         if !matches!(self.mode, Mode::Settings(_)) {
             // Pickers and dialogs own the cursor while open.
             let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
@@ -376,8 +412,12 @@ impl App {
         if let Some((message, _)) = &self.status {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
-        if let Err(err) = buffer.present() {
-            fail(err);
+        let shown = match frame {
+            Frame::Software(buffer) => buffer.present().map_err(Box::from),
+            Frame::Gpu(surface, recording) => surface.present(recording),
+        };
+        if let Err(err) = shown {
+            fail(&*err);
         }
     }
 
@@ -1041,14 +1081,33 @@ fn window_title(path: &Path) -> String {
     format!("{name} — notegraph")
 }
 
-fn create_gui(event_loop: &ActiveEventLoop, title: &str) -> Result<Gui, Box<dyn Error>> {
+/// Opens the window, drawn with the GPU if `gpu` and that works. Says
+/// why if it does not.
+fn create_gui(
+    event_loop: &ActiveEventLoop,
+    title: &str,
+    gpu: bool,
+) -> Result<(Gui, Option<String>), Box<dyn Error>> {
     let attributes = Window::default_attributes()
         .with_title(title)
         .with_name("notegraph", "")
         .with_inner_size(INITIAL_SIZE);
     let window = Rc::new(event_loop.create_window(attributes)?);
-    let context = Context::new(window.clone())?;
-    let surface = Surface::new(&context, window.clone())?;
+    let mut problem = None;
+    let gpu_surface = if gpu {
+        GpuSurface::new(&window)
+            .map_err(|err| problem = Some(format!("GPU rendering failed ({err}); using the CPU")))
+            .ok()
+    } else {
+        None
+    };
+    let presenter = match gpu_surface {
+        Some(surface) => Presenter::Gpu(Box::new(surface), Recording::default()),
+        None => {
+            let context = Context::new(window.clone())?;
+            Presenter::Software(Surface::new(&context, window.clone())?)
+        }
+    };
     let clipboard = match window.display_handle()?.as_raw() {
         // SAFETY: the display outlives the clipboard: `Gui` is dropped in
         // `exiting`, before the event loop closes the connection.
@@ -1057,11 +1116,19 @@ fn create_gui(event_loop: &ActiveEventLoop, title: &str) -> Result<Gui, Box<dyn 
         }
         _ => None,
     };
-    Ok(Gui {
+    let gui = Gui {
+        presenter,
         window,
-        surface,
         clipboard,
-    })
+    };
+    Ok((gui, problem))
+}
+
+impl App {
+    /// The notes file to start again on, if the app exited to restart.
+    pub fn restart_path(&self) -> Option<&Path> {
+        self.restart.then_some(self.path.as_path())
+    }
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -1069,8 +1136,12 @@ impl ApplicationHandler<UserEvent> for App {
         if self.gui.is_some() {
             return;
         }
-        match create_gui(event_loop, &window_title(&self.path)) {
-            Ok(gui) => {
+        match create_gui(event_loop, &window_title(&self.path), self.gpu_at_start) {
+            Ok((gui, problem)) => {
+                if let Some(problem) = problem {
+                    eprintln!("notegraph: {problem}");
+                    self.status = Some((problem, Instant::now()));
+                }
                 let scale = gui.window.scale_factor();
                 gui.window.request_redraw();
                 self.gui = Some(gui);
@@ -1154,6 +1225,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.restart {
+            // `exiting` saves; `main` then starts the app again.
+            return event_loop.exit();
+        }
         let now = Instant::now();
         if self.blink.tick(now) {
             self.request_redraw();

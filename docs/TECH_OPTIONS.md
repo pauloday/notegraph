@@ -120,3 +120,14 @@ damaged regions into a single buffer is the next lever.
 With the full v1 editor (three pages, two editors and the index on screen)
 RSS stays at ~13.2 MB (~1.9 MB private heap); the binary is ~1.6 MB with
 serde_json added for the file format.
+
+## Optional GPU rendering
+
+Requested after v1: an opt-in `gpu_rendering` setting, off by default,
+that replays the CPU renderer's draws with OpenGL ES 2.0 (glutin with only
+its EGL/Wayland backend, plus glow). It does not change the decision
+above: the CPU path is still the default, and the GPU libraries are
+dlopened only when the setting is on, so they cost ~100 KB of binary and
+nothing at runtime otherwise. wgpu was not used: it would bring a far
+larger dependency tree and binary for what is a handful of textured
+quads.

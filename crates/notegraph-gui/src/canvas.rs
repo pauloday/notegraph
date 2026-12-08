@@ -1,7 +1,12 @@
-//! Minimal CPU drawing onto a `0RGB` `u32` framebuffer.
+//! Minimal 2D drawing: solid rectangles and anti-aliased glyph masks.
 //!
-//! This is all the 2D graphics the editor needs (solid rectangles and
-//! anti-aliased glyph masks), so no 2D graphics library is pulled in.
+//! This is all the 2D graphics the editor needs, so no 2D graphics library
+//! is pulled in. A [`Canvas`] either draws straight onto a `0RGB` `u32`
+//! framebuffer (software rendering), or records the draws in a
+//! [`Recording`] for the GPU renderer to replay.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// A color packed as `0x00RRGGBB`, the pixel format softbuffer presents.
 pub type Rgb = u32;
@@ -11,10 +16,16 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
-/// A mutable view of a framebuffer. All drawing is clipped to its bounds
-/// and to the current clip rectangle.
+/// Where a canvas's drawing goes.
+enum Target<'a> {
+    Pixels(&'a mut [u32]),
+    Record(&'a mut Recording),
+}
+
+/// A mutable view of a framebuffer, or of a recording of one. All drawing
+/// is clipped to its bounds and to the current clip rectangle.
 pub struct Canvas<'a> {
-    pixels: &'a mut [u32],
+    target: Target<'a>,
     width: usize,
     height: usize,
     /// Half-open pixel bounds drawing is limited to: (x0, y0, x1, y1).
@@ -27,7 +38,19 @@ impl<'a> Canvas<'a> {
     pub fn new(pixels: &'a mut [u32], width: usize, height: usize) -> Self {
         assert_eq!(pixels.len(), width * height, "framebuffer size mismatch");
         Self {
-            pixels,
+            target: Target::Pixels(pixels),
+            width,
+            height,
+            clip: (0, 0, width, height),
+        }
+    }
+
+    /// Records drawing into `recording`, which is emptied first and sized
+    /// `width`×`height`.
+    pub fn record(recording: &'a mut Recording, width: usize, height: usize) -> Self {
+        recording.reset(width, height);
+        Self {
+            target: Target::Record(recording),
             width,
             height,
             clip: (0, 0, width, height),
@@ -47,7 +70,18 @@ impl<'a> Canvas<'a> {
 
     /// Fills the whole canvas, ignoring the clip rectangle.
     pub fn clear(&mut self, color: Rgb) {
-        self.pixels.fill(color);
+        match &mut self.target {
+            Target::Pixels(pixels) => pixels.fill(color),
+            Target::Record(recording) => {
+                // Everything drawn so far is covered.
+                recording.ops.clear();
+                let (w, h) = (self.width as i32, self.height as i32);
+                recording.ops.push(Op::Fill {
+                    rect: [0, 0, w, h],
+                    color,
+                });
+            }
+        }
     }
 
     /// Fills the rectangle at (`x`, `y`) of size `w`×`h`.
@@ -55,8 +89,16 @@ impl<'a> Canvas<'a> {
         let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w, h) else {
             return;
         };
-        for row in y0..y1 {
-            self.pixels[row * self.width + x0..row * self.width + x1].fill(color);
+        match &mut self.target {
+            Target::Pixels(pixels) => {
+                for row in y0..y1 {
+                    pixels[row * self.width + x0..row * self.width + x1].fill(color);
+                }
+            }
+            Target::Record(recording) => recording.ops.push(Op::Fill {
+                rect: [x0, y0, x1, y1].map(|v| v as i32),
+                color,
+            }),
         }
     }
 
@@ -67,12 +109,19 @@ impl<'a> Canvas<'a> {
         let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w as i32, h as i32) else {
             return;
         };
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Record(recording) => {
+                let mask = MaskRef::Gray(mask);
+                return recording.glyph((x, y), (w, h), (x0, y0, x1, y1), mask, color);
+            }
+        };
         for row in y0..y1 {
             let mask_row = (row as i32 - y) as usize * w;
             for col in x0..x1 {
                 let alpha = mask[mask_row + (col as i32 - x) as usize];
                 if alpha > 0 {
-                    let pixel = &mut self.pixels[row * self.width + col];
+                    let pixel = &mut pixels[row * self.width + col];
                     *pixel = blend(*pixel, color, alpha);
                 }
             }
@@ -94,13 +143,20 @@ impl<'a> Canvas<'a> {
         let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w as i32, h as i32) else {
             return;
         };
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Record(recording) => {
+                let mask = MaskRef::Subpixel(mask);
+                return recording.glyph((x, y), (w, h), (x0, y0, x1, y1), mask, color);
+            }
+        };
         for row in y0..y1 {
             let mask_row = (row as i32 - y) as usize * w;
             for col in x0..x1 {
                 let i = (mask_row + (col as i32 - x) as usize) * 3;
                 let (r, g, b) = (mask[i], mask[i + 1], mask[i + 2]);
                 if r | g | b != 0 {
-                    let pixel = &mut self.pixels[row * self.width + col];
+                    let pixel = &mut pixels[row * self.width + col];
                     *pixel = blend_channels(*pixel, color, [r, g, b]);
                 }
             }
@@ -135,6 +191,146 @@ impl<'a> Canvas<'a> {
         let x1 = x.saturating_add(w).clamp(cx0 as i32, cx1 as i32) as usize;
         let y1 = y.saturating_add(h).clamp(cy0 as i32, cy1 as i32) as usize;
         (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+    }
+}
+
+/// Width in pixels of a recording's mask atlas.
+pub const ATLAS_WIDTH: usize = 1024;
+
+/// One recorded draw, in pixels, already clipped. Rectangles are
+/// `[x0, y0, x1, y1]`, half-open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    /// An opaque rectangle.
+    Fill { rect: [i32; 4], color: Rgb },
+    /// `color` blended through the atlas's coverage at `uv` (the same
+    /// size as `rect`), each channel separately: `dst * (1 - m) + color * m`.
+    Glyph {
+        rect: [i32; 4],
+        uv: [i32; 4],
+        color: Rgb,
+    },
+}
+
+/// A mask passed to the canvas, before it is put in the atlas.
+enum MaskRef<'m> {
+    Gray(&'m [u8]),
+    /// Red, green and blue coverage for each pixel.
+    Subpixel(&'m [u8]),
+}
+
+/// A frame's drawing, for the GPU renderer: the draws in order, and every
+/// distinct mask they use packed into one RGBA coverage atlas
+/// ([`ATLAS_WIDTH`] wide) so the whole frame needs one texture upload.
+/// Kept between frames to reuse its allocations.
+#[derive(Debug, Default)]
+pub struct Recording {
+    pub width: usize,
+    pub height: usize,
+    pub ops: Vec<Op>,
+    /// Coverage per pixel as RGBA (alpha unused), [`ATLAS_WIDTH`] wide.
+    pub atlas: Vec<u8>,
+    pub atlas_height: usize,
+    /// Where each mask already in the atlas is, by its content.
+    placed: HashMap<MaskKey, (usize, usize)>,
+    /// The shelf masks are being added to: its left edge and top, and the
+    /// tallest mask on it.
+    shelf: (usize, usize, usize),
+}
+
+/// Identifies a mask by its size, kind and a hash of its coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct MaskKey {
+    w: usize,
+    h: usize,
+    subpixel: bool,
+    hash: u64,
+}
+
+impl Recording {
+    fn reset(&mut self, width: usize, height: usize) {
+        self.width = width;
+        self.height = height;
+        self.ops.clear();
+        self.atlas.clear();
+        self.atlas_height = 0;
+        self.placed.clear();
+        self.shelf = (0, 0, 0);
+    }
+
+    /// Records a glyph: a `w`×`h` mask placed at `origin`, of which only
+    /// the clipped part `(x0, y0, x1, y1)` is drawn.
+    fn glyph(
+        &mut self,
+        origin: (i32, i32),
+        (w, h): (usize, usize),
+        (x0, y0, x1, y1): (usize, usize, usize, usize),
+        mask: MaskRef,
+        color: Rgb,
+    ) {
+        let Some((ax, ay)) = self.place(w, h, &mask) else {
+            return;
+        };
+        // The clipped part's offset inside the mask.
+        let dx = x0 as i32 - origin.0;
+        let dy = y0 as i32 - origin.1;
+        let (ax, ay) = (ax as i32 + dx, ay as i32 + dy);
+        let (cw, ch) = ((x1 - x0) as i32, (y1 - y0) as i32);
+        self.ops.push(Op::Glyph {
+            rect: [x0, y0, x1, y1].map(|v| v as i32),
+            uv: [ax, ay, ax + cw, ay + ch],
+            color,
+        });
+    }
+
+    /// Where `mask` is in the atlas, adding it if it is not there yet.
+    /// `None` if it is wider than the atlas.
+    fn place(&mut self, w: usize, h: usize, mask: &MaskRef) -> Option<(usize, usize)> {
+        if w > ATLAS_WIDTH {
+            return None;
+        }
+        let (bytes, subpixel) = match mask {
+            MaskRef::Gray(bytes) => (*bytes, false),
+            MaskRef::Subpixel(bytes) => (*bytes, true),
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let key = MaskKey {
+            w,
+            h,
+            subpixel,
+            hash: hasher.finish(),
+        };
+        if let Some(&at) = self.placed.get(&key) {
+            return Some(at);
+        }
+        let (mut x, mut y, mut tallest) = self.shelf;
+        if x + w > ATLAS_WIDTH {
+            // Start a new shelf below the current one.
+            (x, y, tallest) = (0, y + tallest, 0);
+        }
+        // One pixel of padding keeps texture sampling from ever touching a
+        // neighbour.
+        self.shelf = (x + w + 1, y, tallest.max(h + 1));
+        let bottom = y + h + 1;
+        if bottom > self.atlas_height {
+            self.atlas_height = bottom;
+            self.atlas.resize(ATLAS_WIDTH * bottom * 4, 0);
+        }
+        for row in 0..h {
+            for col in 0..w {
+                let rgb = if subpixel {
+                    let i = (row * w + col) * 3;
+                    [bytes[i], bytes[i + 1], bytes[i + 2]]
+                } else {
+                    [bytes[row * w + col]; 3]
+                };
+                let i = ((y + row) * ATLAS_WIDTH + x + col) * 4;
+                self.atlas[i..i + 3].copy_from_slice(&rgb);
+            }
+        }
+        self.placed.insert(key, (x, y));
+        Some((x, y))
     }
 }
 
@@ -256,5 +452,157 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, 2, 1);
         canvas.draw_subpixel_mask(0, 0, 2, 1, &[255, 0, 0, 255, 255, 255], BLACK);
         assert_eq!(pixels, [rgb(0, 255, 255), BLACK]);
+    }
+
+    fn atlas_rgb(recording: &Recording, x: usize, y: usize) -> [u8; 3] {
+        let i = (y * ATLAS_WIDTH + x) * 4;
+        recording.atlas[i..i + 3].try_into().unwrap()
+    }
+
+    #[test]
+    fn recording_keeps_clipped_fills_in_order() {
+        let mut recording = Recording::default();
+        let mut canvas = Canvas::record(&mut recording, 4, 3);
+        canvas.fill_rect(-1, 1, 3, 10, BLACK);
+        canvas.set_clip(1, 0, 2, 1);
+        canvas.fill_rect(0, 0, 4, 4, WHITE);
+        canvas.fill_rect(9, 9, 1, 1, WHITE);
+        assert_eq!(
+            recording.ops,
+            [
+                Op::Fill {
+                    rect: [0, 1, 2, 3],
+                    color: BLACK
+                },
+                Op::Fill {
+                    rect: [1, 0, 3, 1],
+                    color: WHITE
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn clear_drops_what_it_covers() {
+        let mut recording = Recording::default();
+        let mut canvas = Canvas::record(&mut recording, 2, 2);
+        canvas.fill_rect(0, 0, 1, 1, BLACK);
+        canvas.clear(WHITE);
+        assert_eq!(
+            recording.ops,
+            [Op::Fill {
+                rect: [0, 0, 2, 2],
+                color: WHITE
+            }]
+        );
+    }
+
+    #[test]
+    fn recording_puts_each_distinct_mask_in_the_atlas_once() {
+        let mut recording = Recording::default();
+        let mut canvas = Canvas::record(&mut recording, 10, 10);
+        canvas.draw_mask(0, 0, 2, 1, &[10, 20], BLACK);
+        canvas.draw_mask(5, 5, 2, 1, &[10, 20], WHITE);
+        canvas.draw_mask(0, 5, 2, 1, &[30, 40], BLACK);
+        let uvs: Vec<_> = recording
+            .ops
+            .iter()
+            .map(|op| match op {
+                Op::Glyph { uv, .. } => *uv,
+                Op::Fill { .. } => panic!("no fills drawn"),
+            })
+            .collect();
+        assert_eq!(uvs[0], uvs[1], "same mask, same place");
+        assert_ne!(uvs[0], uvs[2]);
+        assert_eq!(atlas_rgb(&recording, 0, 0), [10, 10, 10], "gray to RGB");
+        assert_eq!(atlas_rgb(&recording, 1, 0), [20, 20, 20]);
+        let [x, y, ..] = uvs[2];
+        assert_eq!(atlas_rgb(&recording, x as usize, y as usize), [30, 30, 30]);
+    }
+
+    #[test]
+    fn recorded_glyphs_are_clipped_with_their_atlas_area() {
+        let mut recording = Recording::default();
+        let mut canvas = Canvas::record(&mut recording, 2, 1);
+        canvas.draw_subpixel_mask(-1, 0, 2, 1, &[1, 2, 3, 4, 5, 6], BLACK);
+        let Op::Glyph { rect, uv, .. } = recording.ops[0] else {
+            panic!("a glyph");
+        };
+        assert_eq!(rect, [0, 0, 1, 1]);
+        assert_eq!(uv, [1, 0, 2, 1], "only the mask's right pixel shows");
+        assert_eq!(atlas_rgb(&recording, 1, 0), [4, 5, 6]);
+    }
+
+    #[test]
+    fn atlas_starts_a_new_shelf_when_a_row_is_full() {
+        let mut recording = Recording::default();
+        let mut canvas = Canvas::record(&mut recording, 1, 1);
+        let wide = vec![1; ATLAS_WIDTH - 1];
+        canvas.draw_mask(0, 0, ATLAS_WIDTH - 1, 1, &wide, BLACK);
+        canvas.draw_mask(0, 0, 2, 2, &[2; 4], BLACK);
+        let Op::Glyph { uv, .. } = recording.ops[1] else {
+            panic!("a glyph");
+        };
+        assert_eq!(uv[..2], [0, 2], "below the first shelf and its padding");
+        assert_eq!(recording.atlas_height, 5);
+        assert_eq!(recording.atlas.len(), ATLAS_WIDTH * 5 * 4);
+    }
+
+    /// Replays `recording` the way the GPU renderer's shaders and blend
+    /// functions do, in floating point.
+    fn replay(recording: &Recording) -> Vec<Rgb> {
+        let mut pixels = vec![0; recording.width * recording.height];
+        let channels = |c: Rgb| [16, 8, 0].map(|s| ((c >> s) & 0xff) as f32 / 255.0);
+        for op in &recording.ops {
+            let (rect, uv, color) = match *op {
+                Op::Fill { rect, color } => (rect, None, color),
+                Op::Glyph { rect, uv, color } => (rect, Some(uv), color),
+            };
+            let [x0, y0, x1, y1] = rect.map(|v| v as usize);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let pixel = &mut pixels[y * recording.width + x];
+                    let Some(uv) = uv else {
+                        *pixel = color;
+                        continue;
+                    };
+                    let (u, v) = (uv[0] as usize + x - x0, uv[1] as usize + y - y0);
+                    let i = (v * ATLAS_WIDTH + u) * 4;
+                    let (dst, src) = (channels(*pixel), channels(color));
+                    let mut out = 0;
+                    for c in 0..3 {
+                        let m = recording.atlas[i + c] as f32 / 255.0;
+                        let value = dst[c] * (1.0 - m) + src[c] * m;
+                        out = out << 8 | (value * 255.0).round() as u32;
+                    }
+                    *pixel = out;
+                }
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn gpu_blending_matches_software_drawing() {
+        let draw = |canvas: &mut Canvas| {
+            canvas.clear(rgb(250, 240, 230));
+            canvas.fill_rect(1, 1, 4, 2, rgb(10, 100, 200));
+            canvas.set_clip(0, 0, 5, 3);
+            canvas.draw_mask(2, 0, 3, 2, &[0, 64, 128, 192, 255, 30], rgb(200, 30, 60));
+            canvas.reset_clip();
+            let sub = [255, 128, 0, 0, 128, 255, 40, 40, 40, 7, 99, 250];
+            canvas.draw_subpixel_mask(0, 1, 2, 2, &sub, rgb(0, 0, 0));
+        };
+        let mut pixels = vec![0; 6 * 3];
+        draw(&mut Canvas::new(&mut pixels, 6, 3));
+        let mut recording = Recording::default();
+        draw(&mut Canvas::record(&mut recording, 6, 3));
+        let replayed = replay(&recording);
+        for (cpu, gpu) in pixels.iter().zip(&replayed) {
+            for shift in [16, 8, 0] {
+                let (a, b) = ((cpu >> shift) & 0xff, (gpu >> shift) & 0xff);
+                assert!(a.abs_diff(b) <= 1, "{cpu:06x} vs {gpu:06x}");
+            }
+        }
     }
 }
