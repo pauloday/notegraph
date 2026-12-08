@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::wrap::wrap;
@@ -171,8 +172,10 @@ impl Edge {
 /// What is being edited in the canvas view, to draw with a cursor.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Editing<'a> {
-    /// The note typed into.
+    /// The note selected.
     pub note: Option<&'a NodeId>,
+    /// Whether it is typed into, with a cursor (at full size).
+    pub typing: bool,
     /// The label typed into, drawn from its buffer.
     pub label: Option<(LinkId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
@@ -370,6 +373,34 @@ impl GraphView {
         self.origin.1 += pan(y, height, scene.height);
     }
 
+    /// Pans the least needed to bring `page`'s note into the window,
+    /// [`AUTOPAN_MARGIN`] clear of its edges where it fits; a note taller
+    /// or wider than that keeps its top or left side in view.
+    pub fn reveal(&mut self, scene: &Scene, page: &NodeId) {
+        let Some(rect) = self
+            .nodes(scene)
+            .into_iter()
+            .find(|n| n.page == *page)
+            .map(|n| n.rect)
+        else {
+            return;
+        };
+        let margin = scene.metrics.px(AUTOPAN_MARGIN);
+        let pan = |at: f32, size: f32, window: f32| {
+            let (low, high) = (margin, window - margin);
+            if at < low || high - low < size {
+                low - at
+            } else if at + size > high {
+                high - at - size
+            } else {
+                0.0
+            }
+        };
+        let dx = pan(rect.x, rect.w, scene.width);
+        let dy = pan(rect.y, rect.h, scene.height);
+        self.pan(scene, dx, dy);
+    }
+
     /// Scrolls `note` by `dy` screen pixels, if it is taller than shown.
     /// Whether it is.
     pub fn scroll_note(&mut self, scene: &Scene, note: &NodeId, dy: f32) -> bool {
@@ -513,6 +544,11 @@ impl GraphView {
             }
         }
         self.keep_in_frame(scene);
+    }
+
+    /// The note nearest the screen point `at`.
+    pub fn nearest_to(&self, scene: &Scene, at: (f32, f32)) -> Option<NodeId> {
+        self.anchor(scene, at).map(|(page, ..)| page)
     }
 
     /// The note nearest the screen point `at`, and where `at` is against
@@ -1097,10 +1133,9 @@ impl GraphView {
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
         // The notes' text, and only that, is drawn at the zoom's size.
-        // Notes on the map are typed into with plain keys: a bar cursor.
+        // The note typed into shows vim's cursor, as the editor.
         let text_scene = Scene {
             metrics: &tm,
-            vim: None,
             ..*scene
         };
         let m = scene.metrics;
@@ -1227,7 +1262,7 @@ impl GraphView {
                 origin: node.text_top(&tm),
                 clip: inner.intersect(&window),
             };
-            let typed = edited && !self.reflowed();
+            let typed = edited && editing.typing && !self.reflowed();
             let cursor = typed && editing.cursor;
             // The note typed into dims its other paragraphs, as the editor.
             let current = (typed && scene.dim_others).then(|| page.cursor().line);
@@ -1295,6 +1330,26 @@ impl GraphView {
             }
         }
     }
+}
+
+/// Of `nodes`, the nearest to `from` the way `dir` points: its centre
+/// past `from`'s that way, distance across counting double, so the note
+/// straight ahead wins over a nearer one off to the side.
+pub fn nearest(nodes: &[Node], from: &Rect, dir: Dir) -> Option<NodeId> {
+    let centre = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (fx, fy) = centre(from);
+    let (sx, sy) = dir.step();
+    nodes
+        .iter()
+        .filter_map(|n| {
+            let (x, y) = centre(&n.rect);
+            let (dx, dy) = (x - fx, y - fy);
+            let ahead = dx * sx as f32 + dy * sy as f32;
+            let aside = (dx * sy as f32).abs() + (dy * sx as f32).abs();
+            (ahead > 1.0).then_some((ahead + 2.0 * aside, &n.page))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, page)| page.clone())
 }
 
 /// A group's `label` on a tab resting on its box's frame (`bw` thick)
@@ -1983,6 +2038,38 @@ mod tests {
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
         assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
+    }
+
+    #[test]
+    fn nearest_picks_the_note_straight_ahead_over_one_off_to_the_side() {
+        let node = |id: &str, x: f32, y: f32| Node {
+            page: NodeId::from(id),
+            rect: Rect {
+                x,
+                y,
+                w: 100.0,
+                h: 50.0,
+            },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
+        };
+        let nodes = [
+            node("here", 0.0, 0.0),
+            node("right", 300.0, 0.0),
+            node("near_diagonal", 160.0, 150.0),
+            node("below", 0.0, 200.0),
+            node("left", -300.0, 20.0),
+        ];
+        let from = nodes[0].rect;
+        let pick = |dir| nearest(&nodes, &from, dir).map(|id| id.to_string());
+        assert_eq!(pick(Dir::Right).as_deref(), Some("right"));
+        assert_eq!(pick(Dir::Down).as_deref(), Some("below"));
+        assert_eq!(pick(Dir::Left).as_deref(), Some("left"));
+        assert_eq!(pick(Dir::Up), None);
     }
 
     #[test]

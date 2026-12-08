@@ -3669,6 +3669,34 @@ mod tests {
     }
 
     #[test]
+    fn revealing_a_note_pans_the_least_to_bring_it_into_view() {
+        let (doc, root, child) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.centre_on(&scene, &root);
+        let rect = |view: &GraphView, id: &NodeId| {
+            view.nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == *id)
+                .unwrap()
+                .rect
+        };
+        // Far off to the left: revealed just inside the left edge.
+        view.pan(&scene, -5000.0, 0.0);
+        view.reveal(&scene, &child);
+        let r = rect(&view, &child);
+        assert!(r.x >= 0.0 && r.right() <= scene.width, "{r:?}");
+        // Already in view: nothing moves.
+        let before = view.origin;
+        view.reveal(&scene, &child);
+        assert_eq!(view.origin, before);
+    }
+
+    #[test]
     fn aligning_centres_a_paragraph_on_the_pointer() {
         let (doc, root, child) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);
@@ -3809,6 +3837,7 @@ mod tests {
         let (w, h) = (scene.width as usize, scene.height as usize);
         let editing = Editing {
             note: Some(&root),
+            typing: true,
             ..Editing::default()
         };
         // The cursor is in the first paragraph: the title is dimmed.

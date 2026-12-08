@@ -26,6 +26,7 @@ pub mod fuzzy;
 pub mod grid;
 pub mod id;
 pub mod jsoncanvas;
+pub mod map_keys;
 pub mod markdown;
 pub mod page;
 pub mod session;

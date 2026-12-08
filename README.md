@@ -105,8 +105,17 @@ file, created if missing), by default
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
   counts, operators, visual mode and `/` search (a small regex) work in
-  the main panel and the expanded section. Ctrl+H/L move between the
-  panels and Ctrl+J/K between sections, vim or not.
+  the main panel, the expanded section and the note typed into on the
+  map. Ctrl+H/L move between the panels and Ctrl+J/K between sections,
+  vim or not.
+- On the map, keys get about without the mouse: `h j k l` select the
+  note that way (the arrows too, vim or not), `H J K L` pan, `w b` and
+  `gg G` go through notes in grid order, `] [` round the notes linked
+  to the selected one, `/` finds a note by title, `zo` switches to the
+  overview and back, Enter edits the selected note in normal mode (`i`
+  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
+  insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding
   only what differs from your defaults) and apply as you type in the
   Settings view. Lines like `font_size: 16` are settings (only the value

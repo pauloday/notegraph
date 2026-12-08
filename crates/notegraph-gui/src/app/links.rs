@@ -222,7 +222,7 @@ impl App {
 
     /// Pins `page` on the map's screen where it is drawn now; the file
     /// keeps its place on the grid.
-    fn pin_note(&mut self, page: NodeId) {
+    pub(super) fn pin_note(&mut self, page: NodeId) {
         let view = match &self.mode {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
@@ -333,6 +333,7 @@ impl App {
                     view.centre_on(&self.scene(), &page);
                     self.mode = Mode::Graph(view);
                     self.map_note = Some(page);
+                    self.map_typing = true;
                     self.blink.restart(now);
                 }
             }

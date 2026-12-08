@@ -4,6 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod links;
+mod map_keys;
 mod session;
 mod settings_mode;
 mod vim_keys;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use notegraph_core::grid;
+use notegraph_core::map_keys::MapKeys;
 use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
@@ -187,8 +189,14 @@ pub struct App {
     /// The canvas view under a menu or picker opened on it, to go back to
     /// once that closes.
     map: Option<GraphView>,
-    /// The note being typed into in the canvas view.
+    /// The note selected in the canvas view.
     map_note: Option<NodeId>,
+    /// Whether keys go to the selected note's text (at full size).
+    map_typing: bool,
+    /// The map's keys: what is half typed, and whether a note is moved.
+    map_keys: MapKeys,
+    /// The note `]` and `[` go round the links of.
+    map_hub: Option<NodeId>,
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
@@ -308,6 +316,9 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            map_typing: false,
+            map_keys: MapKeys::default(),
+            map_hub: None,
             grouping: None,
             menu_group: None,
             pins: Vec::new(),
@@ -502,6 +513,7 @@ impl App {
         } {
             let editing = Editing {
                 note: self.map_note.as_ref(),
+                typing: self.map_typing,
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
                 backdrop: Some(&self.backdrop),
@@ -544,7 +556,12 @@ impl App {
             }
             Mode::Normal => {}
         }
+        let map_prompt = match self.mode {
+            Mode::Graph(_) => self.map_keys.prompt(),
+            _ => None,
+        };
         let prompt = self.settings.vim.then(|| self.vim.prompt()).flatten();
+        let prompt = prompt.or(map_prompt);
         if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
@@ -581,7 +598,7 @@ impl App {
         let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
             return;
         };
-        if self.label.is_some() {
+        if self.label.is_some() || !self.map_typing {
             return;
         }
         let mut view = view.clone();
@@ -1163,6 +1180,7 @@ impl App {
         view.align(&self.scene(), &page, line, (x, y));
         self.mode = Mode::Graph(view);
         self.map_note = Some(page);
+        self.map_typing = true;
         self.drag = Some(Target::Pan(x, y));
         self.set_cursor_icon(CursorIcon::Grabbing);
         self.blink.restart(now);
@@ -1326,7 +1344,11 @@ impl App {
                 if self.workspace.primary() != Some(&id) {
                     self.open_page(&id, now);
                 }
+                if self.vim.mode() == VimMode::Visual {
+                    self.vim.reset();
+                }
                 self.map_note = Some(id);
+                self.map_typing = true;
                 self.drag = Some(Target::MapNote);
             }
             MapHit::Label(link, col) => {
@@ -1352,6 +1374,7 @@ impl App {
                         self.open_page(&id, now);
                     }
                     self.map_note = Some(id);
+                    self.map_typing = false;
                     // In the overview, dragging a note moves it.
                     if view.stage() == Stage::Overview {
                         self.drag = Some(Target::MoveNote(x, y));
@@ -1639,6 +1662,7 @@ impl App {
             MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
                 // The map's key leaves it again.
                 self.map_note = None;
+                self.map_keys.reset();
                 self.grouping = None;
                 self.leave_label();
                 self.mode = Mode::Normal;
@@ -1802,15 +1826,12 @@ impl App {
                     } else {
                         self.label_key(event, now);
                     }
-                } else if let Some(id) = self.map_note.clone() {
-                    if escape {
-                        self.map_note = None;
-                    } else if !view.reflowed() {
-                        self.map_key(&id, view.columns(&self.scene()), event, now);
-                        self.follow_map_cursor();
-                    }
-                } else if escape {
-                    self.mode = Mode::Normal;
+                } else if let Some(id) = self.map_note.clone().filter(|_| self.typing_on_map(&view))
+                {
+                    self.map_text_key(&id, view.columns(&self.scene()), event, now);
+                    self.follow_map_cursor();
+                } else {
+                    self.map_nav_key(event, now);
                 }
             }
         }

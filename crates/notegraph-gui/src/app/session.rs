@@ -86,7 +86,9 @@ impl App {
                 .note
                 .clone()
                 .filter(|id| self.file.document.page(id).is_some());
-            GraphView::restored(&self.scene(), saved)
+            let view = GraphView::restored(&self.scene(), saved);
+            self.map_typing = !view.reflowed();
+            view
         });
         match (session.view, map) {
             (View::Settings(scope), map) => {

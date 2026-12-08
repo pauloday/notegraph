@@ -783,13 +783,52 @@ prompt, verbatim). This document summarizes the design derived from it.
     meet the note's top or bottom edge. The overview never scrolls.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
-    in the overview). Esc stops typing. In the overview the selected
+    in the overview). In the overview the selected
     note stays selected but is not typed into, and a click on a note
     selects it (a drag from it moves it).
-  - Esc goes back.
-- **Vim keys** (setting `vim`, on by default) apply to the main panel and
-  the expanded section; labels, pickers, the settings view and notes typed
-  into on the map keep plain keys. The cursor shows the mode: in normal
+  - *Keys.* A note is selected (keys act on it) or typed into (keys go
+    to its text, at full size only). Esc steps out a level at a time:
+    from insert to the note's normal mode (with vim), then to the note
+    merely selected, then to nothing selected, then out of the map.
+    With vim on, a note typed into takes vim's keys as in the editor
+    (its cursor shows the mode the same way), and the map itself takes
+    these, turned into actions by the core `map_keys` module
+    (`MapKeys::key`), counts repeating them (`3l`):
+    - `h j k l` (and the arrows): select the nearest note that way,
+      its centre past the selected one's, distance across counting
+      double (`graph::nearest`); with nothing selected, the note
+      nearest the window's middle. The canvas pans the least needed to
+      show the selected note (`GraphView::reveal`).
+    - `H J K L` (and Shift+arrows): pan a quarter of the window.
+    - `w b`: the next and previous note in grid order (row by row);
+      `gg G`: the first and last.
+    - `] [`: go round the notes linked to the selected one, either way
+      along the link, in grid order; going on from one of them keeps
+      going round the same note's links.
+    - `zz` centres the selected note; `+ -` zoom about it by a quarter;
+      `zo` switches between the overview and full size.
+    - `/text`, `?text`: select the next (previous) note whose title
+      matches, as it is typed, from the selected note; Enter keeps the
+      search for `n N`, Esc gives it up. The same small regex as the
+      editor's search. The search shows in the status box.
+    - Enter types into the selected note in normal mode, `i` and `a` in
+      insert mode (before or after the cursor); from the overview they
+      zoom to full size first. `gd` opens it in the editor.
+    - `o`: a new note in the first free cell right of the selected one
+      in its row, typed into in insert mode at full size.
+    - `m`, then `h j k l`: move the selected note a cell at a time on
+      the grid, swapping as dragging does (the map goes to the overview
+      first); Enter, Esc or `m` again finish. The status box says so
+      meanwhile. A pinned note is not moved.
+    - `gp` pins or unpins the selected note, `dd` deletes it (asking
+      first), `:` opens the command palette.
+    Without vim, only the arrows (select), Shift+arrows (pan), Enter
+    (type into the selected note) and Esc work this way; typing into a
+    note takes plain keys.
+- **Vim keys** (setting `vim`, on by default) apply to the main panel,
+  the expanded section and the note typed into on the map (for the map's
+  own keys see *Keys* under the canvas view); labels, pickers and the
+  settings view keep plain keys. The cursor shows the mode: in normal
   mode a block of `text` over its character cell with the character in
   `background`, in insert mode a bar, in visual mode a block of
   `selection` with the character in `text`. Each blinks like the bar.

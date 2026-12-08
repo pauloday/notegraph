@@ -54,7 +54,18 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "Map:",
         &[
             "Drag to pan, wheel to zoom; below 50% the overview, where dragging a note moves it on the grid.",
-            "Click text to type into a note (Esc stops); a new note is selected, Enter types into it.",
+            "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
+            "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
+        ],
+    ),
+    (
+        "Map vim keys:",
+        &[
+            "h j k l: select the note that way; H J K L pan; w b, gg G: next / previous, first / last note.",
+            "] [: round the notes linked to the selected one; zz centre; + - zoom; zo overview or full size.",
+            "/text ?text, n N: find a note by title as you type, and again.",
+            "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note beside it.",
+            "m then h j k l: move the note on the grid (Enter when done); gp pin; dd delete; : palette.",
             "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
         ],
     ),

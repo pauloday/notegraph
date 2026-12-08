@@ -459,6 +459,11 @@ impl Pattern {
         }
     }
 
+    /// Whether `line` has a match.
+    pub fn is_in(&self, line: &str) -> bool {
+        !self.starts(line).is_empty()
+    }
+
     /// The columns where a match starts in `line`, in order.
     fn starts(&self, line: &str) -> Vec<usize> {
         let chars: Vec<char> = line.chars().collect();
