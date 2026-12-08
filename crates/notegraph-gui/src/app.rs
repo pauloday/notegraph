@@ -758,11 +758,18 @@ impl App {
         else {
             return;
         };
+        let mut view = *view;
         let cell = view.drop_cell(&self.scene(), &id, offset);
         self.drag = None;
-        match cell {
-            Some(cell) if grid::move_note(&mut self.file.document, &id, cell) => self.changed(now),
-            _ => self.request_redraw(),
+        let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
+        match shift {
+            Some(shift) => {
+                // The grid starts at 0 again: pan so nothing jumps.
+                view.follow_shift(&self.scene(), shift);
+                self.mode = Mode::Graph(view);
+                self.changed(now);
+            }
+            None => self.request_redraw(),
         }
     }
 
