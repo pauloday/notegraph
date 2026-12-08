@@ -40,6 +40,10 @@ const LABEL_CLEARANCE: f32 = 16.0;
 /// leaves.
 const LABEL_MIN_COLUMNS: usize = 8;
 
+/// Width of a tall note's scrollbar track, inside its frame, in logical
+/// pixels.
+const NOTE_SCROLLBAR: f32 = 14.0;
+
 /// How many half-label steps up and down a label is tried at to find a
 /// place clear of notes.
 const LABEL_TRIES: usize = 24;
@@ -326,6 +330,46 @@ impl GraphView {
         }
         self.scroll_note_to(scene, &node, -node.top + dy);
         true
+    }
+
+    /// The scrollbar of `note`, if it is taller than it shows: the tab on
+    /// its right that holds it, framed as the note, and the bar inside.
+    pub fn note_scrollbar(&self, scene: &Scene, note: &NodeId) -> Option<(Rect, Scrollbar)> {
+        let node = self.nodes(scene).into_iter().find(|n| &n.page == note)?;
+        self.bar_of(scene, &node)
+    }
+
+    fn bar_of(&self, scene: &Scene, node: &Node) -> Option<(Rect, Scrollbar)> {
+        if self.reflowed() || node.range <= 0.0 {
+            return None;
+        }
+        let m = self.text_metrics(scene);
+        let bw = frame_width(scene.metrics);
+        let width = m.px(NOTE_SCROLLBAR).max(4.0).round();
+        // Sharing the note's right edge.
+        let outer = Rect {
+            x: node.rect.right() - bw,
+            w: width + 2.0 * bw,
+            ..node.rect
+        };
+        let track = Rect {
+            x: outer.x + bw,
+            y: outer.y + bw,
+            w: width,
+            h: outer.h - 2.0 * bw,
+        };
+        let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, &m);
+        Some((outer, bar))
+    }
+
+    /// Scrolls `note` so its scrollbar's thumb has its top at screen `y`.
+    pub fn drag_note_thumb(&mut self, scene: &Scene, note: &NodeId, top: f32) {
+        let Some(node) = self.nodes(scene).into_iter().find(|n| &n.page == note) else {
+            return;
+        };
+        if let Some((_, bar)) = self.bar_of(scene, &node) {
+            self.scroll_note_to(scene, &node, bar.scroll_for(top));
+        }
     }
 
     /// Sets how far `node` is scrolled to `to` screen pixels, within its
@@ -868,8 +912,18 @@ impl GraphView {
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
-            if edited && node.range > 0.0 {
-                draw_note_scrollbar(canvas, node, frame, pad - bw, &tm);
+            if let Some((outer, bar)) = edited.then(|| self.bar_of(scene, node)).flatten() {
+                // A tab on the note's right, framed as the note is.
+                outer.fill(canvas, frame);
+                let r = (
+                    outer.x as i32,
+                    outer.y as i32,
+                    outer.w as i32,
+                    outer.h as i32,
+                );
+                canvas.dashed_rect(r, bw as i32, dash as i32, theme.selection.0, frame);
+                bar.track.fill(canvas, theme.background.0);
+                bar.thumb.fill(canvas, frame);
             }
         }
         let labelled = edges
@@ -1075,20 +1129,6 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
         .max(node.rect.y + half);
     // On a pixel centre; see draw_curve.
     y.floor() + 0.5
-}
-
-/// The scrollbar of a note taller than it shows: a thumb `width` wide in
-/// the note's frame `color`, sticking out from its right edge, so the
-/// note's text keeps its place whether the bar shows or not.
-fn draw_note_scrollbar(canvas: &mut Canvas, node: &Node, color: Rgb, width: f32, m: &Metrics) {
-    let width = width.max(2.0).round();
-    let track = Rect {
-        x: node.rect.right(),
-        w: width,
-        ..node.rect
-    };
-    let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, m);
-    bar.thumb.fill(canvas, color);
 }
 
 /// A link's label as the map draws it: its box, and the rows its text

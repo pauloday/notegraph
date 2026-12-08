@@ -171,6 +171,9 @@ enum Target {
     /// Moves the selected note in the canvas view's overview; the
     /// pointer was pressed here.
     MoveNote(f32, f32),
+    /// Moves the scrollbar thumb of the note selected in the canvas
+    /// view, held this far below its top.
+    MapThumb(f32),
 }
 
 pub struct App {
@@ -818,6 +821,7 @@ impl App {
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::MapNote) => self.drag_map_note(),
+            Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..)) => self.request_redraw(),
             Some(Target::Pan(x0, y0)) => {
                 let (x, y) = self.pointer_xy();
@@ -916,6 +920,49 @@ impl App {
         };
         let scroll = bar.scroll_for(y - grab);
         self.with_screen(|screen, scene| screen.set_scroll(scene, panel, scroll));
+        self.request_redraw();
+    }
+
+    /// A press on the scrollbar of the note selected in the canvas view:
+    /// the thumb starts a drag, the track above or below it scrolls by
+    /// most of the note. The note stays selected. Whether it was there.
+    fn map_scrollbar_press(&mut self, view: &GraphView, x: f32, y: f32) -> bool {
+        let Some(note) = self.map_note.clone() else {
+            return false;
+        };
+        let scene = self.scene();
+        let Some((outer, bar)) = view.note_scrollbar(&scene, &note) else {
+            return false;
+        };
+        if !outer.contains(x, y) {
+            return false;
+        }
+        let page = bar.track.h * PAGE_FRACTION;
+        let dy = match bar.part_at(y) {
+            BarPart::Thumb => {
+                self.drag = Some(Target::MapThumb(y - bar.thumb.y));
+                return true;
+            }
+            BarPart::Before => -page,
+            BarPart::After => page,
+        };
+        let mut view = view.clone();
+        view.scroll_note(&scene, &note, dy);
+        self.mode = Mode::Graph(view);
+        self.request_redraw();
+        true
+    }
+
+    /// Drags the selected map note's scrollbar thumb, held `grab` below
+    /// its top.
+    fn drag_map_thumb(&mut self, grab: f32) {
+        let (_, y) = self.pointer_xy();
+        let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
+            return;
+        };
+        let mut view = view.clone();
+        view.drag_note_thumb(&self.scene(), note, y - grab);
+        self.mode = Mode::Graph(view);
         self.request_redraw();
     }
 
@@ -1143,6 +1190,9 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        if self.map_scrollbar_press(view, x, y) {
+            return;
+        }
         let editing = self.label.as_ref().map(|(link, _)| *link);
         let (hit, clicked) = {
             let scene = self.scene();
@@ -1285,7 +1335,13 @@ impl App {
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
         // Text can be clicked into in the canvas view; elsewhere it pans.
+        let on_bar = |view: &GraphView| {
+            let note = self.map_note.as_ref()?;
+            let (outer, _) = view.note_scrollbar(&self.scene(), note)?;
+            outer.contains(x, y).then_some(())
+        };
         let map_icon = match &self.mode {
+            Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
             Mode::Graph(view) => match view.hit(&self.scene(), x, y, None) {
                 MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
                 MapHit::Nothing => CursorIcon::Grab,

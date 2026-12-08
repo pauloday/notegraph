@@ -3846,7 +3846,7 @@ mod tests {
     fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let (doc, root, _) = linked_document(&refs);
+        let (doc, root, child) = linked_document(&refs);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
@@ -3858,17 +3858,23 @@ mod tests {
         let mut view = GraphView::new(&scene);
         // Scrolled to its end, the thumb is at the bottom, clear of links.
         view.scroll_note(&scene, &root, 1e6);
-        let nodes = view.nodes(&scene);
-        let node = nodes.iter().find(|n| n.page == root).unwrap();
-        // Just right of the note, beside its last quarter.
-        let track = Rect {
-            x: node.rect.right(),
-            w: 2.0,
-            y: node.rect.y + node.rect.h * 0.75,
-            h: node.rect.h * 0.25,
-        };
+        assert!(
+            view.note_scrollbar(&scene, &child).is_none(),
+            "short notes have none"
+        );
+        let (outer, bar) = view.note_scrollbar(&scene, &root).unwrap();
+        let node = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap();
+        // A tab on the note's right, holding a track at least 12 wide.
+        assert!(outer.x < node.rect.right() && outer.right() > node.rect.right());
+        assert!(bar.track.w >= 12.0, "{}", bar.track.w);
+        assert!(bar.track.x >= node.rect.right(), "outside the note");
+        assert_eq!(bar.thumb.bottom(), bar.track.bottom());
         let (w, h) = (scene.width as usize, scene.height as usize);
-        let mut thumb = |note: Option<&NodeId>| {
+        let mut draw = |note: Option<&NodeId>| {
             let mut pixels = vec![0; w * h];
             let editing = Editing {
                 note,
@@ -3880,11 +3886,57 @@ mod tests {
                 &scene,
                 &editing,
             );
-            // The note's frame color: `border`, as it has none of its own.
-            any_in(&pixels, scene.width, track, theme.border.0)
+            pixels
         };
-        assert!(!thumb(None), "hidden");
-        assert!(thumb(Some(&root)), "shown while selected");
+        let thumb = Rect {
+            x: bar.thumb.x + 2.0,
+            w: 2.0,
+            ..bar.thumb
+        };
+        let above = Rect {
+            y: bar.track.y + 4.0,
+            h: 4.0,
+            ..thumb
+        };
+        // The note's frame color: `border`, as it has none of its own.
+        let hidden = draw(None);
+        assert!(
+            !any_in(&hidden, scene.width, thumb, theme.border.0),
+            "hidden"
+        );
+        let shown = draw(Some(&root));
+        assert!(any_in(&shown, scene.width, thumb, theme.border.0), "thumb");
+        assert!(
+            any_in(&shown, scene.width, above, theme.background.0),
+            "track"
+        );
+        assert!(!any_in(&shown, scene.width, above, theme.border.0), "track");
+    }
+
+    #[test]
+    fn dragging_a_map_notes_thumb_scrolls_it() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let top = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().top
+        };
+        let (_, bar) = view.note_scrollbar(&scene, &root).unwrap();
+        view.drag_note_thumb(&scene, &root, bar.track.bottom());
+        let end = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap();
+        assert_eq!(-end.top, end.range, "to the end");
+        view.drag_note_thumb(&scene, &root, bar.track.y - 50.0);
+        assert_eq!(top(&view), 0.0, "back to the top");
     }
 
     #[test]
