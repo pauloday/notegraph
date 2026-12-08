@@ -1162,7 +1162,7 @@ impl App {
                     }
                     self.map_note = Some(id);
                     // In the overview, dragging a note moves it.
-                    if view.stage(&self.scene()) == Stage::Overview {
+                    if view.stage() == Stage::Overview {
                         self.drag = Some(Target::MoveNote(x, y));
                     }
                 }
