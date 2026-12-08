@@ -7,6 +7,7 @@ use std::time::Instant;
 use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
+use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
 use super::{App, Mode, Purpose, Target};
@@ -282,10 +283,11 @@ impl App {
                 let Some(group) = self.menu_group.take() else {
                     return;
                 };
-                let current = self.file.document.group(&group);
-                let current = current.and_then(|g| g.label.clone()).unwrap_or_default();
-                let picker = super::settings_mode::group_label_picker(&current);
-                self.open_picker(picker, Purpose::GroupLabel(group), now);
+                // Typed over in place, on the group's border.
+                self.start_group_label(group, usize::MAX, now);
+                if let Some((_, buffer)) = &mut self.group_label {
+                    buffer.select_all();
+                }
             }
             MenuAction::Pin => {
                 if let Some(page) = page {
@@ -441,11 +443,6 @@ impl App {
                     self.changed(now);
                 }
             }
-            (Purpose::GroupLabel(group), choice) => {
-                let label = choice.into_text();
-                self.file.document.set_group_label(&group, Some(label));
-                self.changed(now);
-            }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -461,7 +458,7 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::GroupLabel(_) => {}
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
@@ -722,6 +719,88 @@ impl App {
         self.focus = Focus::Label(link);
         self.press(Target::Label(link), cursor, double, now);
         self.after_input(now);
+    }
+
+    /// Starts typing into `group`'s label on the map, the cursor at
+    /// column `col` (at most its end).
+    pub(super) fn start_group_label(&mut self, group: NodeId, col: usize, now: Instant) {
+        self.leave_label();
+        self.map_typing = false;
+        let editing = matches!(&self.group_label, Some((g, _)) if *g == group);
+        if !editing {
+            let label = self
+                .file
+                .document
+                .group(&group)
+                .and_then(|g| g.label.clone());
+            let text = label.unwrap_or_default().replace(['\r', '\n', '\t'], " ");
+            self.group_label = Some((group, TextBuffer::from_text(text.trim())));
+        }
+        if let Some((_, buffer)) = &mut self.group_label {
+            let end = buffer.lines()[0].chars().count();
+            buffer.move_to(
+                Cursor {
+                    line: 0,
+                    col: col.min(end),
+                },
+                false,
+            );
+        }
+        self.after_input(now);
+    }
+
+    /// A key while typing into a group's label: Enter or Esc finishes;
+    /// emptied, the group has no name.
+    pub(super) fn group_label_key(&mut self, event: &KeyEvent, now: Instant) {
+        let shortcut = self.shortcut(event);
+        let command = self.command(event);
+        let escape = event.logical_key == Key::Named(NamedKey::Escape);
+        let paste = match shortcut {
+            Some(Shortcut::Paste) => self.clipboard_text(),
+            _ => None,
+        };
+        let Some((group, buffer)) = &mut self.group_label else {
+            return;
+        };
+        let group = group.clone();
+        let before = buffer.text();
+        let mut copied = None;
+        match (shortcut, command) {
+            _ if escape => {
+                self.group_label = None;
+                return self.after_input(now);
+            }
+            (None, Some(EditCommand::Newline)) => {
+                self.group_label = None;
+                return self.after_input(now);
+            }
+            (Some(Shortcut::Paste), _) => {
+                if let Some(text) = paste {
+                    buffer.insert(&text.replace(['\r', '\n', '\t'], " "));
+                }
+            }
+            (Some(Shortcut::Copy | Shortcut::Cut), _) => {
+                copied = buffer.selected_text();
+                if shortcut == Some(Shortcut::Cut) {
+                    buffer.delete_selection();
+                }
+            }
+            (Some(Shortcut::SelectAll), _) => buffer.select_all(),
+            (Some(Shortcut::Save), _) => {}
+            (None, Some(command)) => buffer.apply(command),
+            (None, None) => {}
+        }
+        let after = buffer.text();
+        if let Some(text) = copied.filter(|t| !t.is_empty()) {
+            self.copy(&text);
+        }
+        if after != before {
+            let label = (!after.trim().is_empty()).then(|| after.clone());
+            self.file.document.set_group_label(&group, label);
+            self.changed(now);
+        } else {
+            self.after_input(now);
+        }
     }
 
     /// Stops editing a label; the focus goes back to the editor.

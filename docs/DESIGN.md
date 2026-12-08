@@ -712,7 +712,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     On a note or label, the
     color rows of the editor's menu for it; for a group (its background,
     or "Group ›" from a note or label in it) a "Group:" color row, "Group
-    name…" (a picker to type its label into; empty clears it), "Group
+    name…" (types into its label in place, the old name selected so
+    typing replaces it; emptied, the group has none), "Group
     background…" (the backgrounds picker, led by "same as the map",
     the hovered or typed one shown in the group until chosen) and
     "Delete group", which removes the box and never its notes; and on a note
@@ -751,9 +752,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     A group with a background of its own is filled with it inside its
     frame, from tiles kept between frames like the map's (one set per
     background shown, dropped when no group shows it). A group's label
-    sits on a tab on top of its frame at the left, drawn like a link's
-    label (framed in the group's color, the text in `info_font`), cut
-    short with an ellipsis at the box's width.
+    is a text box across its frame, always at full size whatever the
+    zoom and drawn over everything else, framed in the group's color
+    like a link's label (the text in `info_font`, one line, never cut
+    short). It goes across the top edge, two paddings in from the left
+    corner, unless it would cover a note or an earlier group's label
+    there, then across the bottom, the left or the right edge (down
+    from the top corner), the first clear one it fits along; if none is
+    clear, the first it fits along (`graph::place_tag`). A click on it
+    types into it in place, as a link's label; Enter or Esc finishes, a
+    click elsewhere too.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is

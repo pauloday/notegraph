@@ -1315,15 +1315,6 @@ impl Picker {
         picker
     }
 
-    /// This picker with `text` typed in and selected, so typing
-    /// replaces it.
-    pub fn with_text(mut self, text: &str) -> Self {
-        self.input = TextBuffer::from_text(text);
-        self.input.apply(EditCommand::SelectAll);
-        self.refilter();
-        self
-    }
-
     /// This picker saying `text` before typed text that matches nothing.
     pub fn with_new_text(mut self, text: &'static str) -> Self {
         self.new_text = text;

@@ -396,13 +396,6 @@ pub(super) fn group_background_picker(current: &str) -> Picker {
 /// The group background picker's entry for the map's own background.
 pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
 
-/// A picker for typing group's name, `current` to start with.
-pub(super) fn group_label_picker(current: &str) -> Picker {
-    Picker::new("name the group (empty: no name)", Vec::new(), true, "")
-        .with_new_text("Enter names it")
-        .with_text(current)
-}
-
 pub(super) fn background_picker(current: &str) -> Picker {
     let items = Wallpaper::NAMES
         .iter()

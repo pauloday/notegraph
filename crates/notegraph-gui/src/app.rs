@@ -116,8 +116,6 @@ enum Purpose {
     /// Make the chosen wallpaper (empty: the map's) this group's
     /// background.
     GroupWallpaper(NodeId),
-    /// Name this group the typed text.
-    GroupLabel(NodeId),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -197,6 +195,8 @@ pub struct App {
     map_keys: MapKeys,
     /// The note `]` and `[` go round the links of.
     map_hub: Option<NodeId>,
+    /// The group whose label is typed into on the map, and its text.
+    group_label: Option<(NodeId, TextBuffer)>,
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
@@ -319,6 +319,7 @@ impl App {
             map_typing: false,
             map_keys: MapKeys::default(),
             map_hub: None,
+            group_label: None,
             grouping: None,
             menu_group: None,
             pins: Vec::new(),
@@ -514,6 +515,7 @@ impl App {
             let editing = Editing {
                 note: self.map_note.as_ref(),
                 typing: self.map_typing,
+                group_label: self.group_label.as_ref().map(|(g, b)| (g, b)),
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
                 backdrop: Some(&self.backdrop),
@@ -1293,6 +1295,17 @@ impl App {
             self.grouping = (view.stage() == Stage::Overview).then_some(Some((x, y)));
             return;
         }
+        // Groups' labels are over everything: a click edits one.
+        let typed = self
+            .group_label
+            .as_ref()
+            .map(|(g, b)| (g.clone(), b.text()));
+        let typed = typed.as_ref().map(|(g, t)| (g, t.as_str()));
+        if let Some((group, col)) = view.group_tag_at(&self.scene(), typed, x, y) {
+            self.start_group_label(group, col, now);
+            return;
+        }
+        self.group_label = None;
         if self.map_scrollbar_press(view, x, y) {
             return;
         }
@@ -1474,6 +1487,9 @@ impl App {
         let map_icon = match &self.mode {
             Mode::Graph(_) if self.grouping.is_some() => CursorIcon::Crosshair,
             Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
+            Mode::Graph(view) if view.group_tag_at(&self.scene(), None, x, y).is_some() => {
+                CursorIcon::Text
+            }
             Mode::Graph(view) => {
                 match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
                     MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
@@ -1663,6 +1679,7 @@ impl App {
                 // The map's key leaves it again.
                 self.map_note = None;
                 self.map_keys.reset();
+                self.group_label = None;
                 self.grouping = None;
                 self.leave_label();
                 self.mode = Mode::Normal;
@@ -1816,6 +1833,8 @@ impl App {
                 // the canvas.
                 self.mode = Mode::Graph(view.clone());
                 if self.command_key(event, now) {
+                } else if self.group_label.is_some() {
+                    self.group_label_key(event, now);
                 } else if self.grouping.is_some() {
                     if escape {
                         self.grouping = None;
@@ -2231,7 +2250,7 @@ mod tests {
 
     #[test]
     fn a_groups_background_picker_previews_its_choice_in_the_group() {
-        use settings_mode::{group_background_picker, group_label_picker};
+        use settings_mode::group_background_picker;
         let group = NodeId::from("g");
         let mode = |current: &str| Mode::PickNote {
             picker: Box::new(group_background_picker(current)),
@@ -2249,10 +2268,6 @@ mod tests {
         assert_eq!(picker.text(), settings_mode::GROUP_SAME_AS_MAP);
         assert_eq!(picker.pick(), Some(Choice::Item(String::new())));
         assert_eq!(previewed_group_wallpaper(&same), Some((&group, None)));
-        // A group's name is typed over its old one.
-        let picker = group_label_picker("Plans");
-        assert_eq!(picker.text(), "Plans");
-        assert_eq!(picker.pick(), Some(Choice::New("Plans".into())));
     }
 
     #[test]

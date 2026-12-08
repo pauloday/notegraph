@@ -178,6 +178,8 @@ pub struct Editing<'a> {
     pub typing: bool,
     /// The label typed into, drawn from its buffer.
     pub label: Option<(LinkId, &'a TextBuffer)>,
+    /// The group whose label is typed into, and its text.
+    pub group_label: Option<(&'a NodeId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
     pub cursor: bool,
     /// The background drawn so far, kept between frames; without it the
@@ -399,6 +401,63 @@ impl GraphView {
         let dx = pan(rect.x, rect.w, scene.width);
         let dy = pan(rect.y, rect.h, scene.height);
         self.pan(scene, dx, dy);
+    }
+
+    /// The labels of groups that have one, and of `editing` (a group and
+    /// its label as typed so far, shown even empty), placed in the order
+    /// the groups are drawn, each clear of the notes and of those before
+    /// it where it can be.
+    pub fn group_tags(&self, scene: &Scene, editing: Option<(&NodeId, &str)>) -> Vec<GroupTag> {
+        let (nodes, groups) = self.layout(scene);
+        let m = scene.metrics;
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let mut taken: Vec<Rect> = nodes.iter().map(|n| n.rect).collect();
+        let mut tags = Vec::new();
+        for (id, rect) in groups {
+            let typed = editing.filter(|(g, _)| **g == id).map(|(_, t)| t);
+            let label = scene.document.group(&id).and_then(|g| g.label.as_deref());
+            let text = match (typed, label) {
+                (Some(text), _) => one_line(text),
+                (None, Some(label)) if !label.trim().is_empty() => one_line(label.trim()),
+                _ => continue,
+            };
+            // Room for the cursor after the last character.
+            let chars = text.chars().count() + usize::from(typed.is_some());
+            let size = (
+                chars as f32 * grid.advance() + 2.0 * pad,
+                grid.line_height() + 2.0 * pad,
+            );
+            let (r, edge) = place_tag(&rect, size, 2.0 * pad, &taken);
+            taken.push(r);
+            tags.push(GroupTag {
+                group: id,
+                rect: r,
+                edge,
+                text,
+            });
+        }
+        tags
+    }
+
+    /// The group whose label is at (`x`, `y`), and the column of its
+    /// text there; `editing` as for [`Self::group_tags`].
+    pub fn group_tag_at(
+        &self,
+        scene: &Scene,
+        editing: Option<(&NodeId, &str)>,
+        x: f32,
+        y: f32,
+    ) -> Option<(NodeId, usize)> {
+        let tag = self
+            .group_tags(scene, editing)
+            .into_iter()
+            .rev()
+            .find(|t| t.rect.contains(x, y))?;
+        let m = scene.metrics;
+        let from = x - tag.rect.x - m.px(MAP_LABEL_PAD);
+        let col = (from / m.info_grid().advance()).round().max(0.0) as usize;
+        Some((tag.group, col.min(tag.text.chars().count())))
     }
 
     /// Scrolls `note` by `dy` screen pixels, if it is taller than shown.
@@ -1191,15 +1250,8 @@ impl GraphView {
         // Groups under everything else, filled with their own backgrounds
         // and framed in their color.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
-        // A label's tab stands above its box, so may show without it.
-        let tab = tm.info_grid().line_height() + 2.0 * tm.px(MAP_LABEL_PAD);
         for (id, rect) in &groups {
-            let shown = Rect {
-                y: rect.y - tab,
-                h: rect.h + tab,
-                ..*rect
-            }
-            .intersect(&window);
+            let shown = rect.intersect(&window);
             if shown.w <= 0.0 || shown.h <= 0.0 {
                 continue;
             }
@@ -1210,9 +1262,6 @@ impl GraphView {
                 .map_or(theme.border.0, |c| c.0);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             canvas.stroke_rect(x, y, w, h, bw as i32, color);
-            if let Some(label) = group.and_then(|g| g.label.as_deref()) {
-                draw_group_label(canvas, fonts, (&tm, theme), (label, rect, bw), color);
-            }
         }
         if overview {
             // A pinned note moves its pin, not into a cell.
@@ -1329,6 +1378,70 @@ impl GraphView {
                 }
             }
         }
+        self.draw_group_tags(canvas, fonts, scene, editing);
+    }
+
+    /// Groups' labels, last, at full size whatever the zoom, over all.
+    fn draw_group_tags(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        editing: &Editing,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let bw = frame_width(m);
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        fonts.zoom(1.0);
+        let typed = editing.group_label.map(|(g, b)| (g, b.text()));
+        let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
+        for tag in self.group_tags(scene, typed) {
+            let r = tag.rect;
+            let shown = r.intersect(&window);
+            if shown.w <= 0.0 || shown.h <= 0.0 {
+                continue;
+            }
+            let color = scene
+                .document
+                .group(&tag.group)
+                .and_then(|g| scene.group_color(g))
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            r.fill(canvas, color);
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let grid = m.info_grid();
+            let (x, y) = (r.x + m.px(MAP_LABEL_PAD), r.y + m.px(MAP_LABEL_PAD));
+            draw_chars(
+                canvas,
+                fonts.face(Face::Info),
+                &grid,
+                &tag.text,
+                x,
+                y,
+                theme.text.0,
+            );
+            let buffer = editing.group_label.filter(|(g, _)| **g == tag.group);
+            if let (Some((_, buffer)), true) = (buffer, editing.cursor) {
+                let bar = Rect {
+                    x: (x + buffer.cursor().col as f32 * grid.advance()).round(),
+                    y,
+                    w: bw,
+                    h: grid.line_height(),
+                };
+                bar.fill(canvas, theme.text.0);
+            }
+        }
     }
 }
 
@@ -1352,59 +1465,71 @@ pub fn nearest(nodes: &[Node], from: &Rect, dir: Dir) -> Option<NodeId> {
         .map(|(_, page)| page.clone())
 }
 
-/// A group's `label` on a tab resting on its box's frame (`bw` thick)
-/// at the left, framed in the box's `color` like a link's label, cut
-/// short with an ellipsis to the box's width.
-fn draw_group_label(
-    canvas: &mut Canvas,
-    fonts: &mut Fonts,
-    (tm, theme): (&Metrics, &Theme),
-    (label, rect, bw): (&str, &Rect, f32),
-    color: Rgb,
-) {
-    let grid = tm.info_grid();
-    let pad = tm.px(MAP_LABEL_PAD);
-    let fits = ((rect.w - 2.0 * pad) / grid.advance()).floor().max(0.0) as usize;
-    // One line: a label from another app may have line breaks or tabs.
-    let label: String = label
+/// Which edge of its group's box a label sits across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// A group's label as shown: its box on screen, at full size, and text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupTag {
+    pub group: NodeId,
+    pub rect: Rect,
+    pub edge: BoxEdge,
+    pub text: String,
+}
+
+/// Where a label `size` (width, height) goes across an edge of `rect`,
+/// `inset` from its corners: the top edge, else the bottom, the left or
+/// the right, the first it fits along that covers none of `taken`; else
+/// the first it fits along; else the top.
+pub fn place_tag(rect: &Rect, size: (f32, f32), inset: f32, taken: &[Rect]) -> (Rect, BoxEdge) {
+    let (w, h) = size;
+    let across = w + 2.0 * inset <= rect.w;
+    let down = h + 2.0 * inset <= rect.h;
+    let at = |edge| {
+        let (x, y) = match edge {
+            BoxEdge::Top => (rect.x + inset, rect.y - h / 2.0),
+            BoxEdge::Bottom => (rect.x + inset, rect.bottom() - h / 2.0),
+            BoxEdge::Left => (rect.x - w / 2.0, rect.y + inset),
+            BoxEdge::Right => (rect.right() - w / 2.0, rect.y + inset),
+        };
+        (Rect { x, y, w, h }, edge)
+    };
+    let edges = [BoxEdge::Top, BoxEdge::Bottom, BoxEdge::Left, BoxEdge::Right];
+    let fitting: Vec<_> = edges
+        .into_iter()
+        .filter(|e| match e {
+            BoxEdge::Top | BoxEdge::Bottom => across,
+            BoxEdge::Left | BoxEdge::Right => down,
+        })
+        .map(at)
+        .collect();
+    let clear = |r: &Rect| {
+        taken.iter().all(|t| {
+            let i = r.intersect(t);
+            i.w <= 0.0 || i.h <= 0.0
+        })
+    };
+    fitting
+        .iter()
+        .find(|(r, _)| clear(r))
+        .or(fitting.first())
+        .copied()
+        .unwrap_or_else(|| at(BoxEdge::Top))
+}
+
+/// A label as one line: one from another app may have line breaks or
+/// tabs.
+fn one_line(label: &str) -> String {
+    label
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let label = label.trim();
-    let text: String = if label.chars().count() > fits {
-        let kept = label.chars().take(fits.saturating_sub(1));
-        kept.chain((fits > 0).then_some('…')).collect()
-    } else {
-        label.to_owned()
-    };
-    if text.is_empty() {
-        return;
-    }
-    let h = grid.line_height() + 2.0 * pad;
-    let tab = Rect {
-        x: rect.x,
-        y: rect.y - h + bw,
-        w: text.chars().count() as f32 * grid.advance() + 2.0 * pad,
-        h,
-    };
-    tab.fill(canvas, color);
-    let inner = Rect {
-        x: tab.x + bw,
-        y: tab.y + bw,
-        w: tab.w - 2.0 * bw,
-        h: tab.h - 2.0 * bw,
-    };
-    inner.fill(canvas, theme.background.0);
-    let face = fonts.face(Face::Info);
-    draw_chars(
-        canvas,
-        face,
-        &grid,
-        &text,
-        tab.x + pad,
-        tab.y + pad,
-        theme.text.0,
-    );
+        .collect()
 }
 
 /// `nodes` with the pinned ones moved to where they are pinned on
@@ -2038,6 +2163,57 @@ mod tests {
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
         assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
+    }
+
+    #[test]
+    fn a_group_label_goes_on_the_top_edge_unless_it_covers_something() {
+        let rect = Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 400.0,
+            h: 300.0,
+        };
+        let size = (100.0, 20.0);
+        let (r, edge) = place_tag(&rect, size, 10.0, &[]);
+        assert_eq!(edge, BoxEdge::Top);
+        assert_eq!((r.x, r.y), (10.0, 90.0), "across the top edge");
+        // A note under the top: the bottom edge.
+        let note = Rect {
+            x: 0.0,
+            y: 80.0,
+            w: 200.0,
+            h: 40.0,
+        };
+        assert_eq!(place_tag(&rect, size, 10.0, &[note]).1, BoxEdge::Bottom);
+        // Notes under the top and the bottom: the left edge.
+        let high = Rect {
+            x: 60.0,
+            y: 80.0,
+            w: 200.0,
+            h: 40.0,
+        };
+        let low = Rect { y: 380.0, ..high };
+        assert_eq!(place_tag(&rect, size, 10.0, &[high, low]).1, BoxEdge::Left);
+        // And one at the left's corner: the right edge.
+        let left = Rect {
+            x: -20.0,
+            y: 100.0,
+            w: 30.0,
+            h: 30.0,
+        };
+        let all = [high, low, left];
+        assert_eq!(place_tag(&rect, size, 10.0, &all).1, BoxEdge::Right);
+        // Too narrow a box for it across: down a side.
+        let narrow = Rect { w: 90.0, ..rect };
+        assert_eq!(place_tag(&narrow, size, 10.0, &[]).1, BoxEdge::Left);
+        // Everything covered: still the first edge it fits along.
+        let all = Rect {
+            x: -100.0,
+            y: 0.0,
+            w: 600.0,
+            h: 600.0,
+        };
+        assert_eq!(place_tag(&rect, size, 10.0, &[all]).1, BoxEdge::Top);
     }
 
     #[test]
