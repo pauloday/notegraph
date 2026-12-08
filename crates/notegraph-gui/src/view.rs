@@ -3585,6 +3585,56 @@ mod tests {
     }
 
     #[test]
+    fn zooming_into_the_overview_and_back_returns_to_the_same_place() {
+        let long = "a paragraph long enough to wrap over several rows at full size";
+        let (mut doc, root, child) = linked_document(&[long, long, "third"]);
+        let below = doc.create_linked_page(&root, 3).unwrap();
+        doc.page_mut(&below).unwrap().insert("Below\nthird");
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let start = view.origin;
+        let rect = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            nodes.into_iter().find(|n| n.page == child).unwrap().rect
+        };
+        let r = rect(&view);
+        let at = (r.x + r.w * 0.3, r.y + r.h * 0.6);
+        let share = |view: &GraphView| {
+            let r = rect(view);
+            ((at.0 - r.x) / r.w, (at.1 - r.y) / r.h)
+        };
+        let mut steps = 0;
+        while view.stage() == Stage::Full {
+            view.zoom_at(&scene, 0.8, at);
+            steps += 1;
+        }
+        // Across into the overview the note stays under the pointer...
+        let (fx, fy) = share(&view);
+        assert!(
+            (fx - 0.3).abs() < 0.05 && (fy - 0.6).abs() < 0.05,
+            "{fx} {fy}"
+        );
+        for _ in 0..steps {
+            view.zoom_at(&scene, 1.25, at);
+        }
+        // ...and back at full size the view is where it started.
+        assert_eq!(view.zoom, 1.0);
+        assert!(
+            (view.origin.0 - start.0).abs() <= 2.0,
+            "{:?} {start:?}",
+            view.origin
+        );
+        assert!(
+            (view.origin.1 - start.1).abs() <= 2.0,
+            "{:?} {start:?}",
+            view.origin
+        );
+    }
+
+    #[test]
     fn the_note_typed_into_in_the_map_dims_its_other_paragraphs() {
         let (doc, root, _) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);

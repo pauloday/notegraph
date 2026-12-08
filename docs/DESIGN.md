@@ -553,7 +553,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     one-row paragraphs, with less text centred in it; and notes sit on a
     uniform
     grid of their cells (see *Moving notes*), rearranged on crossing
-    into it. Its text shrinks with the canvas, so nothing moves
+    into it. Crossing either way keeps the note nearest the pointer
+    where it was against the pointer, as a share of its frame, so
+    zooming out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
     while zooming within it, down to 4 logical pixels, which caps the zoom
     out; full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
