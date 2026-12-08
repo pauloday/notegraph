@@ -8,6 +8,7 @@ use crate::buffer::ParagraphKey;
 use crate::grid::Group;
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::settings::Wallpaper;
 
 /// One end of a link: a paragraph, named by its key so the link follows
 /// it through edits.
@@ -93,6 +94,21 @@ impl Document {
         let before = self.groups.len();
         self.groups.retain(|g| g.id != *id);
         self.groups.len() != before
+    }
+
+    /// Gives group `id` its own background, or the map's (`None`).
+    pub fn set_group_background(&mut self, id: &NodeId, background: Option<Wallpaper>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.background = background;
+        }
+    }
+
+    /// Names group `id` (`None` or blank: no name).
+    pub fn set_group_label(&mut self, id: &NodeId, label: Option<String>) {
+        let label = label.filter(|l| !l.trim().is_empty());
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.label = label;
+        }
     }
 
     pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
@@ -366,6 +382,18 @@ mod tests {
 
     fn pages(connections: &[Connection]) -> Vec<(&NodeId, usize)> {
         connections.iter().map(|c| (&c.page, c.line)).collect()
+    }
+
+    #[test]
+    fn a_blank_group_label_clears_it() {
+        let mut doc = Document::new();
+        let id = NodeId::from("g");
+        let cell = crate::grid::Cell { col: 0, row: 0 };
+        doc.add_group(Group::new(id.clone(), cell, cell));
+        doc.set_group_label(&id, Some("Plans".into()));
+        assert_eq!(doc.groups()[0].label.as_deref(), Some("Plans"));
+        doc.set_group_label(&id, Some("  ".into()));
+        assert_eq!(doc.groups()[0].label, None);
     }
 
     #[test]

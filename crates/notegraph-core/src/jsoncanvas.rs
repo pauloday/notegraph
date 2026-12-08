@@ -22,7 +22,11 @@
 //! cells, when the file has a `notegraph.grid` (otherwise they are kept
 //! as they are): written round their cells' notes with
 //! [`grid::GROUP_MARGIN`] to spare, before the notes so they lie under
-//! them, keeping their other fields (`label`, `background`, ...).
+//! them, with their `color` and `label` (the name shown above the box),
+//! keeping their other fields (`background`, ...). A
+//! group's `notegraphBackground` (string) is its own map background, a
+//! name `settings_bg` takes; the standard `background`, an image, is
+//! left alone.
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
@@ -40,7 +44,7 @@ use crate::grid::{self, Cell, Group};
 use crate::id::NodeId;
 use crate::page::Page;
 use crate::session::Session;
-use crate::settings::Values;
+use crate::settings::{Values, Wallpaper};
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 /// Width of every node the layout places, in canvas units.
@@ -59,7 +63,17 @@ const PAGE_FIELDS: [&str; 9] = [
     "id", "type", "x", "y", "width", "height", "text", "title", "color",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
-const GROUP_FIELDS: [&str; 7] = ["id", "type", "x", "y", "width", "height", "color"];
+const GROUP_FIELDS: [&str; 9] = [
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "color",
+    "label",
+    "notegraphBackground",
+];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
     "fromNode",
@@ -288,6 +302,12 @@ impl Canvas {
         if let Some(color) = &group.color {
             node.insert("color".into(), json!(color));
         }
+        if let Some(label) = &group.label {
+            node.insert("label".into(), json!(label));
+        }
+        if let Some(background) = group.background {
+            node.insert("notegraphBackground".into(), json!(background.name()));
+        }
         Value::Object(node)
     }
 
@@ -428,6 +448,14 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
         .get("color")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    group.label = fields
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    group.background = fields
+        .get("notegraphBackground")
+        .and_then(Value::as_str)
+        .and_then(Wallpaper::parse);
     let extra = fields
         .iter()
         .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
@@ -633,6 +661,8 @@ mod tests {
         doc.create_linked_page(&root, 1).unwrap();
         let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
         doc.set_group_color(&id, Some("4".into()));
+        doc.set_group_background(&id, Some(Wallpaper::Marble));
+        doc.set_group_label(&id, Some("Ideas".into()));
         let json = Canvas::new(doc).to_json();
         let mut value: Value = serde_json::from_str(&json).unwrap();
         let nodes = value["nodes"].as_array_mut().unwrap();
@@ -645,6 +675,9 @@ mod tests {
             (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 })
         );
         assert_eq!(group.color.as_deref(), Some("4"));
+        assert_eq!(group.background, Some(Wallpaper::Marble));
+        assert_eq!(group.label.as_deref(), Some("Ideas"));
+        assert_eq!(value["nodes"][0]["notegraphBackground"], "marble");
         let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
         assert_eq!(again["nodes"][0]["label"], "Ideas");
         assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);

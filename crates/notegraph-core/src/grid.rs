@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use crate::document::Document;
 use crate::id::NodeId;
 use crate::jsoncanvas::{tree_cells, Rect, COLUMN_GAP, ROW_GAP};
+use crate::settings::Wallpaper;
 
 /// A place on the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,6 +37,10 @@ pub struct Group {
     pub to: Cell,
     /// A JSON Canvas color, as notes and links have.
     pub color: Option<String>,
+    /// The background inside its box, if not the map's.
+    pub background: Option<Wallpaper>,
+    /// The name shown above its box, if any.
+    pub label: Option<String>,
 }
 
 impl Group {
@@ -52,6 +57,8 @@ impl Group {
                 row: a.row.max(b.row),
             },
             color: None,
+            background: None,
+            label: None,
         }
     }
 
