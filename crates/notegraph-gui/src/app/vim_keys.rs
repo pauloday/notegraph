@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use notegraph_core::vim::{self, Action, Pattern};
-use notegraph_core::Cursor;
+use notegraph_core::{Cursor, EditCommand, Motion};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
@@ -132,6 +132,13 @@ impl App {
 
     fn vim_action(&mut self, action: Action, now: Instant) {
         match action {
+            Action::Edit(EditCommand::Move(Motion::End)) => {
+                // G: the last line, halfway down the main panel.
+                self.edit(EditCommand::Move(Motion::End), now);
+                if self.focused_pane() == Some(Pane::Primary) {
+                    self.screen.centre_cursor = true;
+                }
+            }
             Action::Edit(command) => self.edit(command, now),
             Action::Copy => self.copy_selection(false, now),
             Action::Cut => self.copy_selection(true, now),

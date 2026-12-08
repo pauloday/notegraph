@@ -853,7 +853,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   `vim` module (`Vim::key`), which the app carries out with its own
   editing commands, clipboard and Escape:
   - normal mode: `h j k l`, `w b e`, `0 ^ $`, `gg G`, with a count
-    (`3w`); `i a I A o O` insert; `x X D C s`; `r` and a character to
+    (`3w`; in the main panel `G` also scrolls so the last line sits
+    halfway down); `i a I A o O` insert; `x X D C s`; `r` and a character to
     replace the one under the cursor (`3rx` three); `p P` put (after `yy` or
     `dd`, as a paragraph of its own below or above); `u` and Ctrl+R; `d`,
     `c`, `y` with a motion, or doubled for whole paragraphs; Esc is the

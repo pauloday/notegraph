@@ -1441,6 +1441,9 @@ pub struct Screen {
     /// Set after editing or moving the cursor: the next draw scrolls the
     /// focused editor so the cursor is visible.
     pub follow_cursor: bool,
+    /// Set by vim's `G`: the next draw scrolls the main panel so the
+    /// cursor's row is halfway down it.
+    pub centre_cursor: bool,
     /// A link whose section the next draw scrolls into view.
     pub reveal: Option<LinkId>,
     /// The pin links as last drawn: their width depends on the info font,
@@ -2609,10 +2612,16 @@ impl Screen {
             return;
         };
         let follow = scene.focus == Focus::Pane(pane) && self.follow_cursor;
+        let centre = pane == Pane::Primary && std::mem::take(&mut self.centre_cursor);
         let m = scene.metrics;
         let scroll = self.scrolls(pane).entry(page.id().clone()).or_default();
         if follow {
             *scroll = text.follow(*scroll, page.cursor(), frame.view, m);
+        }
+        if centre {
+            let (top, _) = text.cursor_position(page.cursor(), m);
+            let height = text.lines[page.cursor().line].metrics(m).line_height();
+            *scroll = top + height / 2.0 - frame.view / 2.0;
         }
         *scroll = match pane {
             Pane::Primary => scroll.clamp(0.0, text.height),
@@ -6219,6 +6228,17 @@ mod tests {
         render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(screen.scroll_of(Pane::Primary, &root) > 0.0);
         assert!(!screen.follow_cursor);
+        // Centred, as after vim's G: the last line halfway down, the
+        // panel scrolled past the end of the text.
+        screen.centre_cursor = true;
+        render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(!screen.centre_cursor);
+        let (frame, page, text) = screen.editor(&scene, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        let last = &text.lines[60];
+        let y = area.row_top(last, 0, &m) + last.metrics(&m).line_height() / 2.0;
+        let middle = frame.top + frame.view / 2.0;
+        assert!((y - middle).abs() <= 1.0, "{y} {middle}");
     }
 
     /// Times a map pan frame on a large document at 2560×1440, for each
