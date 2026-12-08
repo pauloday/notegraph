@@ -1987,7 +1987,7 @@ mod tests {
         let mut fonts = Fonts::load("", FONT_SIZE).unwrap();
         let m = Metrics::new(&mut fonts, 1.0);
         let settings = Settings::default();
-        let sizes = Some((settings.note_width, settings.note_height));
+        let sizes = Some((settings.note_width, Some(settings.note_height)));
         let mut menu = Menu::map(
             &ColorChoices::default(),
             None,

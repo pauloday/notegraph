@@ -116,9 +116,11 @@ impl App {
             .as_ref()
             .and_then(|id| self.file.document.page(id))
             .map(|p| p.title().to_owned());
-        // On the background it offers the notes' sizes.
-        let sizes = (page.is_none() && link.is_none())
-            .then_some((self.settings.note_width, self.settings.note_height));
+        // On the background it offers the notes' sizes; the overview has
+        // no use for their height.
+        let note_height = (!view.reflowed()).then_some(self.settings.note_height);
+        let sizes =
+            (page.is_none() && link.is_none()).then_some((self.settings.note_width, note_height));
         let menu = Menu::map(
             &colors,
             title.as_deref(),

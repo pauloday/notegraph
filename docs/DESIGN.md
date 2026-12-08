@@ -640,8 +640,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     color rows of the editor's menu for it, and on a note
     "Delete "title"…" (confirmed in a dialog over the map); on the
     background, a "Width:" row of six note widths (20, 25, 30, 40, 50,
-    60) and a "Height:" row of six greatest heights (50 to 100), the
-    current one in brackets: hovering one shows the map at that size
+    60) and a "Height:" row of six greatest heights (50 to 100; not in
+    the overview, where height has no effect), the current one in
+    brackets: hovering one shows the map at that size
     behind the menu, and choosing it sets the file's `note_width` or
     `note_height`; then "Background…", "Open…" (the file opens in the canvas view), "Help"
     and "Settings". "Background…" lists the backgrounds (see

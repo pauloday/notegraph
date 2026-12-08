@@ -324,13 +324,13 @@ impl Menu {
     /// The canvas view's menu: start a note, find one, recolor the note
     /// or label under the pointer, size the notes (given their current
     /// `sizes`, width and height in percent, when opened on the
-    /// background), open a file, pick the background or change the
+    /// background; no height in the overview, which ignores it), open a file, pick the background or change the
     /// settings.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
         delete: Option<&str>,
-        sizes: Option<(f32, f32)>,
+        sizes: Option<(f32, Option<f32>)>,
         x: f32,
         y: f32,
         width: f32,
@@ -361,11 +361,21 @@ impl Menu {
             entries.extend([delete_item(delete), Entry::Separator]);
         }
         if let Some((width, height)) = sizes {
-            entries.extend([
-                size_row("Width: ", width, &NOTE_WIDTHS, MenuAction::NoteWidth),
-                size_row("Height:", height, &NOTE_HEIGHTS, MenuAction::NoteHeight),
-                Entry::Separator,
-            ]);
+            entries.push(size_row(
+                "Width: ",
+                width,
+                &NOTE_WIDTHS,
+                MenuAction::NoteWidth,
+            ));
+            if let Some(height) = height {
+                entries.push(size_row(
+                    "Height:",
+                    height,
+                    &NOTE_HEIGHTS,
+                    MenuAction::NoteHeight,
+                ));
+            }
+            entries.push(Entry::Separator);
         }
         entries.extend([
             item("Background…", MenuAction::Background),
@@ -1356,7 +1366,16 @@ mod tests {
     fn the_map_background_menu_offers_six_note_widths_and_heights() {
         let m = metrics();
         let none = ColorChoices::default();
-        let menu = Menu::map(&none, None, Some((30.0, 80.0)), 0.0, 0.0, 800.0, 600.0, &m);
+        let menu = Menu::map(
+            &none,
+            None,
+            Some((30.0, Some(80.0))),
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
         let row = |label: &str| {
             let index = menu
                 .entries
@@ -1388,6 +1407,17 @@ mod tests {
             .filter_map(|i| on_note.action(i))
             .any(|a| matches!(a, MenuAction::NoteWidth(_) | MenuAction::NoteHeight(_)));
         assert!(!sizes, "only on the background");
+        let overview = Menu::map(&none, None, Some((30.0, None)), 0.0, 0.0, 800.0, 600.0, &m);
+        let actions: Vec<_> = (0..overview.commands().count())
+            .filter_map(|i| overview.action(i))
+            .collect();
+        assert!(actions.contains(&MenuAction::NoteWidth(30)));
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, MenuAction::NoteHeight(_))),
+            "no height row in the overview"
+        );
     }
 
     #[test]
