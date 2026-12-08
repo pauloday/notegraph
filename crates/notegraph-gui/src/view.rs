@@ -3879,7 +3879,7 @@ mod tests {
         assert_eq!((bar.track.y, bar.track.h), (node.rect.y, node.rect.h));
         assert_eq!(bar.thumb.bottom(), bar.track.bottom());
         let (w, h) = (scene.width as usize, scene.height as usize);
-        let mut draw = |note: Option<&NodeId>| {
+        let mut draw = |view: &GraphView, note: Option<&NodeId>| {
             let mut pixels = vec![0; w * h];
             let editing = Editing {
                 note,
@@ -3912,12 +3912,12 @@ mod tests {
             ..thumb
         };
         // The note's frame color: `border`, as it has none of its own.
-        let hidden = draw(None);
+        let hidden = draw(&view, None);
         assert!(
             !any_in(&hidden, scene.width, thumb, theme.border.0),
             "hidden"
         );
-        let shown = draw(Some(&root));
+        let shown = draw(&view, Some(&root));
         assert!(any_in(&shown, scene.width, thumb, theme.border.0), "thumb");
         assert!(
             !any_in(&shown, scene.width, above, theme.border.0),
@@ -3933,8 +3933,22 @@ mod tests {
             ..bar.thumb
         };
         assert!(
+            !any_in(&shown, scene.width, outside, theme.selection.0),
+            "the cursor's paragraph is not beside the thumb"
+        );
+        // Back at the top the thumb is beside the cursor's paragraph, the
+        // first: the dashes beside it are on the thumb's side.
+        view.scroll_note(&scene, &root, -1e6);
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        let shown = draw(&view, Some(&root));
+        let outside = Rect {
+            x: bar.thumb.right() - bw,
+            w: bw,
+            ..bar.thumb
+        };
+        assert!(
             any_in(&shown, scene.width, outside, theme.selection.0),
-            "the dashed frame runs round the thumb"
+            "dashed beside the cursor's paragraph"
         );
     }
 
@@ -4019,6 +4033,22 @@ mod tests {
         };
         assert!(any_in(&pixels, scene.width, edge, theme.selection.0));
         assert!(any_in(&pixels, scene.width, edge, theme.border.0));
+        // Only beside the cursor's paragraph, "body": not along the top,
+        // nor beside the title.
+        let top = Rect {
+            w: scene.width - frame.x,
+            h: 2.0 * bw,
+            ..frame
+        };
+        assert!(!any_in(&pixels, scene.width, top, theme.selection.0), "top");
+        let title = Rect {
+            h: m.line_height(),
+            ..edge
+        };
+        assert!(
+            !any_in(&pixels, scene.width, title, theme.selection.0),
+            "title"
+        );
         let within = Rect {
             x: frame.x + 2.0 * bw,
             y: frame.y + 2.0 * bw,

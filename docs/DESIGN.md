@@ -565,7 +565,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 80 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
+  `border`; frames and links are twice `border_width` thick. The
+  selected note's frame stays its color, but beside the paragraph
+  holding its cursor its left and right edges (the thumb's side, where
+  the scrollbar's thumb juts there) are dashed in `selection`. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
     into, when it is taller than it shows, it scrolls the note instead);
@@ -663,8 +666,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     moves its text: a 14-pixel-wide thumb in the frame color jutting
     from the note's right edge into the empty space beside it, with no
     track or tray drawn, travelling up and down that strip as the note
-    scrolls. Note and thumb are one shape: no border runs between them,
-    and the dashed selection frame runs round both. The thumb is part
+    scrolls. Note and thumb are one shape: no border runs between them.
+    The thumb is part
     of the note's edge, so a link whose end is beside it leaves from
     the thumb's side instead, moving out and back as the thumb passes.
     Dragging the thumb scrolls the note; a click in the strip above or

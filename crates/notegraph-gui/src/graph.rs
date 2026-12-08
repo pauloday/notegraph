@@ -949,10 +949,6 @@ impl GraphView {
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
             rect.fill(canvas, frame);
-            if edited {
-                let r = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-                canvas.dashed_rect(r, bw as i32, dash as i32, theme.selection.0, frame);
-            }
             let inner = Rect {
                 x: rect.x + bw,
                 y: rect.y + bw,
@@ -973,14 +969,16 @@ impl GraphView {
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
-            if let Some(bar) = edited.then(|| self.bar_of(scene, node)).flatten() {
-                draw_jut(
-                    canvas,
-                    &rect,
-                    &bar.thumb,
-                    (bw, dash),
-                    (theme.selection.0, frame),
-                );
+            if edited {
+                let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
+                if let Some(thumb) = &thumb {
+                    draw_jut(canvas, &rect, thumb, bw, frame);
+                }
+                let band = paragraph_band(&area, page.cursor().line, &rect);
+                if let Some(band) = band {
+                    let marks = (bw, dash, theme.selection.0);
+                    draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
+                }
             }
         }
         let labelled = edges
@@ -1221,26 +1219,68 @@ impl Label {
 /// its ends, centred on the curve, then moved up or down as little as
 /// needed should it still touch a note.
 /// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
-/// color: the two are one shape, the thumb's top, right and bottom sides
-/// dashed on with the note's frame and the note's edge beside it filled
-/// in, so no border runs between them.
-fn draw_jut(
+/// color: the two are one shape, the note's edge beside the thumb filled
+/// in so no border runs between them.
+fn draw_jut(canvas: &mut Canvas, note: &Rect, thumb: &Rect, bw: f32, frame: Rgb) {
+    thumb.fill(canvas, frame);
+    let x = (note.right() - bw) as i32;
+    canvas.fill_rect(x, thumb.y as i32, bw as i32, thumb.h as i32, frame);
+}
+
+/// Screen rows from `top` to `bottom` taken by paragraph `line` as laid
+/// out in `area`, within the note's `frame`: the title's from the top of
+/// the frame. `None` if it is not shown.
+fn paragraph_band(area: &TextArea, line: usize, frame: &Rect) -> Option<(f32, f32)> {
+    let bands = paragraph_bands(area);
+    let (top, bottom) = match bands.iter().find(|(l, _, _)| *l == line) {
+        Some(&(_, top, bottom)) => (top, bottom),
+        None => {
+            let first = area.layout.lines.iter().find(|l| l.bottom > l.top)?;
+            if first.line != line {
+                return None;
+            }
+            let bottom = bands
+                .first()
+                .map_or(area.origin + area.layout.height, |b| b.1);
+            (frame.y, bottom)
+        }
+    };
+    let (top, bottom) = (top.max(frame.y), bottom.min(frame.bottom()));
+    (bottom > top).then_some((top, bottom))
+}
+
+/// Dashes the selected note's edges, in `on`, beside the paragraph from
+/// `top` to `bottom`: its left edge, and its right edge, or the side of
+/// the scrollbar `thumb` where that juts from it.
+fn draw_focus_marks(
     canvas: &mut Canvas,
     note: &Rect,
-    thumb: &Rect,
-    (bw, dash): (f32, f32),
-    (on, frame): (Rgb, Rgb),
+    thumb: Option<&Rect>,
+    (top, bottom): (f32, f32),
+    (bw, dash, on): (f32, f32, Rgb),
 ) {
-    thumb.fill(canvas, frame);
     let (t, dash) = (bw as i32, dash as i32);
-    let (x0, x1) = ((note.right() - bw) as i32, thumb.right() as i32);
-    let (y0, y1) = (thumb.y as i32, thumb.bottom() as i32);
-    // The note's edge beside the thumb, between the thumb's own top and
-    // bottom sides, is inside the shape.
-    canvas.fill_rect(x0, y0 + t, t, y1 - y0 - 2 * t, frame);
-    canvas.dashed_hline(x0, x1, y0, t, dash, on);
-    canvas.dashed_hline(x0, x1, y1 - t, t, dash, on);
-    canvas.dashed_vline(x1 - t, y0, y1, t, dash, on);
+    let vline = |canvas: &mut Canvas, x: f32, y0: f32, y1: f32| {
+        if y1 > y0 {
+            canvas.dashed_vline(x as i32, y0 as i32, y1 as i32, t, dash, on);
+        }
+    };
+    vline(canvas, note.x, top, bottom);
+    let right = note.right() - bw;
+    match thumb {
+        Some(thumb) => {
+            // The thumb's side beside it, the note's edge above and below.
+            vline(canvas, right, top, bottom.min(thumb.y));
+            vline(
+                canvas,
+                thumb.right() - bw,
+                top.max(thumb.y),
+                bottom.min(thumb.bottom()),
+            );
+            vline(canvas, right, top.max(thumb.bottom()), bottom);
+        }
+        None => vline(canvas, right, top, bottom),
+    }
 }
 
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
