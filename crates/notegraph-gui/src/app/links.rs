@@ -320,7 +320,7 @@ impl App {
                     Purpose::Link(from) => self.link_whole(from, &page, now),
                     Purpose::Centre => {
                         let scene = self.scene();
-                        if let Some(mut view) = self.map {
+                        if let Some(mut view) = self.map.clone() {
                             view.centre_on(&scene, &page);
                             self.map = Some(view);
                         }

@@ -3247,7 +3247,7 @@ mod tests {
             let nodes = view.nodes(&scene);
             let (a, c) = (nodes[0].rect, nodes[1].rect);
             // Not in the overview, nothing is dropped.
-            let mut closer = view;
+            let mut closer = view.clone();
             closer.zoom = 0.9;
             assert_eq!(closer.drop_cell(&scene, &alone, (0.0, 0.0)), None);
             // Dragged most of the way onto the child.
@@ -3673,44 +3673,105 @@ mod tests {
     }
 
     #[test]
-    fn typing_on_the_map_pans_to_keep_the_cursor_off_the_bottom() {
+    fn tall_notes_on_the_map_scroll_within_most_of_the_window() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let (mut doc, root, _) = linked_document(&refs);
+        let (mut doc, root, child) = linked_document(&refs);
         let ws = workspace(&doc, &root);
         let m = test_metrics();
         let theme = Theme::default();
-        let view = {
-            let scene = scene(&doc, &ws, &m, &theme);
-            GraphView::new(&scene)
-        };
-        let cursor_y = |doc: &Document, view: &GraphView| {
+        let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
+        let node = |doc: &Document, view: &GraphView, id: &NodeId| {
             let scene = scene(doc, &ws, &m, &theme);
-            let node = view.nodes(&scene).into_iter().next().unwrap();
-            let tm = view.text_metrics(&scene);
-            let cursor = doc.page(&root).unwrap().cursor();
-            node.text_top(&tm) + node.text.cursor_position(cursor, &tm).0
+            view.nodes(&scene)
+                .into_iter()
+                .find(|n| &n.page == id)
+                .unwrap()
         };
+        // At most 80% of the window tall; the rest scrolls.
+        let tall = node(&doc, &view, &root);
+        let height = scene(&doc, &ws, &m, &theme).height;
+        assert!(tall.rect.h <= 0.8 * height, "{}", tall.rect.h);
+        assert!(tall.range > 0.0);
+        assert_eq!(tall.top, 0.0);
+        assert_eq!(node(&doc, &view, &child).range, 0.0, "short notes whole");
+        {
+            let scene = scene(&doc, &ws, &m, &theme);
+            assert!(view.scroll_note(&scene, &root, 100.0));
+            assert!(
+                !view.scroll_note(&scene, &child, 100.0),
+                "nothing to scroll"
+            );
+        }
+        assert_eq!(node(&doc, &view, &root).top, -100.0);
+        {
+            let scene = scene(&doc, &ws, &m, &theme);
+            view.scroll_note(&scene, &root, 1e6);
+        }
+        let end = node(&doc, &view, &root);
+        assert_eq!(-end.top, end.range, "no further than its end");
+
+        // Typing scrolls the note, not the canvas, to keep the cursor in it.
+        let origin = view.origin;
         let page = doc.page_mut(&root).unwrap();
-        page.set_cursor(Cursor { line: 30, col: 0 });
-        let mut moved = view;
-        let scene_ = scene(&doc, &ws, &m, &theme);
-        assert!(cursor_y(&doc, &view) > scene_.height, "below the window");
-        moved.follow_cursor(&scene_, &root);
-        let y = cursor_y(&doc, &moved);
-        let row = m.line_height;
-        assert!(y + row <= scene_.height - 2.0 * row, "{y}");
-        assert!(y + row >= scene_.height - 4.0 * row, "the least pan: {y}");
-        // Already in view, nothing moves.
-        let mut still = moved;
-        still.follow_cursor(&scene_, &root);
-        assert_eq!(still.origin, moved.origin);
-        // The overview is not typed into: it never follows.
-        let mut overview = view;
+        page.set_cursor(Cursor { line: 2, col: 0 });
+        view.follow_cursor(&scene(&doc, &ws, &m, &theme), &root);
+        assert_eq!(view.origin, origin, "no panning");
+        let n = node(&doc, &view, &root);
+        let tm = view.text_metrics(&scene(&doc, &ws, &m, &theme));
+        let cursor = doc.page(&root).unwrap().cursor();
+        let y = n.text_top(&tm) + n.text.cursor_position(cursor, &tm).0;
+        assert!(y >= n.rect.y && y + m.line_height <= n.rect.bottom(), "{y}");
+
+        // In the overview notes do not scroll.
+        let mut overview = view.clone();
         overview.zoom = OVERVIEW_ZOOM * 0.8;
-        let before = overview.origin;
-        overview.follow_cursor(&scene_, &root);
-        assert_eq!(overview.origin, before);
+        let scene = scene(&doc, &ws, &m, &theme);
+        assert!(!overview.scroll_note(&scene, &root, 10.0));
+    }
+
+    #[test]
+    fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let node = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap();
+        // The right padding, inside the frame.
+        // Inside the frame, twice the border thick.
+        let frame = 2.0 * border_width(&m);
+        let track = Rect {
+            x: node.rect.right() - m.px(12.0),
+            w: m.px(12.0) - frame,
+            y: node.rect.y + frame,
+            h: node.rect.h - 2.0 * frame,
+        };
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut thumb = |note: Option<&NodeId>| {
+            let mut pixels = vec![0; w * h];
+            let editing = Editing {
+                note,
+                ..Editing::default()
+            };
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            any_in(&pixels, scene.width, track, theme.border.0)
+        };
+        assert!(!thumb(None), "hidden");
+        assert!(thumb(Some(&root)), "shown while selected");
     }
 
     #[test]

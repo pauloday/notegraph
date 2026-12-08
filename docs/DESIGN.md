@@ -544,8 +544,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
-    into, above the overview, it scrolls the canvas up and down
-    instead); dragging the background
+    into, when it is taller than it shows, it scrolls the note instead);
+    dragging the background
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
@@ -619,11 +619,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
     dashed in `selection` between its own color meanwhile. Dragging
-    selects and Shift+click extends. The wheel over that note scrolls
-    the canvas like a page; over the background it still zooms. As
-    typing or moving the cursor brings it within three rows of the
-    window's top or bottom, the canvas pans the least needed to keep it
-    there.
+    selects and Shift+click extends.
+  - *Tall notes.* At full size a note is at most 80% of the window's
+    height (a tenth left free above and below), and is placed by that
+    capped height; the rest of its text scrolls inside its frame. Each
+    note keeps how far it is scrolled. The wheel over the note typed
+    into scrolls it; typing or moving its cursor scrolls it the least
+    needed to keep the cursor's row in it (the canvas never pans by
+    itself). Its scrollbar, a thumb in `border` in the padding at the
+    right of its frame, shows only while it is selected, so its text
+    never moves when it is. Links to a paragraph scrolled out of sight
+    meet the note's top or bottom edge. The overview never scrolls.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
     in the overview). Esc stops typing. In the overview the selected

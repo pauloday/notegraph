@@ -55,8 +55,9 @@ file, created if missing), by default
   to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
   overview (titles and their first lines) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement) (over the note you're typing in, the wheel
-  scrolls); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
+  file keeps the arrangement). Notes are at most 80% of the window tall;
+  longer ones scroll (the wheel over the note you're typing in scrolls it,
+  and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
   edit it in the main panel. Right-click the background for your recent
   notes. Hovering a color in a right-click menu previews it.

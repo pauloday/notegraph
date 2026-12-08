@@ -17,13 +17,13 @@ use std::collections::HashMap;
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::settings::Wallpaper;
-use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
+use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color,
-    truncate, Fonts, Metrics, Rect, Scene, DASH, LABEL_MAX_COLUMNS, PADDING,
+    truncate, Fonts, Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -37,9 +37,9 @@ const NODE_WIDTH: i64 = 560;
 /// Space between a note's frame and its text, in logical pixels.
 const NODE_PAD: f32 = 12.0;
 
-/// How many rows from the window's edge the cursor of the note typed
-/// into is kept, panning the canvas as it nears it.
-const FOLLOW_ROWS: f32 = 3.0;
+/// The most of the window's height a note takes at full size: the rest,
+/// a tenth above and below, is left free. Taller notes scroll.
+const NOTE_MAX_SHARE: f32 = 0.8;
 
 /// How much of a note, across and down, panning keeps in the window...
 const MIN_VISIBLE: f32 = 0.1;
@@ -104,8 +104,12 @@ pub struct Node {
     /// plus the padding, and `top` lower.
     pub text: TextLayout,
     /// How far below the padding the text starts: in the overview, half
-    /// the room it leaves, so it is centred.
+    /// the room it leaves, so it is centred; above it, as far up as the
+    /// note is scrolled (negative).
     pub top: f32,
+    /// How far the note can scroll, on screen: how much taller its text
+    /// is than its frame shows. 0 for a note shown whole.
+    pub range: f32,
 }
 
 impl Node {
@@ -174,7 +178,7 @@ pub enum MapHit {
 }
 
 /// Where the canvas view is looking.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GraphView {
     /// Screen position of the canvas origin, in physical pixels.
     pub origin: (f32, f32),
@@ -182,6 +186,8 @@ pub struct GraphView {
     pub zoom: f32,
     /// Picks the background's pattern, new each time the map opens.
     pub seed: u64,
+    /// How far each scrolled note is scrolled, in canvas units.
+    pub scroll: HashMap<NodeId, f32>,
 }
 
 impl GraphView {
@@ -191,6 +197,7 @@ impl GraphView {
             origin: (0.0, 0.0),
             zoom: 1.0,
             seed: fresh_seed(),
+            scroll: HashMap::new(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -262,9 +269,9 @@ impl GraphView {
         self.origin = (self.origin.0.round(), self.origin.1.round());
     }
 
-    /// Pans the least needed to keep the cursor in `note` at least
-    /// [`FOLLOW_ROWS`] rows inside the window's top and bottom, as typing
-    /// moves it. Nothing in the overview, where notes are not typed into.
+    /// Scrolls `note`, if it is taller than shown, the least needed to
+    /// show the row holding its cursor. Nothing in the overview, where
+    /// notes are not typed into.
     pub fn follow_cursor(&mut self, scene: &Scene, note: &NodeId) {
         if self.reflowed() {
             return;
@@ -275,21 +282,48 @@ impl GraphView {
         ) else {
             return;
         };
+        if node.range <= 0.0 {
+            return;
+        }
         let m = self.text_metrics(scene);
         let cursor = page.cursor();
         let (top, _) = node.text.cursor_position(cursor, &m);
         let height = node.text.lines[cursor.line].metrics(&m).line_height();
-        let y = node.text_top(&m) + top;
-        // No more than half the window, so a short one still follows.
-        let margin = (FOLLOW_ROWS * height).min((scene.height - height).max(0.0) / 2.0);
-        let dy = if y + height > scene.height - margin {
-            scene.height - margin - (y + height)
-        } else if y < margin {
-            margin - y
+        let pad = m.px(NODE_PAD);
+        let scroll = -node.top;
+        let view = node.rect.h - 2.0 * pad;
+        let to = if top < scroll {
+            top
+        } else if top + height > scroll + view {
+            top + height - view
         } else {
             return;
         };
-        self.pan(scene, 0.0, dy);
+        self.scroll_note_to(scene, &node, to);
+    }
+
+    /// Scrolls `note` by `dy` screen pixels, if it is taller than shown.
+    /// Whether it is.
+    pub fn scroll_note(&mut self, scene: &Scene, note: &NodeId, dy: f32) -> bool {
+        if self.reflowed() {
+            return false;
+        }
+        let Some(node) = self.nodes(scene).into_iter().find(|n| &n.page == note) else {
+            return false;
+        };
+        if node.range <= 0.0 {
+            return false;
+        }
+        self.scroll_note_to(scene, &node, -node.top + dy);
+        true
+    }
+
+    /// Sets how far `node` is scrolled to `to` screen pixels, within its
+    /// range.
+    fn scroll_note_to(&mut self, scene: &Scene, node: &Node, to: f32) {
+        let scale = unit(scene.metrics) * self.zoom;
+        let to = to.clamp(0.0, node.range);
+        self.scroll.insert(node.page.clone(), to / scale);
     }
 
     /// Scales the canvas by `factor` about the screen point `at`, within
@@ -378,13 +412,19 @@ impl GraphView {
                 let place = places.get(page.id())?;
                 let text = texts.remove(page.id())?;
                 let h = text.height + 2.0 * pad;
-                // A title taller than its place is cut off rather than
-                // reach the note below.
                 let slot = (slots[page.id()] as f32 * scale).floor();
-                let (h, top) = match stage {
-                    Stage::Full => (h, 0.0),
+                let (h, top, range) = match stage {
+                    // At most its slot, which is at most most of the
+                    // window; the rest scrolls.
+                    Stage::Full => {
+                        let shown = h.min(slot.max(1.0));
+                        let range = (h - shown).max(0.0);
+                        let scrolled = self.scroll.get(page.id()).copied().unwrap_or(0.0);
+                        let scrolled = (scrolled * scale).clamp(0.0, range).round();
+                        (shown, -scrolled, range)
+                    }
                     // Every note alike, its text centred.
-                    Stage::Overview => (slot, ((slot - h) / 2.0).max(0.0).round()),
+                    Stage::Overview => (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0),
                 };
                 Some(Node {
                     page: page.id().clone(),
@@ -396,6 +436,7 @@ impl GraphView {
                     },
                     text,
                     top,
+                    range,
                 })
             })
             .collect()
@@ -773,6 +814,9 @@ impl GraphView {
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
+            if edited && node.range > 0.0 {
+                draw_note_scrollbar(canvas, theme, node, &inner, pad - bw, &tm);
+            }
         }
         let labelled = edges
             .iter()
@@ -843,9 +887,18 @@ fn full_heights<'a>(
                 Some(&h) if zoom == 1.0 => h,
                 _ => page_layout(page, columns, m).height + 2.0 * pad,
             };
-            (page.id(), (h / unit).ceil() as i64)
+            let h = ((h / unit).ceil() as i64).min(max_note_height(scene));
+            (page.id(), h)
         })
         .collect()
+}
+
+/// The tallest a note is at full size, in canvas units: a share
+/// [`NOTE_MAX_SHARE`] of the window, at least a row's worth.
+fn max_note_height(scene: &Scene) -> i64 {
+    let m = scene.metrics;
+    let least = m.line_height() + 2.0 * m.px(NODE_PAD);
+    ((scene.height * NOTE_MAX_SHARE).max(least) / unit(m)).floor() as i64
 }
 
 /// Each note's height in the overview, in canvas units, all alike: a
@@ -958,10 +1011,33 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
         .unwrap_or(&lines[0]);
     let half = shown.metrics(m).line_height() / 2.0;
     let y = node.text_top(m) + shown.top + half;
-    // Within the note, should its text be cut off.
-    let y = y.min(node.rect.y + node.rect.h - half);
+    // Within the note, should its text be cut off or scrolled past.
+    let y = y
+        .min(node.rect.y + node.rect.h - half)
+        .max(node.rect.y + half);
     // On a pixel centre; see draw_curve.
     y.floor() + 0.5
+}
+
+/// The scrollbar of a note taller than it shows, in the padding at the
+/// right of its frame's inside `inner`, `width` wide, so its text keeps
+/// its place whether the bar shows or not.
+fn draw_note_scrollbar(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    node: &Node,
+    inner: &Rect,
+    width: f32,
+    m: &Metrics,
+) {
+    let width = width.max(2.0).round();
+    let track = Rect {
+        x: inner.right() - width,
+        w: width,
+        ..*inner
+    };
+    let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, m);
+    bar.thumb.fill(canvas, theme.border.0);
 }
 
 /// The box a link's label is drawn in, centred on the middle of its
@@ -1222,6 +1298,7 @@ mod tests {
             origin: (0.0, 0.0),
             zoom: 1.0,
             seed,
+            scroll: HashMap::new(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());

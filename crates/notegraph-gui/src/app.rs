@@ -516,8 +516,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// On the map, pans to keep the cursor of the note typed into away
-    /// from the window's edges.
+    /// On the map, scrolls the note typed into, if it is taller than it
+    /// shows, to keep its cursor in sight.
     fn follow_map_cursor(&mut self) {
         let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
             return;
@@ -525,7 +525,7 @@ impl App {
         if self.label.is_some() {
             return;
         }
-        let mut view = *view;
+        let mut view = view.clone();
         view.follow_cursor(&self.scene(), note);
         self.mode = Mode::Graph(view);
     }
@@ -787,7 +787,7 @@ impl App {
             Some(Target::Pan(x0, y0)) => {
                 let (x, y) = self.pointer_xy();
                 if let Mode::Graph(view) = &self.mode {
-                    let mut view = *view;
+                    let mut view = view.clone();
                     view.pan(&self.scene(), x - x0, y - y0);
                     self.mode = Mode::Graph(view);
                     self.drag = Some(Target::Pan(x, y));
@@ -815,7 +815,7 @@ impl App {
         else {
             return;
         };
-        let mut view = *view;
+        let mut view = view.clone();
         let cell = view.drop_cell(&self.scene(), &id, offset);
         self.drag = None;
         let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
@@ -1299,16 +1299,16 @@ impl App {
             MouseScrollDelta::PixelDelta(pos) => (-pos.x as f32, -pos.y as f32),
         };
         if let Mode::Graph(view) = &self.mode {
-            let mut view = *view;
+            let mut view = view.clone();
             let (x, y) = self.pointer_xy();
-            // In the overview notes are not typed into: it only zooms.
-            let over_note = self.map_note.is_some()
-                && !view.reflowed()
-                && view.note_at(&self.scene(), x, y).as_ref() == self.map_note.as_ref();
-            if over_note {
-                // Over the note being typed into, the wheel moves the canvas
-                // like a page.
-                view.pan(&self.scene(), -dx, -dy);
+            let scene = self.scene();
+            // Over the note being typed into, taller than it shows, the
+            // wheel scrolls its text.
+            let scrolled = self.map_note.as_ref().is_some_and(|note| {
+                view.note_at(&scene, x, y).as_ref() == Some(note)
+                    && view.scroll_note(&scene, note, dy)
+            });
+            if scrolled {
                 self.mode = Mode::Graph(view);
                 self.request_redraw();
                 return;
@@ -1415,7 +1415,7 @@ impl App {
             // Any click closes the help.
             Mode::Help(_) => {}
             Mode::Graph(view) => {
-                self.mode = Mode::Graph(view);
+                self.mode = Mode::Graph(view.clone());
                 self.map_click(&view, x, y, now);
             }
         }
@@ -1490,7 +1490,7 @@ impl App {
             }
             Mode::Graph(view) => {
                 // Esc stops typing first, then leaves the canvas.
-                self.mode = Mode::Graph(view);
+                self.mode = Mode::Graph(view.clone());
                 if self.label.is_some() {
                     if escape {
                         self.leave_label();
