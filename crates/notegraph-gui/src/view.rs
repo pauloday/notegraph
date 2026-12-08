@@ -3739,21 +3739,21 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
-        let node = view
-            .nodes(&scene)
-            .into_iter()
-            .find(|n| n.page == root)
-            .unwrap();
-        // The right padding, inside the frame.
-        // Inside the frame, twice the border thick.
-        let frame = 2.0 * border_width(&m);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("background"),
+        );
+        let mut view = GraphView::new(&scene);
+        // Scrolled to its end, the thumb is at the bottom, clear of links.
+        view.scroll_note(&scene, &root, 1e6);
+        let nodes = view.nodes(&scene);
+        let node = nodes.iter().find(|n| n.page == root).unwrap();
+        // Just right of the note, beside its last quarter.
         let track = Rect {
-            x: node.rect.right() - m.px(12.0),
-            w: m.px(12.0) - frame,
-            y: node.rect.y + frame,
-            h: node.rect.h - 2.0 * frame,
+            x: node.rect.right(),
+            w: 2.0,
+            y: node.rect.y + node.rect.h * 0.75,
+            h: node.rect.h * 0.25,
         };
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut thumb = |note: Option<&NodeId>| {
@@ -3768,6 +3768,7 @@ mod tests {
                 &scene,
                 &editing,
             );
+            // The note's frame color: `border`, as it has none of its own.
             any_in(&pixels, scene.width, track, theme.border.0)
         };
         assert!(!thumb(None), "hidden");

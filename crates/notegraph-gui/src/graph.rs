@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::settings::Wallpaper;
-use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
+use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
@@ -815,7 +815,7 @@ impl GraphView {
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
             if edited && node.range > 0.0 {
-                draw_note_scrollbar(canvas, theme, node, &inner, pad - bw, &tm);
+                draw_note_scrollbar(canvas, node, frame, pad - bw, &tm);
             }
         }
         let labelled = edges
@@ -1019,25 +1019,18 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
     y.floor() + 0.5
 }
 
-/// The scrollbar of a note taller than it shows, in the padding at the
-/// right of its frame's inside `inner`, `width` wide, so its text keeps
-/// its place whether the bar shows or not.
-fn draw_note_scrollbar(
-    canvas: &mut Canvas,
-    theme: &Theme,
-    node: &Node,
-    inner: &Rect,
-    width: f32,
-    m: &Metrics,
-) {
+/// The scrollbar of a note taller than it shows: a thumb `width` wide in
+/// the note's frame `color`, sticking out from its right edge, so the
+/// note's text keeps its place whether the bar shows or not.
+fn draw_note_scrollbar(canvas: &mut Canvas, node: &Node, color: Rgb, width: f32, m: &Metrics) {
     let width = width.max(2.0).round();
     let track = Rect {
-        x: inner.right() - width,
+        x: node.rect.right(),
         w: width,
-        ..*inner
+        ..node.rect
     };
     let bar = Scrollbar::new(track, -node.top, node.range, node.rect.h, m);
-    bar.thumb.fill(canvas, theme.border.0);
+    bar.thumb.fill(canvas, color);
 }
 
 /// The box a link's label is drawn in, centred on the middle of its
