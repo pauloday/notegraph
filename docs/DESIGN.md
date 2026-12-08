@@ -361,9 +361,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     link that opens a small dialog of toggles with a sample link. A family
     without an italic face gets slanted glyphs instead.
   - `dim_others` (`true` or `false`, default `true`): dim the paragraphs
-    other than the cursor's in the panel being typed in only (the main
-    note, or an expanded section); other panels, collapsed sections and
-    the map are never dimmed. A true/false setting is not typed:
+    other than the cursor's in the text being typed in only (the main
+    note, an expanded section, or the note typed into on the map), and
+    only while the cursor blinks, that is while the window has the
+    keyboard; other panels and collapsed sections are never dimmed. A true/false setting is not typed:
     its value is drawn as a link and a click anywhere on its line switches
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
@@ -543,7 +544,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
-    into, it scrolls the canvas up and down instead); dragging the background
+    into, above the overview, it scrolls the canvas up and down
+    instead); dragging the background
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
@@ -616,7 +618,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the main note, the one Esc returns to, and its frame is
     dashed in `selection` between its own color meanwhile. Dragging
     selects and Shift+click extends. The wheel over that note scrolls
-    the canvas like a page; over the background it still zooms.
+    the canvas like a page; over the background it still zooms. As
+    typing or moving the cursor brings it within three rows of the
+    window's top or bottom, the canvas pans the least needed to keep it
+    there.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
     in the overview). Esc stops typing. In the overview the selected
