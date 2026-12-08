@@ -52,7 +52,7 @@ pub const NODE_WIDTH: i64 = 400;
 /// Space between columns of nodes, in canvas units.
 pub const COLUMN_GAP: i64 = 240;
 /// Space between nodes one above another, in canvas units.
-pub const ROW_GAP: i64 = 80;
+pub const ROW_GAP: i64 = 120;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
@@ -682,6 +682,23 @@ mod tests {
         assert_eq!(again["nodes"][0]["label"], "Ideas");
         assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);
         assert_eq!(again["nodes"][0]["height"], value["nodes"][0]["height"]);
+    }
+
+    #[test]
+    fn groups_saved_with_the_old_row_gap_keep_their_cells() {
+        // Rows were 80 apart and groups had 20 to spare above and below:
+        // a group round cells (0, 0) to (1, 1) of 60-tall notes.
+        let json = r#"{"nodes":[
+            {"id":"g","type":"group","x":-60,"y":-20,"width":1160,"height":240},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"title":"A","text":""},
+            {"id":"b","type":"text","x":640,"y":140,"width":400,"height":60,"title":"B","text":""}],
+            "edges":[],"notegraph":{"grid":{"width":640,"height":140}}}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let group = &canvas.document.groups()[0];
+        assert_eq!(
+            (group.from, group.to),
+            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 })
+        );
     }
 
     #[test]

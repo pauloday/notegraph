@@ -26,8 +26,10 @@ pub struct Cell {
 }
 
 /// Margins a group's box leaves round its cells, across and down, in
-/// canvas units: a quarter of the gaps between notes.
-pub const GROUP_MARGIN: (i64, i64) = (COLUMN_GAP / 4, ROW_GAP / 4);
+/// canvas units: a quarter of the gap between columns, and a third of
+/// the gap between rows, leaving a third between the boxes of groups in
+/// rows one above the other (where the lower one's name sits).
+pub const GROUP_MARGIN: (i64, i64) = (COLUMN_GAP / 4, ROW_GAP / 3);
 
 /// A box drawn round the cells from `from` to `to`, both included.
 #[derive(Debug, Clone, PartialEq, Eq)]
