@@ -22,9 +22,9 @@ use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer};
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, heading_size, page_layout, paragraph_link_color,
-    summary_layout, truncate, Fonts, Metrics, Rect, Scene, Summary, DASH, LABEL_MAX_COLUMNS,
-    PADDING,
+    border_width, draw_chars, draw_page, heading_size, overview_layout, page_layout,
+    paragraph_link_color, summary_layout, truncate, Fonts, Metrics, Rect, Scene, Summary, DASH,
+    LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -70,6 +70,9 @@ const COMPACT_HEIGHT: f32 = 0.25;
 /// How much larger than in a summary compact notes and the overview draw
 /// titles.
 const OVERVIEW_EMPHASIS: f32 = 1.25;
+
+/// Rows of a note's body the overview shows, under its title.
+const OVERVIEW_ROWS: usize = 3;
 
 /// The smallest text the canvas view zooms out to, in logical pixels.
 const MIN_FONT_SIZE: f32 = 4.0;
@@ -119,8 +122,18 @@ pub struct Node {
     /// The note's frame on screen.
     pub rect: Rect,
     /// The text shown in it, laid out from the frame's top left corner
-    /// plus the padding.
+    /// plus the padding, and `top` lower.
     pub text: TextLayout,
+    /// How far below the padding the text starts: in the overview, half
+    /// the room it leaves, so it is centred.
+    pub top: f32,
+}
+
+impl Node {
+    /// The screen height of the text's top.
+    pub fn text_top(&self, m: &Metrics) -> f32 {
+        self.rect.y + m.px(NODE_PAD) + self.top
+    }
 }
 
 /// A link drawn between two notes: a curve leaving each end sideways.
@@ -312,8 +325,11 @@ impl GraphView {
             let texts = pages
                 .map(|page| {
                     let room = slots[page.id()] as f32 * scale - 2.0 * pad;
-                    let summary = self.summary(scene, stage);
-                    (page.id(), fitted(page, columns, summary, room, m))
+                    let text = match stage {
+                        Stage::Overview => overview_layout(page, columns, OVERVIEW_ROWS, m),
+                        _ => fitted(page, columns, self.summary(scene, stage), room, m),
+                    };
+                    (page.id(), text)
                 })
                 .collect();
             (texts, slots)
@@ -335,9 +351,12 @@ impl GraphView {
                 let h = text.height + 2.0 * pad;
                 // A title taller than its place is cut off rather than
                 // reach the note below.
-                let h = match stage {
-                    Stage::Full | Stage::Overview => h,
-                    _ => h.min((slots[page.id()] as f32 * scale).floor()),
+                let slot = (slots[page.id()] as f32 * scale).floor();
+                let (h, top) = match stage {
+                    Stage::Full => (h, 0.0),
+                    // Every note alike, its text centred.
+                    Stage::Overview => (slot, ((slot - h) / 2.0).max(0.0).round()),
+                    _ => (h.min(slot), 0.0),
                 };
                 Some(Node {
                     page: page.id().clone(),
@@ -348,6 +367,7 @@ impl GraphView {
                         h,
                     },
                     text,
+                    top,
                 })
             })
             .collect()
@@ -451,6 +471,47 @@ impl GraphView {
         }
     }
 
+    /// The overview's grid while `moving` (a note and how far it has been
+    /// dragged): every cell in `window` outlined in `dim` dashes, the one the
+    /// note would drop into in the selection.
+    fn draw_grid(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        nodes: &[Node],
+        moving: (&NodeId, (f32, f32)),
+        window: &Rect,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let Some(size) = nodes.first().map(|n| (n.rect.w, n.rect.h)) else {
+            return;
+        };
+        let scale = unit(m) * self.zoom;
+        let pitch_x = (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        let pitch_y = size.1 + ROW_GAP as f32 * scale;
+        let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor().max(0.0) as i64;
+        let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
+        let target = self.drop_cell(scene, moving.0, moving.1);
+        // As thick as the notes' frames, in `dim`, to show on any
+        // background.
+        let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
+        for row in first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h) {
+            for col in first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w) {
+                let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
+                let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
+                let (w, h) = (size.0 as i32, size.1 as i32);
+                if target == Some(Cell { col, row }) {
+                    canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
+                    continue;
+                }
+                canvas.dashed_hline(x, x + w, y, bw, dash, theme.dim.0);
+                canvas.dashed_hline(x, x + w, y + h - bw, bw, dash, theme.dim.0);
+                canvas.dashed_vline(x, y, y + h, bw, dash, theme.dim.0);
+                canvas.dashed_vline(x + w - bw, y, y + h, bw, dash, theme.dim.0);
+            }
+        }
+    }
+
     /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
     /// is empty) or a note. Nothing once notes have reflowed, when their
     /// text is not all shown.
@@ -481,7 +542,7 @@ impl GraphView {
                 let area = TextArea {
                     layout: &node.text,
                     x: node.rect.x + pad,
-                    origin: node.rect.y + pad,
+                    origin: node.text_top(m),
                     clip: node.rect,
                 };
                 return MapHit::Note(node.page.clone(), area.cursor_at(x, y, m));
@@ -522,11 +583,11 @@ impl GraphView {
         let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == *page) else {
             return;
         };
-        let pad = m.px(NODE_PAD);
         let paragraph = node.text.lines.iter().find(|l| l.line == line);
-        let middle = paragraph.map_or(node.rect.h / 2.0, |l| pad + (l.top + l.bottom) / 2.0);
+        let y = paragraph.map_or(node.rect.y + node.rect.h / 2.0, |l| {
+            node.text_top(m) + (l.top + l.bottom) / 2.0
+        });
         let x = node.rect.x + node.rect.w / 2.0;
-        let y = node.rect.y + middle;
         self.pan(scene, at.0 - x, at.1 - y);
     }
 
@@ -675,7 +736,19 @@ impl GraphView {
                 theme.dim.0
             }
         };
-        let (bw, pad) = (frame_width(m), tm.px(NODE_PAD));
+        let overview = self.stage(scene) == Stage::Overview;
+        // Where notes are moved, their frames are drawn plain.
+        let bw = if overview {
+            border_width(m)
+        } else {
+            frame_width(m)
+        };
+        let pad = tm.px(NODE_PAD);
+        if overview {
+            if let (Some(offset), Some(note)) = (editing.moving, editing.note) {
+                self.draw_grid(canvas, scene, &nodes, (note, offset), &window);
+            }
+        }
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
         // their own color, like its frame.
@@ -713,7 +786,7 @@ impl GraphView {
             let area = TextArea {
                 layout: &node.text,
                 x: rect.x + pad,
-                origin: rect.y + pad,
+                origin: node.text_top(&tm),
                 clip: inner.intersect(&window),
             };
             let cursor = edited && editing.cursor && !self.reflowed();
@@ -795,9 +868,9 @@ fn full_heights<'a>(
         .collect()
 }
 
-/// Each note's height in the overview, in canvas units: one row of its
-/// title, as laid out where the overview starts, so every note is as
-/// tall. Text scales with the canvas below that, so this holds at any
+/// Each note's height in the overview, in canvas units, all alike: a
+/// row of title and [`OVERVIEW_ROWS`] of paragraphs, as laid out where
+/// the overview starts. Text scales with the canvas below that, so this holds at any
 /// overview zoom.
 fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let zoom = overview_zoom(scene);
@@ -805,15 +878,13 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let unit = unit(scene.metrics);
     let pad = m.px(NODE_PAD);
     let columns = text_columns((NODE_WIDTH as f32 * unit * zoom).ceil(), pad, m);
-    scene
-        .document
-        .pages()
-        .iter()
-        .map(|page| {
-            let h = summary_layout(page, columns, Summary::one_line(), m).height + 2.0 * pad;
-            (page.id(), (h / (unit * zoom)).ceil() as i64)
-        })
-        .collect()
+    // The tallest a note shows: its title, then a row of each of as many
+    // paragraphs.
+    let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
+    let tallest = Page::from_parts(NodeId::from("overview"), "x".into(), rows);
+    let h = overview_layout(&tallest, columns, OVERVIEW_ROWS, m).height + 2.0 * pad;
+    let h = (h / (unit * zoom)).ceil() as i64;
+    scene.document.pages().iter().map(|p| (p.id(), h)).collect()
 }
 
 /// `page` laid out as `summary`, leaving out the paragraphs from the
@@ -977,7 +1048,7 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
         .filter(|l| l.bottom > l.top)
         .unwrap_or(&lines[0]);
     let half = shown.metrics(m).line_height() / 2.0;
-    let y = node.rect.y + m.px(NODE_PAD) + shown.top + half;
+    let y = node.text_top(m) + shown.top + half;
     // Within the note, should its text be cut off.
     let y = y.min(node.rect.y + node.rect.h - half);
     // On a pixel centre; see draw_curve.
