@@ -58,6 +58,37 @@ pub enum MenuAction {
     LinkColor(Option<u8>),
     /// Pick the map's background from a list.
     Background,
+    /// Make the file's notes this percent of the window wide on the map.
+    NoteWidth(u8),
+    /// The same for their greatest height.
+    NoteHeight(u8),
+}
+
+/// The note widths the map's menu offers, in percent of the window.
+pub const NOTE_WIDTHS: [u8; 6] = [20, 25, 30, 40, 50, 60];
+/// The greatest note heights it offers.
+pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
+
+/// A menu row choosing a note size: `label`, then each of `choices`,
+/// the one equal to `current` in brackets.
+fn size_row(label: &str, current: f32, choices: &[u8], action: fn(u8) -> MenuAction) -> Entry {
+    let item = |label: String, action, enabled| Item {
+        label,
+        hint: "",
+        action,
+        enabled,
+        swatch: None,
+    };
+    let mut items = vec![item(label.to_owned(), action(choices[0]), false)];
+    for &choice in choices {
+        let label = if (f32::from(choice) - current).abs() < 0.5 {
+            format!("[{choice}]")
+        } else {
+            choice.to_string()
+        };
+        items.push(item(label, action(choice), true));
+    }
+    Entry::Items(items)
 }
 
 /// "Delete “title”…", naming the note it deletes.
@@ -123,9 +154,12 @@ fn color_row(label: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuA
 }
 
 /// What is drawn between the commands sharing `items`' row: a bar, or a
-/// space between color swatches.
+/// space between the choices of a color or size row.
 fn row_bar(items: &[Item]) -> &'static str {
-    if items.iter().any(|i| i.swatch.is_some()) {
+    let heading = items
+        .first()
+        .is_some_and(|i| !i.enabled && i.label.trim_end().ends_with(':'));
+    if heading || items.iter().any(|i| i.swatch.is_some()) {
         " "
     } else {
         ROW_BAR
@@ -288,11 +322,15 @@ impl Menu {
     }
 
     /// The canvas view's menu: start a note, find one, recolor the note
-    /// or label under the pointer, open a file, pick the
-    /// background or change the settings.
+    /// or label under the pointer, size the notes (given their current
+    /// `sizes`, width and height in percent, when opened on the
+    /// background), open a file, pick the background or change the
+    /// settings.
+    #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
         delete: Option<&str>,
+        sizes: Option<(f32, f32)>,
         x: f32,
         y: f32,
         width: f32,
@@ -321,6 +359,13 @@ impl Menu {
         }
         if delete.is_some() {
             entries.extend([delete_item(delete), Entry::Separator]);
+        }
+        if let Some((width, height)) = sizes {
+            entries.extend([
+                size_row("Width: ", width, &NOTE_WIDTHS, MenuAction::NoteWidth),
+                size_row("Height:", height, &NOTE_HEIGHTS, MenuAction::NoteHeight),
+                Entry::Separator,
+            ]);
         }
         entries.extend([
             item("Background…", MenuAction::Background),
@@ -1245,7 +1290,16 @@ mod tests {
             Some(MenuAction::Map),
             "the bar's left half is Map's"
         );
-        let map = Menu::map(&ColorChoices::default(), None, 0.0, 0.0, 800.0, 600.0, &m);
+        let map = Menu::map(
+            &ColorChoices::default(),
+            None,
+            None,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
         let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
         assert_eq!(first_row.len(), 2, "+Note | Index on the map");
     }
@@ -1261,6 +1315,7 @@ mod tests {
         let on_note = Menu::map(
             &ColorChoices::default(),
             Some("A"),
+            None,
             0.0,
             0.0,
             800.0,
@@ -1268,7 +1323,16 @@ mod tests {
             &m,
         );
         assert!(actions(&on_note).contains(&MenuAction::DeleteNote));
-        let menu = Menu::map(&ColorChoices::default(), None, 0.0, 0.0, 800.0, 600.0, &m);
+        let menu = Menu::map(
+            &ColorChoices::default(),
+            None,
+            None,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
         assert!(
             !actions(&menu).contains(&MenuAction::DeleteNote),
             "not on the background"
@@ -1286,6 +1350,44 @@ mod tests {
         );
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
+    }
+
+    #[test]
+    fn the_map_background_menu_offers_six_note_widths_and_heights() {
+        let m = metrics();
+        let none = ColorChoices::default();
+        let menu = Menu::map(&none, None, Some((30.0, 80.0)), 0.0, 0.0, 800.0, 600.0, &m);
+        let row = |label: &str| {
+            let index = menu
+                .entries
+                .iter()
+                .position(|e| matches!(e, Entry::Items(i) if i[0].label.trim_end() == label))
+                .unwrap();
+            let Entry::Items(items) = &menu.entries[index] else {
+                unreachable!()
+            };
+            let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+            (index, labels)
+        };
+        let (width_row, widths) = row("Width:");
+        assert_eq!(widths, ["Width: ", "20", "25", "[30]", "40", "50", "60"]);
+        let (height_row, heights) = row("Height:");
+        assert_eq!(heights, ["Height:", "50", "60", "70", "[80]", "90", "100"]);
+        // "Height: 50 60 70 [80]": a space between choices; 80 starts at
+        // column 18, its bracket at 17.
+        let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
+        let pick = |col: f32, row: usize| {
+            let item = menu.item_at(at_col(col), entry_y(&menu, row, &m), &m);
+            item.and_then(|i| menu.action(i))
+        };
+        assert_eq!(pick(18.5, height_row), Some(MenuAction::NoteHeight(80)));
+        assert_eq!(pick(8.5, width_row), Some(MenuAction::NoteWidth(20)));
+        assert_eq!(pick(2.0, width_row), None, "the label is not a command");
+        let on_note = Menu::map(&none, Some("A"), None, 0.0, 0.0, 800.0, 600.0, &m);
+        let sizes = (0..on_note.commands().count())
+            .filter_map(|i| on_note.action(i))
+            .any(|a| matches!(a, MenuAction::NoteWidth(_) | MenuAction::NoteHeight(_)));
+        assert!(!sizes, "only on the background");
     }
 
     #[test]

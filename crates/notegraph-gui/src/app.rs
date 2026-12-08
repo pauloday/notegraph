@@ -1686,7 +1686,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         // Only while typing: the cursor blinks in the focused window.
         dim_others: parts.settings.dim_others && parts.blinking,
-        note_size: (parts.settings.note_width, parts.settings.note_height),
+        note_size: previewed_note_size(parts.mode, parts.settings)
+            .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
@@ -1705,6 +1706,20 @@ fn previewed_wallpaper(mode: &Mode) -> Option<Wallpaper> {
             .previewed()
             .and_then(|name| Wallpaper::parse(&name))
             .or_else(|| Wallpaper::parse(picker.text())),
+        _ => None,
+    }
+}
+
+/// The note size hovered in the map's menu, previewed on the map
+/// behind it: (width, height) with the other kept.
+fn previewed_note_size(mode: &Mode, settings: &Settings) -> Option<(f32, f32)> {
+    let Mode::Menu { menu, .. } = mode else {
+        return None;
+    };
+    let (width, height) = (settings.note_width, settings.note_height);
+    match menu.hovered()? {
+        MenuAction::NoteWidth(percent) => Some((f32::from(percent), height)),
+        MenuAction::NoteHeight(percent) => Some((width, f32::from(percent))),
         _ => None,
     }
 }
@@ -1951,5 +1966,51 @@ impl ApplicationHandler<UserEvent> for App {
         self.keep_session();
         self.save();
         self.gui = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay::ColorChoices;
+    use crate::view::FONT_SIZE;
+
+    #[test]
+    fn a_hovered_note_size_in_the_map_menu_is_previewed() {
+        let mut fonts = Fonts::load("", FONT_SIZE).unwrap();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let settings = Settings::default();
+        let sizes = Some((settings.note_width, settings.note_height));
+        let mut menu = Menu::map(
+            &ColorChoices::default(),
+            None,
+            sizes,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        let find = |menu: &Menu, action: MenuAction| {
+            (0..64)
+                .find(|&i| menu.action(i) == Some(action.clone()))
+                .unwrap()
+        };
+        let mode = |menu: &Menu| Mode::Menu {
+            menu: menu.clone(),
+            page: None,
+            link: None,
+        };
+        assert_eq!(previewed_note_size(&mode(&menu), &settings), None);
+        menu.set_hover(Some(find(&menu, MenuAction::NoteWidth(50))));
+        assert_eq!(
+            previewed_note_size(&mode(&menu), &settings),
+            Some((50.0, settings.note_height))
+        );
+        menu.set_hover(Some(find(&menu, MenuAction::NoteHeight(60))));
+        assert_eq!(
+            previewed_note_size(&mode(&menu), &settings),
+            Some((settings.note_width, 60.0))
+        );
     }
 }

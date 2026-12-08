@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use notegraph_core::settings::{NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::window::CursorIcon;
@@ -115,9 +116,13 @@ impl App {
             .as_ref()
             .and_then(|id| self.file.document.page(id))
             .map(|p| p.title().to_owned());
+        // On the background it offers the notes' sizes.
+        let sizes = (page.is_none() && link.is_none())
+            .then_some((self.settings.note_width, self.settings.note_height));
         let menu = Menu::map(
             &colors,
             title.as_deref(),
+            sizes,
             x,
             y,
             width,
@@ -174,6 +179,8 @@ impl App {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
             MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
             MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
+            MenuAction::NoteWidth(percent) => self.set_note_size(NOTE_WIDTH, percent),
+            MenuAction::NoteHeight(percent) => self.set_note_size(NOTE_HEIGHT, percent),
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),

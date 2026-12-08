@@ -91,6 +91,13 @@ impl App {
         self.set_setting(&mut editor, SETTINGS_BG, name);
     }
 
+    /// Makes `percent` the file's note width or height setting
+    /// (`name`), as the settings view would.
+    pub(super) fn set_note_size(&mut self, name: &str, percent: u8) {
+        let mut editor = self.settings_editor(Scope::File);
+        self.set_setting(&mut editor, name, &percent.to_string());
+    }
+
     /// The list of a choice setting's values, `current` selected.
     fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
         if name == SETTINGS_BG {
