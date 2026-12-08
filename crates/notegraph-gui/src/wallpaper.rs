@@ -13,6 +13,8 @@ use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
 
+mod extra;
+
 /// Side of a weave square, in texels.
 const WEAVE_CELL: i64 = 15;
 /// Width of a woven strand, gap included, in texels.
@@ -29,20 +31,39 @@ const CLOUD_SCALE: f32 = 140.0;
 const STAR_CELL: i64 = 30;
 
 /// The tones a texture is drawn in, as indices into [`colors`]: the
-/// background, surface and border colors, then the text, dim, info and
-/// selection colors.
+/// background, surface and border colors, then the text, dim, info,
+/// selection and important colors, then blends of them: steps from the
+/// text toward the dim color, the surface toward the border, and the text
+/// tinted toward info, selection and important. Only ever the theme's own
+/// colors and mixes of them, never the canvas colors.
 #[derive(Debug, Clone, Copy)]
-struct Tones {
-    light: u8,
-    base: u8,
-    dark: u8,
-    ink: u8,
-    faint: u8,
-    info: u8,
-    selection: u8,
+pub(crate) struct Tones {
+    pub light: u8,
+    pub base: u8,
+    pub dark: u8,
+    pub ink: u8,
+    pub faint: u8,
+    pub info: u8,
+    pub selection: u8,
+    #[allow(dead_code)]
+    pub important: u8,
+    /// The text a little, more and about halfway toward the dim color.
+    pub ink1: u8,
+    pub ink2: u8,
+    pub ink3: u8,
+    /// Halfway from the surface to the border color.
+    pub mid: u8,
+    /// The border a third of the way toward the dim color.
+    pub deep: u8,
+    /// The text tinted toward info (twice as much for `ink_info2`),
+    /// selection and important.
+    pub ink_info: u8,
+    pub ink_info2: u8,
+    pub ink_sel: u8,
+    pub ink_imp: u8,
 }
 
-const TONES: Tones = Tones {
+pub(crate) const TONES: Tones = Tones {
     light: 0,
     base: 1,
     dark: 2,
@@ -50,23 +71,56 @@ const TONES: Tones = Tones {
     faint: 4,
     info: 5,
     selection: 6,
+    important: 7,
+    ink1: 8,
+    ink2: 9,
+    ink3: 10,
+    mid: 11,
+    deep: 12,
+    ink_info: 13,
+    ink_info2: 14,
+    ink_sel: 15,
+    ink_imp: 16,
 };
 
+/// How many tones there are.
+const TONE_COUNT: usize = 17;
+
+/// `a` mixed `amount` of the way toward `b`.
+fn mix(a: u32, b: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        ((x + (y - x) * amount).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
 /// The theme's colors for [`TONES`], in index order.
-fn colors(theme: &Theme) -> [u32; 7] {
+fn colors(theme: &Theme) -> [u32; TONE_COUNT] {
+    let (text, dim) = (theme.text.0, theme.dim.0);
     [
         theme.background.0,
         theme.surface.0,
         theme.border.0,
-        theme.text.0,
-        theme.dim.0,
+        text,
+        dim,
         theme.info.0,
         theme.selection.0,
+        theme.important.0,
+        mix(text, dim, 0.12),
+        mix(text, dim, 0.25),
+        mix(text, dim, 0.45),
+        mix(theme.surface.0, theme.border.0, 0.5),
+        mix(theme.border.0, dim, 0.35),
+        mix(text, theme.info.0, 0.3),
+        mix(text, theme.info.0, 0.5),
+        mix(text, theme.selection.0, 0.25),
+        mix(text, theme.important.0, 0.35),
     ]
 }
 
 /// A texture: the tone of texel (`x`, `y`).
-type Shade = fn(i64, i64, &Tones) -> u8;
+pub(crate) type Shade = fn(i64, i64, &Tones) -> u8;
 
 /// The tones of a texture over a rectangle of texels, kept between
 /// frames so panning only works out the texels newly in view.
@@ -149,6 +203,10 @@ pub fn draw(
         Wallpaper::Static => snow,
         Wallpaper::Stipple => return,
         Wallpaper::Solid(fill) => return canvas.clear(fill.color(theme).0),
+        other => match extra::shade(other) {
+            Some(shade) => shade,
+            None => return,
+        },
     };
     let colors = colors(theme);
     let origin = (origin.0.round() as i32, origin.1.round() as i32);
@@ -326,22 +384,28 @@ fn star_texel(size: u8, dx: i64, dy: i64, t: &Tones) -> Option<u8> {
     }
 }
 
-/// Granite: dense grains at two sizes, scattered fine as noise, in the
-/// surface with border and background crystals, a mottle of darker and
-/// lighter patches through it, and the odd fleck of the selection color.
+/// Granite: grains scattered fine as noise, in the surface with border
+/// and background crystals, gathered in broad patches thick with them
+/// between sparse stretches, and the rare fleck of the selection color.
 fn granite(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
-    let grain = value_noise(fx / 1.7, fy / 1.7, 11);
-    let patch = value_noise(fx / 17.0, fy / 17.0, 12) - 0.5;
+    let grain = value_noise(fx / 2.2, fy / 2.2, 11);
+    // Broad patches, some thick with grains and some nearly clear.
+    let patch =
+        value_noise(fx / 48.0, fy / 48.0, 12) * 0.7 + value_noise(fx / 19.0, fy / 19.0, 13) * 0.3;
     let white = unit(hash(x ^ 0x7a7a, y));
-    if white < 0.004 {
+    if white < 0.0015 {
         return t.selection;
     }
-    let level = 0.55 * grain + 0.45 * white + 0.25 * patch;
-    if level < 0.24 {
+    let level = 0.5 * grain + 0.5 * white;
+    // The thicker the patch, the wider the band of levels that grain.
+    let spread = 0.02 + 0.3 * ((patch - 0.35) / 0.4).clamp(0.0, 1.0);
+    if level < 0.5 - spread * 0.9 - 0.12 {
         t.dark
-    } else if level > 0.76 {
+    } else if level > 0.5 + spread + 0.12 {
         t.light
+    } else if level < 0.5 - spread * 0.9 - 0.05 && patch > 0.55 {
+        t.dark
     } else {
         t.base
     }
@@ -367,27 +431,56 @@ fn snow(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// A 4×4 ordered-dither threshold for texel (`x`, `y`), 0 to 15/16.
-fn bayer(x: i64, y: i64) -> f32 {
+pub(crate) fn bayer(x: i64, y: i64) -> f32 {
     const MATRIX: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     MATRIX[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] as f32 / 16.0
 }
 
 /// Smooth noise at (`x`, `y`): random values at whole coordinates, eased
 /// between, 0 to 1. `seed` picks the field.
-fn value_noise(x: f32, y: f32, seed: i64) -> f32 {
+pub(crate) fn value_noise(x: f32, y: f32, seed: i64) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
     let (ux, uy) = (ease(fx), ease(fy));
-    let (i, j) = (x0 as i64, y0 as i64);
-    let at = |di: i64, dj: i64| unit(hash(i + di + seed * 0x10_0000, j + dj));
-    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * ux;
-    let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * ux;
+    let [a, b, c, d] = lattice_corners(x0 as i64, y0 as i64, seed);
+    let top = a + (b - a) * ux;
+    let bottom = c + (d - c) * ux;
     top + (bottom - top) * uy
 }
 
+/// Slots in the lattice memo: one field (`seed`) to a slot, mostly.
+const LATTICE_SLOTS: usize = 32;
+
+/// A lattice cell of a noise field, and its corners.
+type LatticeEntry = std::cell::Cell<((i64, i64, i64), [f32; 4])>;
+
+thread_local! {
+    /// The last lattice cell worked out per noise field: texels side by
+    /// side mostly fall in the same cell, so its corners are kept rather
+    /// than hashed again.
+    static LATTICE: [LatticeEntry; LATTICE_SLOTS] =
+        const { [const { std::cell::Cell::new(((i64::MIN, 0, 0), [0.0; 4])) }; LATTICE_SLOTS] };
+}
+
+/// The random values at the corners of lattice cell (`i`, `j`) of
+/// field `seed`: top left, top right, bottom left, bottom right.
+fn lattice_corners(i: i64, j: i64, seed: i64) -> [f32; 4] {
+    let slot = seed.rem_euclid(LATTICE_SLOTS as i64) as usize;
+    LATTICE.with(|memo| {
+        let (key, corners) = memo[slot].get();
+        if key == (i, j, seed) {
+            return corners;
+        }
+        let at = |di: i64, dj: i64| unit(hash(i + di + seed * 0x10_0000, j + dj));
+        let corners = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+        memo[slot].set(((i, j, seed), corners));
+        corners
+    })
+}
+
 /// The low 16 bits of `h` as a number from 0 to 1.
-fn unit(h: u64) -> f32 {
+pub(crate) fn unit(h: u64) -> f32 {
     (h & 0xffff) as f32 / 65536.0
 }
 
@@ -405,8 +498,8 @@ mod tests {
     use super::*;
 
     /// The share of each tone over a `size`-texel square of `shade`.
-    fn shares(shade: Shade, size: i64) -> [f32; 7] {
-        let mut counts = [0usize; 7];
+    fn shares(shade: Shade, size: i64) -> [f32; TONE_COUNT] {
+        let mut counts = [0usize; TONE_COUNT];
         for y in 0..size {
             for x in 0..size {
                 counts[shade(x, y, &TONES) as usize] += 1;
@@ -601,6 +694,101 @@ mod tests {
                 let want = colors[arcs(tx, ty, &TONES) as usize];
                 assert_eq!(pixels[py * w + px], want, "{origin:?} at {px},{py}");
             }
+        }
+    }
+
+    /// A dark theme to preview the textures on, besides the default.
+    pub(crate) fn dark_theme() -> Theme {
+        use notegraph_core::Color;
+        Theme {
+            background: Color(0x16_1718),
+            surface: Color(0x1f_2022),
+            text: Color(0xd8_d6d0),
+            dim: Color(0x8a_8a86),
+            border: Color(0x38_3a3e),
+            info: Color(0x6c_9be0),
+            selection: Color(0x2f_4a73),
+            important: Color(0xe0_6c5c),
+            ..Theme::default()
+        }
+    }
+
+    /// Writes a swatch of every texture, on the default theme and a dark
+    /// one, as PPM images into `$SWATCH_DIR`; run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn dump_swatches() {
+        let Ok(dir) = std::env::var("SWATCH_DIR") else {
+            return;
+        };
+        let (w, h) = (360, 240);
+        for (label, theme) in [("light", Theme::default()), ("dark", dark_theme())] {
+            for wallpaper in Wallpaper::ALL {
+                let mut pixels = vec![0; w * h];
+                if wallpaper == Wallpaper::Stipple {
+                    continue;
+                }
+                let mut canvas = Canvas::new(&mut pixels, w, h);
+                canvas.clear(theme.surface.0);
+                let started = std::time::Instant::now();
+                draw(
+                    &mut canvas,
+                    &mut Cache::default(),
+                    wallpaper,
+                    &theme,
+                    2,
+                    ((0.0, 0.0), (0, 0)),
+                );
+                let took = started.elapsed();
+                let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+                for p in &pixels {
+                    out.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+                }
+                let name = wallpaper.name();
+                std::fs::write(format!("{dir}/{label}-{name}.ppm"), out).unwrap();
+                std::fs::write(
+                    format!("{dir}/{label}-{name}.us"),
+                    took.as_micros().to_string(),
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// Prints how long a 256-texel tile of each texture takes; run with
+    /// `cargo test --release -p notegraph-gui time_tiles -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_tiles() {
+        let mut rows = Vec::new();
+        for wallpaper in Wallpaper::ALL {
+            let shade: Shade = match wallpaper {
+                Wallpaper::Weave => weave,
+                Wallpaper::Bubbles => bubbles,
+                Wallpaper::Arcs => arcs,
+                Wallpaper::Starfield => starfield,
+                Wallpaper::Granite => granite,
+                Wallpaper::Static => snow,
+                other => match extra::shade(other) {
+                    Some(shade) => shade,
+                    None => continue,
+                },
+            };
+            let started = std::time::Instant::now();
+            let mut sum = 0u64;
+            for tile in 0..8i64 {
+                for y in 0..256 {
+                    for x in 0..256 {
+                        sum += u64::from(shade(x + tile * 256, y + tile * 97, &TONES));
+                    }
+                }
+            }
+            let ms = started.elapsed().as_secs_f64() * 1000.0 / 8.0;
+            rows.push((ms, wallpaper.name(), sum));
+        }
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (ms, name, _) in rows {
+            println!("{ms:7.2} ms  {name}");
         }
     }
 

@@ -1,6 +1,6 @@
-//! notegraph desktop frontend: winit for windowing and input, softbuffer to
-//! present a CPU-drawn framebuffer (or, when the `gpu_rendering` setting
-//! is on, OpenGL to draw it). No widget toolkit.
+//! notegraph desktop frontend: winit for windowing and input, wl_shm
+//! buffers (`present`) to show a CPU-drawn framebuffer (or, when the
+//! `gpu_rendering` setting is on, OpenGL to draw it). No widget toolkit.
 //!
 //! Usage: `notegraph [FILE]`. Notes are kept in FILE (a JSON Canvas file),
 //! by default `$XDG_DATA_HOME/notegraph/notes.canvas`.
@@ -19,6 +19,7 @@ mod keymap;
 mod link;
 mod outline;
 mod overlay;
+mod present;
 mod settings_view;
 mod storage;
 mod text;

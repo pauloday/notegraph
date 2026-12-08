@@ -25,6 +25,7 @@
 
 use std::collections::HashMap;
 
+use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
@@ -75,7 +76,7 @@ const INFO_LINE_GAP: f32 = 4.0;
 /// Length of the dashes (and gaps) of every dashed line: across the
 /// editors above and below a mark, along the outline beside a selected
 /// paragraph, and in the canvas view.
-pub(crate) const DASH: f32 = 8.0;
+pub(crate) const DASH: f32 = 10.0;
 /// Width of the gutter, in columns: room for its `+` button.
 const GUTTER_COLUMNS: usize = 1;
 /// Width of the gutter while a section is expanded: a half for each side.
@@ -168,6 +169,11 @@ impl Fonts {
     }
 
     fn resize(&mut self, px: f32, info_px: f32) {
+        // Headings' and overview titles' faces are kept while the size
+        // is: the map sets it again every frame.
+        if px != self.px {
+            self.sized.clear();
+        }
         self.regular.set_size(px);
         self.px = px;
         let faces = [&mut self.bold, &mut self.italic, &mut self.bold_italic];
@@ -175,7 +181,6 @@ impl Fonts {
             face.set_size(px);
         }
         self.info.set_size(info_px);
-        self.sized.clear();
     }
 
     /// The font for `face` at `scale` times the current size, as a
@@ -825,6 +830,47 @@ pub fn overview_layout(page: &Page, columns: usize, rows: usize, m: &Metrics) ->
     note_layout(page, columns, m, Some(summary), Some(&limits))
 }
 
+/// The sizes, against a first-level heading, an overview note's title
+/// is tried at, largest first: few, so few sizes of font are kept.
+pub const OVERVIEW_TITLE_SIZES: [f32; 7] = [4.0, 3.2, 2.5, 2.0, 1.6, 1.25, 1.0];
+
+/// `page` as the canvas view's overview shows it: its title alone, at the
+/// largest of [`OVERVIEW_TITLE_SIZES`] whose words each fit on a row of
+/// `columns` and whose rows all fit in `height`; at the smallest, as many
+/// rows as fit, cut with a `…`.
+pub fn overview_title_layout(page: &Page, columns: usize, height: f32, m: &Metrics) -> TextLayout {
+    let longest_word = page
+        .title()
+        .split_whitespace()
+        .map(|w| w.chars().count())
+        .max()
+        .unwrap_or(0);
+    let layout = |title: f32, title_rows: Option<usize>| {
+        let summary = Summary {
+            rows: usize::MAX,
+            shown: 1,
+            title,
+            title_rows,
+        };
+        note_layout(page, columns, m, Some(summary), None)
+    };
+    for &size in &OVERVIEW_TITLE_SIZES {
+        // The title is a first-level heading: its columns shrink by both.
+        let scale = heading_size(1).unwrap_or(1.0) * size;
+        if longest_word as f32 * scale > columns as f32 {
+            continue;
+        }
+        let text = layout(size, None);
+        if text.height <= height {
+            return text;
+        }
+    }
+    let smallest = OVERVIEW_TITLE_SIZES[OVERVIEW_TITLE_SIZES.len() - 1];
+    let row = layout(smallest, Some(1)).height.max(1.0);
+    let rows = ((height / row).floor() as usize).max(1);
+    layout(smallest, Some(rows))
+}
+
 /// `page` laid out to edit, or as a `summary`; `limits`, if given, are
 /// the most rows each paragraph shows, none leaving it out.
 fn note_layout(
@@ -1063,6 +1109,11 @@ pub struct Scene<'a> {
     /// A color shown in place of a note's or link's own while it is
     /// hovered in the right-click menu.
     pub recolor: Option<Recolor<'a>>,
+    /// A background shown inside a group (`None`: the map's) in place of
+    /// its own while it is chosen in its picker.
+    pub group_background: Option<(&'a NodeId, Option<notegraph_core::settings::Wallpaper>)>,
+    /// Notes pinned on the map's screen, wherever it pans or zooms.
+    pub pins: &'a [notegraph_core::session::Pin],
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1071,6 +1122,8 @@ pub struct Scene<'a> {
 pub struct Recolor<'a> {
     pub page: Option<&'a NodeId>,
     pub link: Option<LinkId>,
+    /// A group's color, previewed when neither page nor link is given.
+    pub group: Option<&'a NodeId>,
     pub color: Option<&'static str>,
 }
 
@@ -1084,6 +1137,33 @@ impl Scene<'_> {
             Some(r) if r.page == Some(page.id()) => r.color,
             _ => page.color(),
         }
+    }
+
+    /// `group`'s color as shown: its own, or the one previewed for it.
+    pub fn group_color<'s>(&'s self, group: &'s Group) -> Option<&'s str> {
+        match self.recolor {
+            Some(r) if r.group == Some(&group.id) => r.color,
+            _ => group.color.as_deref(),
+        }
+    }
+
+    /// The background shown inside `group`, if not the map's: its own,
+    /// or the one previewed for it.
+    pub fn group_background(&self, group: &Group) -> Option<notegraph_core::settings::Wallpaper> {
+        match self.group_background {
+            Some((id, wallpaper)) if *id == group.id => wallpaper,
+            _ => group.background,
+        }
+    }
+
+    /// Where `note` is pinned on the map's screen, if it is: its top left
+    /// corner, in pixels.
+    pub fn pinned_at(&self, note: &NodeId) -> Option<(f32, f32)> {
+        let pin = self.pins.iter().find(|p| p.note == *note)?;
+        Some((
+            (pin.at.0 as f32 * self.width).round(),
+            (pin.at.1 as f32 * self.height).round(),
+        ))
     }
 
     /// `link`'s color as shown: its own, or the one previewed for it.
@@ -1361,6 +1441,9 @@ pub struct Screen {
     /// Set after editing or moving the cursor: the next draw scrolls the
     /// focused editor so the cursor is visible.
     pub follow_cursor: bool,
+    /// Set by vim's `G`: the next draw scrolls the main panel so the
+    /// cursor's row is halfway down it.
+    pub centre_cursor: bool,
     /// A link whose section the next draw scrolls into view.
     pub reveal: Option<LinkId>,
     /// The pin links as last drawn: their width depends on the info font,
@@ -1551,6 +1634,13 @@ impl Screen {
         let page = scene.page_in(pane)?;
         let layout = page_layout(page, frame.columns, scene.metrics);
         Some((frame, page, layout))
+    }
+
+    /// The character cell `pane`'s cursor is on, on screen.
+    pub fn cursor_cell(&self, scene: &Scene, pane: Pane) -> Option<Rect> {
+        let (frame, page, layout) = self.editor(scene, pane)?;
+        let area = self.area(&frame, page, &layout);
+        Some(area.cursor_cell(scene.metrics, page.buffer()))
     }
 
     fn area<'l>(&self, frame: &Frame, page: &Page, layout: &'l TextLayout) -> TextArea<'l> {
@@ -1877,9 +1967,10 @@ impl Screen {
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
         let sections = self.sections(scene, layout);
         match (sections.is_empty(), layout.right) {
-            (true, Some(right)) if scene.panel_help => {
+            (true, Some(right)) => {
                 let m = scene.metrics;
-                let rows = empty_panel_rows(empty_panel_columns(right, m)).len();
+                let columns = empty_panel_columns(right, m);
+                let rows = empty_panel_rows(columns, scene.panel_help).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2140,7 +2231,8 @@ impl Screen {
         let (bw, radius) = (border_width(m), m.px(CORNER_RADIUS).round());
         let gutter = layout.gutter;
         let mid = gutter.x + gutter.w / 2.0;
-        // A mark's stretch of either edge it touches is dashed too.
+        // A mark's stretch of either edge it touches is in selection too,
+        // solid.
         let marked = |side: Side| {
             marks
                 .iter()
@@ -2183,7 +2275,8 @@ impl Screen {
                 .unwrap_or(theme.border.0);
             let on = (y / dash) as i32 % 2 == 0;
             match found.map(|s| (s.kind, s.color)) {
-                Some((EdgeKind::Selected, color)) if on => color.unwrap_or(theme.selection.0),
+                // A mark's edge is solid, as the mark is.
+                Some((EdgeKind::Selected, color)) => color.unwrap_or(theme.selection.0),
                 Some((EdgeKind::Linked, color)) if on => color.unwrap_or(theme.info.0),
                 _ => note,
             }
@@ -2255,9 +2348,9 @@ impl Screen {
             }
         }
         canvas.reset_clip();
-        // Dashed selection lines as thick as the border, across the gutter,
-        // the scrollbar column (where no thumb is) and the editor on the
-        // mark's side.
+        // Selection lines as thick as the border: solid across the gutter,
+        // dashed across the scrollbar column (where no thumb is) and the
+        // editor on the mark's side.
         let bw = border_width(m);
         let dash = m.px(DASH).max(1.0) as i32;
         for mark in marks {
@@ -2284,7 +2377,9 @@ impl Screen {
                     h: bw,
                     ..mark_rect(layout, mark, m)
                 };
-                let mut pieces = vec![line, in_gutter];
+                // The mark's own edges in the gutter are solid.
+                in_gutter.fill(canvas, theme.selection.0);
+                let mut pieces = vec![line];
                 if let Some(bar) = bar {
                     let in_bar = Rect { y, h: bw, ..bar };
                     if !thumbs.iter().any(|t| t.intersect(&in_bar).h > 0.0) {
@@ -2330,16 +2425,14 @@ impl Screen {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut pins = Vec::new();
         let sections = self.sections(scene, layout);
-        if sections.is_empty() && !scene.panel_help {
-            return pins;
-        }
         if sections.is_empty() {
             panel.clip(canvas);
             let pad = m.px(PADDING);
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            for (i, (heading, text)) in empty_panel_rows(max).into_iter().enumerate() {
+            let rows = empty_panel_rows(max, scene.panel_help);
+            for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
                     continue;
@@ -2519,10 +2612,16 @@ impl Screen {
             return;
         };
         let follow = scene.focus == Focus::Pane(pane) && self.follow_cursor;
+        let centre = pane == Pane::Primary && std::mem::take(&mut self.centre_cursor);
         let m = scene.metrics;
         let scroll = self.scrolls(pane).entry(page.id().clone()).or_default();
         if follow {
             *scroll = text.follow(*scroll, page.cursor(), frame.view, m);
+        }
+        if centre {
+            let (top, _) = text.cursor_position(page.cursor(), m);
+            let height = text.lines[page.cursor().line].metrics(m).line_height();
+            *scroll = top + height / 2.0 - frame.view / 2.0;
         }
         *scroll = match pane {
             Pane::Primary => scroll.clamp(0.0, text.height),
@@ -2840,12 +2939,22 @@ fn empty_panel_columns(panel: Rect, m: &Metrics) -> usize {
 }
 
 /// What the right panel shows without sections, wrapped at `columns`:
-/// a hint, a blank row, then the help, each row with whether it is a
-/// heading.
-fn empty_panel_rows(columns: usize) -> Vec<(bool, String)> {
+/// a hint, a blank row, then the help (with `help`) or the key for it,
+/// each row with whether it is a heading.
+fn empty_panel_rows(columns: usize, help: bool) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
-    hint.chain(crate::help::wrapped(columns)).collect()
+    let help = match help {
+        true => crate::help::wrapped(columns),
+        false => vec![(
+            false,
+            format!(
+                "{}: help",
+                crate::keymap::key_for(&crate::overlay::MenuAction::Help)
+            ),
+        )],
+    };
+    hint.chain(help).collect()
 }
 
 pub(crate) fn truncate(text: &str, max: usize) -> String {
@@ -2951,6 +3060,8 @@ mod tests {
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
+            group_background: None,
+            pins: &[],
         }
     }
 
@@ -2988,6 +3099,67 @@ mod tests {
             (rect.x as usize..rect.right() as usize)
                 .any(|x| pixels[y * width as usize + x] == color)
         })
+    }
+
+    /// Whether every pixel of `rect` is `color`.
+    fn only(pixels: &[u32], width: f32, rect: Rect, color: Rgb) -> bool {
+        (rect.y as usize..rect.bottom() as usize).all(|y| {
+            (rect.x as usize..rect.right() as usize)
+                .all(|x| pixels[y * width as usize + x] == color)
+        })
+    }
+
+    #[test]
+    fn a_pinned_note_stays_where_it_is_pinned_on_screen() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let pins = [notegraph_core::session::Pin {
+            note: child.clone(),
+            at: (0.1, 0.5),
+        }];
+        let scene = Scene {
+            pins: &pins,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        let at = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            // Drawn last, over the others.
+            assert_eq!(nodes.last().unwrap().page, child);
+            let rect = nodes.last().unwrap().rect;
+            (rect.x, rect.y)
+        };
+        assert_eq!(at(&view), (100.0, 300.0));
+        let main = view.nodes(&scene)[0].rect;
+        view.pan(&scene, -30.0, 10.0);
+        assert_eq!(at(&view), (100.0, 300.0), "panning leaves it");
+        assert_eq!(view.nodes(&scene)[0].rect.x, main.x - 30.0);
+        view.zoom_at(&scene, 0.5, (500.0, 300.0));
+        assert_eq!(at(&view), (100.0, 300.0), "zooming leaves it");
+        // It is hit there, even over another note.
+        assert!(matches!(
+            view.hit(&scene, 101.0, 301.0, None, None),
+            crate::graph::MapHit::Note(page, _) if page == child
+        ));
+        // Panning keeps the other notes, not the pinned one, in frame.
+        view.pan(&scene, 50000.0, 0.0);
+        let main = view.nodes(&scene)[0].rect;
+        assert!(main.x < 1000.0, "{main:?}");
+        assert_eq!(at(&view), (100.0, 300.0));
+        // A pin off the window still leaves part of the note in it.
+        let far = [notegraph_core::session::Pin {
+            note: child.clone(),
+            at: (2.0, -1.0),
+        }];
+        let off = Scene {
+            pins: &far,
+            ..scene
+        };
+        let rect = view.nodes(&off).last().unwrap().rect;
+        assert!(rect.x < 1000.0 && rect.bottom() > 0.0, "{rect:?}");
     }
 
     #[test]
@@ -3110,7 +3282,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_is_a_grid_of_one_line_notes_alike() {
+    fn the_overview_is_a_grid_of_notes_alike_showing_their_titles_as_large_as_fit() {
         let (doc, ..) = grid_document();
         let ws = workspace(&doc, doc.pages()[0].id());
         let m = test_metrics();
@@ -3126,20 +3298,20 @@ mod tests {
                 .iter()
                 .filter(|l| l.bottom > l.top)
                 .collect();
-            assert_eq!(shown[0].rows.len(), 1, "the title on one row");
-            let body: usize = shown[1..].iter().map(|l| l.rows.len()).sum();
-            assert!(body <= 3, "three rows of body at most");
+            assert_eq!(shown.len(), 1, "the title alone");
+            assert!(node.text.height <= node.rect.h, "it fits");
             assert_eq!(
                 (node.rect.w, node.rect.h),
                 (nodes[0].rect.w, nodes[0].rect.h)
             );
         }
-        assert!(nodes[1].text.lines[0].cut.1, "a long title is cut");
-        // Two paragraphs: two rows of the first, one of the second.
-        let rows = |n: usize, line: usize| nodes[n].text.lines[line].rows.len();
-        assert_eq!((rows(0, 1), rows(0, 2)), (2, 1));
-        // Less text is centred in the same frame.
-        assert!(nodes[2].top > nodes[0].top);
+        // A long title wraps smaller than a short one.
+        let scale = |n: usize| nodes[n].text.lines[0].scale;
+        assert!(nodes[1].text.lines[0].rows.len() > 1, "wrapped");
+        assert!(scale(2) > scale(1), "{} {}", scale(2), scale(1));
+        assert!(scale(2) > heading_size(1).unwrap(), "larger than a heading");
+        // Each is centred in the same frame: none starts above its top.
+        assert!(nodes.iter().all(|n| n.top >= 0.0));
         // Root and child side by side; the third note rows below the
         // root, where the root's second link would be.
         assert_eq!(nodes[1].rect.y, nodes[0].rect.y);
@@ -3345,13 +3517,8 @@ mod tests {
         assert!(view.text_scale(&scene) > OVERVIEW_ZOOM);
         let overview = view.nodes(&scene);
         let text = &overview[0].text;
-        assert_eq!(text.lines[0].rows.len(), 1, "a row of title");
-        let rows: Vec<_> = text.lines[1..]
-            .iter()
-            .filter(|l| l.bottom > l.top)
-            .map(|l| l.rows.len())
-            .collect();
-        assert_eq!(rows, [2, 1], "three rows: two of the first paragraph");
+        assert!(!text.lines[0].rows.is_empty(), "the title");
+        assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
         // Further out the text shrinks with the canvas, down to 4px.
@@ -3378,7 +3545,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         assert_eq!(edges.len(), 1);
         let edge = &edges[0];
         let (main, linked) = (&nodes[0], &nodes[1]);
@@ -3427,7 +3594,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m);
         assert!(label.rows.len() > 1, "wrapped");
         let text: String = label
@@ -3555,6 +3722,34 @@ mod tests {
     }
 
     #[test]
+    fn revealing_a_note_pans_the_least_to_bring_it_into_view() {
+        let (doc, root, child) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.centre_on(&scene, &root);
+        let rect = |view: &GraphView, id: &NodeId| {
+            view.nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == *id)
+                .unwrap()
+                .rect
+        };
+        // Far off to the left: revealed just inside the left edge.
+        view.pan(&scene, -5000.0, 0.0);
+        view.reveal(&scene, &child);
+        let r = rect(&view, &child);
+        assert!(r.x >= 0.0 && r.right() <= scene.width, "{r:?}");
+        // Already in view: nothing moves.
+        let before = view.origin;
+        view.reveal(&scene, &child);
+        assert_eq!(view.origin, before);
+    }
+
+    #[test]
     fn aligning_centres_a_paragraph_on_the_pointer() {
         let (doc, root, child) = linked_document(&["first", "second"]);
         let ws = workspace(&doc, &root);
@@ -3593,10 +3788,9 @@ mod tests {
             assert_eq!(rows(&view), full, "{}", view.zoom);
             view.zoom_at(&scene, 0.95, (0.0, 0.0));
         }
-        // The overview shows the one paragraph's first three rows.
+        // The overview shows only the title.
         let paragraph = &view.nodes(&scene)[0].text.lines[1];
-        assert_eq!(paragraph.rows.len(), 3);
-        assert!(paragraph.cut.1);
+        assert_eq!(paragraph.bottom, paragraph.top, "hidden");
     }
 
     #[test]
@@ -3612,21 +3806,25 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
         let nodes = view.nodes(&scene);
-        let edges = view.edges(&scene, &nodes);
+        let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 0));
+        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 0));
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Label(link, 7));
+        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 7));
         let linked = nodes[1].rect;
-        let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None);
+        let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None, None);
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
-        assert_eq!(view.hit(&scene, 1.0, 1.0, None), MapHit::Nothing);
+        assert_eq!(view.hit(&scene, 1.0, 1.0, None, None), MapHit::Nothing);
 
         view.zoom = OVERVIEW_ZOOM - 0.01;
         let middle = view.nodes(&scene)[0].rect;
         let (x, y) = (middle.x + 20.0, middle.y + 20.0);
-        assert_eq!(view.hit(&scene, x, y, None), MapHit::Nothing, "overview");
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Nothing,
+            "overview"
+        );
     }
 
     #[test]
@@ -3691,6 +3889,7 @@ mod tests {
         let (w, h) = (scene.width as usize, scene.height as usize);
         let editing = Editing {
             note: Some(&root),
+            typing: true,
             ..Editing::default()
         };
         // The cursor is in the first paragraph: the title is dimmed.
@@ -3846,7 +4045,7 @@ mod tests {
     fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let (doc, root, _) = linked_document(&refs);
+        let (doc, root, child) = linked_document(&refs);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
@@ -3858,17 +4057,24 @@ mod tests {
         let mut view = GraphView::new(&scene);
         // Scrolled to its end, the thumb is at the bottom, clear of links.
         view.scroll_note(&scene, &root, 1e6);
-        let nodes = view.nodes(&scene);
-        let node = nodes.iter().find(|n| n.page == root).unwrap();
-        // Just right of the note, beside its last quarter.
-        let track = Rect {
-            x: node.rect.right(),
-            w: 2.0,
-            y: node.rect.y + node.rect.h * 0.75,
-            h: node.rect.h * 0.25,
-        };
+        assert!(
+            view.note_scrollbar(&scene, &child).is_none(),
+            "short notes have none"
+        );
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        let node = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap();
+        // The thumb touches the note's right edge, at least 12 wide, and
+        // travels the empty strip beside it.
+        assert_eq!(bar.thumb.x, node.rect.right());
+        assert!(bar.thumb.w >= 12.0, "{}", bar.thumb.w);
+        assert_eq!((bar.track.y, bar.track.h), (node.rect.y, node.rect.h));
+        assert_eq!(bar.thumb.bottom(), bar.track.bottom());
         let (w, h) = (scene.width as usize, scene.height as usize);
-        let mut thumb = |note: Option<&NodeId>| {
+        let mut draw = |view: &GraphView, note: Option<&NodeId>| {
             let mut pixels = vec![0; w * h];
             let editing = Editing {
                 note,
@@ -3880,11 +4086,529 @@ mod tests {
                 &scene,
                 &editing,
             );
-            // The note's frame color: `border`, as it has none of its own.
-            any_in(&pixels, scene.width, track, theme.border.0)
+            pixels
         };
-        assert!(!thumb(None), "hidden");
-        assert!(thumb(Some(&root)), "shown while selected");
+        let bw = crate::graph::frame_width(&m);
+        let thumb = Rect {
+            x: bar.thumb.x + 2.0 * bw,
+            y: bar.thumb.y + 2.0 * bw,
+            w: 2.0,
+            h: bar.thumb.h - 4.0 * bw,
+        };
+        let above = Rect {
+            y: bar.track.y + 4.0,
+            h: 4.0,
+            ..thumb
+        };
+        // Where the note's edge meets the thumb: inside the one shape.
+        let seam = Rect {
+            x: node.rect.right() - bw,
+            w: bw,
+            ..thumb
+        };
+        // The note's frame color: `border`, as it has none of its own.
+        let hidden = draw(&view, None);
+        assert!(
+            !any_in(&hidden, scene.width, thumb, theme.border.0),
+            "hidden"
+        );
+        let shown = draw(&view, Some(&root));
+        assert!(any_in(&shown, scene.width, thumb, theme.border.0), "thumb");
+        assert!(
+            !any_in(&shown, scene.width, above, theme.border.0),
+            "no tray above it"
+        );
+        assert!(
+            !any_in(&shown, scene.width, seam, theme.selection.0),
+            "no border between the note and the thumb"
+        );
+        let outside = Rect {
+            x: bar.thumb.right() - bw,
+            w: bw,
+            ..bar.thumb
+        };
+        assert!(
+            !any_in(&shown, scene.width, outside, theme.selection.0),
+            "the cursor's paragraph is not beside the thumb"
+        );
+        // Back at the top the thumb is beside the cursor's paragraph, the
+        // first: the dashes beside it are on the thumb's side.
+        view.scroll_note(&scene, &root, -1e6);
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        let shown = draw(&view, Some(&root));
+        let outside = Rect {
+            x: bar.thumb.right() - bw,
+            w: bw,
+            ..bar.thumb
+        };
+        assert!(
+            any_in(&shown, scene.width, outside, theme.selection.0),
+            "dashed beside the cursor's paragraph"
+        );
+    }
+
+    #[test]
+    fn links_beside_a_map_notes_thumb_leave_from_its_side() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let note = nodes.iter().find(|n| n.page == root).unwrap();
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        // At the top, the thumb is beside the first paragraph's link.
+        let start = |selected| view.edges(&scene, &nodes, selected)[0].points[0];
+        let (x, y) = start(Some(&root));
+        assert!(y >= bar.thumb.y && y < bar.thumb.bottom());
+        assert_eq!(x, bar.thumb.right() + 0.5, "round the thumb");
+        assert_eq!(start(None).0, note.rect.right() + 0.5, "unselected");
+    }
+
+    #[test]
+    fn typing_near_the_windows_edge_on_the_map_pans_it() {
+        let (mut doc, root, _) = linked_document(&["a fairly long first paragraph"]);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 1, col: 20 });
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let note = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().rect
+        };
+        // Pushed down and right until its text runs off the window.
+        let r = note(&view);
+        view.origin.0 += scene.width - r.x - 40.0;
+        view.origin.1 += scene.height - r.y - 20.0;
+        view.follow_cursor(&scene, &root);
+        let r = note(&view);
+        assert!(
+            r.y + 2.0 * m.line_height() < scene.height - 40.0,
+            "panned up"
+        );
+        assert!(r.x + 20.0 * m.advance() < scene.width - 40.0, "panned left");
+        // Typing in sight does not pan.
+        let before = view.origin;
+        view.follow_cursor(&scene, &root);
+        assert_eq!(view.origin, before);
+    }
+
+    #[test]
+    fn the_cursors_paragraph_is_marked_solid_when_one_row_else_dashed() {
+        let long = "word ".repeat(60);
+        let (mut doc, root, _) = linked_document(&["short", long.trim()]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let bw = crate::graph::frame_width(&m);
+        let mut side = |doc: &Document, line: usize| {
+            let ws = workspace(doc, &root);
+            let scene = scene(doc, &ws, &m, &theme);
+            let view = GraphView::new(&scene);
+            let node = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == root)
+                .unwrap();
+            let tm = view.text_metrics(&scene);
+            let text = &node.text.lines[line];
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let editing = Editing {
+                note: Some(&root),
+                ..Editing::default()
+            };
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            let x = node.rect.x as usize;
+            let top = node.text_top(&tm) + text.top;
+            let bottom = node.text_top(&tm) + text.bottom;
+            (top as usize + 2..bottom as usize - 2)
+                .map(|y| pixels[y * w + x + (bw as usize) / 2])
+                .collect::<Vec<_>>()
+        };
+        drop(ws);
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 1, col: 0 });
+        let one = side(&doc, 1);
+        assert!(one.iter().all(|&p| p == theme.selection.0), "solid");
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cursor(Cursor { line: 2, col: 0 });
+        let wrapped = side(&doc, 2);
+        assert!(wrapped.contains(&theme.selection.0), "marked");
+        assert!(wrapped.iter().any(|&p| p != theme.selection.0), "dashed");
+    }
+
+    #[test]
+    fn short_map_notes_never_scroll_at_any_zoom() {
+        let (doc, root, child) = linked_document(&["one", "two", "three"]);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        for _ in 0..40 {
+            view.zoom_at(&scene, 0.985, (500.0, 300.0));
+            if view.reflowed() {
+                break;
+            }
+            for note in [&root, &child] {
+                assert!(
+                    view.note_scrollbar(&scene, note).is_none(),
+                    "at zoom {}",
+                    view.zoom
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn groups_are_boxes_round_their_cells_at_every_zoom() {
+        use notegraph_core::grid::{self, Cell};
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.5, (0.0, 0.0));
+        for overview in [false, true] {
+            if overview {
+                view.zoom_at(&scene, 0.3, (0.0, 0.0));
+                assert!(view.reflowed());
+            }
+            let nodes = view.nodes(&scene);
+            let groups = view.groups(&scene);
+            assert_eq!(groups.len(), 1);
+            let (gid, rect) = &groups[0];
+            assert_eq!(gid, &id);
+            for note in [&root, &child] {
+                let r = nodes.iter().find(|n| n.page == *note).unwrap().rect;
+                assert!(rect.x < r.x && rect.right() > r.right(), "round {note:?}");
+                assert!(rect.y < r.y && rect.bottom() > r.bottom());
+            }
+            // Its background is the group, and so is a note in it.
+            let inside = (rect.x + 2.0, rect.y + 2.0);
+            assert_eq!(view.group_at(&scene, inside.0, inside.1), Some(id.clone()));
+            let note = nodes[0].rect;
+            let on_note = view.group_at(&scene, note.x + 5.0, note.y + 5.0);
+            assert_eq!(on_note, Some(id.clone()));
+            assert_eq!(view.group_at(&scene, rect.x - 5.0, rect.y - 5.0), None);
+            // Framed in the border color, as it has none of its own.
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &Editing::default(),
+            );
+            let top = Rect {
+                h: 1.0,
+                w: 20.0,
+                x: rect.x + 10.0,
+                ..*rect
+            };
+            assert!(any_in(&pixels, scene.width, top, theme.border.0), "framed");
+        }
+    }
+
+    #[test]
+    fn a_group_is_filled_with_its_own_background_under_its_label() {
+        use notegraph_core::grid::{self, Cell};
+        use notegraph_core::settings::{Fill, Wallpaper};
+        use notegraph_core::Color;
+        let (mut doc, root, _) = linked_document(&["first"]);
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        let own = Color(0x123456);
+        doc.set_group_background(&id, Some(Wallpaper::Solid(Fill::Hex(own))));
+        doc.set_group_label(&id, Some("Plans".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = Wallpaper::Solid(Fill::Named("surface"));
+        let mut view = GraphView::new(&scene);
+        view.zoom_at(&scene, 0.5, (0.0, 0.0));
+        let rect = view.groups(&scene)[0].1;
+        let nodes = view.nodes(&scene);
+        let note = nodes[0].rect;
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let draw = |view: &GraphView, scene: &Scene, fonts: &mut Fonts| {
+            let mut pixels = vec![0; w * h];
+            let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+            let editing = Editing {
+                backdrop: Some(&cache),
+                ..Editing::default()
+            };
+            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, scene, &editing);
+            pixels
+        };
+        // Between its frame and its first note: its own color.
+        let margin = Rect {
+            x: rect.x + 4.0,
+            y: note.y - 2.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        let below = Rect {
+            y: rect.bottom() + 3.0,
+            ..margin
+        };
+        let pixels = draw(&view, &scene, &mut fonts);
+        assert!(any_in(&pixels, scene.width, margin, own.0));
+        assert!(
+            !any_in(&pixels, scene.width, below, own.0),
+            "the map's outside"
+        );
+        // Its name on a tab above the frame.
+        let tab = Rect {
+            x: rect.x,
+            y: rect.y - 30.0,
+            w: 60.0,
+            h: 30.0,
+        };
+        let plain = [theme.background.0, theme.border.0, theme.surface.0];
+        let texts = (tab.y as usize..tab.bottom() as usize)
+            .flat_map(|y| (tab.x as usize..tab.right() as usize).map(move |x| y * w + x))
+            .filter(|&i| !plain.contains(&pixels[i]))
+            .count();
+        assert!(texts > 20, "labelled");
+        assert!(
+            any_in(&pixels, scene.width, tab, theme.background.0),
+            "on a tab"
+        );
+        // Previewed as the map's in its picker: no fill of its own.
+        let preview = Scene {
+            group_background: Some((&id, None)),
+            ..scene
+        };
+        let pixels = draw(&view, &preview, &mut fonts);
+        assert!(!any_in(&pixels, scene.width, margin, own.0));
+        // A texture: drawn from tiles, inside the box only.
+        let mut textured = doc.clone();
+        textured.set_group_background(&id, Some(Wallpaper::Stipple));
+        let scene = Scene {
+            document: &textured,
+            ..scene
+        };
+        let pixels = draw(&view, &scene, &mut fonts);
+        let surface = theme.surface.0;
+        let inside = Rect {
+            x: rect.x + 3.0,
+            y: rect.y + 3.0,
+            w: rect.w - 6.0,
+            h: note.y - rect.y - 6.0,
+        };
+        assert!(!only(&pixels, scene.width, inside, surface), "stippled");
+        assert!(only(&pixels, scene.width, below, surface), "not beyond");
+        // Its box just below the window, its tab still shows. A label
+        // with a line break from another app is drawn on one line.
+        let mut broken = doc.clone();
+        broken.set_group_label(&id, Some("Pl\nans".into()));
+        let short = Scene {
+            document: &broken,
+            height: rect.y - 2.0,
+            ..scene
+        };
+        let (w, h) = (short.width as usize, short.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &short,
+            &Editing::default(),
+        );
+        let band = Rect {
+            x: rect.x,
+            y: rect.y - 20.0,
+            w: 60.0,
+            h: 18.0,
+        };
+        assert!(
+            any_in(&pixels, short.width, band, theme.background.0),
+            "tab"
+        );
+    }
+
+    /// How long the map takes to draw a frame of 500 notes, at full size,
+    /// zoomed out and in the overview:
+    /// `cargo test --release -p notegraph-gui time_map_frames -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_map_frames() {
+        let mut doc = Document::new();
+        let mut ids = vec![doc.pages()[0].id().clone()];
+        let text = "A paragraph of a few words, long enough to wrap once or twice.";
+        doc.page_mut(&ids[0]).unwrap().insert("Root");
+        for i in 1..500 {
+            let parent = ids[(i - 1) / 2].clone();
+            let page = doc.page_mut(&parent).unwrap();
+            page.apply(EditCommand::Newline, 90);
+            page.insert(text);
+            let line = page.paragraphs().count() - 1;
+            let child = doc.create_linked_page(&parent, line).unwrap();
+            let body = format!("Note {i}\n{text}\n{text}\n{text}");
+            doc.page_mut(&child).unwrap().insert(&body);
+            ids.push(child);
+        }
+        let ws = workspace(&doc, &ids[0]);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.width = 1920.0;
+        scene.height = 1080.0;
+        let (w, h) = (1920, 1080);
+        let mut pixels = vec![0; w * h];
+        let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+        let editing = Editing {
+            backdrop: Some(&cache),
+            ..Editing::default()
+        };
+        let mut view = GraphView::new(&scene);
+        for (name, zoom) in [("full size", 1.0), ("half", 0.5), ("overview", 0.25)] {
+            view.zoom_at(&scene, zoom / view.zoom, (960.0, 540.0));
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, &mut fonts, &scene, &editing);
+            let started = std::time::Instant::now();
+            for _ in 0..10 {
+                view.draw(&mut canvas, &mut fonts, &scene, &editing);
+            }
+            let ms = started.elapsed().as_secs_f64() * 100.0;
+            println!("{ms:7.2} ms  {name} (zoom {:.2})", view.zoom);
+        }
+    }
+
+    #[test]
+    fn a_group_drawn_in_the_overview_takes_the_cells_its_rectangle_touches() {
+        let (doc, root, child) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        assert_eq!(
+            view.group_cells(
+                &scene,
+                &Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 9.0,
+                    h: 9.0
+                }
+            ),
+            None,
+            "full size"
+        );
+        view.zoom_at(&scene, 0.3, (0.0, 0.0));
+        let nodes = view.nodes(&scene);
+        let (a, b) = (
+            nodes.iter().find(|n| n.page == root).unwrap().rect,
+            nodes.iter().find(|n| n.page == child).unwrap().rect,
+        );
+        // From inside the root's cell to just inside the child's: both.
+        let drag = Rect {
+            x: a.x + a.w / 2.0,
+            y: a.y + 1.0,
+            w: b.x + 2.0 - (a.x + a.w / 2.0),
+            h: 2.0,
+        };
+        let cells = view.group_cells(&scene, &drag).unwrap();
+        use notegraph_core::grid::Cell;
+        assert_eq!(cells, (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 }));
+        // In the gap between them: none.
+        let gap = Rect {
+            x: a.right() + 2.0,
+            w: 2.0,
+            ..drag
+        };
+        assert_eq!(view.group_cells(&scene, &gap), None);
+        // While drawn, those cells are highlighted on the snap grid.
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        let editing = Editing {
+            grouping: Some(Some(drag)),
+            ..Editing::default()
+        };
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &editing,
+        );
+        let gap_between = Rect {
+            x: (a.right() + b.x) / 2.0 - 1.0,
+            w: 3.0,
+            y: a.y + 4.0,
+            h: 3.0,
+        };
+        assert!(!any_in(
+            &pixels,
+            scene.width,
+            gap_between,
+            theme.selection.0
+        ));
+        let edge = Rect {
+            x: a.x - 2.0,
+            w: 2.0,
+            y: a.y + 4.0,
+            h: 3.0,
+        };
+        assert!(
+            any_in(&pixels, scene.width, edge, theme.selection.0),
+            "highlighted"
+        );
+    }
+
+    #[test]
+    fn dragging_a_map_notes_thumb_scrolls_it() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let top = |view: &GraphView| {
+            let nodes = view.nodes(&scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().top
+        };
+        let bar = view.note_scrollbar(&scene, &root).unwrap();
+        view.drag_note_thumb(&scene, &root, bar.track.bottom());
+        let end = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap();
+        assert_eq!(-end.top, end.range, "to the end");
+        view.drag_note_thumb(&scene, &root, bar.track.y - 50.0);
+        assert_eq!(top(&view), 0.0, "back to the top");
     }
 
     #[test]
@@ -3921,6 +4645,22 @@ mod tests {
         };
         assert!(any_in(&pixels, scene.width, edge, theme.selection.0));
         assert!(any_in(&pixels, scene.width, edge, theme.border.0));
+        // Only beside the cursor's paragraph, "body": not along the top,
+        // nor beside the title.
+        let top = Rect {
+            w: scene.width - frame.x,
+            h: 2.0 * bw,
+            ..frame
+        };
+        assert!(!any_in(&pixels, scene.width, top, theme.selection.0), "top");
+        let title = Rect {
+            h: m.line_height(),
+            ..edge
+        };
+        assert!(
+            !any_in(&pixels, scene.width, title, theme.selection.0),
+            "title"
+        );
         let within = Rect {
             x: frame.x + 2.0 * bw,
             y: frame.y + 2.0 * bw,
@@ -4020,6 +4760,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: Some(&root),
                 link: None,
+                group: None,
                 color: Some(PRESETS[4]),
             }),
             ..scene
@@ -4031,6 +4772,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: None,
                 link: Some(link),
+                group: None,
                 color: None,
             }),
             ..scene
@@ -4041,6 +4783,7 @@ mod tests {
             recolor: Some(Recolor {
                 page: None,
                 link: Some(link),
+                group: None,
                 color: Some(PRESETS[0]),
             }),
             ..scene
@@ -4593,7 +5336,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_paragraphs_dash_the_link_color_and_the_selected_one_selection() {
+    fn linked_paragraphs_dash_the_link_color_and_the_selected_one_is_solid_selection() {
         let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
         doc.create_linked_page(&root, 3).unwrap();
         let ws = workspace(&doc, &root);
@@ -4612,8 +5355,8 @@ mod tests {
         let third = bands.iter().find(|b| b.line == 3).unwrap();
         assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
         // Down the gutter's left edge: dashes of info (the uncolored
-        // link) and border beside the linked paragraph, of selection and
-        // border beside the selected.
+        // link) and border beside the linked paragraph; solid selection
+        // beside the selected.
         let x = layout.gutter.x as usize;
         let column = |span: &EdgeSpan| -> Vec<u32> {
             (span.top as usize..span.bottom as usize)
@@ -4626,7 +5369,7 @@ mod tests {
         assert!(!linked.contains(&theme.selection.0));
         let selected = column(&spans[1]);
         assert!(selected.contains(&theme.selection.0));
-        assert!(selected.contains(&theme.border.0));
+        assert!(!selected.contains(&theme.border.0), "solid");
     }
 
     #[test]
@@ -4779,15 +5522,15 @@ mod tests {
             ..layout.main_bar
         };
         assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
-        // The gutter's border beside the mark is dashed in selection.
+        // The gutter's border beside the mark is solid selection.
         let border = Rect {
             x: gutter.x,
             y: mark.top + bw,
             w: 1.0,
             h: (2.0 * DASH).min(mark.bottom - mark.top - 2.0 * bw),
         };
-        assert!(any_in(&pixels, w, border, theme.selection.0), "dashes");
-        assert!(any_in(&pixels, w, border, theme.border.0), "and gaps");
+        assert!(any_in(&pixels, w, border, theme.selection.0), "selection");
+        assert!(!any_in(&pixels, w, border, theme.border.0), "no gaps");
         assert_eq!(
             gutter.w,
             gutter_width(EXPANDED_GUTTER_COLUMNS, &m),
@@ -5308,7 +6051,8 @@ mod tests {
         let (m, theme) = (test_metrics(), Theme::default());
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
-        let rows = empty_panel_rows(empty_panel_columns(scene.layout().right.unwrap(), &m));
+        let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
+        let rows = empty_panel_rows(columns, true);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -5316,17 +6060,17 @@ mod tests {
             .expect("too tall to fit");
         screen.set_scroll(&scene, Panel::Right, 1e6);
         assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
-        // Hidden by the setting: a blank panel, with nothing to scroll.
+        // Hidden by the setting: the hint and the key for the help,
+        // with nothing to scroll.
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let mut fonts = fonts();
-        let mut screen = Screen::default();
+        let rows = empty_panel_rows(columns, false);
+        assert_eq!(rows.last().unwrap().1, "F1: help");
+        assert_eq!(rows.len(), 4);
+        let screen = Screen::default();
         assert_eq!(screen.scrollbar(&hidden, Panel::Right), None);
-        let pixels = render(&hidden, &mut fonts, &mut screen, &Hit::Nothing);
-        let right = hidden.layout().right.unwrap();
-        assert!(!any_in(&pixels, hidden.width, right, theme.dim.0));
     }
 
     #[test]
@@ -5484,6 +6228,17 @@ mod tests {
         render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(screen.scroll_of(Pane::Primary, &root) > 0.0);
         assert!(!screen.follow_cursor);
+        // Centred, as after vim's G: the last line halfway down, the
+        // panel scrolled past the end of the text.
+        screen.centre_cursor = true;
+        render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(!screen.centre_cursor);
+        let (frame, page, text) = screen.editor(&scene, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        let last = &text.lines[60];
+        let y = area.row_top(last, 0, &m) + last.metrics(&m).line_height() / 2.0;
+        let middle = frame.top + frame.view / 2.0;
+        assert!((y - middle).abs() <= 1.0, "{y} {middle}");
     }
 
     /// Times a map pan frame on a large document at 2560×1440, for each
@@ -5554,7 +6309,7 @@ mod tests {
                 let step = if frame % 20 < 10 { 40.0 } else { -40.0 };
                 let start = Instant::now();
                 view.pan(&scene, step, step / 2.0);
-                let _ = view.hit(&scene, 500.0, 500.0, None);
+                let _ = view.hit(&scene, 500.0, 500.0, None, None);
                 moves += start.elapsed().as_secs_f64();
                 let start = Instant::now();
                 view.draw(

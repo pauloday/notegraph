@@ -34,6 +34,15 @@ pub struct Expanded {
     pub pinned: bool,
 }
 
+/// A note pinned on the map's screen: it stays at `at`, its top left
+/// corner as a fraction of the window's width and height, wherever the
+/// map pans or zooms, until unpinned. Its place in the file is unchanged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pin {
+    pub note: NodeId,
+    pub at: (f64, f64),
+}
+
 /// Where the canvas view was looking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapView {
@@ -58,6 +67,8 @@ pub struct Session {
     pub map: Option<MapView>,
     /// The settings view's cursor, while it shows.
     pub settings_cursor: Option<Cursor>,
+    /// Notes pinned on the map's screen, kept while the map is closed.
+    pub pins: Vec<Pin>,
 }
 
 impl Session {
@@ -103,12 +114,27 @@ impl Session {
                 scroll,
             })
         });
+        let pins = get("pins")
+            .and_then(Value::as_array)
+            .map(|pins| {
+                pins.iter()
+                    .filter_map(|p| {
+                        let number = |key: &str| p.get(key).and_then(Value::as_f64);
+                        Some(Pin {
+                            note: NodeId::from(p.get("note")?.as_str()?),
+                            at: (number("x")?, number("y")?),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             view,
             cursor: get("cursor").and_then(cursor_from),
             expanded,
             map,
             settings_cursor: get("settings_cursor").and_then(cursor_from),
+            pins,
         }
     }
 
@@ -157,6 +183,16 @@ impl Session {
         if let Some(cursor) = self.settings_cursor {
             out.insert("settings_cursor".into(), cursor_value(cursor));
         }
+        if !self.pins.is_empty() {
+            // To four places: a fraction of a pixel on any screen.
+            let fraction = |v: f64| (v * 1e4).round() / 1e4;
+            let pins: Vec<Value> = self
+                .pins
+                .iter()
+                .map(|p| json!({ "note": p.note.as_str(), "x": fraction(p.at.0), "y": fraction(p.at.1) }))
+                .collect();
+            out.insert("pins".into(), Value::Array(pins));
+        }
         Value::Object(out)
     }
 }
@@ -196,6 +232,10 @@ mod tests {
                 scroll: vec![(NodeId::from("a"), 300.0)],
             }),
             settings_cursor: Some(Cursor { line: 9, col: 1 }),
+            pins: vec![Pin {
+                note: NodeId::from("a"),
+                at: (0.25, 0.5),
+            }],
         }
     }
 
@@ -217,6 +257,7 @@ mod tests {
             json!(null),
             json!([1, 2]),
             json!({"view": 3, "map": {"x": 1}}),
+            json!({"pins": [{"note": "a", "x": 0.5}, 7]}),
         ] {
             assert_eq!(Session::from_value(&odd), Session::default(), "{odd}");
         }

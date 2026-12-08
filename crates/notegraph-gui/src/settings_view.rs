@@ -248,7 +248,9 @@ impl SettingsEditor {
         cursor_visible: bool,
         system_font: &str,
     ) {
-        canvas.clear(theme.background.0);
+        // Surface, but for the values typed in, each in a box of the
+        // background.
+        canvas.clear(theme.surface.0);
         self.drawn.links.clear();
         self.draw_header(canvas, fonts, m, theme, width);
 
@@ -286,6 +288,50 @@ impl SettingsEditor {
 
         let lines = self.text.lines();
         let area = self.area(&layout);
+        clip.clip(canvas);
+        for line in area.visible() {
+            let settings = lines[line.line].settings();
+            let line_len = self.text.buffer().line_len(line.line);
+            for (k, s) in settings.iter().enumerate() {
+                if !s.kind.is_typed() {
+                    continue;
+                }
+                // To the next setting's column, or past the value's end
+                // with room for the cursor.
+                let end = match settings.get(k + 1) {
+                    Some(next) => next.start.saturating_sub(1),
+                    None => line_len + 1,
+                };
+                let end = end.max(s.value_start + 1);
+                let (first, from) = line.locate(s.value_start);
+                let (last, to) = line.locate(end.min(line_len));
+                let to = if end > line_len {
+                    to + (end - line_len)
+                } else {
+                    to
+                };
+                for row in first..=last {
+                    let x0 = if row == first {
+                        area.column_x(from, m)
+                    } else {
+                        area.x
+                    };
+                    let x1 = if row == last {
+                        area.column_x(to, m)
+                    } else {
+                        area.x + columns as f32 * m.advance()
+                    };
+                    let value = Rect {
+                        x: x0,
+                        y: area.row_top(line, row, m),
+                        w: (x1 - x0).max(m.advance()),
+                        h: m.line_height(),
+                    };
+                    value.fill(canvas, theme.background.0);
+                }
+            }
+        }
+        canvas.reset_clip();
         area.draw_text(
             canvas,
             fonts,
@@ -768,6 +814,35 @@ mod tests {
             editor.hit(rect.right() - 1.0, rect.y + rect.h / 2.0, &m),
             hit
         );
+    }
+
+    #[test]
+    fn the_view_is_surface_but_for_the_values_typed_in() {
+        let (mut editor, mut fonts, m) = setup();
+        let pixels = draw(&mut editor, &mut fonts, &m);
+        let theme = Theme::default();
+        let text = editor.text();
+        let line = text
+            .lines()
+            .position(|l| l.starts_with("font_size"))
+            .unwrap();
+        let layout = editor.drawn.layout.clone().unwrap();
+        let area = editor.area(&layout);
+        let row = &layout.lines[line];
+        let y = (area.row_top(row, 0, &m) + 1.0) as usize;
+        let pixel = |col: usize| {
+            let x = area.column_x(row.locate(col).1, &m) + 1.0;
+            pixels[y * 900 + x as usize]
+        };
+        // Behind the name, the surface; behind the value, the background.
+        assert_eq!(pixel(0), theme.surface.0, "the name");
+        assert_eq!(
+            pixel("font_size: ".len() + 3),
+            theme.background.0,
+            "the value"
+        );
+        // And the left margin, outside any value.
+        assert_eq!(pixels[y * 900 + 1], theme.surface.0);
     }
 
     #[test]

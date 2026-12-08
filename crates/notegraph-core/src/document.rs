@@ -5,8 +5,10 @@
 //! carry a short text label.
 
 use crate::buffer::ParagraphKey;
+use crate::grid::Group;
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::settings::Wallpaper;
 
 /// One end of a link: a paragraph, named by its key so the link follows
 /// it through edits.
@@ -44,6 +46,8 @@ pub struct Document {
     pages: Vec<Page>,
     links: Vec<Link>,
     next_link: u32,
+    /// Boxes round cells of the grid, drawn behind the notes.
+    groups: Vec<Group>,
 }
 
 impl Default for Document {
@@ -68,6 +72,53 @@ impl Document {
             pages,
             links: Vec::new(),
             next_link: 0,
+            groups: Vec::new(),
+        }
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub(crate) fn groups_mut(&mut self) -> &mut [Group] {
+        &mut self.groups
+    }
+
+    /// Adds `group`, under any it overlaps.
+    pub fn add_group(&mut self, group: Group) {
+        self.groups.push(group);
+    }
+
+    /// Removes group `id`, never the notes in it. Whether it existed.
+    pub fn remove_group(&mut self, id: &NodeId) -> bool {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != *id);
+        self.groups.len() != before
+    }
+
+    /// Group `id`, if there is one.
+    pub fn group(&self, id: &NodeId) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == *id)
+    }
+
+    /// Gives group `id` its own background, or the map's (`None`).
+    pub fn set_group_background(&mut self, id: &NodeId, background: Option<Wallpaper>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.background = background;
+        }
+    }
+
+    /// Names group `id` (`None` or blank: no name).
+    pub fn set_group_label(&mut self, id: &NodeId, label: Option<String>) {
+        let label = label.filter(|l| !l.trim().is_empty());
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.label = label;
+        }
+    }
+
+    pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.color = color;
         }
     }
 
@@ -336,6 +387,19 @@ mod tests {
 
     fn pages(connections: &[Connection]) -> Vec<(&NodeId, usize)> {
         connections.iter().map(|c| (&c.page, c.line)).collect()
+    }
+
+    #[test]
+    fn a_blank_group_label_clears_it() {
+        let mut doc = Document::new();
+        let id = NodeId::from("g");
+        let cell = crate::grid::Cell { col: 0, row: 0 };
+        doc.add_group(Group::new(id.clone(), cell, cell));
+        doc.set_group_label(&id, Some("Plans".into()));
+        assert_eq!(doc.group(&id).unwrap().label.as_deref(), Some("Plans"));
+        assert!(doc.group(&NodeId::from("other")).is_none());
+        doc.set_group_label(&id, Some("  ".into()));
+        assert_eq!(doc.groups()[0].label, None);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
+use crate::keymap::{COMMAND_KEYS, MENU_KEYS};
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
 
 /// Space around the text, in pixels before scaling.
@@ -11,35 +12,88 @@ const PAD: f32 = 16.0;
 /// The widest the page gets, in columns.
 const MAX_COLUMNS: usize = 76;
 
-/// The page's text, an item to a line, wrapped to fit where it is shown.
-/// Lines not indented are headings.
-pub const HELP: &str = "\
-Mouse:
-  Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it.
-  Double-click a note anywhere to open it in the main panel or map.
-  Middle-drag in the editor to pan the map from where the note is.
-  Right-click for the menu: notes, colors, map, settings and help.
-Keys:
-  Ctrl+H / Ctrl+L: the main panel / the right panel's sections.
-  Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.
-  Ctrl+C X V A S: copy, cut, paste, select all, save.
-  Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.
-Vim keys (vim: true in Settings; the cursor is a block, a bar inserting, a highlight selecting):
-  h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).
-  i a I A o O: insert; Esc back to normal.
-  x X, D C s, p P, u Ctrl+R: delete, change, put, undo, redo.
-  d c y + motion, or dd cc yy: on whole paragraphs (3dd).
-  v + motion, then y d c: select, copy, delete or change.
-  /text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.
-Map:
-  Drag to pan, wheel to zoom; click text to type into a note; right-click for +Note, the index and backgrounds; a new note is selected, Enter types into it.";
+/// The help page's sections: a heading, then lines of keys or gestures
+/// and what they do. The command keys come from `keymap::COMMAND_KEYS`.
+const SECTIONS: &[(&str, &[&str])] = &[
+    (
+        "Mouse:",
+        &[
+            "Right-click: the menu for what is under the pointer; type in it to find any command.",
+            "Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it.",
+            "Double-click a note anywhere to open it in the main panel or map.",
+            "Middle-drag in the editor to pan the map from where the note is.",
+        ],
+    ),
+    (
+        "Menus:",
+        &[
+            "Type to find a command, Up/Down or Ctrl+J/K and Left/Right to choose, Enter to run, Esc to clear or close.",
+        ],
+    ),
+    (
+        "Editor keys:",
+        &[
+            "Ctrl+H / Ctrl+L: the main panel / the right panel's sections.",
+            "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
+            "Ctrl+C X V A S: copy, cut, paste, select all, save.",
+            "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
+        ],
+    ),
+    (
+        "Vim keys (vim: true in Settings; the cursor is a block, a bar inserting, a highlight selecting):",
+        &[
+            "h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).",
+            "i a I A o O: insert; Esc back to normal.",
+            "x X, D C s, r, p P, u Ctrl+R: delete, change, replace, put, undo, redo.",
+            "d c y + motion, or dd cc yy: on whole paragraphs (3dd).",
+            "v + motion, then y d c: select, copy, delete or change.",
+            "/text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.",
+        ],
+    ),
+    (
+        "Map:",
+        &[
+            "Drag to pan, wheel to zoom; below 50% the overview, where dragging a note moves it on the grid.",
+            "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
+            "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
+        ],
+    ),
+    (
+        "Map vim keys:",
+        &[
+            "h j k l: select the note that way; H J K L pan; w b, gg G: next / previous, first / last note.",
+            "] [: round the notes linked to the selected one; zz centre; + - zoom; zo overview or full size.",
+            "/text ?text, n N: find a note by title as you type, and again.",
+            "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note beside it.",
+            "m then h j k l: move the note on the grid (Enter when done); gp pin; dd delete; : palette.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
+        ],
+    ),
+];
+
+/// The help page's text: lines not indented are headings.
+pub fn text() -> String {
+    let mut lines = vec!["Keys anywhere:".to_owned()];
+    for command in COMMAND_KEYS {
+        lines.push(format!("  {}: {}.", command.key, command.does));
+    }
+    lines.push(format!(
+        "  {MENU_KEYS}: the menu for the cursor's place or the selected note."
+    ));
+    for (heading, items) in SECTIONS {
+        lines.push((*heading).to_owned());
+        lines.extend(items.iter().map(|item| format!("  {item}")));
+    }
+    lines.join("\n")
+}
 
 /// The help text's rows wrapped at `columns`, each with whether it is a
 /// heading. A wrapped line's further rows hang under its text.
 pub fn wrapped(columns: usize) -> Vec<(bool, String)> {
     let columns = columns.max(8);
     let mut rows = Vec::new();
-    for line in HELP.lines() {
+    for line in text().lines() {
         let heading = !line.starts_with(' ');
         if line.chars().count() <= columns {
             rows.push((heading, line.to_owned()));
@@ -180,10 +234,14 @@ mod tests {
             rows.iter().all(|(_, r)| r.chars().count() <= 30),
             "{rows:?}"
         );
-        assert!(rows.len() > HELP.lines().count());
-        assert_eq!(rows[0], (true, "Mouse:".to_owned()));
-        assert!(rows[1].1.starts_with("  Click"));
-        assert!(rows[2].1.starts_with("    "), "hangs under its text");
+        assert!(rows.len() > text().lines().count());
+        assert_eq!(rows[0], (true, "Keys anywhere:".to_owned()));
+        assert!(rows[1].1.starts_with("  F1"));
+        let long = rows
+            .iter()
+            .position(|(_, r)| r.starts_with("  Ctrl+Shift+P"))
+            .unwrap();
+        assert!(rows[long + 1].1.starts_with("    "), "hangs under its text");
         assert!(wrapped(MAX_COLUMNS)
             .iter()
             .all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
@@ -193,7 +251,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all: Vec<_> = rows.into_iter().flat_map(|(_, r)| words(r)).collect();
-        assert_eq!(all, words(HELP.to_owned()), "no word lost");
-        assert_eq!(wrapped(400).len(), HELP.lines().count());
+        assert_eq!(all, words(text()), "no word lost");
+        assert_eq!(wrapped(400).len(), text().lines().count());
+    }
+
+    #[test]
+    fn the_page_lists_every_command_key_and_the_menu_keys() {
+        let page = text();
+        for command in COMMAND_KEYS {
+            assert!(page.contains(&format!("{}: {}", command.key, command.does)));
+        }
+        assert!(page.contains(MENU_KEYS));
+        for (_, key) in crate::keymap::EDIT_KEYS.iter().take(3) {
+            let letter = key.trim_start_matches("Ctrl+");
+            assert!(page.contains(letter), "{key}");
+        }
     }
 }

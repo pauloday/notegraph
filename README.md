@@ -53,15 +53,23 @@ file, created if missing), by default
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
   to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
-  overview (titles and their first lines) where dragging a note moves it on a grid, shown while
+  overview (each note's title alone, as large as fits; the selected note
+  framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Notes are 30% of the window wide and at most 80% tall
+  file keeps the arrangement). Right-click there and choose +Group, then
+  drag across the grid to box notes in a group (a JSON Canvas group);
+  right-click inside a group to color, name, give its own background or
+  delete it (its notes stay). A group's name sits across its border at
+  full size, whatever the zoom; click it to type a new one. Right-click a note and choose Pin to keep it
+  where it is on screen while the map moves under it, until you choose
+  Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
   (settings `note_width` and `note_height`);
   longer ones scroll (the wheel over the note you're typing in scrolls it,
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
   edit it in the main panel. Right-click the background for your recent
-  notes. Hovering a color in a right-click menu previews it.
+  notes and to size the notes (six widths and six heights). Hovering a
+  color or size in a right-click menu previews it.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
@@ -82,13 +90,35 @@ file, created if missing), by default
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as
-  its dashes beside its section and its line on the map.
+  its dashes beside its section and its line on the map. On the map,
+  a note's, label's or group's menu holds only what is for it, with
+  "Group ›" (when it is in a group) and "Map ›" rows at its end that
+  expand the menus for those beside it. A right-click with a menu open
+  closes it.
+- Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
+  it at the cursor or on the map's selected note, the arrows choose,
+  Enter runs, and typing finds any command, even ones the menu does not
+  show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
+  the command palette: every command there, one a row, to find by
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
+  edited last (again: back), Ctrl+M
+  the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
+  each command's key beside it.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
   counts, operators, visual mode and `/` search (a small regex) work in
-  the main panel and the expanded section. Ctrl+H/L move between the
-  panels and Ctrl+J/K between sections, vim or not.
+  the main panel, the expanded section and the note typed into on the
+  map. Ctrl+H/L move between the panels and Ctrl+J/K between sections,
+  vim or not.
+- On the map, keys get about without the mouse: `h j k l` select the
+  note that way (the arrows too, vim or not), `H J K L` pan, `w b` and
+  `gg G` go through notes in grid order, `] [` round the notes linked
+  to the selected one, `/` finds a note by title, `zo` switches to the
+  overview and back, Enter edits the selected note in normal mode (`i`
+  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
+  insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding
   only what differs from your defaults) and apply as you type in the
   Settings view. Lines like `font_size: 16` are settings (only the value
@@ -113,7 +143,7 @@ file, created if missing), by default
   resolution, including fractional scales.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
-model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).
+model) and `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`).
 
 ## Docs
 

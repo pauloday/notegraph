@@ -91,6 +91,13 @@ impl App {
         self.set_setting(&mut editor, SETTINGS_BG, name);
     }
 
+    /// Makes `percent` the file's note width or height setting
+    /// (`name`), as the settings view would.
+    pub(super) fn set_note_size(&mut self, name: &str, percent: u8) {
+        let mut editor = self.settings_editor(Scope::File);
+        self.set_setting(&mut editor, name, &percent.to_string());
+    }
+
     /// The list of a choice setting's values, `current` selected.
     fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
         if name == SETTINGS_BG {
@@ -370,6 +377,25 @@ impl App {
 
 /// The list of map backgrounds, `current` selected: the textures and the
 /// plainest colors, or any color typed by name or code.
+/// The background picker for inside a group, whose `current` one is
+/// its own or, empty, the map's.
+pub(super) fn group_background_picker(current: &str) -> Picker {
+    let same = PickItem {
+        label: GROUP_SAME_AS_MAP.to_owned(),
+        value: String::new(),
+    };
+    let items = std::iter::once(same)
+        .chain(Wallpaper::NAMES.iter().map(|n| PickItem::plain(*n)))
+        .collect();
+    let hint = "choose the group's background, or type a color's name or #rrggbb";
+    Picker::new(hint, items, true, "")
+        .with_new_text("Enter uses")
+        .with_value(current)
+}
+
+/// The group background picker's entry for the map's own background.
+pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
+
 pub(super) fn background_picker(current: &str) -> Picker {
     let items = Wallpaper::NAMES
         .iter()

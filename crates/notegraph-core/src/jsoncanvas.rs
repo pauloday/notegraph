@@ -18,6 +18,16 @@
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
 //!
+//! Standard `group` nodes are read as [`grid::Group`]s, boxes round
+//! cells, when the file has a `notegraph.grid` (otherwise they are kept
+//! as they are): written round their cells' notes with
+//! [`grid::GROUP_MARGIN`] to spare, before the notes so they lie under
+//! them, with their `color` and `label` (the name shown above the box),
+//! keeping their other fields (`background`, ...). A
+//! group's `notegraphBackground` (string) is its own map background, a
+//! name `settings_bg` takes; the standard `background`, an image, is
+//! left alone.
+//!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
 //! unchanged. Node positions are recomputed on save: by [`layout`], or
@@ -30,11 +40,11 @@ use std::fmt;
 use serde_json::{json, Map, Value};
 
 use crate::document::{Document, End, Link, LinkId};
-use crate::grid::{self, Cell};
+use crate::grid::{self, Cell, Group};
 use crate::id::NodeId;
 use crate::page::Page;
 use crate::session::Session;
-use crate::settings::Values;
+use crate::settings::{Values, Wallpaper};
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 /// Width of every node the layout places, in canvas units.
@@ -42,7 +52,7 @@ pub const NODE_WIDTH: i64 = 400;
 /// Space between columns of nodes, in canvas units.
 pub const COLUMN_GAP: i64 = 240;
 /// Space between nodes one above another, in canvas units.
-pub const ROW_GAP: i64 = 80;
+pub const ROW_GAP: i64 = 120;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
@@ -51,6 +61,18 @@ const ROW_CHARS: usize = 45;
 /// Fields notegraph writes on page nodes; other fields are passed through.
 const PAGE_FIELDS: [&str; 9] = [
     "id", "type", "x", "y", "width", "height", "text", "title", "color",
+];
+/// Fields notegraph writes on group nodes; other fields are passed through.
+const GROUP_FIELDS: [&str; 9] = [
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "color",
+    "label",
+    "notegraphBackground",
 ];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
@@ -77,6 +99,7 @@ pub struct Canvas {
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     extra_page_fields: HashMap<NodeId, Map<String, Value>>,
+    extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
 }
@@ -152,7 +175,13 @@ impl Canvas {
             ..Self::default()
         };
         let mut pages = Vec::new();
+        let mut groups = Vec::new();
         for node in nodes {
+            if let Some((group, extra)) = grid.and_then(|pitch| parse_group(&node, pitch)) {
+                canvas.extra_group_fields.insert(group.id.clone(), extra);
+                groups.push(group);
+                continue;
+            }
             match parse_page(&node) {
                 Some((mut page, extra)) => {
                     if let Some((width, height)) = grid {
@@ -170,6 +199,9 @@ impl Canvas {
             }
         }
         canvas.document = Document::from_pages(pages);
+        for group in groups {
+            canvas.document.add_group(group);
+        }
         for edge in edges {
             if !canvas.apply_link_edge(&edge) {
                 canvas.extra_edges.push(edge);
@@ -182,7 +214,8 @@ impl Canvas {
     /// Empty pages are left out (see [`Page::is_empty`]).
     pub fn to_json(&self) -> String {
         let document = self.document.without_empty_pages();
-        let grid = grid::arranged(&document).then(|| grid_pitch(&document));
+        let grouped = !document.groups().is_empty();
+        let grid = (grouped || grid::arranged(&document)).then(|| grid_pitch(&document));
         let positions = match grid {
             Some((width, height)) => grid::cells(&document)
                 .into_iter()
@@ -199,11 +232,21 @@ impl Canvas {
                 .collect(),
             None => layout(&document),
         };
-        let mut nodes: Vec<Value> = document
-            .pages()
-            .iter()
-            .map(|page| self.page_node(page, positions[page.id()]))
-            .collect();
+        // Groups first, so other viewers draw them under the notes.
+        let mut nodes: Vec<Value> = match grid {
+            Some(pitch) => document
+                .groups()
+                .iter()
+                .map(|group| self.group_node(group, pitch))
+                .collect(),
+            None => Vec::new(),
+        };
+        nodes.extend(
+            document
+                .pages()
+                .iter()
+                .map(|page| self.page_node(page, positions[page.id()])),
+        );
         nodes.extend(self.extra_nodes.iter().cloned());
 
         let mut edges: Vec<Value> = document
@@ -235,6 +278,37 @@ impl Canvas {
             top.insert("settings".into(), Value::Object(self.settings.clone()));
         }
         serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
+    }
+
+    /// The node for `group` on a grid of `pitch`: round its cells' notes,
+    /// [`grid::GROUP_MARGIN`] to spare.
+    fn group_node(&self, group: &Group, (width, height): (i64, i64)) -> Value {
+        let mut node = self
+            .extra_group_fields
+            .get(&group.id)
+            .cloned()
+            .unwrap_or_default();
+        let (mx, my) = grid::GROUP_MARGIN;
+        let x = group.from.col * width - mx;
+        let y = group.from.row * height - my;
+        let right = group.to.col * width + NODE_WIDTH + mx;
+        let bottom = group.to.row * height + (height - ROW_GAP) + my;
+        node.insert("id".into(), json!(group.id.as_str()));
+        node.insert("type".into(), json!("group"));
+        node.insert("x".into(), json!(x));
+        node.insert("y".into(), json!(y));
+        node.insert("width".into(), json!(right - x));
+        node.insert("height".into(), json!(bottom - y));
+        if let Some(color) = &group.color {
+            node.insert("color".into(), json!(color));
+        }
+        if let Some(label) = &group.label {
+            node.insert("label".into(), json!(label));
+        }
+        if let Some(background) = group.background {
+            node.insert("notegraphBackground".into(), json!(background.name()));
+        }
+        Value::Object(node)
     }
 
     fn page_node(&self, page: &Page, rect: Rect) -> Value {
@@ -345,6 +419,49 @@ fn take_array(top: &mut Map<String, Value>, key: &'static str) -> Result<Vec<Val
         Some(Value::Array(items)) => Ok(items),
         Some(_) => Err(CanvasError::Format(key)),
     }
+}
+
+/// A group from a `group` node on a grid of `pitch` (see
+/// [`Canvas::group_node`]), plus the node's fields notegraph does not use.
+fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<String, Value>)> {
+    let fields = node.as_object()?;
+    if fields.get("type")?.as_str()? != "group" {
+        return None;
+    }
+    let id = NodeId::from(fields.get("id")?.as_str()?);
+    let at = |key: &str| fields.get(key).and_then(Value::as_f64);
+    let (x, y, w, h) = (at("x")?, at("y")?, at("width")?, at("height")?);
+    let (mx, my) = (grid::GROUP_MARGIN.0 as f64, grid::GROUP_MARGIN.1 as f64);
+    let cell = |x: f64, y: f64| Cell {
+        col: (x / width).round() as i64,
+        row: (y / height).round() as i64,
+    };
+    let from = cell(x + mx, y + my);
+    let note_height = height - ROW_GAP as f64;
+    let to = cell(x + w - mx - NODE_WIDTH as f64, y + h - my - note_height);
+    let to = Cell {
+        col: to.col.max(from.col),
+        row: to.row.max(from.row),
+    };
+    let mut group = Group::new(id, from, to);
+    group.color = fields
+        .get("color")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    group.label = fields
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    group.background = fields
+        .get("notegraphBackground")
+        .and_then(Value::as_str)
+        .and_then(Wallpaper::parse);
+    let extra = fields
+        .iter()
+        .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Some((group, extra))
 }
 
 /// A page from a `text` node, plus the node's fields notegraph does not use.
@@ -534,6 +651,70 @@ mod tests {
             .iter()
             .map(|c| (doc.page(&c.page).unwrap().title(), c.line))
             .collect()
+    }
+
+    #[test]
+    fn groups_round_trip_round_their_cells_keeping_unknown_fields() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        doc.create_linked_page(&root, 1).unwrap();
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        doc.set_group_color(&id, Some("4".into()));
+        doc.set_group_background(&id, Some(Wallpaper::Marble));
+        doc.set_group_label(&id, Some("Ideas".into()));
+        let json = Canvas::new(doc).to_json();
+        let mut value: Value = serde_json::from_str(&json).unwrap();
+        let nodes = value["nodes"].as_array_mut().unwrap();
+        assert_eq!(nodes[0]["type"], "group", "groups come first");
+        nodes[0]["label"] = json!("Ideas");
+        let loaded = Canvas::from_json(&value.to_string()).unwrap();
+        let group = &loaded.document.groups()[0];
+        assert_eq!(
+            (group.from, group.to),
+            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 })
+        );
+        assert_eq!(group.color.as_deref(), Some("4"));
+        assert_eq!(group.background, Some(Wallpaper::Marble));
+        assert_eq!(group.label.as_deref(), Some("Ideas"));
+        assert_eq!(value["nodes"][0]["notegraphBackground"], "marble");
+        let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
+        assert_eq!(again["nodes"][0]["label"], "Ideas");
+        assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);
+        assert_eq!(again["nodes"][0]["height"], value["nodes"][0]["height"]);
+    }
+
+    #[test]
+    fn groups_saved_with_the_old_row_gap_keep_their_cells() {
+        // Rows were 80 apart and groups had 20 to spare above and below:
+        // a group round cells (0, 0) to (1, 1) of 60-tall notes.
+        let json = r#"{"nodes":[
+            {"id":"g","type":"group","x":-60,"y":-20,"width":1160,"height":240},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"title":"A","text":""},
+            {"id":"b","type":"text","x":640,"y":140,"width":400,"height":60,"title":"B","text":""}],
+            "edges":[],"notegraph":{"grid":{"width":640,"height":140}}}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let group = &canvas.document.groups()[0];
+        assert_eq!(
+            (group.from, group.to),
+            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 })
+        );
+    }
+
+    #[test]
+    fn groups_without_a_notegraph_grid_are_kept_as_they_are() {
+        let json = r#"{"nodes":[{"id":"g","type":"group","x":5,"y":6,"width":7,"height":8},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"text":"A"}],"edges":[]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        assert!(canvas.document.groups().is_empty());
+        let out: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let group = out["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "g")
+            .unwrap();
+        assert_eq!(group["x"], 5);
     }
 
     #[test]

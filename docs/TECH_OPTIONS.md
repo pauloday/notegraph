@@ -131,3 +131,8 @@ dlopened only when the setting is on, so they cost ~100 KB of binary and
 nothing at runtime otherwise. wgpu was not used: it would bring a far
 larger dependency tree and binary for what is a handful of textured
 quads.
+
+## Later measurements
+
+A memory profile of the finished app, the changes it led to and a survey
+of lower-RAM frontends are in `docs/PERFORMANCE.md`.

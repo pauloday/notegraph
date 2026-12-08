@@ -1,0 +1,45 @@
+# Spike: twenty more map backgrounds
+
+Every texture is in the `settings_bg` list, so they can all be tried in the
+app. `wallpaper-swatches.png` shows each on the default (light) theme and
+on a dark theme, with how long a 180×120-texel swatch takes to work out in
+a release build (each texel is worked out once and cached, so panning only
+costs the strips newly in view).
+
+Regenerate the sheet with:
+
+    SWATCH_DIR=/some/dir cargo test --release -p notegraph-gui dump_swatches -- --ignored
+
+and lay the PPMs out with any image tool.
+
+Colors: only the theme's own colors (background, surface, border, text,
+dim, info, selection, important) and fixed blends of them, never the six
+canvas colors. "Dark" textures are laid on the text color and drawn in
+steps toward dim, so on a dark theme they come out light; "light" ones
+are laid on the surface.
+
+| name | kind | idea |
+|---|---|---|
+| woodgrain | nature, dark | staggered boards, growth rings, knots, rays |
+| topo | nature, dark | contour lines, every fifth an index line |
+| dunes | nature, light | wind ripples with crests and lee shading |
+| craquelure | nature, light | crackle glaze plates with finer crazing |
+| marble | nature, light | long forking veins |
+| terrazzo | city, light | stone chips in a pale floor |
+| parquet | city, light | chevron planks, each its own shade |
+| linen | textile, light | slubby plain weave |
+| denim | textile, dark/info | 3/1 twill, faded where worn |
+| circuit | machine, dark | traces in buses, vias, chips |
+| metropolis | city, dark | night city from above: roofs, lamps, parks |
+| blueprint | machine, info | drafting grid with circles and frames |
+| treadplate | machine, light | diamond plate |
+| arcade | 90s, dark | cup/arcade-carpet squiggles and triangles |
+| fizz | dark | bubble streams (a keepable bubbles?) |
+| truchet | dark | quieter double-line arcs (a better arcs?) |
+| ripples | crazy-subtle, dark | interfering rings from scattered drops |
+| quasicrystal | crazy-subtle, dark | five plane waves, tenfold order, never repeats |
+| turing | crazy-subtle, dark | reaction-diffusion mazes and spots |
+| residue | the unthinkable one | x²+y² mod a prime: number theory draws rosettes |
+
+Granite was also changed: bigger patches of grains, sparser between them,
+fewer selection flecks.

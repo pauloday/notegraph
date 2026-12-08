@@ -36,14 +36,23 @@ prompt, verbatim). This document summarizes the design derived from it.
   graph, labelled links, JSON Canvas serialization, markdown parsing, text
   wrapping/layout math. No UI types, no windowing, no GPU. Fully unit-tested.
 - **GUI frontend** (`crates/notegraph-gui`, binary `notegraph`): no widget
-  toolkit. winit provides the window and input, softbuffer presents a
-  CPU-drawn `0RGB` framebuffer over `wl_shm`, ab_glyph rasterizes glyphs from
+  toolkit. winit provides the window and input, `present` shows a
+  CPU-drawn `0RGB` framebuffer through `wl_shm` buffers on winit's own
+  Wayland connection (see *Memory*), ab_glyph rasterizes glyphs from
   the fontconfig `monospace` font (bold for titles), and smithay-clipboard
   reads the Wayland clipboard. Modules: `canvas` (rects, clipping,
-  glyph-mask blending), `text` (font loading, glyph cache), `view` (column
-  layout, painting and hit testing; no winit types), `keymap` (winit keys →
-  commands), `blink`, `storage` (file location, atomic saves) and `app`
-  (event loop).
+  glyph-mask blending, tiles; or a recording for the GPU), `text` (font
+  loading, glyph cache), `fonts` (fontconfig lookup), `editor` (the text
+  editor shared by notes and settings), `view` (column layout, painting
+  and hit testing; no winit types), `outline` (the surface's outline),
+  `link` (text links), `overlay` (right-click menu, pickers, dialogs),
+  `help`, `settings_view`, `present` (frames to the compositor), `graph`
+  (the map), `backdrop` (the map's
+  cached background tiles), `wallpaper` (its textures), `gpu` (optional
+  OpenGL replay), `keymap` (winit keys → commands), `blink`, `dialog` (the
+  desktop's file chooser), `storage` (file location, atomic saves) and
+  `app` (event loop, input routing, menus, autosave; split into
+  `app/*` by area).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `workspace`
@@ -74,9 +83,20 @@ prompt, verbatim). This document summarizes the design derived from it.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
-    wide; the tallest node plus 80 tall, so none overlap in other
+    wide; the tallest node plus 120 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
+  - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
+    round a rectangle of grid cells. Written first (so other viewers
+    draw them under the notes) round their cells' nodes with a quarter
+    of the gap between columns and a third of the gap between rows to
+    spare (60 across, 40 down), and read back as the cells they wrap
+    (rounded, so files saved when rows were 80 apart with 20 to spare
+    read the same); their `color` and `label` (the name shown above
+    the box) are theirs, and so is `notegraphBackground`, a background
+    of their own (a name `settings_bg` takes; absent: the map's); other
+    fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
+    kept as they are and not shown.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
@@ -85,7 +105,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     editor), the main note's `cursor` (`[line, col]`), the `expanded`
     section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
-    scrolled note's `scroll`), and the settings view's `settings_cursor`.
+    scrolled note's `scroll`), the settings view's `settings_cursor`,
+    and the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
+    pinned note's top left corner as a fraction of the window).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -109,8 +131,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - Node `x`/`y` coordinates are computed on every save: pages form a
   left-to-right tree along links (linked pages one column to the
   right, starting level with their source), unlinked pages start new trees
-  below. There is no
-  drag-and-drop editor (a node viewer may come later).
+  below, until notes are arranged by hand on the map's overview grid
+  (see *Moving notes*), when their grid cells place them instead.
 
 ## UI behavior (GUI)
 
@@ -139,7 +161,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   is left too thin to outline. Menus, pickers and dialogs are framed in
   `border` too, as thick as `border_width`; label boxes are not (see
   *Labels*). Separators in menus and dialogs are dashed `border` lines
-  as thick as `border_width`. Every dashed line in the app shares one pattern: 8-pixel
+  as thick as `border_width`. Every dashed line in the app shares one pattern: 10-pixel
   dashes and gaps, aligned to the window so lines that meet line up.
 - The editor behaves like a regular text editor: clicking places the
   cursor, dragging or Shift+click selects, a double-click selects a word,
@@ -183,11 +205,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   that paragraph (see *Add link* below). A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
-  the same rows. Marks go no further: dashed `selection` lines, as thick
-  as the border, run through the mark, across the empty scrollbar track
-  (not over a thumb) and the editor above and below a marked paragraph
-  instead, and the gutter's border beside the mark is dashed in
-  `selection` too. Esc on a page
+  the same rows. The mark is edged in solid `selection`: its top and
+  bottom across the gutter and the gutter's border beside it. Beyond
+  it, dashed `selection` lines, as thick as the border, run on across
+  the empty scrollbar track (not over a thumb) and the editor above and
+  below a marked paragraph. Esc on a page
   that is still empty closes and deletes it, links and all.
 - **Text links, not buttons or icons.** Every clickable command drawn in
   the window (dialog choices, the settings header, font and style values
@@ -281,7 +303,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
-- **Right-click menu** holds every command for now: a top row
+- **Right-click menu** holds the editor's commands: a top row
   "+Note | Map | Index" (+Note makes an empty page, opened in the main
   panel), Cut, Copy (the selection), Paste, then, with text selected, a
   row "Create new note | Create new linked note" (a note titled with
@@ -309,6 +331,40 @@ prompt, verbatim). This document summarizes the design derived from it.
   rather than as a native Qt/GTK menu: a native menu needs
   a toolkit, and winit has no Wayland popup surfaces. Esc or a click outside
   closes it.
+- **Menus from the keyboard.** Shift+F10 or the Menu key opens the menu
+  for the cursor's place (in the editor, under the cursor; on the map,
+  for the selected note, else the background), its first command
+  chosen. In any menu Up and Down (or Ctrl+J and Ctrl+K) choose by row,
+  keeping as far along it as they can; Left and Right move along a row
+  (a color or size row); Tab and Shift+Tab go through every command,
+  round from the last; Enter runs the chosen one. The pointer chooses
+  only once it moves, so a choice made with keys stays until then; a
+  chosen color or size is previewed as a hovered one is.
+- **Typing in a menu finds commands.** The first key typed adds a line
+  for what is typed at the top (with a text cursor), and the menu
+  shows only rows with a command whose words hold every word typed,
+  in any order and case, choosing the first such command. A command's
+  words are its label, its row's heading ("Note:", "Width:"), its key
+  ("ctrl+o") and, for a color swatch, the JSON Canvas name of its
+  preset (red, orange, yellow, green, cyan, purple) and "color". It
+  also finds the commands a menu does not show: on the map, a note's,
+  label's or group's menu finds the background's (Settings, Help,
+  sizes...). Backspace edits what is typed; Esc clears it, then closes
+  the menu. The menu keeps its width while it is filtered.
+- **Command palette** (Ctrl+Shift+P): every command the menu for the
+  cursor's place offers or finds, one a row (commands that share a row
+  in the menu get one each; color and size rows stay whole), centred at
+  the top of the window as wide as a picker, below a line to type into.
+  It finds commands as menus do.
+- **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
+  has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
+  note, Ctrl+P the index (on the map, the picker that centres a note),
+  Ctrl+E the note edited most recently besides the main one, in the main
+  panel (from the map too; pressed again, back: vim's alternate file),
+  Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
+  Ctrl+, settings. Menus show a command's key at the right of its row
+  (in a row of several, the chosen command's); the same table makes
+  the help page's key list, so neither can drift from the keys.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -353,8 +409,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   whatever the open file leaves out.
   - Invalid or out-of-range values are ignored, keeping the last valid
     one, so half-typed values never break the view.
-  - Only values can be edited: comments and `name: ` are drawn dim (the
-    name in bold), and
+  - Only values can be edited: the view is `surface` but for each value
+    typed in, which sits in a box of `background` (to the next column's
+    setting, or a column past the value's end); comments and `name: `
+    are drawn dim (the name in bold), values changed by a click (fonts,
+    the style, true/false and choices) are links on the surface, and
     clicks, drags and selections stay inside one value. Enter moves to
     the next value in reading order, Up and Down to the nearest value in
     the same column above or below; Home/End go to the ends of the
@@ -382,9 +441,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     it.
   - `vim` (`true` or `false`, default `true`, beside `dim_others`): edit
     the main note and sections with vim keys; see **Vim keys** below.
-  - `panel_help` (`true` or `false`, default `true`, beside `vim`): show
-    the hint and help in the right panel while it has no sections; off,
-    the panel is left blank.
+  - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
+    the whole help in the right panel while it has no sections; off,
+    only its hint and "F1: help".
   - `settings_bg` (called `wallpaper` before, which is still read and
     renamed when the settings are next saved): the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
@@ -549,8 +608,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   The background (any texture, stipple included) is drawn into tiles of
   256×256 pixels fixed to the canvas (`backdrop.rs`), kept while the map
   shows and dropped when it closes: a frame copies the tiles in view, and
-  panning draws only tiles newly in view. Tiles more than one tile out of
-  view are dropped. A tile keeps one byte a pixel into its own palette of
+  panning draws only tiles newly in view, on up to eight threads, each
+  painting into one reused buffer and keeping each tile in its palette as
+  it goes (so a screenful of new tiles never holds them all at full size).
+  Tiles more than one tile out of view are dropped; tile ids are unique
+  across every backdrop (the map's and groups'), as the GPU renderer
+  keeps a texture per id. A tile keeps one byte a pixel into its own palette of
   up to 256 colors (backgrounds use a few theme colors), a quarter of
   the memory of its pixels; one of more colors keeps its pixels. The
   wallpaper, theme, display scale and seed are the cache's key: changing
@@ -563,9 +626,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   hand, by their grid cells instead, see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note as wide as
   `note_width` percent of the window (at least 120; the saved layout's
-  notes are 400), notes 240 apart across and 80 down. It opens at full size, centred on the
+  notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
+  `border`; frames and links are twice `border_width` thick. The
+  selected note's frame stays its color, but beside the paragraph
+  holding its cursor its left and right edges (the thumb's side, where
+  the scrollbar's thumb juts there) are dashed in `selection`. Beside
+  a paragraph of a single row, too short to dash well, these marks and
+  a linked paragraph's are drawn solid instead. At full size every note is drawn as the editor draws it
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
     into, when it is taller than it shows, it scrolls the note instead);
@@ -579,11 +647,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     all of its text, wrapped as at full size, down to the *overview
     zoom*, 50%. Below that, the one change of size, the map is an
     overview, where notes are moved: text is 1.25 times the canvas's
-    scale; each note shows its title on one row (cut with a
-    `…`), then three rows of its body: a row of each of its first three
-    paragraphs, or, with fewer, more rows of the first ones, cut with a
-    `…`. Every note is the same size, as tall as a title and three
-    one-row paragraphs, with less text centred in it; and notes sit on a
+    scale. Every note is the same size, as tall as a title and three
+    one-row paragraphs, and shows its title alone, centred, as large as
+    fits: the largest of a few sizes (4, 3.2, 2.5, 2, 1.6, 1.25 and 1
+    times a first-level heading, so few sizes of font are kept) at which
+    each of its words fits on a row and its rows fit the box; at the
+    smallest, as many rows as fit, cut with a `…`
+    (`view::overview_title_layout`). The selected note's whole frame is
+    dashed in `selection`, between its own color or, for a note with
+    none, `info`, as its links are. Notes sit on a
     uniform
     grid of their cells (see *Moving notes*), rearranged on crossing
     into it. Crossing either way keeps the note nearest the pointer
@@ -631,18 +703,74 @@ prompt, verbatim). This document summarizes the design derived from it.
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
     steps, to the nearest place clear of them all.
-  - *Menu.* Right-click shows a top row "+Note | Index": +Note makes a
+  - *Menu.* Right-click shows the menu for the innermost thing under
+    the pointer: a note or label, else a group's background, else the
+    map's background. What else is there gets a row at the menu's end,
+    after a separator, that expands its menu beside it ("Group ›" for
+    the group a note or label is in, then "Map ›" for the map's
+    background menu, anywhere but the background): hovering or clicking
+    the row, or Right or Enter on it, expands it (to the left where the
+    window has no room on the right), choosing another of the menu's
+    own rows folds it, and Left at the start of a row or Esc goes back
+    out of it. Typing finds every level's commands (see *Typing in a
+    menu*). A right-click while any menu is open only closes it. On
+    the background: a top row "+Note | Index" ("+Note |
+    +Group | Index" in the overview): +Note makes a
     note, centred, selected and ready to type into; Index is a picker
-    whose choice is centred in the view. Then, on a note or label, the
-    color rows of the editor's menu for it, and on a note
-    "Delete "title"…" (confirmed in a dialog over the map); then
-    "Background…", "Open…" (the file opens in the canvas view), "Help"
+    whose choice is centred in the view; +Group draws a group (below).
+    On a note or label, the
+    color rows of the editor's menu for it; for a group (its background,
+    or "Group ›" from a note or label in it) a "Group:" color row, "Group
+    name…" (types into its label in place, the old name selected so
+    typing replaces it; emptied, the group has none), "Group
+    background…" (the backgrounds picker, led by "same as the map",
+    the hovered or typed one shown in the group until chosen) and
+    "Delete group", which removes the box and never its notes; and on a note
+    "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
+    dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    60) and a "Height:" row of six greatest heights (50 to 100; not in
+    the overview, where height has no effect), the current one in
+    brackets: hovering one shows the map at that size
+    behind the menu, and choosing it sets the file's `note_width` or
+    `note_height`; then "Background…", "Open…" (the file opens in the canvas view), "Help"
     and "Settings". "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's
     `settings_bg`) or the list closes. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
+  - *Pins.* A pinned note stays where it was on screen, its top left
+    corner kept as a fraction of the window, while the canvas pans and
+    zooms under it: it is drawn at the current zoom, over the other
+    notes, its links following it, and at least
+    `MIN_VISIBLE_PX` of it stays in the window. Panning keeps the other
+    notes in frame, not it. Its `x` and `y` in the file never change:
+    dragging it in the overview moves its pin, not its cell. Pins last
+    until unpinned (in the session state), and a note deleted loses its pin.
+  - *Groups.* Boxes round rectangles of the overview's cells, framed
+    in their color (else `border`) under the links and notes, at every
+    zoom, 60 canvas units outside their notes across and 40 down (rows
+    are 120 apart, leaving 40 between boxes one above the other, where
+    the lower one's name sits). +Group shows the
+    snap grid (the pointer a crosshair); dragging a rectangle across it
+    highlights the cells it touches (filled, and outlined just outside
+    any note in them), and releasing makes the group round them. Esc,
+    a right-click or a click outside the overview gives up. Adding a
+    group fixes every note's cell, as moving one does, so the box keeps
+    round the same notes; groups move with the grid when it shifts.
+    A group with a background of its own is filled with it inside its
+    frame, from tiles kept between frames like the map's (one set per
+    background shown, dropped when no group shows it). A group's label
+    is a text box across its frame, always at full size whatever the
+    zoom and drawn over everything else, framed in the group's color
+    like a link's label (the text in `info_font`, one line, never cut
+    short). It goes across the top edge, two paddings in from the left
+    corner, unless it would cover a note or an earlier group's label
+    there, then across the bottom, the left or the right edge (down
+    from the top corner), the first clear one it fits along; if none is
+    clear, the first it fits along (`graph::place_tag`). A click on it
+    types into it in place, as a link's label; Enter or Esc finishes, a
+    click elsewhere too.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
@@ -651,23 +779,73 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Tall notes.* At full size a note is at most `note_height` percent
     of the window's height (80 by default: a tenth left free above and
     below), and is placed by that
-    capped height; the rest of its text scrolls inside its frame. Each
+    capped height; the rest of its text scrolls inside its frame. Only
+    a note taller than that cap scrolls (or has a scrollbar), at any
+    zoom: the canvas pans for everything else. Each
     note keeps how far it is scrolled. The wheel over the note typed
     into scrolls it; typing or moving its cursor scrolls it the least
-    needed to keep the cursor's row in it (the canvas never pans by
-    itself). Its scrollbar, a thumb in the note's frame color sticking
-    out from its right edge, shows only while it is selected, and never
-    moves its text. Links to a paragraph scrolled out of sight
+    needed to keep the cursor's row in it, then pans the canvas the
+    least needed to keep the cursor 48 logical pixels clear of every
+    edge of the window, across or down (a click into a note never
+    pans). Its scrollbar shows only while it is selected and never
+    moves its text: a 14-pixel-wide thumb in the frame color jutting
+    from the note's right edge into the empty space beside it, with no
+    track or tray drawn, travelling up and down that strip as the note
+    scrolls. Note and thumb are one shape: no border runs between them.
+    The thumb is part
+    of the note's edge, so a link whose end is beside it leaves from
+    the thumb's side instead, moving out and back as the thumb passes.
+    Dragging the thumb scrolls the note; a click in the strip above or
+    below it scrolls a page. Clicks there keep the note selected. Links to a paragraph scrolled out of sight
     meet the note's top or bottom edge. The overview never scrolls.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
-    in the overview). Esc stops typing. In the overview the selected
+    in the overview). In the overview the selected
     note stays selected but is not typed into, and a click on a note
     selects it (a drag from it moves it).
-  - Esc goes back.
-- **Vim keys** (setting `vim`, on by default) apply to the main panel and
-  the expanded section; labels, pickers, the settings view and notes typed
-  into on the map keep plain keys. The cursor shows the mode: in normal
+  - *Keys.* A note is selected (keys act on it) or typed into (keys go
+    to its text, at full size only). Esc steps out a level at a time:
+    from insert to the note's normal mode (with vim), then to the note
+    merely selected, then to nothing selected, then out of the map.
+    With vim on, a note typed into takes vim's keys as in the editor
+    (its cursor shows the mode the same way), and the map itself takes
+    these, turned into actions by the core `map_keys` module
+    (`MapKeys::key`), counts repeating them (`3l`):
+    - `h j k l` (and the arrows): select the nearest note that way,
+      its centre past the selected one's, distance across counting
+      double (`graph::nearest`); with nothing selected, the note
+      nearest the window's middle. The canvas pans the least needed to
+      show the selected note (`GraphView::reveal`).
+    - `H J K L` (and Shift+arrows): pan a quarter of the window.
+    - `w b`: the next and previous note in grid order (row by row);
+      `gg G`: the first and last.
+    - `] [`: go round the notes linked to the selected one, either way
+      along the link, in grid order; going on from one of them keeps
+      going round the same note's links.
+    - `zz` centres the selected note; `+ -` zoom about it by a quarter;
+      `zo` switches between the overview and full size.
+    - `/text`, `?text`: select the next (previous) note whose title
+      matches, as it is typed, from the selected note; Enter keeps the
+      search for `n N`, Esc gives it up. The same small regex as the
+      editor's search. The search shows in the status box.
+    - Enter types into the selected note in normal mode, `i` and `a` in
+      insert mode (before or after the cursor); from the overview they
+      zoom to full size first. `gd` opens it in the editor.
+    - `o`: a new note in the first free cell right of the selected one
+      in its row, typed into in insert mode at full size.
+    - `m`, then `h j k l`: move the selected note a cell at a time on
+      the grid, swapping as dragging does (the map goes to the overview
+      first); Enter, Esc or `m` again finish. The status box says so
+      meanwhile. A pinned note is not moved.
+    - `gp` pins or unpins the selected note, `dd` deletes it (asking
+      first), `:` opens the command palette.
+    Without vim, only the arrows (select), Shift+arrows (pan), Enter
+    (type into the selected note) and Esc work this way; typing into a
+    note takes plain keys.
+- **Vim keys** (setting `vim`, on by default) apply to the main panel,
+  the expanded section and the note typed into on the map (for the map's
+  own keys see *Keys* under the canvas view); labels, pickers and the
+  settings view keep plain keys. The cursor shows the mode: in normal
   mode a block of `text` over its character cell with the character in
   `background`, in insert mode a bar, in visual mode a block of
   `selection` with the character in `text`. Each blinks like the bar.
@@ -675,7 +853,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   `vim` module (`Vim::key`), which the app carries out with its own
   editing commands, clipboard and Escape:
   - normal mode: `h j k l`, `w b e`, `0 ^ $`, `gg G`, with a count
-    (`3w`); `i a I A o O` insert; `x X D C s`; `p P` put (after `yy` or
+    (`3w`; in the main panel `G` also scrolls so the last line sits
+    halfway down); `i a I A o O` insert; `x X D C s`; `r` and a character to
+    replace the one under the cursor (`3rx` three); `p P` put (after `yy` or
     `dd`, as a paragraph of its own below or above); `u` and Ctrl+R; `d`,
     `c`, `y` with a motion, or doubled for whole paragraphs; Esc is the
     app's Escape (collapse a section, drop an empty note). Other keys and
@@ -691,19 +871,24 @@ prompt, verbatim). This document summarizes the design derived from it.
     panel; to the right panel (expanding its first section); to the next
     and previous section while one is expanded, else to the main note's
     next and previous linked paragraph.
-- **Help** (above Settings, last in every right-click menu) shows the mouse and key
+- **Help** (F1, or above Settings in the editor's and map background's
+  menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
   and any other key or a click closes it. The text is an item to a line,
-  wrapped to fit (further rows hang two columns under their item). The
-  same text, all `dim` and italic with bold headings, fills the right
-  panel under "Notes linked to this paragraph appear here." (also
-  italic) while the main paragraph has no links, and scrolls with the
-  panel's scrollbar when it does not fit.
+  wrapped to fit (further rows hang two columns under their item); it
+  starts with the command keys, made from `keymap::COMMAND_KEYS`. While
+  the main paragraph has no links the right panel shows "Notes linked
+  to this paragraph appear here." and, below, "F1: help", all `dim` and
+  italic; with `panel_help` on, the help text itself (bold headings) in
+  place of that line, scrolling with the panel's scrollbar when it does
+  not fit.
 
 ## Text rendering
 
 Text is drawn by the app (ab_glyph rasterizes outlines; no FreeType), so it
-follows the desktop's font settings itself:
+follows the desktop's font settings itself. Font files are memory-mapped,
+once each, not read into the heap: only the tables and outlines used are
+paged in, as clean pages shared with other programs using the font.
 
 - **Physical pixels.** winit uses the Wayland fractional-scale protocol
   with a viewport, and the app draws its buffer at the window's physical
@@ -789,9 +974,27 @@ frames are drawn, so pointer moves only record where the pointer is:
 
 **Chosen stack: Rust + winit + softbuffer (hand-rolled rendering)** —
 option 3 in `docs/TECH_OPTIONS.md`, which lists the evaluated options and
-the measurements behind the choice. Low RAM is the deciding factor;
+the measurements behind the choice. softbuffer has since been replaced by
+the app's own `present` module, for memory (see *Memory*). Low RAM is the deciding factor;
 GPU-based toolkits are ruled out. GPU rendering exists only as an opt-in
 setting (see "GPU rendering") on top of the CPU renderer.
+
+## Memory
+
+Measured breakdowns, what was reduced and the options for going further
+(including other frontends) are in `docs/PERFORMANCE.md`. At 1920×1080
+the app takes ~15 MB in the editor and ~19 MB on the map, half of it
+the window's buffer.
+
+Frames are presented by `present.rs` (it replaced softbuffer, which
+always kept two full-window buffers). A frame reuses a buffer the
+compositor has released; only when none is released is a second made
+(at most two; with both held, the frame waits). Compositors that copy
+shm buffers on commit (KWin, Mutter, wlroots with a GPU) release them at
+once, so one buffer is the rule. A spare no frame has needed for a
+second is freed (`about_to_wait` wakes for it), so an idle window keeps
+one buffer, whatever the compositor. A resized window remakes a
+released buffer at the new size.
 
 ## Display server: Wayland only (for now)
 
@@ -800,8 +1003,9 @@ only; **X11 is intentionally ignored for now** — it is not built, tested or
 supported. Do not spend effort on X11-specific behavior or fixes until this
 section says otherwise.
 
-- winit and softbuffer are built with only their `wayland` and
-  `wayland-dlopen` features. libwayland, libxkbcommon and libfontconfig are
+- winit is built with only its `wayland` and `wayland-dlopen` features,
+  and `present` uses wayland-client's system backend, also loaded at
+  runtime. libwayland, libxkbcommon and libfontconfig are
   loaded at runtime, so building needs no system `-dev` packages.
 - No client-side decoration crate is enabled: KDE draws server-side
   decorations. Compositors that require client-side decorations (GNOME) get
@@ -811,6 +1015,5 @@ section says otherwise.
 
 ## Out of scope for v1
 
-- Node graph viewer / drag-and-drop canvas editor.
 - Images and math rendering (must remain possible architecturally).
 - TUI (architecture must make it trivial; implementation comes after GUI).

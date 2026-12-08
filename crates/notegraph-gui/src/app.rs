@@ -4,6 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod links;
+mod map_keys;
 mod session;
 mod settings_mode;
 mod vim_keys;
@@ -16,7 +17,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use notegraph_core::grid;
-use notegraph_core::session::Session;
+use notegraph_core::map_keys::MapKeys;
+use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -24,7 +26,6 @@ use notegraph_core::{
     Workspace,
 };
 use smithay_clipboard::Clipboard;
-use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -42,10 +43,14 @@ use crate::graph::{Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
-use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, MenuAction, Picker};
+use crate::overlay::{
+    draw_status, Choice, Click, Confirm, ConfirmButton, Menu, MenuAction, Picker,
+};
+use crate::present::{ShmFrame, ShmSurface};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
+use crate::view::Rect;
 use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
     Side, PRESETS,
@@ -77,7 +82,7 @@ pub enum UserEvent {
 /// How frames reach the window.
 enum Presenter {
     /// Drawn on the CPU into a shared-memory buffer.
-    Software(Surface<Rc<Window>, Rc<Window>>),
+    Software(ShmSurface),
     /// Recorded, then drawn with OpenGL.
     Gpu(Box<GpuSurface>, Recording),
 }
@@ -85,7 +90,7 @@ enum Presenter {
 /// A frame being drawn: the buffer to draw into, or the recording to
 /// draw with the GPU.
 enum Frame<'a> {
-    Software(softbuffer::Buffer<'a, Rc<Window>, Rc<Window>>),
+    Software(ShmFrame<'a>),
     Gpu(&'a mut GpuSurface, &'a mut Recording),
 }
 
@@ -108,6 +113,9 @@ enum Purpose {
     Centre,
     /// Make the chosen wallpaper the map's background.
     Wallpaper,
+    /// Make the chosen wallpaper (empty: the map's) this group's
+    /// background.
+    GroupWallpaper(NodeId),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -170,14 +178,32 @@ enum Target {
     /// Moves the selected note in the canvas view's overview; the
     /// pointer was pressed here.
     MoveNote(f32, f32),
+    /// Moves the scrollbar thumb of the note selected in the canvas
+    /// view, held this far below its top.
+    MapThumb(f32),
 }
 
 pub struct App {
     /// The canvas view under a menu or picker opened on it, to go back to
     /// once that closes.
     map: Option<GraphView>,
-    /// The note being typed into in the canvas view.
+    /// The note selected in the canvas view.
     map_note: Option<NodeId>,
+    /// Whether keys go to the selected note's text (at full size).
+    map_typing: bool,
+    /// The map's keys: what is half typed, and whether a note is moved.
+    map_keys: MapKeys,
+    /// The note `]` and `[` go round the links of.
+    map_hub: Option<NodeId>,
+    /// The group whose label is typed into on the map, and its text.
+    group_label: Option<(NodeId, TextBuffer)>,
+    /// While a group is drawn in the overview: where the pointer was
+    /// pressed, once it has been.
+    grouping: Option<Option<(f32, f32)>>,
+    /// The group the canvas view's menu was opened in.
+    menu_group: Option<NodeId>,
+    /// Notes pinned on the map's screen, kept while the map is closed.
+    pins: Vec<Pin>,
     /// When the last left click on a note in the canvas view was, and
     /// the note, to detect double-clicks.
     map_last_click: Option<(Instant, NodeId)>,
@@ -290,6 +316,13 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            map_typing: false,
+            map_keys: MapKeys::default(),
+            map_hub: None,
+            group_label: None,
+            grouping: None,
+            menu_group: None,
+            pins: Vec::new(),
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -386,6 +419,8 @@ impl App {
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
+            menu_group: self.menu_group.as_ref(),
+            pins: &self.pins,
         })
     }
 
@@ -434,6 +469,10 @@ impl App {
         self.drawn_size = (w, h);
         let size = self.window_size();
         let moving = self.moving_offset();
+        let pointer = self.pointer_xy();
+        let grouping = self
+            .grouping
+            .map(|start| start.map(|start| rect_between(start, pointer)));
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,
@@ -447,6 +486,8 @@ impl App {
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
+            menu_group: self.menu_group.as_ref(),
+            pins: &self.pins,
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -457,15 +498,10 @@ impl App {
         let cursor = self.blink.visible();
         let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
         let mut frame = match &mut gui.presenter {
-            Presenter::Software(surface) => {
-                if let Err(err) = surface.resize(width, height) {
-                    return fail(&err);
-                }
-                match surface.buffer_mut() {
-                    Ok(buffer) => Frame::Software(buffer),
-                    Err(err) => return fail(&err),
-                }
-            }
+            Presenter::Software(surface) => match surface.frame(width.get(), height.get()) {
+                Ok(buffer) => Frame::Software(buffer),
+                Err(err) => return fail(&*err),
+            },
             Presenter::Gpu(surface, recording) => Frame::Gpu(surface, recording),
         };
         let mut canvas = match &mut frame {
@@ -478,10 +514,13 @@ impl App {
         } {
             let editing = Editing {
                 note: self.map_note.as_ref(),
+                typing: self.map_typing,
+                group_label: self.group_label.as_ref().map(|(g, b)| (g, b)),
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
                 backdrop: Some(&self.backdrop),
                 moving,
+                grouping,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
             // Menus and pickers over it are drawn at full size.
@@ -519,7 +558,12 @@ impl App {
             }
             Mode::Normal => {}
         }
+        let map_prompt = match self.mode {
+            Mode::Graph(_) => self.map_keys.prompt(),
+            _ => None,
+        };
         let prompt = self.settings.vim.then(|| self.vim.prompt()).flatten();
+        let prompt = prompt.or(map_prompt);
         if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
@@ -527,7 +571,7 @@ impl App {
         // keep to the display's pace instead of piling up between them.
         gui.window.pre_present_notify();
         let shown = match frame {
-            Frame::Software(buffer) => buffer.present().map_err(Box::from),
+            Frame::Software(buffer) => buffer.present(),
             Frame::Gpu(surface, recording) => surface.present(recording),
         };
         if let Err(err) = shown {
@@ -556,7 +600,7 @@ impl App {
         let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
             return;
         };
-        if self.label.is_some() {
+        if self.label.is_some() || !self.map_typing {
             return;
         }
         let mut view = view.clone();
@@ -826,6 +870,7 @@ impl App {
             Some(Target::Scrollbar(panel, grab)) => self.drag_thumb(panel, grab),
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::MapNote) => self.drag_map_note(),
+            Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..)) => self.request_redraw(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
@@ -862,6 +907,7 @@ impl App {
 
     /// Drops the note being moved in the canvas view into the cell under
     /// it, swapping with the note there; the file keeps the new places.
+    /// A pinned note moves its pin instead, leaving the file alone.
     fn drop_note(&mut self, now: Instant) {
         let (Mode::Graph(view), Some(id), Some(offset)) =
             (&self.mode, self.map_note.clone(), self.moving_offset())
@@ -869,6 +915,25 @@ impl App {
             return;
         };
         let mut view = view.clone();
+        if self.pins.iter().any(|p| p.note == id) {
+            let scene = self.scene();
+            let at = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == id)
+                .map(|n| {
+                    links::pin_fraction(
+                        (n.rect.x + offset.0, n.rect.y + offset.1),
+                        (scene.width, scene.height),
+                    )
+                });
+            if let (Some(at), Some(pin)) = (at, self.pins.iter_mut().find(|p| p.note == id)) {
+                pin.at = at;
+            }
+            self.drag = None;
+            self.request_redraw();
+            return;
+        }
         let cell = view.drop_cell(&self.scene(), &id, offset);
         self.drag = None;
         let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
@@ -890,7 +955,9 @@ impl App {
         let (Mode::Graph(view), Some(id)) = (&self.mode, &self.map_note) else {
             return;
         };
-        let MapHit::Note(over, cursor) = view.hit(&self.scene(), x, y, None) else {
+        let MapHit::Note(over, cursor) =
+            view.hit(&self.scene(), x, y, None, self.map_note.as_ref())
+        else {
             return;
         };
         if over != *id {
@@ -934,6 +1001,67 @@ impl App {
         };
         let scroll = bar.scroll_for(y - grab);
         self.with_screen(|screen, scene| screen.set_scroll(scene, panel, scroll));
+        self.request_redraw();
+    }
+
+    /// A press on the scrollbar of the note selected in the canvas view:
+    /// the thumb starts a drag, the track above or below it scrolls by
+    /// most of the note. The note stays selected. Whether it was there.
+    fn map_scrollbar_press(&mut self, view: &GraphView, x: f32, y: f32) -> bool {
+        let Some(note) = self.map_note.clone() else {
+            return false;
+        };
+        let scene = self.scene();
+        let Some(bar) = view.note_scrollbar(&scene, &note) else {
+            return false;
+        };
+        if !bar.track.contains(x, y) {
+            return false;
+        }
+        let page = bar.track.h * PAGE_FRACTION;
+        let dy = match bar.part_at(y) {
+            BarPart::Thumb => {
+                self.drag = Some(Target::MapThumb(y - bar.thumb.y));
+                return true;
+            }
+            BarPart::Before => -page,
+            BarPart::After => page,
+        };
+        let mut view = view.clone();
+        view.scroll_note(&scene, &note, dy);
+        self.mode = Mode::Graph(view);
+        self.request_redraw();
+        true
+    }
+
+    /// Ends drawing a group, dragged from `start` to the pointer: a group
+    /// round the overview's cells the rectangle touches, if any.
+    fn finish_group(&mut self, start: (f32, f32), now: Instant) {
+        self.grouping = None;
+        let Mode::Graph(view) = &self.mode else {
+            return;
+        };
+        let rect = rect_between(start, self.pointer_xy());
+        let Some((a, b)) = view.group_cells(&self.scene(), &rect) else {
+            return;
+        };
+        let mut view = view.clone();
+        let (_, shift) = grid::add_group(&mut self.file.document, a, b);
+        view.follow_shift(&self.scene(), shift);
+        self.mode = Mode::Graph(view);
+        self.changed(now);
+    }
+
+    /// Drags the selected map note's scrollbar thumb, held `grab` below
+    /// its top.
+    fn drag_map_thumb(&mut self, grab: f32) {
+        let (_, y) = self.pointer_xy();
+        let (Mode::Graph(view), Some(note)) = (&self.mode, &self.map_note) else {
+            return;
+        };
+        let mut view = view.clone();
+        view.drag_note_thumb(&self.scene(), note, y - grab);
+        self.mode = Mode::Graph(view);
         self.request_redraw();
     }
 
@@ -1054,6 +1182,7 @@ impl App {
         view.align(&self.scene(), &page, line, (x, y));
         self.mode = Mode::Graph(view);
         self.map_note = Some(page);
+        self.map_typing = true;
         self.drag = Some(Target::Pan(x, y));
         self.set_cursor_icon(CursorIcon::Grabbing);
         self.blink.restart(now);
@@ -1160,10 +1289,33 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        // Drawing a group: the press starts its rectangle, in the
+        // overview only.
+        if self.grouping.is_some() {
+            self.grouping = (view.stage() == Stage::Overview).then_some(Some((x, y)));
+            return;
+        }
+        // Groups' labels are over everything: a click edits one.
+        let typed = self
+            .group_label
+            .as_ref()
+            .map(|(g, b)| (g.clone(), b.text()));
+        let typed = typed.as_ref().map(|(g, t)| (g, t.as_str()));
+        if let Some((group, col)) = view.group_tag_at(&self.scene(), typed, x, y) {
+            self.start_group_label(group, col, now);
+            return;
+        }
+        self.group_label = None;
+        if self.map_scrollbar_press(view, x, y) {
+            return;
+        }
         let editing = self.label.as_ref().map(|(link, _)| *link);
         let (hit, clicked) = {
             let scene = self.scene();
-            (view.hit(&scene, x, y, editing), view.note_at(&scene, x, y))
+            (
+                view.hit(&scene, x, y, editing, self.map_note.as_ref()),
+                view.note_at(&scene, x, y),
+            )
         };
         let first = self
             .map_last_click
@@ -1205,7 +1357,11 @@ impl App {
                 if self.workspace.primary() != Some(&id) {
                     self.open_page(&id, now);
                 }
+                if self.vim.mode() == VimMode::Visual {
+                    self.vim.reset();
+                }
                 self.map_note = Some(id);
+                self.map_typing = true;
                 self.drag = Some(Target::MapNote);
             }
             MapHit::Label(link, col) => {
@@ -1231,6 +1387,7 @@ impl App {
                         self.open_page(&id, now);
                     }
                     self.map_note = Some(id);
+                    self.map_typing = false;
                     // In the overview, dragging a note moves it.
                     if view.stage() == Stage::Overview {
                         self.drag = Some(Target::MoveNote(x, y));
@@ -1322,17 +1479,28 @@ impl App {
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
         // Text can be clicked into in the canvas view; elsewhere it pans.
+        let on_bar = |view: &GraphView| {
+            let note = self.map_note.as_ref()?;
+            let bar = view.note_scrollbar(&self.scene(), note)?;
+            bar.track.contains(x, y).then_some(())
+        };
         let map_icon = match &self.mode {
-            Mode::Graph(view) => match view.hit(&self.scene(), x, y, None) {
-                MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
-                MapHit::Nothing => CursorIcon::Grab,
-            },
+            Mode::Graph(_) if self.grouping.is_some() => CursorIcon::Crosshair,
+            Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
+            Mode::Graph(view) if view.group_tag_at(&self.scene(), None, x, y).is_some() => {
+                CursorIcon::Text
+            }
+            Mode::Graph(view) => {
+                match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
+                    MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
+                    MapHit::Nothing => CursorIcon::Grab,
+                }
+            }
             _ => CursorIcon::Grab,
         };
         let icon = match &mut self.mode {
             Mode::Menu { menu, .. } => {
-                let item = menu.item_at(x, y, &self.metrics);
-                menu.set_hover(item);
+                menu.point(x, y, &self.metrics);
                 CursorIcon::Default
             }
             Mode::PickNote { picker, .. } => {
@@ -1445,18 +1613,18 @@ impl App {
         let (width, height) = self.window_size();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.click(now),
-            Mode::Menu { menu, page, link } => {
-                let action = menu
-                    .item_at(x, y, &self.metrics)
-                    .and_then(|item| menu.action(item));
-                match action {
-                    Some(action) => self.run_menu_action(action, page, link, now),
-                    // A click on a disabled item keeps the menu open; any
-                    // click outside closes it without doing anything else.
-                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page, link },
-                    None => {}
-                }
-            }
+            Mode::Menu {
+                mut menu,
+                page,
+                link,
+            } => match menu.click(x, y, &self.metrics) {
+                Click::Run(action) => self.run_menu_action(action, page, link, now),
+                // A click on a heading keeps the menu open, as does one
+                // expanding a submenu; any click outside closes it
+                // without doing anything else.
+                Click::Stay => self.mode = Mode::Menu { menu, page, link },
+                Click::Close => {}
+            },
             Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
                 Some(ConfirmButton::Cancel) => {}
@@ -1495,10 +1663,115 @@ impl App {
         self.update_hover();
     }
 
+    /// Runs the command `event`'s key has (see `keymap::COMMAND_KEYS`),
+    /// or opens the menu from the keyboard. Returns whether it did.
+    fn command_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
+        let mods = self.mods();
+        if crate::keymap::is_menu_key(&event.logical_key, mods) {
+            self.open_keyboard_menu(false);
+            return true;
+        }
+        let Some(action) = crate::keymap::command_key(&event.logical_key, mods) else {
+            return false;
+        };
+        match action {
+            MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
+                // The map's key leaves it again.
+                self.map_note = None;
+                self.map_keys.reset();
+                self.group_label = None;
+                self.grouping = None;
+                self.leave_label();
+                self.mode = Mode::Normal;
+                self.after_input(now);
+            }
+            action => {
+                // Run as from the menu, which keeps the map aside.
+                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                    self.map = Some(view);
+                }
+                self.run_menu_action(action, None, None, now);
+            }
+        }
+        true
+    }
+
+    /// Opens the menu, or the command palette, from the keyboard: for
+    /// the editor's cursor or the map's selected note, its first command
+    /// chosen.
+    fn open_keyboard_menu(&mut self, palette: bool) {
+        self.leave_label();
+        match self.mode {
+            Mode::Graph(_) => self.open_map_menu(true),
+            Mode::Normal => self.open_menu(true),
+            _ => return,
+        }
+        let at = self.pointer_xy();
+        if let Mode::Menu { menu, .. } = &mut self.mode {
+            if palette {
+                *menu = Menu::palette(menu.clone(), &self.metrics).with_pointer(at);
+            } else {
+                menu.select_first();
+            }
+        }
+    }
+
+    /// A key while the menu is open: typing finds commands, the arrows
+    /// (or Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one, Enter runs
+    /// it, Esc forgets what was typed and then closes the menu.
+    fn menu_key(
+        &mut self,
+        mut menu: Menu,
+        page: Option<NodeId>,
+        link: Option<LinkId>,
+        event: &KeyEvent,
+        now: Instant,
+    ) {
+        let mods = self.mods();
+        let m = &self.metrics;
+        let ctrl_letter = |letter: &str| {
+            mods.ctrl
+                && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(letter))
+        };
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => {
+                if !menu.close_sub() && !menu.clear_filter(m) {
+                    return;
+                }
+            }
+            Key::Named(NamedKey::Enter) => {
+                if let Some(action) = menu.enter() {
+                    self.run_menu_action(action, page, link, now);
+                    return;
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) => menu.move_rows(1),
+            Key::Named(NamedKey::ArrowUp) => menu.move_rows(-1),
+            Key::Named(NamedKey::ArrowRight) => menu.right(),
+            Key::Named(NamedKey::ArrowLeft) => menu.left(),
+            Key::Named(NamedKey::Tab) => {
+                menu.move_items(if mods.shift { -1 } else { 1 }, true);
+            }
+            Key::Named(NamedKey::Backspace) => {
+                menu.backspace(m);
+            }
+            _ if ctrl_letter("j") => menu.move_rows(1),
+            _ if ctrl_letter("k") => menu.move_rows(-1),
+            _ if mods.ctrl || mods.other => {}
+            _ => {
+                if let Some(text) = event.text.as_deref() {
+                    menu.type_text(text, m);
+                }
+            }
+        }
+        self.mode = Mode::Menu { menu, page, link };
+    }
+
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
         let enter = event.logical_key == Key::Named(NamedKey::Enter);
         match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Normal if self.command_key(event, now) => {}
             Mode::Normal if escape && self.label.is_some() => self.escape(now),
             Mode::Normal if self.label.is_some() => self.label_key(event, now),
             Mode::Normal if self.panel_key(event, now) => {}
@@ -1530,12 +1803,7 @@ impl App {
                     self.mode = Mode::ConfirmUnlink { dialog, link };
                 }
             }
-            menu @ Mode::Menu { .. } => {
-                // Escape closes the menu; other keys are ignored.
-                if !escape {
-                    self.mode = menu;
-                }
-            }
+            Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
             Mode::PickNote {
                 mut picker,
                 purpose,
@@ -1561,23 +1829,28 @@ impl App {
                 }
             }
             Mode::Graph(view) => {
-                // Esc stops typing first, then leaves the canvas.
+                // Esc stops drawing a group or typing first, then leaves
+                // the canvas.
                 self.mode = Mode::Graph(view.clone());
-                if self.label.is_some() {
+                if self.command_key(event, now) {
+                } else if self.group_label.is_some() {
+                    self.group_label_key(event, now);
+                } else if self.grouping.is_some() {
+                    if escape {
+                        self.grouping = None;
+                    }
+                } else if self.label.is_some() {
                     if escape {
                         self.leave_label();
                     } else {
                         self.label_key(event, now);
                     }
-                } else if let Some(id) = self.map_note.clone() {
-                    if escape {
-                        self.map_note = None;
-                    } else if !view.reflowed() {
-                        self.map_key(&id, view.columns(&self.scene()), event, now);
-                        self.follow_map_cursor();
-                    }
-                } else if escape {
-                    self.mode = Mode::Normal;
+                } else if let Some(id) = self.map_note.clone().filter(|_| self.typing_on_map(&view))
+                {
+                    self.map_text_key(&id, view.columns(&self.scene()), event, now);
+                    self.follow_map_cursor();
+                } else {
+                    self.map_nav_key(event, now);
                 }
             }
         }
@@ -1600,6 +1873,19 @@ struct SceneParts<'a> {
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
     blinking: bool,
+    /// The group the canvas view's menu was opened in.
+    menu_group: Option<&'a NodeId>,
+    pins: &'a [Pin],
+}
+
+/// The rectangle with corners `a` and `b`.
+fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
+    Rect {
+        x: a.0.min(b.0),
+        y: a.1.min(b.1),
+        w: (a.0 - b.0).abs(),
+        h: (a.1 - b.1).abs(),
+    }
 }
 
 /// What the panels show, from the app's state.
@@ -1630,11 +1916,14 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         // Only while typing: the cursor blinks in the focused window.
         dim_others: parts.settings.dim_others && parts.blinking,
-        note_size: (parts.settings.note_width, parts.settings.note_height),
+        note_size: previewed_note_size(parts.mode, parts.settings)
+            .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
-        recolor: menu_recolor(parts.mode),
+        recolor: menu_recolor(parts.mode, parts.menu_group),
+        group_background: previewed_group_wallpaper(parts.mode),
+        pins: parts.pins,
     }
 }
 
@@ -1653,9 +1942,41 @@ fn previewed_wallpaper(mode: &Mode) -> Option<Wallpaper> {
     }
 }
 
+/// The group background hovered or selected in its picker, previewed in
+/// the group behind it: the group and its background (`None`, the map's).
+fn previewed_group_wallpaper(mode: &Mode) -> Option<(&NodeId, Option<Wallpaper>)> {
+    let Mode::PickNote {
+        picker,
+        purpose: Purpose::GroupWallpaper(group),
+    } = mode
+    else {
+        return None;
+    };
+    let wallpaper = match picker.previewed() {
+        Some(name) if name.is_empty() => None,
+        Some(name) => Some(Wallpaper::parse(&name)?),
+        None => Some(Wallpaper::parse(picker.text())?),
+    };
+    Some((group, wallpaper))
+}
+
+/// The note size hovered in the map's menu, previewed on the map
+/// behind it: (width, height) with the other kept.
+fn previewed_note_size(mode: &Mode, settings: &Settings) -> Option<(f32, f32)> {
+    let Mode::Menu { menu, .. } = mode else {
+        return None;
+    };
+    let (width, height) = (settings.note_width, settings.note_height);
+    match menu.hovered()? {
+        MenuAction::NoteWidth(percent) => Some((f32::from(percent), height)),
+        MenuAction::NoteHeight(percent) => Some((width, f32::from(percent))),
+        _ => None,
+    }
+}
+
 /// The color hovered in the right-click menu, previewed on the note or
 /// link it was opened on.
-fn menu_recolor(mode: &Mode) -> Option<Recolor<'_>> {
+fn menu_recolor<'a>(mode: &'a Mode, group: Option<&'a NodeId>) -> Option<Recolor<'a>> {
     let Mode::Menu { menu, page, link } = mode else {
         return None;
     };
@@ -1666,11 +1987,19 @@ fn menu_recolor(mode: &Mode) -> Option<Recolor<'_>> {
         MenuAction::NoteColor(preset) => Some(Recolor {
             page: Some(page.as_ref()?),
             link: None,
+            group: None,
             color: name(preset),
         }),
         MenuAction::LinkColor(preset) => Some(Recolor {
             page: None,
             link: Some((*link)?),
+            group: None,
+            color: name(preset),
+        }),
+        MenuAction::GroupColor(preset) => Some(Recolor {
+            page: None,
+            link: None,
+            group: Some(group?),
             color: name(preset),
         }),
         _ => None,
@@ -1718,10 +2047,7 @@ fn create_gui(
     };
     let presenter = match gpu_surface {
         Some(surface) => Presenter::Gpu(Box::new(surface), Recording::default()),
-        None => {
-            let context = Context::new(window.clone())?;
-            Presenter::Software(Surface::new(&context, window.clone())?)
-        }
+        None => Presenter::Software(ShmSurface::new(&window)?),
     };
     let clipboard = match window.display_handle()?.as_raw() {
         // SAFETY: the display outlives the clipboard: `Gui` is dropped in
@@ -1833,6 +2159,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(Target::MoveNote(..)) = self.drag {
                     self.drop_note(now);
                 }
+                if let Some(Some(start)) = self.grouping {
+                    self.finish_group(start, now);
+                }
                 self.catch_up_pan();
                 self.drag = None;
                 self.update_hover();
@@ -1850,12 +2179,17 @@ impl ApplicationHandler<UserEvent> for App {
                 MouseButton::Middle if matches!(self.mode, Mode::Normal) => {
                     self.middle_press(now);
                 }
-                MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
-                    self.open_map_menu();
-                }
-                MouseButton::Right if matches!(self.mode, Mode::Normal | Mode::Menu { .. }) => {
+                MouseButton::Right if matches!(self.mode, Mode::Menu { .. }) => {
+                    // A right-click with a menu open only closes it.
                     self.mode = Mode::Normal;
-                    self.open_menu();
+                    self.menu_group = None;
+                    self.update_hover();
+                }
+                MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
+                    self.open_map_menu(false);
+                }
+                MouseButton::Right if matches!(self.mode, Mode::Normal) => {
+                    self.open_menu(false);
                 }
                 _ => {}
             },
@@ -1882,7 +2216,17 @@ impl ApplicationHandler<UserEvent> for App {
             self.status = None;
             self.request_redraw();
         }
+        // A spare frame buffer goes once frames stop needing it.
+        let presenter = self.gui.as_mut().and_then(|gui| match &mut gui.presenter {
+            Presenter::Software(surface) => Some(surface),
+            Presenter::Gpu(..) => None,
+        });
+        let trim_at = presenter.and_then(|surface| {
+            surface.trim(now);
+            surface.next_trim()
+        });
         let wakeups = [
+            trim_at,
             self.blink.next_wakeup(),
             self.unsaved_since.map(|since| since + AUTOSAVE_DELAY),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
@@ -1895,5 +2239,74 @@ impl ApplicationHandler<UserEvent> for App {
         self.keep_session();
         self.save();
         self.gui = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay::ColorChoices;
+    use crate::view::FONT_SIZE;
+
+    #[test]
+    fn a_groups_background_picker_previews_its_choice_in_the_group() {
+        use settings_mode::group_background_picker;
+        let group = NodeId::from("g");
+        let mode = |current: &str| Mode::PickNote {
+            picker: Box::new(group_background_picker(current)),
+            purpose: Purpose::GroupWallpaper(group.clone()),
+        };
+        assert_eq!(
+            previewed_group_wallpaper(&mode("marble")),
+            Some((&group, Some(Wallpaper::Marble)))
+        );
+        // The first entry is the map's own background.
+        let same = mode("");
+        let Mode::PickNote { picker, .. } = &same else {
+            unreachable!()
+        };
+        assert_eq!(picker.text(), settings_mode::GROUP_SAME_AS_MAP);
+        assert_eq!(picker.pick(), Some(Choice::Item(String::new())));
+        assert_eq!(previewed_group_wallpaper(&same), Some((&group, None)));
+    }
+
+    #[test]
+    fn a_hovered_note_size_in_the_map_menu_is_previewed() {
+        let mut fonts = Fonts::load("", FONT_SIZE).unwrap();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let settings = Settings::default();
+        let sizes = Some((settings.note_width, Some(settings.note_height)));
+        let mut menu = Menu::map(
+            &ColorChoices::default(),
+            None,
+            sizes,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        let find = |menu: &Menu, action: MenuAction| {
+            (0..64)
+                .find(|&i| menu.action(i) == Some(action.clone()))
+                .unwrap()
+        };
+        let mode = |menu: &Menu| Mode::Menu {
+            menu: menu.clone(),
+            page: None,
+            link: None,
+        };
+        assert_eq!(previewed_note_size(&mode(&menu), &settings), None);
+        menu.set_hover(Some(find(&menu, MenuAction::NoteWidth(50))));
+        assert_eq!(
+            previewed_note_size(&mode(&menu), &settings),
+            Some((50.0, settings.note_height))
+        );
+        menu.set_hover(Some(find(&menu, MenuAction::NoteHeight(60))));
+        assert_eq!(
+            previewed_note_size(&mode(&menu), &settings),
+            Some((settings.note_width, 60.0))
+        );
     }
 }
