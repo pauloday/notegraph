@@ -41,7 +41,9 @@ use crate::graph::{Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
-use crate::overlay::{draw_status, Choice, Confirm, ConfirmButton, Menu, MenuAction, Picker};
+use crate::overlay::{
+    draw_status, Choice, Click, Confirm, ConfirmButton, Menu, MenuAction, Picker,
+};
 use crate::present::{ShmFrame, ShmSurface};
 use crate::settings_view::SettingsEditor;
 use crate::storage;
@@ -1572,18 +1574,18 @@ impl App {
         let (width, height) = self.window_size();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.click(now),
-            Mode::Menu { menu, page, link } => {
-                let action = menu
-                    .item_at(x, y, &self.metrics)
-                    .and_then(|item| menu.action(item));
-                match action {
-                    Some(action) => self.run_menu_action(action, page, link, now),
-                    // A click on a disabled item keeps the menu open; any
-                    // click outside closes it without doing anything else.
-                    None if menu.contains(x, y) => self.mode = Mode::Menu { menu, page, link },
-                    None => {}
-                }
-            }
+            Mode::Menu {
+                mut menu,
+                page,
+                link,
+            } => match menu.click(x, y, &self.metrics) {
+                Click::Run(action) => self.run_menu_action(action, page, link, now),
+                // A click on a heading keeps the menu open, as does one
+                // expanding a submenu; any click outside closes it
+                // without doing anything else.
+                Click::Stay => self.mode = Mode::Menu { menu, page, link },
+                Click::Close => {}
+            },
             Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
                 Some(ConfirmButton::Cancel) => {}
@@ -1692,21 +1694,23 @@ impl App {
         };
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
-                if !menu.clear_filter(m) {
+                if !menu.close_sub() && !menu.clear_filter(m) {
                     return;
                 }
             }
             Key::Named(NamedKey::Enter) => {
-                if let Some(action) = menu.hovered() {
+                if let Some(action) = menu.enter() {
                     self.run_menu_action(action, page, link, now);
                     return;
                 }
             }
             Key::Named(NamedKey::ArrowDown) => menu.move_rows(1),
             Key::Named(NamedKey::ArrowUp) => menu.move_rows(-1),
-            Key::Named(NamedKey::ArrowRight) => menu.move_items(1, false),
-            Key::Named(NamedKey::ArrowLeft) => menu.move_items(-1, false),
-            Key::Named(NamedKey::Tab) => menu.move_items(if mods.shift { -1 } else { 1 }, true),
+            Key::Named(NamedKey::ArrowRight) => menu.right(),
+            Key::Named(NamedKey::ArrowLeft) => menu.left(),
+            Key::Named(NamedKey::Tab) => {
+                menu.move_items(if mods.shift { -1 } else { 1 }, true);
+            }
             Key::Named(NamedKey::Backspace) => {
                 menu.backspace(m);
             }
@@ -2135,11 +2139,16 @@ impl ApplicationHandler<UserEvent> for App {
                 MouseButton::Middle if matches!(self.mode, Mode::Normal) => {
                     self.middle_press(now);
                 }
+                MouseButton::Right if matches!(self.mode, Mode::Menu { .. }) => {
+                    // A right-click with a menu open only closes it.
+                    self.mode = Mode::Normal;
+                    self.menu_group = None;
+                    self.update_hover();
+                }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
                     self.open_map_menu(false);
                 }
-                MouseButton::Right if matches!(self.mode, Mode::Normal | Mode::Menu { .. }) => {
-                    self.mode = Mode::Normal;
+                MouseButton::Right if matches!(self.mode, Mode::Normal) => {
                     self.open_menu(false);
                 }
                 _ => {}

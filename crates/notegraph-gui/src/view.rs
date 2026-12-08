@@ -4225,11 +4225,13 @@ mod tests {
                 assert!(rect.x < r.x && rect.right() > r.right(), "round {note:?}");
                 assert!(rect.y < r.y && rect.bottom() > r.bottom());
             }
-            // Its background is the group; a note in it is not.
+            // Its background is the group, and so is a note in it.
             let inside = (rect.x + 2.0, rect.y + 2.0);
             assert_eq!(view.group_at(&scene, inside.0, inside.1), Some(id.clone()));
             let note = nodes[0].rect;
-            assert_eq!(view.group_at(&scene, note.x + 5.0, note.y + 5.0), None);
+            let on_note = view.group_at(&scene, note.x + 5.0, note.y + 5.0);
+            assert_eq!(on_note, Some(id.clone()));
+            assert_eq!(view.group_at(&scene, rect.x - 5.0, rect.y - 5.0), None);
             // Framed in the border color, as it has none of its own.
             let (w, h) = (scene.width as usize, scene.height as usize);
             let mut pixels = vec![0; w * h];

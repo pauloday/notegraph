@@ -89,7 +89,10 @@ file, created if missing), by default
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as
   its dashes beside its section and its line on the map. On the map,
-  a note's, label's or group's menu holds only what is for it.
+  a note's, label's or group's menu holds only what is for it, with
+  "Group ›" (when it is in a group) and "Map ›" rows at its end that
+  expand the menus for those beside it. A right-click with a menu open
+  closes it.
 - Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
   it at the cursor or on the map's selected note, the arrows choose,
   Enter runs, and typing finds any command, even ones the menu does not

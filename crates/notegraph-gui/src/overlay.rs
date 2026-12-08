@@ -79,6 +79,19 @@ pub enum MenuAction {
     DeleteGroup,
     /// Show every command there, one a row, to find by typing.
     Palette,
+    /// Expand the menu's submenu `n` to its side.
+    Submenu(usize),
+}
+
+/// What a click in a menu does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Click {
+    /// Runs a command, closing the menu.
+    Run(MenuAction),
+    /// Keeps the menu open: a heading, a gap, or a submenu expanded.
+    Stay,
+    /// Closes the menu: the click was outside it.
+    Close,
 }
 
 /// The note the map's menu was opened on.
@@ -201,6 +214,16 @@ fn color_row(label: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuA
         items.push(item("  ", action(Some(preset)), true, Some(swatch)));
     }
     Entry::Items(items)
+}
+
+/// What a submenu's row shows at its right.
+const SUBMENU_HINT: &str = "\u{203a}";
+
+/// Whether `items` is the row of a submenu.
+fn is_submenu_row(items: &[Item]) -> bool {
+    items
+        .iter()
+        .any(|i| matches!(i.action, MenuAction::Submenu(_)))
 }
 
 /// A menu command, with its key beside it if it has one.
@@ -328,6 +351,13 @@ pub struct Menu {
     hover: Option<usize>,
     /// Where the pointer was when last followed; `None` until it is.
     pointer: Option<(f32, f32)>,
+    /// Menus for what else is where this one was opened (the group a
+    /// note is in, the map), each expanding beside its row.
+    subs: Vec<Menu>,
+    /// The submenu expanded, if any.
+    open: Option<usize>,
+    /// Whether the keys move through the expanded submenu.
+    in_sub: bool,
 }
 
 impl Menu {
@@ -412,6 +442,9 @@ impl Menu {
             rect: Rect::default(),
             hover: None,
             pointer: None,
+            subs: Vec::new(),
+            open: None,
+            in_sub: false,
         };
         menu.lay_out(m);
         menu
@@ -424,6 +457,7 @@ impl Menu {
         let (_, _, width, height) = menu.at;
         let rows = |entries: Vec<Entry>| {
             entries.into_iter().flat_map(|entry| match entry {
+                Entry::Items(items) if is_submenu_row(&items) => Vec::new(),
                 Entry::Items(items) if splits(&items) => {
                     items.into_iter().map(|i| Entry::Items(vec![i])).collect()
                 }
@@ -483,6 +517,147 @@ impl Menu {
             w,
             h: h.min(height),
         };
+        self.place_subs(m);
+    }
+
+    /// Puts each submenu beside its row: to the right, or to the left
+    /// where the window has no room on the right.
+    fn place_subs(&mut self, m: &Metrics) {
+        let (_, _, width, height) = self.at;
+        let mut top = self.rect.y + m.px(MENU_PAD_Y);
+        let mut rows = Vec::new();
+        for entry in &self.entries {
+            if let Entry::Items(items) = entry {
+                if let Some(MenuAction::Submenu(i)) = items.first().map(|i| &i.action) {
+                    rows.push((*i, top));
+                }
+            }
+            top += entry_height(entry, m);
+        }
+        let overlap = border_width(m);
+        for (i, top) in rows {
+            let parent = self.rect;
+            let Some(sub) = self.subs.get_mut(i) else {
+                continue;
+            };
+            let y = top - m.px(MENU_PAD_Y) - overlap;
+            sub.at = (parent.right() - overlap, y, width, height);
+            sub.lay_out(m);
+            if parent.right() - overlap + sub.rect.w > width {
+                sub.at.0 = (parent.x - sub.rect.w + overlap).max(0.0);
+                sub.lay_out(m);
+            }
+        }
+    }
+
+    /// Gives the menu `subs`, expanded from rows labelled `names` at its
+    /// end; typing in it finds their commands too.
+    fn with_subs(mut self, subs: Vec<(&str, Menu)>, m: &Metrics) -> Self {
+        if subs.is_empty() {
+            return self;
+        }
+        self.offered.push(Entry::Separator);
+        for (i, (name, sub)) in subs.into_iter().enumerate() {
+            self.offered.push(Entry::Items(vec![Item {
+                label: name.to_owned(),
+                hint: SUBMENU_HINT,
+                action: MenuAction::Submenu(i),
+                enabled: true,
+                swatch: None,
+            }]));
+            self.more.extend(sub.offered.iter().cloned());
+            self.subs.push(sub);
+        }
+        self.lay_out(m);
+        self
+    }
+
+    /// The expanded submenu, if the keys move through it.
+    fn focused_sub(&mut self) -> Option<&mut Menu> {
+        let open = self.open.filter(|_| self.in_sub)?;
+        self.subs.get_mut(open)
+    }
+
+    /// Expands submenu `i`; `focus` moves the keys into it, at its first
+    /// command.
+    fn open_sub(&mut self, i: usize, focus: bool) {
+        self.open = Some(i);
+        self.in_sub = focus;
+        if let Some(sub) = self.subs.get_mut(i) {
+            if focus {
+                sub.select_first();
+            } else {
+                sub.hover = None;
+            }
+        }
+    }
+
+    /// Folds the expanded submenu. Returns whether one was.
+    pub fn close_sub(&mut self) -> bool {
+        self.in_sub = false;
+        self.open.take().is_some()
+    }
+
+    /// The submenu the chosen command expands, if it is one.
+    fn chosen_sub(&self) -> Option<usize> {
+        match self.action(self.hover?)? {
+            MenuAction::Submenu(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Right: along the row, or into the submenu chosen.
+    pub fn right(&mut self) {
+        if let Some(sub) = self.focused_sub() {
+            sub.move_items(1, false);
+        } else if let Some(i) = self.chosen_sub() {
+            self.open_sub(i, true);
+        } else {
+            self.move_items(1, false);
+        }
+    }
+
+    /// Left: along the row, or out of a submenu at its row's start.
+    pub fn left(&mut self) {
+        if let Some(sub) = self.focused_sub() {
+            if !sub.move_items(-1, false) {
+                self.close_sub();
+            }
+        } else {
+            self.move_items(-1, false);
+        }
+    }
+
+    /// Enter: the command chosen to run, or, on a submenu's row, into it.
+    pub fn enter(&mut self) -> Option<MenuAction> {
+        if let Some(i) = self.chosen_sub().filter(|_| !self.in_sub) {
+            self.open_sub(i, true);
+            return None;
+        }
+        self.hovered()
+    }
+
+    /// What a click at (`x`, `y`) does.
+    pub fn click(&mut self, x: f32, y: f32, m: &Metrics) -> Click {
+        if let Some(sub) = self.open.and_then(|i| self.subs.get(i)) {
+            if sub.rect.contains(x, y) {
+                return match sub.item_at(x, y, m).and_then(|i| sub.action(i)) {
+                    Some(action) => Click::Run(action),
+                    None => Click::Stay,
+                };
+            }
+        }
+        if !self.rect.contains(x, y) {
+            return Click::Close;
+        }
+        match self.item_at(x, y, m).and_then(|i| self.action(i)) {
+            Some(MenuAction::Submenu(i)) => {
+                self.open_sub(i, false);
+                Click::Stay
+            }
+            Some(action) => Click::Run(action),
+            None => Click::Stay,
+        }
     }
 
     /// The entries shown: those offered until something is typed (always
@@ -510,7 +685,9 @@ impl Menu {
             .iter()
             .chain(&self.more)
             .filter(|entry| match entry {
-                Entry::Items(items) => row_finds(items, &self.filter).is_some(),
+                Entry::Items(items) => {
+                    !is_submenu_row(items) && row_finds(items, &self.filter).is_some()
+                }
                 Entry::Separator => false,
             })
             .cloned();
@@ -541,6 +718,7 @@ impl Menu {
         if text.chars().any(char::is_control) {
             return;
         }
+        self.close_sub();
         self.filter.push_str(text);
         self.refind(m);
     }
@@ -605,6 +783,10 @@ impl Menu {
     /// Moves the choice `rows` rows down (up if negative), to the command
     /// as far along its row as the one chosen, or as near as there is.
     pub fn move_rows(&mut self, rows: i32) {
+        if let Some(sub) = self.focused_sub() {
+            sub.move_rows(rows);
+            return;
+        }
         let enabled: Vec<(usize, usize)> = self.enabled().collect();
         let Some(&(_, last_row)) = enabled.last() else {
             return;
@@ -639,18 +821,21 @@ impl Menu {
 
     /// Moves the choice `steps` commands along (back if negative):
     /// within its row, or, `across` rows, through every command, round
-    /// from the last to the first.
-    pub fn move_items(&mut self, steps: i32, across: bool) {
+    /// from the last to the first. Returns whether the choice moved.
+    pub fn move_items(&mut self, steps: i32, across: bool) -> bool {
+        if let Some(sub) = self.focused_sub() {
+            return sub.move_items(steps, across);
+        }
         let enabled: Vec<(usize, usize)> = self.enabled().collect();
         if enabled.is_empty() {
-            return;
+            return false;
         }
         let Some(at) = self
             .hover
             .and_then(|h| enabled.iter().position(|&(i, _)| i == h))
         else {
             self.move_rows(steps);
-            return;
+            return self.hover.is_some();
         };
         let to = if across {
             (at as i32 + steps).rem_euclid(enabled.len() as i32) as usize
@@ -664,6 +849,7 @@ impl Menu {
             }
         };
         self.hover = Some(enabled[to].0);
+        to != at
     }
 
     /// Notes the pointer is at `at` as the menu opens: it chooses
@@ -680,18 +866,41 @@ impl Menu {
         if self.pointer.replace((x, y)).is_none_or(|was| was == (x, y)) {
             return false;
         }
+        if let Some(sub) = self.open.and_then(|i| self.subs.get_mut(i)) {
+            if sub.rect.contains(x, y) {
+                self.in_sub = true;
+                let item = sub.item_at(x, y, m);
+                return sub.set_hover(item);
+            }
+            if self.in_sub && !self.rect.contains(x, y) {
+                // Off both: nothing chosen, the submenu kept open.
+                return sub.set_hover(None);
+            }
+        }
+        self.in_sub = false;
         let item = self.item_at(x, y, m);
-        self.set_hover(item)
+        let changed = self.set_hover(item);
+        match item.and_then(|i| self.action(i)) {
+            Some(MenuAction::Submenu(i)) if self.open != Some(i) => {
+                self.open_sub(i, false);
+                true
+            }
+            Some(MenuAction::Submenu(_)) => changed,
+            // Another command of this menu folds the submenu.
+            Some(_) => self.close_sub() || changed,
+            None => changed,
+        }
     }
 
-    /// The canvas view's menu. On a note, label or group, only what is
-    /// for it: recolor it (`colors`), pin or unpin and delete the `note`,
-    /// name, give a background to or delete the group. On the
-    /// background: start a note, draw a group (`grouping`, in the
-    /// overview), find a note, size the notes (given their current
-    /// `sizes`, width and height in percent; no height in the overview,
-    /// which ignores it), pick the background, open a file, help and
-    /// settings, all of which typing finds elsewhere too.
+    /// The canvas view's menu, for the innermost of what is where it
+    /// opened: a note or label (recolor it, `colors`; pin or unpin and
+    /// delete the `note`), then the group there (recolor, name, give a
+    /// background to or delete it), then the map (start a note, draw a
+    /// group (`grouping`, in the overview), find a note, size the notes
+    /// (given their current `sizes`, width and height in percent; no
+    /// height in the overview, which ignores it), pick the background,
+    /// open a file, help and settings). The others are submenus at its
+    /// end, "Group ›" and "Map ›", and typing finds their commands too.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
         colors: &ColorChoices,
@@ -736,31 +945,50 @@ impl Menu {
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
         ]);
-        // On a note, label or group: only what is for it.
-        let mut entries = colors.rows();
-        if colors.group.is_some() {
-            entries.extend([
-                item("Group name…", MenuAction::GroupLabel),
-                item("Group background…", MenuAction::GroupBackground),
-                item("Delete group", MenuAction::DeleteGroup),
-            ]);
+        // The menus for what is there, the innermost first: the note
+        // or label, the group it is in, the map.
+        let mut menus: Vec<(&str, Vec<Entry>)> = Vec::new();
+        let mut first = Vec::new();
+        if let Some(color) = &colors.note {
+            first.push(color_row("Note:", color.as_deref(), MenuAction::NoteColor));
+        }
+        if let Some(color) = &colors.link {
+            first.push(color_row("Link:", color.as_deref(), MenuAction::LinkColor));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
-            entries.extend([pin, delete_item(Some(note.title))]);
+            first.extend([pin, delete_item(Some(note.title))]);
         }
-        if entries.is_empty() {
-            Self::place(background, Vec::new(), x, y, width, height, m)
-        } else {
-            Self::place(entries, background, x, y, width, height, m)
+        if !first.is_empty() {
+            menus.push(("", first));
         }
-    }
-
-    pub fn contains(&self, x: f32, y: f32) -> bool {
-        self.rect.contains(x, y)
+        if let Some(color) = &colors.group {
+            menus.push((
+                "Group",
+                vec![
+                    color_row("Group:", color.as_deref(), MenuAction::GroupColor),
+                    item("Group name…", MenuAction::GroupLabel),
+                    item("Group background…", MenuAction::GroupBackground),
+                    item("Delete group", MenuAction::DeleteGroup),
+                ],
+            ));
+        }
+        menus.push(("Map", background));
+        // The innermost is shown; the others expand beside it.
+        let mut menus = menus.into_iter();
+        let (_, shown) = menus.next().expect("the map's menu is always there");
+        let subs = menus
+            .map(|(name, entries)| {
+                (
+                    name,
+                    Self::place(entries, Vec::new(), x, y, width, height, m),
+                )
+            })
+            .collect();
+        Self::place(shown, Vec::new(), x, y, width, height, m).with_subs(subs, m)
     }
 
     /// The commands in menu order, each with the row it is in and where
@@ -789,7 +1017,7 @@ impl Menu {
     /// if it is enabled. A command sharing a row has its half of the bar
     /// beside it.
     pub fn item_at(&self, x: f32, y: f32, m: &Metrics) -> Option<usize> {
-        if !self.contains(x, y) {
+        if !self.rect.contains(x, y) {
             return None;
         }
         let mut top = self.rect.y + m.px(MENU_PAD_Y);
@@ -824,9 +1052,16 @@ impl Menu {
         changed
     }
 
-    /// The action of the item under the pointer, if it is enabled.
+    /// The command chosen (under the pointer, or by keys), if it is
+    /// enabled: in the expanded submenu while the choice is there.
     pub fn hovered(&self) -> Option<MenuAction> {
+        if self.in_sub {
+            if let Some(sub) = self.open.and_then(|i| self.subs.get(i)) {
+                return sub.hovered();
+            }
+        }
         self.action(self.hover?)
+            .filter(|a| !matches!(a, MenuAction::Submenu(_)))
     }
 
     pub fn action(&self, item: usize) -> Option<MenuAction> {
@@ -871,7 +1106,8 @@ impl Menu {
                 i == 0 || !shares(commands.get(i - 1)),
                 !shares(commands.get(i + 1)),
             );
-            if self.hover == Some(i) {
+            let expanded = matches!(item.action, MenuAction::Submenu(n) if self.open == Some(n));
+            if self.hover == Some(i) || expanded {
                 let col_x = |c: f32| r.x + pad_x + c * m.advance();
                 let left = if first {
                     r.x + 1.0
@@ -950,6 +1186,9 @@ impl Menu {
             }
         }
         canvas.reset_clip();
+        if let Some(sub) = self.open.and_then(|i| self.subs.get(i)) {
+            sub.draw(canvas, fonts, m, theme);
+        }
     }
 }
 
@@ -1732,8 +1971,12 @@ mod tests {
         // Only what is for the note: no file commands.
         assert_eq!(
             actions(&on_note),
-            [MenuAction::Pin, MenuAction::DeleteNote],
-            "only what is for the note"
+            [
+                MenuAction::Pin,
+                MenuAction::DeleteNote,
+                MenuAction::Submenu(0)
+            ],
+            "only what is for the note, and the map's menu beside it"
         );
         let pinned = Menu::map(
             &ColorChoices::default(),
@@ -1858,18 +2101,18 @@ mod tests {
             Some(MenuAction::Pin),
             "as far along as it goes"
         );
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         menu.move_rows(5);
-        assert_eq!(
-            menu.hovered(),
-            Some(MenuAction::DeleteNote),
-            "stops at the last"
-        );
+        assert_eq!(menu.hovered(), None, "the Map row runs nothing itself");
+        assert_eq!(menu.chosen_sub(), Some(0), "stops at the last");
         menu.move_items(1, true);
         assert_eq!(
             menu.hovered(),
             Some(MenuAction::NoteColor(None)),
             "Tab goes round"
         );
+        menu.move_items(-1, true);
         menu.move_items(-1, true);
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         // The pointer takes over once it moves, not before.
@@ -1879,6 +2122,161 @@ mod tests {
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         assert!(menu.point(x + 1.0, y, &m));
         assert_eq!(menu.hovered(), None, "the row's heading");
+    }
+
+    /// The map's menu on a note in a group.
+    fn note_in_group_menu(m: &Metrics) -> Menu {
+        let colors = ColorChoices {
+            note: Some(None),
+            group: Some(Some("4".into())),
+            ..ColorChoices::default()
+        };
+        let note = MapNote {
+            title: "A",
+            pinned: false,
+        };
+        Menu::map(
+            &colors,
+            Some(note),
+            None,
+            true,
+            100.0,
+            50.0,
+            800.0,
+            600.0,
+            m,
+        )
+    }
+
+    /// The row of `menu` running `action`.
+    fn row_of(menu: &Menu, action: MenuAction) -> usize {
+        menu.entries
+            .iter()
+            .position(|e| matches!(e, Entry::Items(i) if i.iter().any(|i| i.action == action)))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_note_in_a_group_has_the_group_and_the_map_as_submenus_beside_it() {
+        let m = metrics();
+        let mut menu = note_in_group_menu(&m);
+        assert_eq!(
+            shown_actions(&menu),
+            [
+                MenuAction::NoteColor(None),
+                MenuAction::NoteColor(Some(1)),
+                MenuAction::NoteColor(Some(2)),
+                MenuAction::NoteColor(Some(3)),
+                MenuAction::NoteColor(Some(4)),
+                MenuAction::NoteColor(Some(5)),
+                MenuAction::NoteColor(Some(6)),
+                MenuAction::Pin,
+                MenuAction::DeleteNote,
+                MenuAction::Submenu(0),
+                MenuAction::Submenu(1),
+            ]
+        );
+        let labels: Vec<_> = menu
+            .commands()
+            .filter(|(_, i, _)| matches!(i.action, MenuAction::Submenu(_)))
+            .map(|(_, i, _)| (i.label.clone(), i.hint))
+            .collect();
+        assert_eq!(
+            labels,
+            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}")]
+        );
+        // Hovering a submenu's row expands it beside the menu, at its row.
+        let x = menu.rect.x + 20.0;
+        let group_row = row_of(&menu, MenuAction::Submenu(0));
+        menu.point(x, entry_y(&menu, 0, &m), &m);
+        menu.point(x, entry_y(&menu, group_row, &m), &m);
+        assert_eq!(menu.open, Some(0));
+        let sub = menu.subs[0].rect;
+        assert!((sub.x - menu.rect.right()).abs() <= border_width(&m) + 0.5);
+        assert!(
+            (sub.y - (entry_y(&menu, group_row, &m) - m.line_height() / 2.0)).abs()
+                < m.line_height()
+        );
+        assert_eq!(menu.hovered(), None, "the row runs nothing");
+        // Its commands are chosen and clicked there.
+        let delete = row_of(&menu.subs[0], MenuAction::DeleteGroup);
+        let (sx, sy) = (sub.x + 20.0, entry_y(&menu.subs[0], delete, &m));
+        menu.point(sx, sy, &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::DeleteGroup));
+        assert_eq!(menu.click(sx, sy, &m), Click::Run(MenuAction::DeleteGroup));
+        // Another of the menu's own rows folds it.
+        menu.point(x, entry_y(&menu, row_of(&menu, MenuAction::Pin), &m), &m);
+        assert_eq!(menu.open, None);
+        assert_eq!(menu.hovered(), Some(MenuAction::Pin));
+        // A click on a submenu's row expands it; outside closes.
+        let map_row = row_of(&menu, MenuAction::Submenu(1));
+        assert_eq!(menu.click(x, entry_y(&menu, map_row, &m), &m), Click::Stay);
+        assert_eq!(menu.open, Some(1));
+        assert_eq!(menu.click(790.0, 590.0, &m), Click::Close);
+    }
+
+    #[test]
+    fn keys_go_into_a_submenu_and_back() {
+        let m = metrics();
+        let mut menu = note_in_group_menu(&m);
+        menu.select_first();
+        menu.move_rows(3);
+        assert_eq!(menu.chosen_sub(), Some(0));
+        menu.right();
+        assert_eq!((menu.open, menu.in_sub), (Some(0), true));
+        assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(None)));
+        menu.right();
+        assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(Some(1))));
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
+        menu.left();
+        assert_eq!(menu.open, None, "Left at a row's start goes back");
+        assert_eq!(menu.chosen_sub(), Some(0));
+        // Enter goes in too; Esc's part is to fold it.
+        assert_eq!(menu.enter(), None);
+        assert!(menu.in_sub);
+        menu.move_rows(3);
+        assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
+        assert!(menu.close_sub());
+        assert!(!menu.close_sub());
+        // Typing finds every level's commands, not the submenu rows.
+        menu.type_text("settings", &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::Settings));
+        menu.clear_filter(&m);
+        menu.type_text("group name", &m);
+        assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
+        menu.clear_filter(&m);
+        menu.type_text("map", &m);
+        assert!(!shown_actions(&menu).contains(&MenuAction::Submenu(1)));
+    }
+
+    #[test]
+    fn a_submenu_with_no_room_on_the_right_opens_on_the_left() {
+        let m = metrics();
+        let colors = ColorChoices {
+            note: Some(None),
+            ..ColorChoices::default()
+        };
+        let mut menu = Menu::map(&colors, None, None, false, 790.0, 10.0, 800.0, 600.0, &m);
+        menu.open_sub(0, false);
+        let sub = menu.subs[0].rect;
+        assert!(
+            sub.right() <= menu.rect.x + border_width(&m) + 0.5,
+            "{sub:?}"
+        );
+        // A menu on the background has no submenus.
+        let background = Menu::map(
+            &ColorChoices::default(),
+            None,
+            None,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(background.subs.is_empty());
     }
 
     #[test]

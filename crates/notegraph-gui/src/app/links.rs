@@ -136,11 +136,9 @@ impl App {
             };
             ((x, y), page, link)
         };
-        // On the background of a group: its color, and deleting it.
+        // The group there, the note's or label's or the background's.
         self.grouping = None;
-        self.menu_group = (!keyboard && page.is_none() && link.is_none())
-            .then(|| view.group_at(&self.scene(), x, y))
-            .flatten();
+        self.menu_group = view.group_at(&self.scene(), x, y);
         let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
         let (width, height) = self.window_size();
         let title = page
@@ -250,6 +248,8 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
+            // Expanded by the menu itself.
+            MenuAction::Submenu(_) => {}
             MenuAction::Palette => {
                 // From the map, the palette is for it.
                 if let Some(view) = self.map.take() {

@@ -83,14 +83,16 @@ prompt, verbatim). This document summarizes the design derived from it.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
-    wide; the tallest node plus 80 tall, so none overlap in other
+    wide; the tallest node plus 120 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
   - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter
-    of each gap to spare (60 across, 20 down), and read back as the
-    cells they wrap; their `color` and `label` (the name shown above
+    of the gap between columns and a third of the gap between rows to
+    spare (60 across, 40 down), and read back as the cells they wrap
+    (rounded, so files saved when rows were 80 apart with 20 to spare
+    read the same); their `color` and `label` (the name shown above
     the box) are theirs, and so is `notegraphBackground`, a background
     of their own (a name `settings_bg` takes; absent: the map's); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
@@ -619,7 +621,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   hand, by their grid cells instead, see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note as wide as
   `note_width` percent of the window (at least 120; the saved layout's
-  notes are 400), notes 240 apart across and 80 down. It opens at full size, centred on the
+  notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
   `border`; frames and links are twice `border_width` thick. The
   selected note's frame stays its color, but beside the paragraph
@@ -692,15 +694,24 @@ prompt, verbatim). This document summarizes the design derived from it.
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
     steps, to the nearest place clear of them all.
-  - *Menu.* Right-click shows only what is for what is under the
-    pointer (the rest is found by typing, see *Typing in a menu*). On
+  - *Menu.* Right-click shows the menu for the innermost thing under
+    the pointer: a note or label, else a group's background, else the
+    map's background. What else is there gets a row at the menu's end,
+    after a separator, that expands its menu beside it ("Group ›" for
+    the group a note or label is in, then "Map ›" for the map's
+    background menu, anywhere but the background): hovering or clicking
+    the row, or Right or Enter on it, expands it (to the left where the
+    window has no room on the right), choosing another of the menu's
+    own rows folds it, and Left at the start of a row or Esc goes back
+    out of it. Typing finds every level's commands (see *Typing in a
+    menu*). A right-click while any menu is open only closes it. On
     the background: a top row "+Note | Index" ("+Note |
     +Group | Index" in the overview): +Note makes a
     note, centred, selected and ready to type into; Index is a picker
     whose choice is centred in the view; +Group draws a group (below).
     On a note or label, the
-    color rows of the editor's menu for it; on a group's background
-    (inside its box, off any note) a "Group:" color row, "Group
+    color rows of the editor's menu for it; for a group (its background,
+    or "Group ›" from a note or label in it) a "Group:" color row, "Group
     name…" (a picker to type its label into; empty clears it), "Group
     background…" (the backgrounds picker, led by "same as the map",
     the hovered or typed one shown in the group until chosen) and
@@ -728,7 +739,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     until unpinned (in the session state), and a note deleted loses its pin.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
-    zoom, a quarter of the gaps outside their notes. +Group shows the
+    zoom, 60 canvas units outside their notes across and 40 down (rows
+    are 120 apart, leaving 40 between boxes one above the other, where
+    the lower one's name sits). +Group shows the
     snap grid (the pointer a crosshair); dragging a rectangle across it
     highlights the cells it touches (filled, and outlined just outside
     any note in them), and releasing makes the group round them. Esc,

@@ -545,11 +545,12 @@ impl GraphView {
         self.layout(scene).1
     }
 
-    /// The group whose box holds (`x`, `y`), the topmost, if no note is
-    /// there.
+    /// The group whose box holds (`x`, `y`), the topmost, a note in it
+    /// included; none over a pinned note, which keeps to no cell.
     pub fn group_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
         let (nodes, groups) = self.layout(scene);
-        if nodes.iter().any(|n| n.rect.contains(x, y)) {
+        let top = nodes.iter().rev().find(|n| n.rect.contains(x, y));
+        if top.is_some_and(|n| scene.pinned_at(&n.page).is_some()) {
             return None;
         }
         groups
