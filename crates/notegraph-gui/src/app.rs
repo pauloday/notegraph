@@ -38,7 +38,7 @@ use crate::blink::Blink;
 use crate::canvas::{Canvas, Recording};
 use crate::dialog;
 use crate::gpu::GpuSurface;
-use crate::graph::{Editing, GraphView, MapHit, Stage};
+use crate::graph::{Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
@@ -50,7 +50,6 @@ use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
     Side, PRESETS,
 };
-use crate::wallpaper;
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 /// How long after the last change the file is saved.
@@ -209,9 +208,8 @@ pub struct App {
     label: Option<(LinkId, TextBuffer)>,
     /// The vim mode and half-typed command, while vim keys are on.
     vim: Vim,
-    /// The map's background texture as far as worked out, while the map
-    /// shows.
-    wallpaper: RefCell<wallpaper::Cache>,
+    /// The map's background tiles drawn so far, while the map shows.
+    backdrop: RefCell<MapBackdrop>,
     /// What the left button is dragging, while it is held.
     drag: Option<Target>,
     /// When and where the last left click placed the cursor, to detect
@@ -225,6 +223,10 @@ pub struct App {
     dialog_open: bool,
     /// When the document first changed since the last save.
     unsaved_since: Option<Instant>,
+    /// The pointer has moved since what it is over was last worked out.
+    /// Pointers report far more often than frames are drawn, so that is
+    /// done once a frame, or before the next click or key.
+    hover_stale: bool,
     /// Whether the GPU renderer was asked for at start. The renderer is
     /// chosen once; when the setting changes the app restarts.
     gpu_at_start: bool,
@@ -294,7 +296,7 @@ impl App {
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
-            wallpaper: RefCell::default(),
+            backdrop: RefCell::default(),
             drag: None,
             last_click: None,
             blink: Blink::new(Instant::now()),
@@ -304,6 +306,7 @@ impl App {
             status,
             dialog_open: false,
             unsaved_since: None,
+            hover_stale: false,
             gpu_at_start,
             restart: false,
             pending_session: None,
@@ -407,6 +410,8 @@ impl App {
 
     fn redraw(&mut self) {
         self.back_to_map();
+        self.catch_up_pan();
+        self.catch_up_hover();
         let (w, h) = self.window_size();
         let (Some(width), Some(height)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32))
         else {
@@ -475,7 +480,7 @@ impl App {
                 note: self.map_note.as_ref(),
                 label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
                 cursor,
-                wallpaper: Some(&self.wallpaper),
+                backdrop: Some(&self.backdrop),
                 moving,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
@@ -483,7 +488,7 @@ impl App {
             fonts.zoom(1.0);
         } else {
             // The texture's memory goes with the map.
-            self.wallpaper.take();
+            self.backdrop.take();
             if !matches!(self.mode, Mode::Settings(_)) {
                 // Pickers and dialogs own the cursor while open.
                 let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
@@ -518,6 +523,9 @@ impl App {
         if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
+        // Asks the compositor to say when it next wants a frame, so redraws
+        // keep to the display's pace instead of piling up between them.
+        gui.window.pre_present_notify();
         let shown = match frame {
             Frame::Software(buffer) => buffer.present().map_err(Box::from),
             Frame::Gpu(surface, recording) => surface.present(recording),
@@ -819,17 +827,27 @@ impl App {
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MoveNote(..)) => self.request_redraw(),
-            Some(Target::Pan(x0, y0)) => {
-                let (x, y) = self.pointer_xy();
-                if let Mode::Graph(view) = &self.mode {
-                    let mut view = view.clone();
-                    view.pan(&self.scene(), x - x0, y - y0);
-                    self.mode = Mode::Graph(view);
-                    self.drag = Some(Target::Pan(x, y));
-                    self.request_redraw();
-                }
-            }
+            // Pointers report far more often than frames are drawn: the
+            // pan is applied once, when the frame is drawn.
+            Some(Target::Pan(..)) => self.request_redraw(),
             None => {}
+        }
+    }
+
+    /// Pans the map as far as the pointer has moved since the last pan.
+    fn catch_up_pan(&mut self) {
+        let Some(Target::Pan(x0, y0)) = self.drag else {
+            return;
+        };
+        let (x, y) = self.pointer_xy();
+        if (x, y) == (x0, y0) {
+            return;
+        }
+        if let Mode::Graph(view) = &self.mode {
+            let mut view = view.clone();
+            view.pan(&self.scene(), x - x0, y - y0);
+            self.mode = Mode::Graph(view);
+            self.drag = Some(Target::Pan(x, y));
         }
     }
 
@@ -1139,7 +1157,6 @@ impl App {
         }
     }
 
-    /// Recomputes what the pointer is over and sets the pointer shape.
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
@@ -1280,8 +1297,28 @@ impl App {
         }
     }
 
+    /// Recomputes what the pointer is over, sets the pointer shape and
+    /// redraws.
     fn update_hover(&mut self) {
+        self.refresh_hover();
+        self.request_redraw();
+    }
+
+    /// Works out what the pointer is over, if it has moved since.
+    fn catch_up_hover(&mut self) {
+        if std::mem::take(&mut self.hover_stale) {
+            self.refresh_hover();
+        }
+    }
+
+    /// Recomputes what the pointer is over and sets the pointer shape.
+    fn refresh_hover(&mut self) {
+        self.hover_stale = false;
         self.back_to_map();
+        if matches!(self.drag, Some(Target::Pan(..))) {
+            // Nothing is hovered while the map is dragged.
+            return;
+        }
         let (x, y) = self.pointer_xy();
         let (width, height) = self.window_size();
         // Text can be clicked into in the canvas view; elsewhere it pans.
@@ -1323,7 +1360,6 @@ impl App {
             }
         };
         self.set_cursor_icon(icon);
-        self.request_redraw();
     }
 
     fn scroll(&mut self, delta: MouseScrollDelta) {
@@ -1748,6 +1784,13 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let now = Instant::now();
+        if !matches!(
+            event,
+            WindowEvent::CursorMoved { .. } | WindowEvent::RedrawRequested
+        ) {
+            // Clicks and keys act on what the pointer is over now.
+            self.catch_up_hover();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw(),
@@ -1775,7 +1818,8 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = position;
                 self.drag_to_pointer();
-                self.update_hover();
+                self.hover_stale = true;
+                self.request_redraw();
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pointer = PhysicalPosition::new(-1.0, -1.0);
@@ -1789,7 +1833,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(Target::MoveNote(..)) = self.drag {
                     self.drop_note(now);
                 }
+                self.catch_up_pan();
                 self.drag = None;
+                self.update_hover();
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,

@@ -9,10 +9,12 @@
 //! its own coverage, `dst * (1 - m) + color * m`, which plain GLES 2.0
 //! blending cannot do in one draw, so each run of glyphs is drawn twice:
 //! once to darken the destination by the coverage, once to add the color.
-//! Inversions are white quads blended as `1 - dst`. Texels (the map's
-//! wallpaper) come as a small image, a pixel a texel, stretched over
-//! their rectangle without filtering.
+//! Inversions are white quads blended as `1 - dst`. Tiles (the map's
+//! background) are textures uploaded the first time a tile is drawn and
+//! kept until a frame no longer uses it, so panning uploads only tiles
+//! newly in view.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::CString;
 use std::num::NonZeroU32;
@@ -27,7 +29,8 @@ use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::Window;
 
-use crate::canvas::{Op, Recording, Rgb, TexelImage, ATLAS_WIDTH};
+use crate::backdrop::Tile;
+use crate::canvas::{Op, Recording, Rgb, ATLAS_WIDTH};
 
 const VERTEX_SHADER: &str = "#version 100
 attribute vec2 a_pos;
@@ -45,11 +48,11 @@ void main() {
 ";
 
 /// `u_pass` 0: the solid color. 1: the coverage (to darken by). 2: the
-/// color times the coverage (to add). 3: the texel image's color.
+/// color times the coverage (to add). 3: the tile's color.
 const FRAGMENT_SHADER: &str = "#version 100
 precision mediump float;
 uniform sampler2D u_atlas;
-uniform sampler2D u_texels;
+uniform sampler2D u_tile;
 uniform int u_pass;
 varying vec2 v_uv;
 varying vec3 v_color;
@@ -57,7 +60,7 @@ void main() {
     if (u_pass == 0) {
         gl_FragColor = vec4(v_color, 1.0);
     } else if (u_pass == 3) {
-        gl_FragColor = vec4(texture2D(u_texels, v_uv).rgb, 1.0);
+        gl_FragColor = vec4(texture2D(u_tile, v_uv).rgb, 1.0);
     } else {
         vec3 m = texture2D(u_atlas, v_uv).rgb;
         gl_FragColor = vec4(u_pass == 1 ? m : v_color * m, 1.0);
@@ -74,7 +77,7 @@ enum Kind {
     Fill,
     Glyph,
     Invert,
-    Texels,
+    Tile,
 }
 
 /// The window's GL surface and everything needed to draw on it.
@@ -84,7 +87,8 @@ pub struct GpuSurface {
     program: glow::Program,
     buffer: glow::Buffer,
     atlas: glow::Texture,
-    texels: glow::Texture,
+    /// A texture for each tile drawn last frame, by tile id.
+    tiles: HashMap<u64, glow::Texture>,
     size_uniform: Option<glow::UniformLocation>,
     pass_uniform: Option<glow::UniformLocation>,
     surface: Surface<WindowSurface>,
@@ -176,8 +180,8 @@ impl GpuSurface {
         let pass_uniform = gl.get_uniform_location(program, "u_pass");
         let atlas_uniform = gl.get_uniform_location(program, "u_atlas");
         gl.uniform_1_i32(atlas_uniform.as_ref(), 0);
-        let texels_uniform = gl.get_uniform_location(program, "u_texels");
-        gl.uniform_1_i32(texels_uniform.as_ref(), 1);
+        let tile_uniform = gl.get_uniform_location(program, "u_tile");
+        gl.uniform_1_i32(tile_uniform.as_ref(), 1);
 
         let buffer = gl.create_buffer()?;
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
@@ -194,24 +198,9 @@ impl GpuSurface {
             );
         }
 
-        // The atlas on unit 0, texel images on unit 1, both sampled
-        // nearest: a texel is drawn as a sharp square.
-        let mut textures = [glow::TEXTURE0, glow::TEXTURE1].map(|unit| {
-            let texture = gl.create_texture()?;
-            gl.active_texture(unit);
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            for (parameter, value) in [
-                (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
-                (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
-            }
-            Ok::<_, String>(texture)
-        });
-        let texels = std::mem::replace(&mut textures[1], Err(String::new()))?;
-        let atlas = std::mem::replace(&mut textures[0], Err(String::new()))?;
+        // The atlas on unit 0, tiles on unit 1.
+        gl.active_texture(glow::TEXTURE0);
+        let atlas = new_texture(&gl)?;
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
         gl.disable(glow::DEPTH_TEST);
         Ok(Self {
@@ -219,7 +208,7 @@ impl GpuSurface {
             program,
             buffer,
             atlas,
-            texels,
+            tiles: HashMap::new(),
             size_uniform,
             pass_uniform,
             surface,
@@ -248,6 +237,7 @@ impl GpuSurface {
             );
             if recording.atlas_height > 0 {
                 gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas));
                 gl.tex_image_2d(
                     glow::TEXTURE_2D,
                     0,
@@ -264,9 +254,9 @@ impl GpuSurface {
         let atlas_size = (ATLAS_WIDTH as f32, recording.atlas_height.max(1) as f32);
         for (kind, ops) in runs(&recording.ops) {
             self.vertices.clear();
-            if kind == Kind::Texels {
+            if kind == Kind::Tile {
                 for op in ops {
-                    self.draw_texels(op, &recording.images);
+                    self.draw_tile(op, &recording.tiles)?;
                 }
                 continue;
             }
@@ -304,44 +294,70 @@ impl GpuSurface {
                         gl.uniform_1_i32(self.pass_uniform.as_ref(), 0);
                         gl.draw_arrays(glow::TRIANGLES, 0, count);
                     }
-                    Kind::Texels => unreachable!("drawn above"),
+                    Kind::Tile => unreachable!("drawn above"),
                 }
             }
         }
+        self.forget_tiles(recording);
         self.surface.swap_buffers(&self.context)?;
         Ok(())
     }
 
-    /// Uploads an [`Op::Texels`]'s image and draws it over its rectangle.
-    fn draw_texels(&mut self, op: &Op, images: &[TexelImage]) {
-        let Op::Texels { image, .. } = *op else {
+    /// Frees the textures of tiles `recording` did not draw.
+    fn forget_tiles(&mut self, recording: &Recording) {
+        if self.tiles.len() == recording.tiles.len() {
             return;
+        }
+        let gl = &self.gl;
+        self.tiles.retain(|id, texture| {
+            let used = recording.tiles.iter().any(|t| t.id == *id);
+            if !used {
+                // SAFETY: the context is current; the texture is its own.
+                unsafe { gl.delete_texture(*texture) };
+            }
+            used
+        });
+    }
+
+    /// Draws an [`Op::Tile`], uploading its tile first if it has no
+    /// texture yet.
+    fn draw_tile(&mut self, op: &Op, tiles: &[std::rc::Rc<Tile>]) -> Result<(), Box<dyn Error>> {
+        let Op::Tile { tile, .. } = *op else {
+            return Ok(());
         };
-        let Some(image) = images.get(image).filter(|i| i.width > 0 && i.height > 0) else {
-            return;
+        let Some(tile) = tiles.get(tile) else {
+            return Ok(());
         };
-        self.vertices.clear();
-        push_quad(
-            &mut self.vertices,
-            op,
-            (image.width as f32, image.height as f32),
-        );
         let gl = &self.gl;
         // SAFETY: the context is current and owns every object used.
         unsafe {
             gl.active_texture(glow::TEXTURE1);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.texels));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA as i32,
-                image.width as i32,
-                image.height as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&image.rgba)),
-            );
+            match self.tiles.get(&tile.id) {
+                Some(&texture) => gl.bind_texture(glow::TEXTURE_2D, Some(texture)),
+                None => {
+                    let texture = new_texture(gl)?;
+                    let size = tile.size as i32;
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        glow::RGBA as i32,
+                        size,
+                        size,
+                        0,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(&tile.rgba())),
+                    );
+                    self.tiles.insert(tile.id, texture);
+                }
+            }
+        }
+        self.vertices.clear();
+        let size = tile.size as f32;
+        push_quad(&mut self.vertices, op, (size, size));
+        let gl = &self.gl;
+        // SAFETY: as above.
+        unsafe {
             gl.buffer_data_u8_slice(
                 glow::ARRAY_BUFFER,
                 as_bytes(&self.vertices),
@@ -349,10 +365,30 @@ impl GpuSurface {
             );
             gl.disable(glow::BLEND);
             gl.uniform_1_i32(self.pass_uniform.as_ref(), 3);
-            let count = (self.vertices.len() / VERTEX_FLOATS) as i32;
-            gl.draw_arrays(glow::TRIANGLES, 0, count);
+            gl.draw_arrays(glow::TRIANGLES, 0, 6);
         }
+        Ok(())
     }
+}
+
+/// A new texture, bound to the active unit, sampled nearest: its pixels
+/// are drawn as they are.
+///
+/// # Safety
+///
+/// `gl`'s context must be current.
+unsafe fn new_texture(gl: &glow::Context) -> Result<glow::Texture, String> {
+    let texture = gl.create_texture()?;
+    gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+    for (parameter, value) in [
+        (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+        (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+    ] {
+        gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
+    }
+    Ok(texture)
 }
 
 impl Drop for GpuSurface {
@@ -362,7 +398,9 @@ impl Drop for GpuSurface {
             self.gl.delete_program(self.program);
             self.gl.delete_buffer(self.buffer);
             self.gl.delete_texture(self.atlas);
-            self.gl.delete_texture(self.texels);
+            for texture in self.tiles.values() {
+                self.gl.delete_texture(*texture);
+            }
         }
     }
 }
@@ -378,31 +416,21 @@ fn kind_of(op: &Op) -> Kind {
         Op::Fill { .. } => Kind::Fill,
         Op::Glyph { .. } => Kind::Glyph,
         Op::Invert { .. } => Kind::Invert,
-        Op::Texels { .. } => Kind::Texels,
+        Op::Tile { .. } => Kind::Tile,
     }
 }
 
 /// Appends the two triangles of `op`'s quad. Texture coordinates are
-/// normalized by `texture_size`: the atlas's, or a texel image's in
-/// texels.
+/// normalized by `texture_size`: the atlas's, or a tile's.
 fn push_quad(vertices: &mut Vec<f32>, op: &Op, texture_size: (f32, f32)) {
     let (rect, uv, color) = match *op {
         Op::Fill { rect, color } => (rect, [0.0; 4], color),
         Op::Glyph { rect, uv, color } => (rect, uv.map(|v| v as f32), color),
         Op::Invert { rect } => (rect, [0.0; 4], 0x00ff_ffff),
-        Op::Texels {
-            rect, offset, size, ..
-        } => {
-            // The rectangle's corners, in texels from the image's corner.
-            let size = size.max(1) as f32;
+        Op::Tile { rect, uv, .. } => {
             let [x0, y0, x1, y1] = rect;
-            let uv = [
-                offset[0] as f32,
-                offset[1] as f32,
-                (offset[0] + x1 - x0) as f32,
-                (offset[1] + y1 - y0) as f32,
-            ];
-            (rect, uv.map(|v| v / size), 0)
+            let [u, v] = uv;
+            (rect, [u, v, u + x1 - x0, v + y1 - y0].map(|v| v as f32), 0)
         }
     };
     let atlas_size = texture_size;
@@ -472,24 +500,22 @@ mod tests {
     }
 
     #[test]
-    fn texels_map_their_rectangle_onto_their_image() {
+    fn tiles_map_their_rectangle_onto_their_texture() {
         let mut vertices = Vec::new();
-        // An image 4 texels wide and 2 high, texels 3 pixels across; the
-        // rectangle starts 1 pixel into the first texel.
-        let op = Op::Texels {
-            rect: [10, 20, 19, 24],
-            image: 0,
-            offset: [1, 2],
-            size: 3,
+        // The bottom right corner of a 4-pixel tile.
+        let op = Op::Tile {
+            rect: [10, 20, 13, 22],
+            uv: [1, 2],
+            tile: 0,
         };
-        push_quad(&mut vertices, &op, (4.0, 2.0));
+        push_quad(&mut vertices, &op, (4.0, 4.0));
         let first = &vertices[..4];
-        assert_eq!(first, [10.0, 20.0, 1.0 / 12.0, 2.0 / 6.0]);
+        assert_eq!(first, [10.0, 20.0, 0.25, 0.5]);
         let last = &vertices[5 * VERTEX_FLOATS..5 * VERTEX_FLOATS + 4];
-        assert_eq!(last, [19.0, 24.0, 10.0 / 12.0, 6.0 / 6.0]);
+        assert_eq!(last, [13.0, 22.0, 1.0, 1.0]);
         let ops = [op, Op::Invert { rect: [0; 4] }];
         let kinds: Vec<_> = runs(&ops).map(|(kind, _)| kind).collect();
-        assert_eq!(kinds, [Kind::Texels, Kind::Invert]);
+        assert_eq!(kinds, [Kind::Tile, Kind::Invert]);
     }
 
     #[test]

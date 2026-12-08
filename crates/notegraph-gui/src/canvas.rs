@@ -7,6 +7,9 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use crate::backdrop::Tile;
 
 /// A color packed as `0x00RRGGBB`, the pixel format softbuffer presents.
 pub type Rgb = u32;
@@ -123,54 +126,70 @@ impl<'a> Canvas<'a> {
             return;
         }
         let index = |p: usize, o: i32| (p as i64 - o as i64).div_euclid(size);
+        // Where square `t` starts along an axis, in pixels.
+        let start = |t: i64, o: i32| o as i64 + t * size;
         let (first_tx, last_tx) = (index(x0, origin.0), index(x1 - 1, origin.0));
-        let pixels = match &mut self.target {
-            Target::Pixels(pixels) => pixels,
-            Target::Record(recording) => {
-                // A pixel a texel, stretched over the clip by the GPU.
-                let (first_ty, last_ty) = (index(y0, origin.1), index(y1 - 1, origin.1));
-                let image = TexelImage {
-                    width: (last_tx - first_tx + 1) as usize,
-                    height: (last_ty - first_ty + 1) as usize,
-                    rgba: (first_ty..=last_ty)
-                        .flat_map(|ty| (first_tx..=last_tx).map(move |tx| (tx, ty)))
-                        .flat_map(|(tx, ty)| {
-                            let c = texel(tx, ty);
-                            [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
-                        })
-                        .collect(),
-                };
-                recording.images.push(image);
-                // Where the clip starts in the image, in pixels of the
-                // canvas: the first texel's corner is this far before it.
-                let corner = |p: usize, o: i32, first: i64| p as i64 - (o as i64 + first * size);
-                recording.ops.push(Op::Texels {
-                    rect: [x0, y0, x1, y1].map(|v| v as i32),
-                    image: recording.images.len() - 1,
-                    offset: [
-                        corner(x0, origin.0, first_tx) as i32,
-                        corner(y0, origin.1, first_ty) as i32,
-                    ],
-                    size: size as i32,
-                });
-                return;
-            }
-        };
-        let mut colors = Vec::with_capacity((last_tx - first_tx + 1) as usize);
         let mut y = y0;
         while y < y1 {
             let ty = index(y, origin.1);
             // The pixel rows of this square's row, within the clip.
-            let end = ((origin.1 as i64 + (ty + 1) * size) as usize).min(y1);
-            colors.clear();
-            colors.extend((first_tx..=last_tx).map(|tx| texel(tx, ty)));
-            for row in y..end {
-                let line = &mut pixels[row * self.width..(row + 1) * self.width];
-                for (x, pixel) in line.iter_mut().enumerate().take(x1).skip(x0) {
-                    *pixel = colors[(index(x, origin.0) - first_tx) as usize];
+            let end = (start(ty + 1, origin.1) as usize).min(y1);
+            match &mut self.target {
+                Target::Pixels(pixels) => {
+                    // Lay out the first row once, then copy it down.
+                    let first = y * self.width;
+                    for tx in first_tx..=last_tx {
+                        let left = (start(tx, origin.0).max(x0 as i64)) as usize;
+                        let right = (start(tx + 1, origin.0).min(x1 as i64)) as usize;
+                        pixels[first + left..first + right].fill(texel(tx, ty));
+                    }
+                    for row in y + 1..end {
+                        pixels.copy_within(first + x0..first + x1, row * self.width + x0);
+                    }
+                }
+                Target::Record(recording) => {
+                    // Drawn on the GPU as tiles instead; this is only a
+                    // fallback, a rectangle a square.
+                    for tx in first_tx..=last_tx {
+                        let left = start(tx, origin.0).max(x0 as i64) as i32;
+                        let right = start(tx + 1, origin.0).min(x1 as i64) as i32;
+                        recording.ops.push(Op::Fill {
+                            rect: [left, y as i32, right, end as i32],
+                            color: texel(tx, ty),
+                        });
+                    }
                 }
             }
             y = end;
+        }
+    }
+
+    /// Copies `tile` to (`x`, `y`), clipped.
+    pub fn draw_tile(&mut self, x: i32, y: i32, tile: &Rc<Tile>) {
+        let size = tile.size as i32;
+        let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, size, size) else {
+            return;
+        };
+        // Where the clipped part starts in the tile.
+        let (u, v) = ((x0 as i32 - x) as usize, (y0 as i32 - y) as usize);
+        match &mut self.target {
+            Target::Pixels(pixels) => {
+                for row in y0..y1 {
+                    let from = (v + row - y0) * tile.size + u;
+                    tile.copy_row(
+                        from,
+                        &mut pixels[row * self.width + x0..row * self.width + x1],
+                    );
+                }
+            }
+            Target::Record(recording) => {
+                recording.tiles.push(Rc::clone(tile));
+                recording.ops.push(Op::Tile {
+                    rect: [x0, y0, x1, y1].map(|v| v as i32),
+                    uv: [u as i32, v as i32],
+                    tile: recording.tiles.len() - 1,
+                });
+            }
         }
     }
 
@@ -360,23 +379,13 @@ pub enum Op {
     },
     /// Every pixel's channels turned to their opposites.
     Invert { rect: [i32; 4] },
-    /// The recording's texel image `image`, each of its pixels a square
-    /// `size` canvas pixels across, its top left corner `offset` pixels
-    /// before `rect`'s.
-    Texels {
+    /// Part of the recording's tile `tile`, copied: its pixels from `uv`
+    /// (in tile pixels) onwards, as large as `rect`.
+    Tile {
         rect: [i32; 4],
-        image: usize,
-        offset: [i32; 2],
-        size: i32,
+        uv: [i32; 2],
+        tile: usize,
     },
-}
-
-/// Texels recorded by [`Canvas::fill_texels`]: a pixel each, as RGBA.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct TexelImage {
-    pub width: usize,
-    pub height: usize,
-    pub rgba: Vec<u8>,
 }
 
 /// A mask passed to the canvas, before it is put in the atlas.
@@ -398,8 +407,8 @@ pub struct Recording {
     /// Coverage per pixel as RGBA (alpha unused), [`ATLAS_WIDTH`] wide.
     pub atlas: Vec<u8>,
     pub atlas_height: usize,
-    /// The texel images [`Op::Texels`] draws, by index.
-    pub images: Vec<TexelImage>,
+    /// The tiles [`Op::Tile`] draws, by index.
+    pub tiles: Vec<Rc<Tile>>,
     /// Where each mask already in the atlas is, by its content.
     placed: HashMap<MaskKey, (usize, usize)>,
     /// The shelf masks are being added to: its left edge and top, and the
@@ -421,7 +430,7 @@ impl Recording {
         self.width = width;
         self.height = height;
         self.ops.clear();
-        self.images.clear();
+        self.tiles.clear();
         self.atlas.clear();
         self.atlas_height = 0;
         self.placed.clear();
@@ -793,24 +802,15 @@ mod tests {
                     }
                     continue;
                 }
-                Op::Texels {
-                    rect,
-                    image,
-                    offset,
-                    size,
-                } => {
+                Op::Tile { rect, uv, tile } => {
                     // As the GPU samples it: each pixel's centre, nearest.
-                    let image = &recording.images[image];
+                    let tile = &recording.tiles[tile];
                     let [x0, y0, x1, y1] = rect.map(|v| v as usize);
                     for y in y0..y1 {
                         for x in x0..x1 {
-                            let tx = (x - x0) as i32 + offset[0];
-                            let ty = (y - y0) as i32 + offset[1];
-                            let (tx, ty) = ((tx / size) as usize, (ty / size) as usize);
-                            let i = (ty * image.width + tx) * 4;
-                            let c = &image.rgba[i..i + 3];
-                            pixels[y * recording.width + x] =
-                                (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+                            let u = uv[0] as usize + x - x0;
+                            let v = uv[1] as usize + y - y0;
+                            pixels[y * recording.width + x] = tile.pixel(v * tile.size + u);
                         }
                     }
                     continue;
@@ -841,13 +841,17 @@ mod tests {
     }
 
     #[test]
-    fn recorded_texels_and_inversions_replay_as_drawn() {
+    fn recorded_texels_tiles_and_inversions_replay_as_drawn() {
+        let pixels: Vec<_> = (0..16).map(|i| rgb(i * 15, 255 - i * 15, 9)).collect();
+        let tile = Rc::new(Tile::new(1, 4, &pixels));
         let draw = |canvas: &mut Canvas| {
             canvas.clear(rgb(250, 240, 230));
             canvas.set_clip(1, 2, 9, 5);
             let texel = |tx: i64, ty: i64| rgb((tx * 40 + 100) as u8, (ty * 30 + 90) as u8, 7);
             canvas.fill_texels(3, (-2, 1), texel);
             canvas.reset_clip();
+            canvas.draw_tile(-1, 6, &tile);
+            canvas.draw_tile(10, 0, &tile);
             canvas.invert_rect(2, 1, 5, 4);
             canvas.inverted_dashed_hline(0, 12, 8, 1, 2);
         };
@@ -856,9 +860,7 @@ mod tests {
         draw(&mut Canvas::new(&mut pixels, w, h));
         let mut recording = Recording::default();
         draw(&mut Canvas::record(&mut recording, w, h));
-        assert_eq!(recording.images.len(), 1);
-        let image = &recording.images[0];
-        assert_eq!(image.rgba.len(), image.width * image.height * 4);
+        assert_eq!(recording.tiles.len(), 2);
         assert_eq!(replay(&recording), pixels);
     }
 

@@ -1,0 +1,266 @@
+//! The map's background, drawn once and reused while panning.
+//!
+//! The background (stipple or a wallpaper texture) is fixed to the
+//! canvas, so panning only moves it. It is drawn into square tiles laid
+//! from the canvas origin and kept between frames: a frame copies the
+//! tiles in view (one texture each on the GPU, uploaded once), and only
+//! tiles newly scrolled into view are drawn. Anything that changes the
+//! pattern itself (wallpaper, colors, scale, seed) is the cache's key;
+//! a new key drops every tile.
+//!
+//! Backgrounds are drawn in a few theme colors, so a tile keeps a byte a
+//! pixel into its own palette: a quarter of the memory of its pixels.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::canvas::Canvas;
+
+/// Side of a tile, in physical pixels.
+pub const TILE: usize = 256;
+
+/// A square of background, `size` pixels across.
+#[derive(Debug)]
+pub struct Tile {
+    /// Unique for the life of the process: the GPU renderer keeps one
+    /// texture per id.
+    pub id: u64,
+    pub size: usize,
+    pixels: Pixels,
+}
+
+/// A tile's pixels, row-major.
+#[derive(Debug)]
+enum Pixels {
+    /// Each pixel an index into `palette` (`0RGB` colors), which is full
+    /// size so any byte indexes it without a bounds check.
+    Indexed {
+        palette: Box<[u32; 256]>,
+        indices: Vec<u8>,
+    },
+    /// `0RGB` pixels, for a tile of more colors than a byte can index.
+    Full(Vec<u32>),
+}
+
+impl Tile {
+    /// A tile of `pixels`, `size`×`size` `0RGB` pixels.
+    pub fn new(id: u64, size: usize, pixels: &[u32]) -> Self {
+        debug_assert_eq!(pixels.len(), size * size);
+        Self {
+            id,
+            size,
+            pixels: index(pixels).unwrap_or_else(|| Pixels::Full(pixels.to_vec())),
+        }
+    }
+
+    /// Pixel `i`, counted row by row.
+    pub fn pixel(&self, i: usize) -> u32 {
+        match &self.pixels {
+            Pixels::Indexed { palette, indices } => palette[indices[i] as usize],
+            Pixels::Full(pixels) => pixels[i],
+        }
+    }
+
+    /// Copies `out.len()` pixels from pixel `from` (in one row) into `out`.
+    pub fn copy_row(&self, from: usize, out: &mut [u32]) {
+        let to = from + out.len();
+        match &self.pixels {
+            Pixels::Indexed { palette, indices } => {
+                for (pixel, &i) in out.iter_mut().zip(&indices[from..to]) {
+                    *pixel = palette[i as usize];
+                }
+            }
+            Pixels::Full(pixels) => out.copy_from_slice(&pixels[from..to]),
+        }
+    }
+
+    /// The pixels as RGBA bytes, opaque, for upload as a texture.
+    pub fn rgba(&self) -> Vec<u8> {
+        (0..self.size * self.size)
+            .flat_map(|i| {
+                let p = self.pixel(i);
+                [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]
+            })
+            .collect()
+    }
+}
+
+/// `pixels` as indices into a palette of their colors, if there are no
+/// more than 256 of them.
+fn index(pixels: &[u32]) -> Option<Pixels> {
+    let mut palette: Vec<u32> = Vec::new();
+    let mut indices = Vec::with_capacity(pixels.len());
+    // Neighbours are mostly alike: the last color found is tried first.
+    let mut last = 0;
+    for &pixel in pixels {
+        if palette.get(last) != Some(&pixel) {
+            last = match palette.iter().position(|&c| c == pixel) {
+                Some(i) => i,
+                None if palette.len() < 256 => {
+                    palette.push(pixel);
+                    palette.len() - 1
+                }
+                None => return None,
+            };
+        }
+        indices.push(last as u8);
+    }
+    let mut table = Box::new([0; 256]);
+    table[..palette.len()].copy_from_slice(&palette);
+    Some(Pixels::Indexed {
+        palette: table,
+        indices,
+    })
+}
+
+/// The tiles drawn so far for one background, `K` its key.
+#[derive(Debug)]
+pub struct Backdrop<K> {
+    key: Option<K>,
+    tiles: HashMap<(i64, i64), Rc<Tile>>,
+    next_id: u64,
+    /// Where a tile is drawn before it is indexed, kept to reuse.
+    scratch: Vec<u32>,
+}
+
+impl<K> Default for Backdrop<K> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            tiles: HashMap::new(),
+            next_id: 0,
+            scratch: Vec::new(),
+        }
+    }
+}
+
+impl<K: PartialEq> Backdrop<K> {
+    /// Covers `canvas` with the background `key` names, its canvas origin
+    /// at screen position `origin`. `paint(tile_canvas, origin)` draws the
+    /// background onto a tile's canvas with the canvas origin at `origin`
+    /// in it; it is called only for tiles not drawn before.
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        key: K,
+        origin: (i32, i32),
+        mut paint: impl FnMut(&mut Canvas, (i32, i32)),
+    ) {
+        if self.key.as_ref() != Some(&key) {
+            self.tiles.clear();
+            self.key = Some(key);
+        }
+        let (width, height) = canvas.size();
+        let ((x0, x1), (y0, y1)) = (tile_range(origin.0, width), tile_range(origin.1, height));
+        // Tiles out of view, beyond a tile's margin, are dropped.
+        self.tiles.retain(|&(tx, ty), _| {
+            (x0 - 1..=x1 + 1).contains(&tx) && (y0 - 1..=y1 + 1).contains(&ty)
+        });
+        let size = TILE as i64;
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let tile = self.tiles.entry((tx, ty)).or_insert_with(|| {
+                    let pixels = &mut self.scratch;
+                    pixels.resize(TILE * TILE, 0);
+                    let mut tile_canvas = Canvas::new(pixels, TILE, TILE);
+                    paint(&mut tile_canvas, ((-tx * size) as i32, (-ty * size) as i32));
+                    self.next_id += 1;
+                    Rc::new(Tile::new(self.next_id, TILE, pixels))
+                });
+                let x = origin.0 as i64 + tx * size;
+                let y = origin.1 as i64 + ty * size;
+                canvas.draw_tile(x as i32, y as i32, tile);
+            }
+        }
+    }
+
+    /// How many tiles are kept.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.tiles.len()
+    }
+}
+
+/// The first and last tile, along one axis, of a window `pixels` long
+/// whose canvas origin is at `origin`.
+fn tile_range(origin: i32, pixels: usize) -> (i64, i64) {
+    let size = TILE as i64;
+    let first = (-(origin as i64)).div_euclid(size);
+    let last = (pixels.max(1) as i64 - 1 - origin as i64).div_euclid(size);
+    (first, last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A background that is a function of canvas position.
+    fn pattern(canvas: &mut Canvas, origin: (i32, i32)) {
+        let (w, h) = canvas.size();
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let (cx, cy) = (x - origin.0, y - origin.1);
+                let color = (cx.rem_euclid(97) * 7 + cy.rem_euclid(89) * 13) as u32;
+                canvas.fill_rect(x, y, 1, 1, color);
+            }
+        }
+    }
+
+    #[test]
+    fn tiles_keep_few_colors_as_indices_and_many_as_they_are() {
+        let few: Vec<u32> = (0..16).map(|i| [7, 9, 0x00ab_cdef][i % 3]).collect();
+        let tile = Tile::new(1, 4, &few);
+        assert!(matches!(tile.pixels, Pixels::Indexed { .. }));
+        let many: Vec<u32> = (0..400).collect();
+        let big = Tile::new(2, 20, &many);
+        assert!(matches!(big.pixels, Pixels::Full(_)));
+        for (tile, pixels) in [(&tile, &few), (&big, &many)] {
+            assert!((0..pixels.len()).all(|i| tile.pixel(i) == pixels[i]));
+            let mut row = [0; 3];
+            tile.copy_row(5, &mut row);
+            assert_eq!(row, pixels[5..8]);
+        }
+        assert_eq!(tile.rgba()[8..12], [0xab, 0xcd, 0xef, 0xff]);
+    }
+
+    #[test]
+    fn tiles_show_the_background_as_drawn_straight_onto_the_window() {
+        let (w, h) = (300, 270);
+        let mut backdrop = Backdrop::default();
+        for origin in [(0, 0), (-1000, 37), (513, -258)] {
+            let mut direct = vec![0; w * h];
+            pattern(&mut Canvas::new(&mut direct, w, h), origin);
+            let mut tiled = vec![0; w * h];
+            backdrop.draw(&mut Canvas::new(&mut tiled, w, h), 1, origin, pattern);
+            assert!(direct == tiled, "at {origin:?}");
+        }
+    }
+
+    #[test]
+    fn panning_draws_only_new_tiles_and_drops_far_ones() {
+        let (w, h) = (300, 200);
+        let mut backdrop = Backdrop::default();
+        let mut pixels = vec![0; w * h];
+        let count = std::cell::Cell::new(0);
+        let mut draw = |backdrop: &mut Backdrop<u8>, origin, key| {
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            backdrop.draw(&mut canvas, key, origin, |c, o| {
+                count.set(count.get() + 1);
+                pattern(c, o);
+            });
+            count.get()
+        };
+        let first = draw(&mut backdrop, (0, 0), 1);
+        assert_eq!(first, 2, "two tiles across, one down");
+        let panned = draw(&mut backdrop, (-5, -60), 1);
+        assert_eq!(panned - first, 2, "a row below came into view");
+        assert_eq!(draw(&mut backdrop, (-5, -60), 1), panned, "nothing new");
+        let far = draw(&mut backdrop, (-100_000, 0), 1);
+        assert_eq!(backdrop.len(), 2, "only the tiles in view are kept");
+        assert_eq!(
+            draw(&mut backdrop, (-100_000, 0), 2) - far,
+            2,
+            "a new key draws again"
+        );
+    }
+}
