@@ -55,7 +55,8 @@ file, created if missing), by default
   to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
   overview (titles and their first lines) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Notes are at most 80% of the window tall;
+  file keeps the arrangement). Notes are 30% of the window wide and at most 80% tall
+  (settings `note_width` and `note_height`);
   longer ones scroll (the wheel over the note you're typing in scrolls it,
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
@@ -100,6 +101,7 @@ file, created if missing), by default
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
   one, or use "Background…" in the map's right-click menu), `border_width`,
+  `note_width` and `note_height` (the map's notes, in percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related

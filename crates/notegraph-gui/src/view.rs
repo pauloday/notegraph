@@ -1049,6 +1049,9 @@ pub struct Scene<'a> {
     pub label_edit: Option<LabelEdit<'a>>,
     /// Dim the focused editor's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// The map's notes at full size, in percent of the window: their
+    /// width, and the most they are tall.
+    pub note_size: (f32, f32),
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
@@ -2941,6 +2944,9 @@ mod tests {
             highlight: None,
             label_edit: None,
             dim_others: false,
+            // 560 canvas units wide in the 1000-pixel window, as tests
+            // were written for.
+            note_size: (56.0, 80.0),
             panel_help: true,
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
@@ -3458,7 +3464,9 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut view = GraphView::new(&scene);
+        // The root's right side in the window, left of the child's.
+        view.origin.0 += 100.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         view.draw(
@@ -3731,6 +3739,34 @@ mod tests {
     }
 
     #[test]
+    fn map_notes_are_as_wide_and_at_most_as_tall_as_their_settings_say() {
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (doc, root, _) = linked_document(&refs);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        let rect = |scene: &Scene| {
+            let view = GraphView::new(scene);
+            let nodes = view.nodes(scene);
+            nodes.into_iter().find(|n| n.page == root).unwrap().rect
+        };
+        for (width, height) in [(56.0, 80.0), (30.0, 50.0)] {
+            scene.note_size = (width, height);
+            let r = rect(&scene);
+            let w = scene.width * width / 100.0;
+            assert!((r.w - w).abs() <= 2.0, "{} {w}", r.w);
+            assert!(r.h <= scene.height * height / 100.0, "{}", r.h);
+            assert!(
+                r.h >= scene.height * height / 100.0 - m.line_height,
+                "{}",
+                r.h
+            );
+        }
+    }
+
+    #[test]
     fn a_tall_notes_scrollbar_shows_only_while_it_is_selected() {
         let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -3783,7 +3819,9 @@ mod tests {
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut view = GraphView::new(&scene);
+        // The child in the window, right of the root.
+        view.origin.0 += -100.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         let editing = Editing {

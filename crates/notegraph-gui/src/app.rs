@@ -1558,6 +1558,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         }),
         // Only while typing: the cursor blinks in the focused window.
         dim_others: parts.settings.dim_others && parts.blinking,
+        note_size: (parts.settings.note_width, parts.settings.note_height),
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),

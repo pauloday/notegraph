@@ -31,6 +31,8 @@ pub const SETTINGS_BG: &str = "settings_bg";
 const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
+pub const NOTE_WIDTH: &str = "note_width";
+pub const NOTE_HEIGHT: &str = "note_height";
 
 /// Spaces between the columns of settings on one line: room for a color
 /// swatch before a setting's name.
@@ -42,6 +44,10 @@ pub const FONT_LINK_COLUMNS: usize = 24;
 
 /// Border widths outside this range are ignored.
 pub const BORDER_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
+
+/// Map note sizes, in percent of the window, outside this range are
+/// ignored.
+pub const NOTE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=100.0;
 
 const HEADER: &str = "\
 notegraph settings, saved in the notes file. Changes apply as you type;
@@ -247,6 +253,8 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
         (BORDER_WIDTH, Kind::Number),
+        (NOTE_WIDTH, Kind::Number),
+        (NOTE_HEIGHT, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
     ];
     let colors = COLORS.iter().map(|key| key.name);
@@ -292,6 +300,11 @@ fn groups() -> Vec<Group> {
             one(BORDER_WIDTH),
         ),
         (
+            "The map's notes at full size, in percent of the window, 10 to 100: their\n\
+             width, and the height taller notes stop at and scroll.\n",
+            vec![vec![Some(NOTE_WIDTH), Some(NOTE_HEIGHT)]],
+        ),
+        (
             "Draw with the GPU (OpenGL) instead of the CPU. Uses more memory.\n\
              Switching it restarts the app; click the value to switch it.\n",
             one(GPU_RENDERING),
@@ -320,6 +333,8 @@ fn default_value(name: &str) -> String {
         PANEL_HELP => defaults.panel_help.to_string(),
         SETTINGS_BG => defaults.wallpaper.name(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
+        NOTE_WIDTH => format!("{}", defaults.note_width),
+        NOTE_HEIGHT => format!("{}", defaults.note_height),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
             let mut theme = defaults.theme;
@@ -858,6 +873,11 @@ pub struct Settings {
     pub wallpaper: Wallpaper,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
+    /// The map's notes' width at full size, in percent of the window's.
+    pub note_width: f32,
+    /// The most a map note is tall at full size, in percent of the
+    /// window's height; taller notes scroll.
+    pub note_height: f32,
     /// Draw with the GPU instead of the CPU. The frontend reads this once
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
@@ -880,6 +900,8 @@ impl Default for Settings {
             panel_help: true,
             wallpaper: Wallpaper::default(),
             border_width: 2.0,
+            note_width: 30.0,
+            note_height: 80.0,
             gpu_rendering: false,
             theme: Theme::default(),
         }
@@ -952,6 +974,15 @@ impl Settings {
                     let width = value.parse::<f32>().ok();
                     if let Some(width) = width.filter(|w| BORDER_WIDTH_RANGE.contains(w)) {
                         settings.border_width = width;
+                    }
+                }
+                NOTE_WIDTH | NOTE_HEIGHT => {
+                    let size = value.parse::<f32>().ok();
+                    if let Some(size) = size.filter(|s| NOTE_SIZE_RANGE.contains(s)) {
+                        match s.name {
+                            NOTE_WIDTH => settings.note_width = size,
+                            _ => settings.note_height = size,
+                        }
                     }
                 }
                 name => {
@@ -1564,6 +1595,19 @@ mod tests {
         assert_eq!(width("4"), 4.0);
         assert_eq!(width("0"), 2.0, "too thin: kept");
         assert_eq!(width("9"), 2.0, "too thick: kept");
+    }
+
+    #[test]
+    fn map_note_sizes_are_ten_to_a_hundred_percent() {
+        let base = Settings::default();
+        assert_eq!((base.note_width, base.note_height), (30.0, 80.0));
+        let parse = |text: &str| Settings::parse(text, &base);
+        let set = parse("note_width: 45\nnote_height: 60");
+        assert_eq!((set.note_width, set.note_height), (45.0, 60.0));
+        let wild = parse("note_width: 5\nnote_height: 120");
+        assert_eq!((wild.note_width, wild.note_height), (30.0, 80.0), "kept");
+        let text = default_settings(Scope::File);
+        assert!(text.contains("note_width: 30") && text.contains("note_height: 80"));
     }
 
     #[test]

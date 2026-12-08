@@ -30,16 +30,12 @@ use crate::wallpaper::{self, hash};
 /// Space between a label's frame and its text, in logical pixels.
 const MAP_LABEL_PAD: f32 = 8.0;
 
-/// Width of a note at full size, in logical pixels: wider than the file
-/// saves, so more of each paragraph fits.
-const NODE_WIDTH: i64 = 560;
+/// The narrowest a note is at full size, in canvas units, whatever its
+/// width setting and the window's.
+const MIN_NODE_WIDTH: i64 = 120;
 
 /// Space between a note's frame and its text, in logical pixels.
 const NODE_PAD: f32 = 12.0;
-
-/// The most of the window's height a note takes at full size: the rest,
-/// a tenth above and below, is left free. Taller notes scroll.
-const NOTE_MAX_SHARE: f32 = 0.8;
 
 /// How much of a note, across and down, panning keeps in the window...
 const MIN_VISIBLE: f32 = 0.1;
@@ -400,9 +396,11 @@ impl GraphView {
         // The overview, where notes are moved, is a grid of equal cells;
         // once notes are arranged by hand, every zoom keeps to the grid.
         let places = if stage == Stage::Overview || grid::arranged(scene.document) {
-            table_layout(&grid::cells(scene.document), NODE_WIDTH, |id| slots[id])
+            table_layout(&grid::cells(scene.document), node_units(scene), |id| {
+                slots[id]
+            })
         } else {
-            layout_with(scene.document, NODE_WIDTH, |page| slots[page.id()])
+            layout_with(scene.document, node_units(scene), |page| slots[page.id()])
         };
         scene
             .document
@@ -479,7 +477,7 @@ impl GraphView {
             Stage::Overview => self.zoom,
             Stage::Full => self.text_scale(scene),
         };
-        (NODE_WIDTH as f32 * unit(scene.metrics) * scale).ceil()
+        (node_units(scene) as f32 * unit(scene.metrics) * scale).ceil()
     }
 
     /// Metrics for the text as drawn at this zoom.
@@ -507,7 +505,7 @@ impl GraphView {
             return;
         };
         let scale = unit(m) * self.zoom;
-        let pitch_x = (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
         let pitch_y = size.1 + ROW_GAP as f32 * scale;
         let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
@@ -584,7 +582,7 @@ impl GraphView {
         let x = (node.rect.x + offset.0 - self.origin.0) / scale;
         let y = (node.rect.y + offset.1 - self.origin.1) / scale;
         Some(Cell {
-            col: (x / (NODE_WIDTH + COLUMN_GAP) as f32).round() as i64,
+            col: (x / (node_units(scene) + COLUMN_GAP) as f32).round() as i64,
             row: (y / row as f32).round() as i64,
         })
     }
@@ -600,7 +598,7 @@ impl GraphView {
             .copied()
             .unwrap_or(0)
             + ROW_GAP;
-        self.origin.0 -= shift.col as f32 * (NODE_WIDTH + COLUMN_GAP) as f32 * scale;
+        self.origin.0 -= shift.col as f32 * (node_units(scene) + COLUMN_GAP) as f32 * scale;
         self.origin.1 -= shift.row as f32 * row as f32 * scale;
     }
 
@@ -877,7 +875,7 @@ fn full_heights<'a>(
     let m = scene.metrics;
     let unit = unit(m);
     let pad = m.px(NODE_PAD);
-    let columns = text_columns((NODE_WIDTH as f32 * unit).ceil(), pad, m);
+    let columns = text_columns((node_units(scene) as f32 * unit).ceil(), pad, m);
     scene
         .document
         .pages()
@@ -893,12 +891,12 @@ fn full_heights<'a>(
         .collect()
 }
 
-/// The tallest a note is at full size, in canvas units: a share
-/// [`NOTE_MAX_SHARE`] of the window, at least a row's worth.
+/// The tallest a note is at full size, in canvas units: the
+/// `note_height` setting's share of the window, at least a row's worth.
 fn max_note_height(scene: &Scene) -> i64 {
     let m = scene.metrics;
     let least = m.line_height() + 2.0 * m.px(NODE_PAD);
-    ((scene.height * NOTE_MAX_SHARE).max(least) / unit(m)).floor() as i64
+    ((scene.height * scene.note_size.1 / 100.0).max(least) / unit(m)).floor() as i64
 }
 
 /// Each note's height in the overview, in canvas units, all alike: a
@@ -910,7 +908,7 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let m = &scene.metrics.scaled(OVERVIEW_ZOOM * OVERVIEW_EMPHASIS);
     let unit = unit(scene.metrics);
     let pad = m.px(NODE_PAD);
-    let columns = text_columns((NODE_WIDTH as f32 * unit * zoom).ceil(), pad, m);
+    let columns = text_columns((node_units(scene) as f32 * unit * zoom).ceil(), pad, m);
     // The tallest a note shows: its title, then a row of each of as many
     // paragraphs.
     let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
@@ -922,7 +920,14 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
 
 /// Physical pixels to one canvas unit at full size.
 fn unit(m: &Metrics) -> f32 {
-    m.px(NODE_WIDTH as f32) / NODE_WIDTH as f32
+    m.px(1000.0) / 1000.0
+}
+
+/// A note's width at full size, in canvas units: the `note_width`
+/// setting's share of the window.
+fn node_units(scene: &Scene) -> i64 {
+    let width = scene.width * scene.note_size.0 / 100.0;
+    ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
 /// The smallest zoom: the overview's start, scaled down until text is

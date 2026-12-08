@@ -73,8 +73,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     most-recently-opened and most-recently-edited order.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
-    then its grid cell's column and row times these (a node plus 200
-    wide; the tallest node plus 60 tall, so none overlap in other
+    then its grid cell's column and row times these (a node plus 240
+    wide; the tallest node plus 80 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
     from the tree layout and are not read.
   Other nodes, edges and fields from other apps are preserved on save. Text
@@ -385,6 +385,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
+  - `note_width` and `note_height` (10–100 percent of the window,
+    default 30 and 80): the map's notes at full size, their width and
+    the most they are tall before they scroll. See *Map*.
   - `gpu_rendering` (`true` or `false`, default `false`): draw with the
     GPU (OpenGL ES 2.0 through EGL) instead of the CPU. Like every setting
     it is saved in the notes file (or the defaults). The renderer is
@@ -538,8 +541,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   notes are and never rearranges them; in the overview, as tall as an
   overview note; once notes are arranged by
   hand, by their grid cells instead, see *Moving notes*), one
-  canvas unit to a logical pixel at full size, each note 560 wide (the
-  saved layout's notes are 400). It opens at full size, centred on the
+  canvas unit to a logical pixel at full size, each note as wide as
+  `note_width` percent of the window (at least 120; the saved layout's
+  notes are 400), notes 240 apart across and 80 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
   `border`; frames and links are twice `border_width` thick. At full size every note is drawn as the editor draws it
   (markdown and tables included).
@@ -620,8 +624,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the main note, the one Esc returns to, and its frame is
     dashed in `selection` between its own color meanwhile. Dragging
     selects and Shift+click extends.
-  - *Tall notes.* At full size a note is at most 80% of the window's
-    height (a tenth left free above and below), and is placed by that
+  - *Tall notes.* At full size a note is at most `note_height` percent
+    of the window's height (80 by default: a tenth left free above and
+    below), and is placed by that
     capped height; the rest of its text scrolls inside its frame. Each
     note keeps how far it is scrolled. The wheel over the note typed
     into scrolls it; typing or moving its cursor scrolls it the least
