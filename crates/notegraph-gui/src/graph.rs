@@ -5,9 +5,9 @@
 //! file is saved with, one canvas unit to a logical pixel at full size.
 //! Zooming out shrinks notes and their text with the canvas, every note
 //! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
-//! is an overview, the one change of size: every note alike, its title
-//! on one row and three rows of its body, the text a little larger, and
-//! shrinking with the canvas down to [`MIN_FONT_SIZE`]. In the overview
+//! is an overview, the one change of size: every note alike, showing its
+//! title alone as large as fits, the text shrinking with the canvas down
+//! to [`MIN_FONT_SIZE`]. In the overview
 //! notes are moved by dragging them, on the grid shown while they are.
 //! The view zooms with the wheel and pans by dragging; Esc leaves it.
 
@@ -27,8 +27,8 @@ use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, overview_layout, page_layout, paragraph_link_color, Fonts,
-    Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
+    border_width, draw_chars, draw_page, overview_layout, overview_title_layout, page_layout,
+    paragraph_link_color, Fonts, Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -108,8 +108,8 @@ const EDGE_REACH: f32 = 40.0;
 pub enum Stage {
     /// All their text, shrinking with the canvas.
     Full,
-    /// A row of title and a few of body, all alike, on the grid notes
-    /// are moved on.
+    /// Titles alone, as large as fit, in notes all alike, on the grid
+    /// notes are moved on.
     Overview,
 }
 
@@ -678,10 +678,16 @@ impl GraphView {
             let (slots, tall) = full_heights(scene, &heights, self.zoom);
             (texts, slots, tall)
         } else {
+            // All alike in size, each showing its title alone, as large
+            // as fits.
+            let slots = overview_heights(scene);
             let texts = pages
-                .map(|page| (page.id(), overview_layout(page, columns, OVERVIEW_ROWS, m)))
+                .map(|page| {
+                    let inner = slots[page.id()] as f32 * scale - 2.0 * pad;
+                    (page.id(), overview_title_layout(page, columns, inner, m))
+                })
                 .collect();
-            (texts, overview_heights(scene), HashSet::new())
+            (texts, slots, HashSet::new())
         };
         // The overview, where notes are moved, is a grid of equal cells;
         // once notes are arranged by hand, every zoom keeps to the grid.
@@ -1318,7 +1324,14 @@ impl GraphView {
             draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
-            if edited {
+            if edited && self.reflowed() {
+                // Selected in the overview: its whole frame dashed in the
+                // selection between its own color, like its links; a
+                // note with no color, pale itself, between info's.
+                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let off = colored.map_or(theme.info.0, |c| c.0);
+                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+            } else if edited {
                 let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
                 if let Some(thumb) = &thumb {
                     draw_jut(canvas, &rect, thumb, bw, frame);

@@ -642,11 +642,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     all of its text, wrapped as at full size, down to the *overview
     zoom*, 50%. Below that, the one change of size, the map is an
     overview, where notes are moved: text is 1.25 times the canvas's
-    scale; each note shows its title on one row (cut with a
-    `…`), then three rows of its body: a row of each of its first three
-    paragraphs, or, with fewer, more rows of the first ones, cut with a
-    `…`. Every note is the same size, as tall as a title and three
-    one-row paragraphs, with less text centred in it; and notes sit on a
+    scale. Every note is the same size, as tall as a title and three
+    one-row paragraphs, and shows its title alone, centred, as large as
+    fits: the largest of a few sizes (4, 3.2, 2.5, 2, 1.6, 1.25 and 1
+    times a first-level heading, so few sizes of font are kept) at which
+    each of its words fits on a row and its rows fit the box; at the
+    smallest, as many rows as fit, cut with a `…`
+    (`view::overview_title_layout`). The selected note's whole frame is
+    dashed in `selection`, between its own color or, for a note with
+    none, `info`, as its links are. Notes sit on a
     uniform
     grid of their cells (see *Moving notes*), rearranged on crossing
     into it. Crossing either way keeps the note nearest the pointer

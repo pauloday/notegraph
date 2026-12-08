@@ -53,7 +53,8 @@ file, created if missing), by default
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
   to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
-  overview (titles and their first lines) where dragging a note moves it on a grid, shown while
+  overview (each note's title alone, as large as fits; the selected note
+  framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
   file keeps the arrangement). Right-click there and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);

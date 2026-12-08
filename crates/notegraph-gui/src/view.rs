@@ -169,6 +169,11 @@ impl Fonts {
     }
 
     fn resize(&mut self, px: f32, info_px: f32) {
+        // Headings' and overview titles' faces are kept while the size
+        // is: the map sets it again every frame.
+        if px != self.px {
+            self.sized.clear();
+        }
         self.regular.set_size(px);
         self.px = px;
         let faces = [&mut self.bold, &mut self.italic, &mut self.bold_italic];
@@ -176,7 +181,6 @@ impl Fonts {
             face.set_size(px);
         }
         self.info.set_size(info_px);
-        self.sized.clear();
     }
 
     /// The font for `face` at `scale` times the current size, as a
@@ -824,6 +828,47 @@ pub fn overview_layout(page: &Page, columns: usize, rows: usize, m: &Metrics) ->
         left -= more;
     }
     note_layout(page, columns, m, Some(summary), Some(&limits))
+}
+
+/// The sizes, against a first-level heading, an overview note's title
+/// is tried at, largest first: few, so few sizes of font are kept.
+pub const OVERVIEW_TITLE_SIZES: [f32; 7] = [4.0, 3.2, 2.5, 2.0, 1.6, 1.25, 1.0];
+
+/// `page` as the canvas view's overview shows it: its title alone, at the
+/// largest of [`OVERVIEW_TITLE_SIZES`] whose words each fit on a row of
+/// `columns` and whose rows all fit in `height`; at the smallest, as many
+/// rows as fit, cut with a `…`.
+pub fn overview_title_layout(page: &Page, columns: usize, height: f32, m: &Metrics) -> TextLayout {
+    let longest_word = page
+        .title()
+        .split_whitespace()
+        .map(|w| w.chars().count())
+        .max()
+        .unwrap_or(0);
+    let layout = |title: f32, title_rows: Option<usize>| {
+        let summary = Summary {
+            rows: usize::MAX,
+            shown: 1,
+            title,
+            title_rows,
+        };
+        note_layout(page, columns, m, Some(summary), None)
+    };
+    for &size in &OVERVIEW_TITLE_SIZES {
+        // The title is a first-level heading: its columns shrink by both.
+        let scale = heading_size(1).unwrap_or(1.0) * size;
+        if longest_word as f32 * scale > columns as f32 {
+            continue;
+        }
+        let text = layout(size, None);
+        if text.height <= height {
+            return text;
+        }
+    }
+    let smallest = OVERVIEW_TITLE_SIZES[OVERVIEW_TITLE_SIZES.len() - 1];
+    let row = layout(smallest, Some(1)).height.max(1.0);
+    let rows = ((height / row).floor() as usize).max(1);
+    layout(smallest, Some(rows))
 }
 
 /// `page` laid out to edit, or as a `summary`; `limits`, if given, are
@@ -3224,7 +3269,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_is_a_grid_of_one_line_notes_alike() {
+    fn the_overview_is_a_grid_of_notes_alike_showing_their_titles_as_large_as_fit() {
         let (doc, ..) = grid_document();
         let ws = workspace(&doc, doc.pages()[0].id());
         let m = test_metrics();
@@ -3240,20 +3285,20 @@ mod tests {
                 .iter()
                 .filter(|l| l.bottom > l.top)
                 .collect();
-            assert_eq!(shown[0].rows.len(), 1, "the title on one row");
-            let body: usize = shown[1..].iter().map(|l| l.rows.len()).sum();
-            assert!(body <= 3, "three rows of body at most");
+            assert_eq!(shown.len(), 1, "the title alone");
+            assert!(node.text.height <= node.rect.h, "it fits");
             assert_eq!(
                 (node.rect.w, node.rect.h),
                 (nodes[0].rect.w, nodes[0].rect.h)
             );
         }
-        assert!(nodes[1].text.lines[0].cut.1, "a long title is cut");
-        // Two paragraphs: two rows of the first, one of the second.
-        let rows = |n: usize, line: usize| nodes[n].text.lines[line].rows.len();
-        assert_eq!((rows(0, 1), rows(0, 2)), (2, 1));
-        // Less text is centred in the same frame.
-        assert!(nodes[2].top > nodes[0].top);
+        // A long title wraps smaller than a short one.
+        let scale = |n: usize| nodes[n].text.lines[0].scale;
+        assert!(nodes[1].text.lines[0].rows.len() > 1, "wrapped");
+        assert!(scale(2) > scale(1), "{} {}", scale(2), scale(1));
+        assert!(scale(2) > heading_size(1).unwrap(), "larger than a heading");
+        // Each is centred in the same frame: none starts above its top.
+        assert!(nodes.iter().all(|n| n.top >= 0.0));
         // Root and child side by side; the third note rows below the
         // root, where the root's second link would be.
         assert_eq!(nodes[1].rect.y, nodes[0].rect.y);
@@ -3459,13 +3504,8 @@ mod tests {
         assert!(view.text_scale(&scene) > OVERVIEW_ZOOM);
         let overview = view.nodes(&scene);
         let text = &overview[0].text;
-        assert_eq!(text.lines[0].rows.len(), 1, "a row of title");
-        let rows: Vec<_> = text.lines[1..]
-            .iter()
-            .filter(|l| l.bottom > l.top)
-            .map(|l| l.rows.len())
-            .collect();
-        assert_eq!(rows, [2, 1], "three rows: two of the first paragraph");
+        assert!(!text.lines[0].rows.is_empty(), "the title");
+        assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
         // Further out the text shrinks with the canvas, down to 4px.
@@ -3735,10 +3775,9 @@ mod tests {
             assert_eq!(rows(&view), full, "{}", view.zoom);
             view.zoom_at(&scene, 0.95, (0.0, 0.0));
         }
-        // The overview shows the one paragraph's first three rows.
+        // The overview shows only the title.
         let paragraph = &view.nodes(&scene)[0].text.lines[1];
-        assert_eq!(paragraph.rows.len(), 3);
-        assert!(paragraph.cut.1);
+        assert_eq!(paragraph.bottom, paragraph.top, "hidden");
     }
 
     #[test]
