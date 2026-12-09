@@ -103,7 +103,7 @@ fn rnd(i: i64, j: i64, salt: i64) -> f32 {
 /// wider than tall, as knots are drawn out along the grain.
 const KNOT_CELL: (f32, f32) = (240.0, 110.0);
 
-/// Woodgrain (dark): one unbroken slab, its growth rings running along it
+/// Woodgrain (light): one unbroken slab of pale timber, its growth rings running along it
 /// in long wavering lines that part and flow round the knots as water
 /// round a stone (the streamlines about a cylinder), each knot a tight
 /// whorl of rings of its own.
@@ -136,13 +136,13 @@ fn woodgrain(x: i64, y: i64, t: &Tones) -> u8 {
             if dk < size {
                 // The knot: rings of its own about its heart, darker.
                 return if dk < size * 0.3 || (dk / 2.0).fract() < 0.5 {
-                    t.ink
+                    t.dark
                 } else {
-                    t.ink1
+                    t.mid
                 };
             }
             if dk < size + 1.5 {
-                return t.ink;
+                return t.dark;
             }
             // Flow round it: the stream function of a cylinder of radius
             // `a`, faded to nothing within reach so neighbours stay smooth
@@ -155,7 +155,7 @@ fn woodgrain(x: i64, y: i64, t: &Tones) -> u8 {
     }
     // Rays: rare short streaks along the grain.
     if unit(hash(x.div_euclid(5) ^ 0x4a4a, y)) < 0.003 {
-        return t.ink2;
+        return t.mid;
     }
     // Rings about eight texels apart, nudged wider and closer: the noise
     // shifts each ring rather than scaling the spacing, which would
@@ -165,17 +165,17 @@ fn woodgrain(x: i64, y: i64, t: &Tones) -> u8 {
     // Paler and darker stretches of the slab, as in real timber.
     let pale = value_noise(fx / 420.0, fy / 140.0, 24) > 0.55;
     match (f < 0.16, f < 0.32, pale) {
-        (true, _, _) => t.ink,
-        (false, true, true) => t.ink2,
-        (false, true, false) | (false, false, true) => t.ink1,
-        (false, false, false) => t.ink,
+        (true, _, _) => t.dark,
+        (false, true, _) => t.mid,
+        (false, false, true) => t.light,
+        (false, false, false) => t.base,
     }
 }
 
 /// Side of the square each stump stands in, one to a square, in texels.
 const STUMP_CELL: f32 = 760.0;
 
-/// Stump (dark): the cut face of a felled tree, large enough to fill most
+/// Stump (light): the pale cut face of a felled tree, large enough to fill most
 /// of the window: growth rings about an off-centre pith, wide in good
 /// years and close in bad, wobbling round the trunk; a few checks split
 /// in from the bark; the bark itself a rough band; and around it the
@@ -203,25 +203,25 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
         // The ground, with a leaf now and then.
         let leaf = value_noise(fx / 4.0, fy / 4.0, 163);
         return if leaf > 0.86 && value_noise(fx / 60.0, fy / 60.0, 164) > 0.55 {
-            t.ink1
+            t.mid
         } else {
-            t.ink
+            t.base
         };
     }
     if r > edge {
         // Bark: rough ridges round the trunk.
         let ridge = value_noise(ux * 90.0, uy * 90.0 + r / 3.0, 165);
         return if ridge > 0.6 {
-            t.ink2
+            t.deep
         } else if ridge > 0.35 {
-            t.ink1
+            t.dark
         } else {
-            t.ink
+            t.mid
         };
     }
     if r > edge - 2.0 {
         // The pale cambium just inside the bark.
-        return t.ink2;
+        return t.light;
     }
     // The pith sits off the centre, as in most trees.
     let pith = (
@@ -231,7 +231,7 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
     let (px, py) = (fx - pith.0, fy - pith.1);
     let rp = (px * px + py * py).sqrt();
     if rp < 2.5 {
-        return t.ink;
+        return t.deep;
     }
     // Checks: a few wedge cracks from the bark inward.
     let angle = dy.atan2(dx);
@@ -249,7 +249,7 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
         }
         let width = 0.025 * (1.0 - inward).max(0.0);
         if inward < 1.0 && off * r < width * r + 0.8 {
-            return t.ink;
+            return t.dark;
         }
     }
     // Growth rings: the radius from the pith, wobbled round the trunk and
@@ -260,11 +260,11 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
     let width = 0.45 + 1.1 * value_noise(year * 0.3, i as f32 * 3.1 + j as f32, 168);
     let f = (years - year) / width;
     if (0.0..0.22).contains(&f) {
-        t.ink
+        t.dark
     } else if (f < 0.5 && f > 0.0) || unit(hash(x ^ 0x5757, y)) < 0.004 {
-        t.ink1
+        t.mid
     } else {
-        t.ink2
+        t.light
     }
 }
 
