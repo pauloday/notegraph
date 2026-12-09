@@ -193,6 +193,9 @@ enum Target {
     /// Moves the selected note in the canvas view's overview; the
     /// pointer was pressed here.
     MoveNote(f32, f32),
+    /// Moves a group's block in the canvas view's group overview; the
+    /// pointer was pressed here.
+    MoveGroup(f32, f32),
     /// Moves the scrollbar thumb of the note selected in the canvas
     /// view, held this far below its top.
     MapThumb(f32),
@@ -204,6 +207,8 @@ pub struct App {
     map: Option<GraphView>,
     /// The note selected in the canvas view.
     map_note: Option<NodeId>,
+    /// The group whose block is being dragged in the group overview.
+    map_group: Option<NodeId>,
     /// Whether keys go to the selected note's text (at full size).
     map_typing: bool,
     /// The map's keys: what is half typed, and whether a note is moved.
@@ -244,6 +249,9 @@ pub struct App {
     mode: Mode,
     /// The expanded section, if any.
     expanded: Option<Expanded>,
+    /// The sections expanded so far, most recent first: in overflow the
+    /// right panel orders by this, like a stack.
+    section_stack: Vec<(NodeId, usize)>,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkId, TextBuffer)>,
@@ -347,6 +355,7 @@ impl App {
             mode: Mode::Normal,
             map: None,
             map_note: None,
+            map_group: None,
             map_typing: false,
             map_keys: MapKeys::default(),
             map_hub: None,
@@ -357,6 +366,7 @@ impl App {
             map_last_click: None,
             note_last_click: None,
             expanded: None,
+            section_stack: Vec::new(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
@@ -456,6 +466,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
+            section_stack: &self.section_stack,
         })
     }
 
@@ -511,6 +522,12 @@ impl App {
         self.drawn_size = (w, h);
         let size = self.window_size();
         let moving = self.moving_offset();
+        let moving_group = match (&self.drag, &self.map_group) {
+            (Some(Target::MoveGroup(..)), Some(group)) => {
+                self.moving_offset().map(|offset| (group, offset))
+            }
+            _ => None,
+        };
         let pointer = self.pointer_xy();
         let grouping = self
             .grouping
@@ -530,6 +547,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
+            section_stack: &self.section_stack,
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -562,6 +580,7 @@ impl App {
                 cursor,
                 backdrop: Some(&self.backdrop),
                 moving,
+                moving_group,
                 grouping,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
@@ -957,7 +976,7 @@ impl App {
             Some(Target::SettingsBar(grab)) => self.drag_settings_bar(grab),
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
-            Some(Target::MoveNote(..)) => self.request_redraw(),
+            Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
             Some(Target::Pan(..)) => self.request_redraw(),
@@ -982,13 +1001,36 @@ impl App {
         }
     }
 
-    /// How far the note being moved in the canvas view has been dragged.
+    /// How far the note or group being moved in the canvas view has been
+    /// dragged.
     fn moving_offset(&self) -> Option<(f32, f32)> {
-        let Some(Target::MoveNote(x0, y0)) = self.drag else {
+        let Some(Target::MoveNote(x0, y0) | Target::MoveGroup(x0, y0)) = self.drag else {
             return None;
         };
         let (x, y) = self.pointer_xy();
         Some((x - x0, y - y0))
+    }
+
+    /// Drops the group being dragged in the group overview into the cell
+    /// under it: the group and the notes seated in it move there.
+    fn drop_group(&mut self, now: Instant) {
+        let (Mode::Graph(view), Some(id), Some(offset)) =
+            (&self.mode, self.map_group.clone(), self.moving_offset())
+        else {
+            return;
+        };
+        let cell = view.drop_group_cell(&self.scene(), &id, offset);
+        self.drag = None;
+        let shift = cell.and_then(|cell| grid::move_group(&mut self.file.document, &id, cell));
+        match shift {
+            Some(shift) => {
+                let mut view = view.clone();
+                view.follow_shift(&self.scene(), shift);
+                self.mode = Mode::Graph(view);
+                self.changed(now);
+            }
+            None => self.request_redraw(),
+        }
     }
 
     /// Drops the note being moved in the canvas view into the cell under
@@ -1524,16 +1566,25 @@ impl App {
                 // Zoomed out, a click on a note selects it, and dragging
                 // pans either way.
                 self.map_note = None;
+                self.map_group = None;
                 self.leave_label();
                 self.drag = Some(Target::Pan(x, y));
+                if view.stage() == Stage::GroupOverview {
+                    // In the group overview, dragging a group's block
+                    // rearranges it.
+                    if let Some(id) = view.group_at(&self.scene(), x, y) {
+                        self.map_group = Some(id);
+                        self.drag = Some(Target::MoveGroup(x, y));
+                    }
+                }
                 if let Some(id) = clicked.filter(|_| view.reflowed()) {
                     if self.workspace.primary() != Some(&id) {
                         self.open_page(&id, now);
                     }
                     self.map_note = Some(id);
                     self.map_typing = false;
-                    // In the overview, dragging a note moves it.
-                    if view.stage() == Stage::Overview {
+                    // In an overview, dragging a note moves it.
+                    if view.reflowed() {
                         self.drag = Some(Target::MoveNote(x, y));
                     }
                 }
@@ -2043,6 +2094,8 @@ struct SceneParts<'a> {
     /// The group the canvas view's menu was opened in.
     menu_group: Option<&'a NodeId>,
     pins: &'a [Pin],
+    /// The sections expanded so far, most recent first.
+    section_stack: &'a [(NodeId, usize)],
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2086,6 +2139,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         note_size: previewed_note_size(parts.mode, parts.settings)
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
+        max_visible_sections: parts.settings.max_visible_sections,
+        section_stack: parts.section_stack,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
@@ -2353,6 +2408,9 @@ impl ApplicationHandler<UserEvent> for App {
             } => {
                 if let Some(Target::MoveNote(..)) = self.drag {
                     self.drop_note(now);
+                }
+                if let Some(Target::MoveGroup(..)) = self.drag {
+                    self.drop_group(now);
                 }
                 if let Some(Some(start)) = self.grouping {
                     self.finish_group(start, now);

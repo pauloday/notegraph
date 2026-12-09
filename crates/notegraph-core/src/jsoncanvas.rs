@@ -283,6 +283,7 @@ impl Canvas {
         let existing = |ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .filter(|id| document.page(id).is_some())
+                .take(crate::workspace::MAX_RECENT)
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
@@ -298,7 +299,9 @@ impl Canvas {
         if !self.settings.is_empty() {
             top.insert("settings".into(), Value::Object(self.settings.clone()));
         }
-        serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
+        let pretty = serde_json::to_string_pretty(&Value::Object(top))
+            .expect("JSON values always serialize");
+        collapse_id_arrays(&pretty)
     }
 
     /// The node for `group` on a grid of `pitch`: round its cells' notes,
@@ -722,9 +725,77 @@ fn node_height(page: &Page) -> i64 {
     NODE_BASE_HEIGHT + ROW_HEIGHT * rows as i64
 }
 
+/// Joins the `open` and `edited` id arrays onto one line each, so the
+/// volatile recency lists diff as a single line. The pretty printer puts
+/// each element on its own line; only these two keys' arrays are
+/// collapsed.
+fn collapse_id_arrays(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut lines = json.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let key = ["\"open\": [", "\"edited\": ["]
+            .into_iter()
+            .find(|k| trimmed == *k);
+        if key.is_some() {
+            let indent = &line[..line.len() - trimmed.len()];
+            let mut items: Vec<&str> = Vec::new();
+            let mut closer = "]";
+            for l in lines.by_ref() {
+                let lt = l.trim();
+                if lt == "]" || lt == "]," {
+                    closer = lt;
+                    break;
+                }
+                items.push(lt.trim_end_matches(','));
+            }
+            out.push_str(indent);
+            out.push_str(trimmed);
+            if !items.is_empty() {
+                out.push(' ');
+                out.push_str(&items.join(", "));
+            }
+            out.push_str(closer);
+            out.push('\n');
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_and_edited_lists_save_capped_and_on_one_line() {
+        let mut canvas = sample();
+        // Pages must exist to be saved; open and edited list 15 of them.
+        let mut document = Document::new();
+        let mut ids = Vec::new();
+        for i in 0..15 {
+            let id = document.create_page();
+            document.page_mut(&id).unwrap().insert(&format!("page {i}"));
+            ids.push(id);
+        }
+        canvas.document = document;
+        canvas.open = ids.clone();
+        canvas.edited = ids;
+        let json = canvas.to_json();
+        let open_line = json.lines().find(|l| l.contains("\"open\":")).unwrap();
+        // Two quotes around the key plus two per element.
+        assert_eq!((open_line.matches('"').count() - 2) / 2, 10, "capped at 10");
+        assert!(json.lines().filter(|l| l.contains("\"open\":")).count() == 1);
+        assert_eq!(
+            json.lines().filter(|l| l.contains("\"edited\":")).count(),
+            1
+        );
+        // Still valid JSON, and loads back capped.
+        let loaded = Canvas::from_json(&json).unwrap();
+        assert_eq!(loaded.open.len(), 10);
+    }
 
     fn sample() -> Canvas {
         let mut document = Document::new();

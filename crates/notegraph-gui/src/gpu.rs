@@ -513,9 +513,13 @@ mod tests {
         assert_eq!(first, [10.0, 20.0, 0.25, 0.5]);
         let last = &vertices[5 * VERTEX_FLOATS..5 * VERTEX_FLOATS + 4];
         assert_eq!(last, [13.0, 22.0, 1.0, 1.0]);
-        let ops = [op, Op::Invert { rect: [0; 4] }];
+        let fill = Op::Fill {
+            rect: [0, 0, 1, 1],
+            color: 0,
+        };
+        let ops = [op, fill];
         let kinds: Vec<_> = runs(&ops).map(|(kind, _)| kind).collect();
-        assert_eq!(kinds, [Kind::Tile, Kind::Invert]);
+        assert_eq!(kinds, [Kind::Tile, Kind::Fill]);
     }
 
     #[test]

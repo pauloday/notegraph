@@ -1108,6 +1108,12 @@ pub struct Scene<'a> {
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
+    /// How many sections the right panel shows in full; more are shown
+    /// as titlebars only.
+    pub max_visible_sections: usize,
+    /// The sections expanded so far, most recent first: in overflow the
+    /// panel orders by this, like a stack.
+    pub section_stack: &'a [(NodeId, usize)],
     /// The vim mode's letter (N, I or V), which shapes the editors'
     /// cursor; `None` without vim keys.
     pub vim: Option<char>,
@@ -1507,6 +1513,9 @@ impl Screen {
 
     /// The sections, stacked and centred in the right panel. The expanded
     /// one goes first and fills what the others' headers, below it, leave.
+    /// In overflow (more sections than `max_visible_sections`), the order
+    /// is the expansion stack and only the first `max_visible_sections`
+    /// show a body; the rest are titlebars only.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
         let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
             return Vec::new();
@@ -1514,14 +1523,35 @@ impl Screen {
         let m = scene.metrics;
         let shown = scene.shown();
         let expanded = scene.expanded_section();
-        let headers: Vec<f32> = shown
+        // In overflow (more sections than may show in full) the sections
+        // are ordered like a stack: the most recently expanded first,
+        // the never-expanded ones after, in their original order.
+        let max = scene.max_visible_sections.max(1);
+        let overflow = shown.len() > max;
+        let mut order: Vec<usize> = (0..shown.len()).collect();
+        if overflow {
+            let mut rest = order.clone();
+            let mut stacked = Vec::new();
+            for (page, line) in scene.section_stack {
+                if let Some(at) = rest
+                    .iter()
+                    .position(|&i| shown[i].page == *page && shown[i].line == *line)
+                {
+                    stacked.push(rest.remove(at));
+                }
+            }
+            stacked.extend(rest);
+            order = stacked;
+        }
+        let expanded = expanded.and_then(|e| order.iter().position(|&i| i == e));
+        let headers: Vec<f32> = order
             .iter()
             .enumerate()
-            .map(|(i, s)| {
-                if expanded == Some(i) {
+            .map(|(pos, &i)| {
+                if expanded == Some(pos) {
                     0.0
                 } else {
-                    Self::header_height(scene, s, panel.w)
+                    Self::header_height(scene, &shown[i], panel.w)
                 }
             })
             .collect();
@@ -1530,8 +1560,8 @@ impl Screen {
             Some(e) => headers
                 .iter()
                 .enumerate()
-                .map(|(i, &header)| {
-                    if i == e {
+                .map(|(pos, &header)| {
+                    if pos == e {
                         let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
                         (panel.h - others).max(least)
                     } else {
@@ -1540,15 +1570,22 @@ impl Screen {
                 })
                 .collect(),
             None => {
-                let wants: Vec<(f32, f32)> = shown
+                // In overflow only the first `max` sections show a body;
+                // the rest are titlebars only (their header height).
+                let visible = if overflow { max } else { order.len() };
+                let titlebars: f32 = headers[visible..].iter().sum();
+                let wants: Vec<(f32, f32)> = order[..visible]
                     .iter()
-                    .zip(&headers)
-                    .map(|(s, &header)| {
-                        let (least, natural) = Self::body_heights(scene, s, panel);
-                        (header + least, header + natural.max(least))
+                    .enumerate()
+                    .map(|(k, &i)| {
+                        let (least, natural) = Self::body_heights(scene, &shown[i], panel);
+                        (headers[k] + least, headers[k] + natural.max(least))
                     })
                     .collect();
-                fill_heights(&wants, panel.h)
+                let filled = fill_heights(&wants, (panel.h - titlebars).max(0.0));
+                let mut heights = headers.clone();
+                heights[..visible].copy_from_slice(&filled);
+                heights
             }
         };
         let total: f32 = heights.iter().sum();
@@ -1561,10 +1598,10 @@ impl Screen {
             (free / 2.0).round()
         };
         let mut y = panel.y + above - self.right_scroll;
-        let mut boxes: Vec<_> = shown
-            .into_iter()
-            .zip(heights.into_iter().zip(headers))
+        let mut boxes: Vec<_> = order
+            .iter()
             .enumerate()
+            .map(|(pos, &i)| (pos, i, heights[pos], headers[pos]))
             .collect();
         // The expanded section on top, the others' headers below it.
         if let Some(e) = expanded {
@@ -1573,7 +1610,7 @@ impl Screen {
         }
         boxes
             .into_iter()
-            .map(|(i, (shown, (h, header)))| {
+            .map(|(pos, i, h, header)| {
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -1583,7 +1620,7 @@ impl Screen {
                 y += h;
                 SectionBox {
                     index: i,
-                    shown,
+                    shown: shown[i].clone(),
                     rect,
                     header: Rect {
                         x: full.x,
@@ -1596,7 +1633,7 @@ impl Screen {
                         h: (rect.h - header).max(0.0),
                         ..rect
                     },
-                    expanded: expanded == Some(i),
+                    expanded: expanded == Some(pos),
                 }
             })
             .collect()
@@ -3117,7 +3154,9 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_box, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
+    use crate::graph::{
+        label_box, min_zoom, Editing, GraphView, Stage, GROUP_OVERVIEW_ZOOM, OVERVIEW_ZOOM,
+    };
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -3167,6 +3206,8 @@ mod tests {
             // were written for.
             note_size: (56.0, 80.0),
             panel_help: true,
+            max_visible_sections: 3,
+            section_stack: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -3486,22 +3527,78 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // Each cell's left edge: the target's in the selection, another
-        // empty one's in dashes inverting the background, neither drawn when not dragging.
+        // The target's highlight is one box inverting the pixels under it,
+        // drawn under the dragged note (which sits on the target cell).
+        // No dashed grid lines are drawn. Neither is drawn when not
+        // dragging.
+        let inverted = theme.surface.0 ^ 0x00ff_ffff;
+        let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
             y: a.y + row * (nodes[2].rect.y - a.y) + 4.0,
             w: 1.0,
             h: a.h - 8.0,
         };
-        let target = edge(2.0, 0.0);
-        assert!(any_in(&dragging, scene.width, target, theme.selection.0));
-        assert!(!any_in(&still, scene.width, target, theme.selection.0));
-        // The plain background, inverted.
-        let inverted = theme.surface.0 ^ 0x00ff_ffff;
-        let empty = edge(3.0, 1.0);
-        assert!(any_in(&dragging, scene.width, empty, inverted));
+        let line = |col: f32, row: f32| Rect {
+            x: a.x + col * pitch - gap,
+            ..edge(col, row)
+        };
+        // The dragged note sits on the target cell, above the highlight:
+        // no inversion inside its frame, but the box's gap ring left of
+        // the cell is inverted.
+        let target = Rect {
+            x: edge(2.0, 0.0).x + 6.0,
+            ..edge(2.0, 0.0)
+        };
+        assert!(!any_in(&dragging, scene.width, target, inverted));
+        let ring = Rect {
+            x: edge(2.0, 0.0).x - gap + 1.0,
+            w: 1.0,
+            ..edge(2.0, 0.0)
+        };
+        assert!(any_in(&dragging, scene.width, ring, inverted));
+        assert!(!any_in(&still, scene.width, ring, inverted));
+        // An empty cell's bisecting line shows the plain background,
+        // inverted nowhere: no grid lines are drawn at all.
+        let empty = line(3.0, 1.0);
+        assert!(!any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
+        // The inverted box extends half a border width past the cells at
+        // its right and bottom edges; past that, the plain background.
+        let row_pitch = nodes[2].rect.y - a.y;
+        let gap_y = (row_pitch - a.h) / 2.0;
+        let bw = crate::graph::frame_width(&m).max(1.0) as i32;
+        let right = line(3.0, 0.0);
+        assert!(
+            any_in(&dragging, scene.width, right, inverted),
+            "inner half covered"
+        );
+        let right_outer = Rect {
+            x: right.x + bw as f32 - 1.0,
+            ..right
+        };
+        assert!(
+            !any_in(&dragging, scene.width, right_outer, inverted),
+            "outer half plain"
+        );
+        let bottom = Rect {
+            x: a.x + 2.0 * pitch,
+            y: a.y + row_pitch - gap_y,
+            w: a.w,
+            h: 1.0,
+        };
+        assert!(
+            any_in(&dragging, scene.width, bottom, inverted),
+            "inner half covered"
+        );
+        let bottom_outer = Rect {
+            y: bottom.y + bw as f32 - 1.0,
+            ..bottom
+        };
+        assert!(
+            !any_in(&dragging, scene.width, bottom_outer, inverted),
+            "outer half plain"
+        );
     }
 
     #[test]
@@ -3651,10 +3748,12 @@ mod tests {
         assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
-        // Further out the text shrinks with the canvas, down to 4px.
+        // Further out, into the group overview, capped at half its
+        // threshold: there most notes' text is hidden, so the 4px floor
+        // does not bind.
         view.zoom_at(&scene, 0.01, (0.0, 0.0));
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
-        assert_eq!(view.text_scale(&scene), 4.0 / m.font_px());
+        assert_eq!(view.stage(), Stage::GroupOverview);
         let tiny = view.nodes(&scene);
         assert!(tiny[0].rect.w < overview[0].rect.w);
         assert_eq!(tiny[0].text.lines[0].rows, words, "same title");
@@ -4407,6 +4506,91 @@ mod tests {
     }
 
     #[test]
+    fn the_group_overview_shows_groups_as_blocks_and_only_notes_outside_them() {
+        use notegraph_core::grid::{self, Cell};
+        use notegraph_core::jsoncanvas::COLUMN_GAP;
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let alone = doc.create_page();
+        doc.page_mut(&alone).unwrap().insert("Alone\nits text");
+        // A group round the root's and the child's cells.
+        let cells = grid::cells(&doc);
+        let (group_id, _) = grid::add_group(&mut doc, cells[&root], cells[&child]);
+        doc.set_group_label(&group_id, Some("Plan".into()));
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::GroupOverview);
+        let nodes = view.nodes(&scene);
+        assert_eq!(nodes.len(), 1, "only the ungrouped note is drawn");
+        assert_eq!(nodes[0].page, alone);
+        assert_eq!(view.groups(&scene).len(), 1);
+        // Dropping the block where it is keeps its cells; one column
+        // pitch to the right moves it one column.
+        let group = doc.group(&group_id).unwrap();
+        assert_eq!(
+            view.drop_group_cell(&scene, &group_id, (0.0, 0.0)),
+            Some(group.from)
+        );
+        let scale = m.px(1000.0) / 1000.0 * view.zoom;
+        let pitch = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
+        assert_eq!(
+            view.drop_group_cell(&scene, &group_id, (pitch, 0.0)),
+            Some(Cell {
+                col: group.from.col + 1,
+                row: group.from.row,
+            })
+        );
+        // The group's label is an editable tag on the block's upper left
+        // edge, outside the box.
+        let tags = view.group_tags(&scene, None);
+        assert_eq!(tags.len(), 1);
+        let (_, grect) = view.groups(&scene)[0];
+        let tag = &tags[0];
+        assert!((tag.rect.x - grect.x).abs() < 1.0, "left aligned");
+        assert!(
+            (tag.rect.bottom() - grect.y).abs() < 1.0,
+            "outside, above the top edge"
+        );
+        assert_eq!(tag.text, "Plan");
+        // Clicking it starts editing the label.
+        assert_eq!(
+            view.group_tag_at(&scene, None, tag.rect.x + 1.0, tag.rect.y + 1.0),
+            Some((group_id.clone(), 0))
+        );
+        // Group borders sit exactly on the snap grid's bisecting lines.
+        let scale = m.px(1000.0) / 1000.0 * view.zoom;
+        let pitch_x = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
+        let pitch_y = nodes[0].rect.h + notegraph_core::jsoncanvas::ROW_GAP as f32 * scale;
+        let line_x = |col: i64| {
+            (view.origin.0 + col as f32 * pitch_x - COLUMN_GAP as f32 * scale / 2.0).round()
+        };
+        let line_y = |row: i64| {
+            (view.origin.1 + row as f32 * pitch_y
+                - notegraph_core::jsoncanvas::ROW_GAP as f32 * scale / 2.0)
+                .round()
+        };
+        let (_, grect) = view.groups(&scene)[0];
+        // Pixel rounding in the pitch: within a pixel of the line.
+        assert!((grect.x - line_x(group.from.col)).abs() <= 1.0, "left edge");
+        assert!((grect.y - line_y(group.from.row)).abs() <= 1.0, "top edge");
+        assert!(
+            (grect.right() - line_x(group.to.col + 1)).abs() <= 1.0,
+            "right edge"
+        );
+        assert!(
+            (grect.bottom() - line_y(group.to.row + 1)).abs() <= 1.0,
+            "bottom edge"
+        );
+        // In the plain overview, every note is still drawn.
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::Overview);
+        assert_eq!(view.nodes(&scene).len(), 3);
+    }
+
+    #[test]
     fn groups_are_boxes_round_their_cells_at_every_zoom() {
         use notegraph_core::grid::{self, Cell};
         let (mut doc, root, child) = linked_document(&["first"]);
@@ -4678,7 +4862,8 @@ mod tests {
             ..drag
         };
         assert_eq!(view.group_cells(&scene, &gap), None);
-        // While drawn, those cells are highlighted on the snap grid.
+        // While drawn, those cells are highlighted on the snap grid: the
+        // highlight box inverts the pixels under it.
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         let editing = Editing {
@@ -4691,28 +4876,21 @@ mod tests {
             &scene,
             &editing,
         );
+        let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let gap_between = Rect {
             x: (a.right() + b.x) / 2.0 - 1.0,
             w: 3.0,
             y: a.y + 4.0,
             h: 3.0,
         };
-        assert!(!any_in(
-            &pixels,
-            scene.width,
-            gap_between,
-            theme.selection.0
-        ));
+        assert!(!any_in(&pixels, scene.width, gap_between, inverted));
         let edge = Rect {
             x: a.x - 2.0,
             w: 2.0,
             y: a.y + 4.0,
             h: 3.0,
         };
-        assert!(
-            any_in(&pixels, scene.width, edge, theme.selection.0),
-            "highlighted"
-        );
+        assert!(any_in(&pixels, scene.width, edge, inverted), "highlighted");
     }
 
     #[test]
@@ -5267,6 +5445,125 @@ mod tests {
         for y in ends {
             assert!(!colored(y), "row {y}: no color by the corners");
         }
+    }
+
+    #[test]
+    fn overlapping_group_borders_dash_in_both_colors_while_the_grid_shows() {
+        use notegraph_core::grid;
+        let (mut doc, root, child, _) = grid_document();
+        let cells = grid::cells(&doc);
+        // Two single-cell groups side by side: they share a border line.
+        let (a, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let (b, _) = grid::add_group(&mut doc, cells[&child], cells[&child]);
+        doc.set_group_color(&a, Some("4".into()));
+        doc.set_group_color(&b, Some("5".into()));
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let groups = view.groups(&scene);
+        assert_eq!(groups.len(), 2);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        view.draw_group_borders(
+            &mut canvas,
+            &scene,
+            &groups,
+            None,
+            crate::graph::frame_width(&m),
+        );
+        // The shared edge: the first box's right edge, the second's left.
+        let shared_x = groups[0].1.right().round() as usize;
+        let y0 = groups[0].1.y.round() as usize;
+        let y1 = groups[0].1.bottom().round() as usize;
+        let c4 = theme.canvas[3].0;
+        let c5 = theme.canvas[4].0;
+        let mut seen = (false, false);
+        for y in y0..y1 {
+            for x in shared_x..shared_x + 2 {
+                match pixels[y * w + x] {
+                    p if p == c4 => seen.0 = true,
+                    p if p == c5 => seen.1 = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(seen.0 && seen.1, "the shared border dashes in both colors");
+        // The group being dragged has no border drawn.
+        let mut pixels = vec![0; w * h];
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        view.draw_group_borders(
+            &mut canvas,
+            &scene,
+            &groups,
+            Some(&a),
+            crate::graph::frame_width(&m),
+        );
+        let still = |y: usize, x: usize| pixels[y * w + x] == c4;
+        assert!(
+            !(y0..y1).any(|y| (shared_x..shared_x + 2).any(|x| still(y, x))),
+            "the dragged group's border is not drawn"
+        );
+    }
+
+    #[test]
+    fn in_overflow_only_the_visible_sections_show_bodies_ordered_by_the_stack() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&root).unwrap();
+        page.insert("Root\nshared line");
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let mut children = Vec::new();
+        for i in 0..5 {
+            let c = doc.create_linked_page(&root, 1).unwrap();
+            doc.page_mut(&c)
+                .unwrap()
+                .insert(&format!("Child {i}\nbody {i}"));
+            children.push(c);
+        }
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        assert_eq!(scene.shown().len(), 5, "five sections: overflow at 3");
+        let screen = Screen::default();
+        // Without a stack, the first three in connection order are the
+        // visible ones; the rest are titlebars only.
+        let sections = screen.sections(&scene, &scene.layout());
+        assert_eq!(sections.len(), 5);
+        for (pos, s) in sections.iter().enumerate() {
+            assert_eq!(s.body.h > 0.0, pos < 3, "section {pos}");
+        }
+        // Raising the cap above the count leaves every section in full.
+        let wide = Scene {
+            max_visible_sections: 5,
+            ..scene
+        };
+        let sections = screen.sections(&wide, &wide.layout());
+        assert!(sections.iter().all(|s| s.body.h > 0.0), "no overflow");
+        // With a stack, the most recently expanded sections come first
+        // and stay visible; the rest drop to titlebars.
+        let stack = [(children[4].clone(), 0), (children[2].clone(), 0)];
+        let stacked = Scene {
+            section_stack: &stack,
+            ..scene
+        };
+        let sections = screen.sections(&stacked, &stacked.layout());
+        assert_eq!(sections[0].shown.page, children[4]);
+        assert_eq!(sections[1].shown.page, children[2]);
+        assert!(
+            sections[..3].iter().all(|s| s.body.h > 0.0),
+            "the stack's top three are visible"
+        );
+        assert!(
+            sections[3..].iter().all(|s| s.body.h == 0.0),
+            "the rest are titlebars only"
+        );
+        // The section indexes still name the original connection order.
+        assert_eq!(sections[0].index, 4);
     }
 
     #[test]
