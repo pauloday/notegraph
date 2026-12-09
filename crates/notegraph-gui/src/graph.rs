@@ -967,9 +967,8 @@ impl GraphView {
     }
 
     /// The overview's grid while `moving` (a note and how far it has been
-    /// dragged): every cell in `window` outlined in dashes inverting the
-    /// background, the one the
-    /// note would drop into in the selection.
+    /// dragged): every cell in `window` outlined in solid lines inverting
+    /// the background, the one the note would drop into in the selection.
     fn draw_grid(
         &self,
         canvas: &mut Canvas,
@@ -986,7 +985,7 @@ impl GraphView {
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
         // As thick as the notes' frames, inverting the background, so
         // they show on any.
-        let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
+        let bw = frame_width(m).max(1.0) as i32;
         for row in first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h) {
             for col in first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w) {
                 let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
@@ -999,10 +998,10 @@ impl GraphView {
                     canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
                     continue;
                 }
-                canvas.inverted_dashed_hline(x, x + w, y, bw, dash);
-                canvas.inverted_dashed_hline(x, x + w, y + h - bw, bw, dash);
-                canvas.inverted_dashed_vline(x, y + bw, y + h - bw, bw, dash);
-                canvas.inverted_dashed_vline(x + w - bw, y + bw, y + h - bw, bw, dash);
+                canvas.invert_rect(x, y, w, bw);
+                canvas.invert_rect(x, y + h - bw, w, bw);
+                canvas.invert_rect(x, y + bw, bw, h - 2 * bw);
+                canvas.invert_rect(x + w - bw, y + bw, bw, h - 2 * bw);
             }
         }
     }

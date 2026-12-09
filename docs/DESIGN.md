@@ -766,8 +766,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     above all the others moves them instead, and one leaving the first
     row or column empty moves them back), and the view pans by as much,
     so nothing jumps on screen. While a note is dragged the grid shows,
-    left and above the notes too: every cell in view outlined in dashes
-    as thick as the map's frames that invert the pixels under them, so
+    left and above the notes too: every cell in view outlined in solid
+    lines as thick as the map's frames that invert the pixels under them, so
     they show on any background, the one it would drop into in
     `selection`. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree

@@ -203,6 +203,13 @@
       "id": "e28",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd20",
+      "fromSide": "right",
+      "id": "e29",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -536,10 +543,20 @@
       "type": "text",
       "x": 640,
       "y": 6624
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd20",
+      "text": "Done on vibe/group-overview-8d5be6: the snap grid's cell borders (shown while dragging a note, dragging a group in the group overview, or drawing a group) are solid inverted lines now, not dashed, everywhere draw_grid renders them. The now-unused inverted_dashed_* canvas helpers were removed.",
+      "title": "Reply 11: snap grid lines are solid now",
+      "type": "text",
+      "x": 0,
+      "y": 6624
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",
       "82451345904a87ce",
       "aa01bb02cc03dd1e",
@@ -564,6 +581,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",
       "82451345904a87ce",
       "aa01bb02cc03dd1e",
