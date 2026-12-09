@@ -1,24 +1,133 @@
 {
-  "nodes": [
-    {"id": "aa01bb02cc03dd01", "type": "text", "x": 0, "y": 0, "title": "Reply: New canvas… menu item and plain color rows",
-     "text": "Added \"New canvas…\" above \"Open…\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points"},
-    {"id": "aa01bb02cc03dd02", "type": "text", "x": 640, "y": 0, "title": "New canvas… in the menus",
-     "text": "The item sits directly above \"Open…\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open…, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs."},
-    {"id": "aa01bb02cc03dd03", "type": "text", "x": 640, "y": 800, "title": "Color rows without their headings",
-     "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none ■ ■ ■ ■ ■ ■\" (or \"[none] …\" when nothing is colored) instead of \"Note: none …\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches."},
-    {"id": "aa01bb02cc03dd04", "type": "text", "x": 1280, "y": 0, "title": "How it was checked",
-     "text": "cargo test: notegraph-core 196 passed, 0 failed. notegraph-gui 160 passed, 76 failed, and the failing set is byte-identical to clean main: this sandbox has no monospace font or libfontconfig, so every test that loads a real font fails on main too.\ncargo fmt --all is clean; clippy on notegraph-gui reports no warnings in the changed code; cargo doc with -Dwarnings is clean. The one remaining clippy error (a loop-variable lint in notegraph-core buffer.rs) exists on main with this toolchain and was left alone.\nThe new behavior has a unit test for storage::create (creates once, never clobbers); the updated menu tests sit in the font-dependent set that cannot run in this sandbox, so their column math was verified by hand against Menu::commands."},
-    {"id": "aa01bb02cc03dd05", "type": "text", "x": 1280, "y": 800, "title": "Decisions and open points",
-     "text": "A chosen path is created and then opened, like Open… switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas… (it is reachable from the menus and the palette), since the request named only the right-click menu."}
-  ],
   "edges": [
-    {"id": "e1", "fromNode": "aa01bb02cc03dd01", "fromParagraph": 1, "toNode": "aa01bb02cc03dd02"},
-    {"id": "e2", "fromNode": "aa01bb02cc03dd01", "fromParagraph": 2, "toNode": "aa01bb02cc03dd03"},
-    {"id": "e3", "fromNode": "aa01bb02cc03dd01", "fromParagraph": 3, "toNode": "aa01bb02cc03dd04"},
-    {"id": "e4", "fromNode": "aa01bb02cc03dd01", "fromParagraph": 4, "toNode": "aa01bb02cc03dd05"}
+    {
+      "fromNode": "aa01bb02cc03dd01",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e1",
+      "toNode": "aa01bb02cc03dd02",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd01",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e2",
+      "toNode": "aa01bb02cc03dd03",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd01",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "e3",
+      "toNode": "aa01bb02cc03dd04",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd01",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "e4",
+      "toNode": "aa01bb02cc03dd05",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd03",
+      "fromSide": "right",
+      "id": "aa01bb02cc03dd03-p0-30be8d49633968b1-p0",
+      "toNode": "30be8d49633968b1",
+      "toSide": "left"
+    }
+  ],
+  "nodes": [
+    {
+      "height": 372,
+      "id": "aa01bb02cc03dd01",
+      "text": "Added \"New canvas…\" above \"Open…\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points",
+      "title": "Reply: New canvas… menu item and plain color rows",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "height": 588,
+      "id": "aa01bb02cc03dd02",
+      "text": "The item sits directly above \"Open…\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open…, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs.",
+      "title": "New canvas… in the menus",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 0
+    },
+    {
+      "height": 372,
+      "id": "aa01bb02cc03dd03",
+      "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none ■ ■ ■ ■ ■ ■\" (or \"[none] …\" when nothing is colored) instead of \"Note: none …\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches.",
+      "title": "Color rows without their headings",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 708
+    },
+    {
+      "height": 516,
+      "id": "aa01bb02cc03dd04",
+      "text": "cargo test: notegraph-core 196 passed, 0 failed. notegraph-gui 160 passed, 76 failed, and the failing set is byte-identical to clean main: this sandbox has no monospace font or libfontconfig, so every test that loads a real font fails on main too.\ncargo fmt --all is clean; clippy on notegraph-gui reports no warnings in the changed code; cargo doc with -Dwarnings is clean. The one remaining clippy error (a loop-variable lint in notegraph-core buffer.rs) exists on main with this toolchain and was left alone.\nThe new behavior has a unit test for storage::create (creates once, never clobbers); the updated menu tests sit in the font-dependent set that cannot run in this sandbox, so their column math was verified by hand against Menu::commands.",
+      "title": "How it was checked",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 1416
+    },
+    {
+      "height": 396,
+      "id": "aa01bb02cc03dd05",
+      "text": "A chosen path is created and then opened, like Open… switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas… (it is reachable from the menus and the palette), since the request named only the right-click menu.",
+      "title": "Decisions and open points",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 2124
+    },
+    {
+      "height": 252,
+      "id": "30be8d49633968b1",
+      "text": "the color row is slightly indented compared to the rest of the rows, the first character of 'none'/'[none]' should line up with the first char of ever other row.\nNew canvas... does nothing on my machine and there's no log information on the debug build.",
+      "title": "enhancements v1",
+      "type": "text",
+      "width": 400,
+      "x": 1280,
+      "y": 708
+    }
   ],
   "notegraph": {
-    "open": ["aa01bb02cc03dd01", "aa01bb02cc03dd02", "aa01bb02cc03dd03", "aa01bb02cc03dd04", "aa01bb02cc03dd05"],
-    "edited": ["aa01bb02cc03dd01", "aa01bb02cc03dd02", "aa01bb02cc03dd03", "aa01bb02cc03dd04", "aa01bb02cc03dd05"]
+    "edited": [
+      "30be8d49633968b1",
+      "aa01bb02cc03dd01",
+      "aa01bb02cc03dd02",
+      "aa01bb02cc03dd03",
+      "aa01bb02cc03dd04",
+      "aa01bb02cc03dd05"
+    ],
+    "grid": {
+      "height": 708,
+      "width": 640
+    },
+    "open": [
+      "30be8d49633968b1",
+      "aa01bb02cc03dd04",
+      "aa01bb02cc03dd03",
+      "aa01bb02cc03dd01",
+      "aa01bb02cc03dd02",
+      "aa01bb02cc03dd05"
+    ],
+    "state": {
+      "cursor": [
+        2,
+        65
+      ]
+    }
   }
 }
