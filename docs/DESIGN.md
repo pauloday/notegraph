@@ -784,10 +784,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     on its box's edges (over the drag highlight while dragging); where
     two groups' borders lie on the same line, the overlap is a dashed
     line in their two colors. The cells the drag
-    would land on are one box filled in `selection`,
+    would land on are one box inverting the pixels under it,
     extending half a gap past the outer cells plus half a frame width;
     the box
-    is drawn after the groups and links but before the notes, so the
+    is drawn first, under the groups and notes, so the
     dragged note or group sits on top of it. A dragged group
     takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree

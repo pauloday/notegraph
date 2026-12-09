@@ -3527,10 +3527,11 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // The target's highlight is one box under the dragged note (which
-        // sits on the target cell); the grid lines themselves bisect the
-        // gaps between cells (half a gap left of each cell's left edge)
-        // and invert the background. Neither is drawn when not dragging.
+        // The target's highlight is one box inverting the pixels under it,
+        // drawn under the dragged note (which sits on the target cell).
+        // No dashed grid lines are drawn. Neither is drawn when not
+        // dragging.
+        let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
@@ -3543,35 +3544,33 @@ mod tests {
             ..edge(col, row)
         };
         // The dragged note sits on the target cell, above the highlight:
-        // no selection inside its frame, but solid selection in the
-        // box's gap ring left of the cell.
+        // no inversion inside its frame, but the box's gap ring left of
+        // the cell is inverted.
         let target = Rect {
             x: edge(2.0, 0.0).x + 6.0,
             ..edge(2.0, 0.0)
         };
-        assert!(!any_in(&dragging, scene.width, target, theme.selection.0));
+        assert!(!any_in(&dragging, scene.width, target, inverted));
         let ring = Rect {
             x: edge(2.0, 0.0).x - gap + 1.0,
             w: 1.0,
             ..edge(2.0, 0.0)
         };
-        assert!(any_in(&dragging, scene.width, ring, theme.selection.0));
-        assert!(!any_in(&still, scene.width, ring, theme.selection.0));
-        // No dashed grid lines are drawn at all: an empty cell's
-        // bisecting line shows the plain background, inverted nowhere.
-        let inverted = theme.surface.0 ^ 0x00ff_ffff;
+        assert!(any_in(&dragging, scene.width, ring, inverted));
+        assert!(!any_in(&still, scene.width, ring, inverted));
+        // An empty cell's bisecting line shows the plain background,
+        // inverted nowhere: no grid lines are drawn at all.
         let empty = line(3.0, 1.0);
         assert!(!any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
-        // The highlight extends half a border width over the bisecting
-        // lines at its right and bottom edges: solid selection on their
-        // inner half, inverted on the outer half.
+        // The inverted box extends half a border width past the cells at
+        // its right and bottom edges; past that, the plain background.
         let row_pitch = nodes[2].rect.y - a.y;
         let gap_y = (row_pitch - a.h) / 2.0;
         let bw = crate::graph::frame_width(&m).max(1.0) as i32;
         let right = line(3.0, 0.0);
         assert!(
-            any_in(&dragging, scene.width, right, theme.selection.0),
+            any_in(&dragging, scene.width, right, inverted),
             "inner half covered"
         );
         let right_outer = Rect {
@@ -3580,7 +3579,7 @@ mod tests {
         };
         assert!(
             !any_in(&dragging, scene.width, right_outer, inverted),
-            "no grid line drawn there"
+            "outer half plain"
         );
         let bottom = Rect {
             x: a.x + 2.0 * pitch,
@@ -3589,7 +3588,7 @@ mod tests {
             h: 1.0,
         };
         assert!(
-            any_in(&dragging, scene.width, bottom, theme.selection.0),
+            any_in(&dragging, scene.width, bottom, inverted),
             "inner half covered"
         );
         let bottom_outer = Rect {
@@ -3598,7 +3597,7 @@ mod tests {
         };
         assert!(
             !any_in(&dragging, scene.width, bottom_outer, inverted),
-            "no grid line drawn there"
+            "outer half plain"
         );
     }
 
@@ -4863,7 +4862,8 @@ mod tests {
             ..drag
         };
         assert_eq!(view.group_cells(&scene, &gap), None);
-        // While drawn, those cells are highlighted on the snap grid.
+        // While drawn, those cells are highlighted on the snap grid: the
+        // highlight box inverts the pixels under it.
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         let editing = Editing {
@@ -4876,28 +4876,21 @@ mod tests {
             &scene,
             &editing,
         );
+        let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let gap_between = Rect {
             x: (a.right() + b.x) / 2.0 - 1.0,
             w: 3.0,
             y: a.y + 4.0,
             h: 3.0,
         };
-        assert!(!any_in(
-            &pixels,
-            scene.width,
-            gap_between,
-            theme.selection.0
-        ));
+        assert!(!any_in(&pixels, scene.width, gap_between, inverted));
         let edge = Rect {
             x: a.x - 2.0,
             w: 2.0,
             y: a.y + 4.0,
             h: 3.0,
         };
-        assert!(
-            any_in(&pixels, scene.width, edge, theme.selection.0),
-            "highlighted"
-        );
+        assert!(any_in(&pixels, scene.width, edge, inverted), "highlighted");
     }
 
     #[test]
