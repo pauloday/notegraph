@@ -783,8 +783,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     background pattern, framed in a triple-thick border in its own
     `color` (the border between two boxes is both theirs, up to six
     times the frame width, separating the files), its file name in a
-    centred text box like a group's label, its notes as plain boxes
-    inside. The map's "Add canvas…" menu makes a new canvas file, links
+    centred text box like a group's label. Each box is as wide and tall
+    as that canvas's notes laid out on the overview's grid, at least
+    enough for its file name; the notes themselves are not drawn. The
+    map's "Add canvas…" menu makes a new canvas file, links
     it, and zooms out to here; right-clicking a canvas's box offers its
     color rows (only there — the color is the border, not the
     background). Dragging a note into another canvas's box moves it:

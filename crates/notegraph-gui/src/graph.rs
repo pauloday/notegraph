@@ -21,7 +21,7 @@ use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::wrap::wrap;
-use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
+use notegraph_core::{Color, Cursor, Document, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
@@ -685,33 +685,49 @@ impl GraphView {
     }
 
     /// The canvas overview's boxes on screen: this file first, then each
-    /// linked canvas, seamless in a row, each 4 cells wide and 3 tall.
-    /// The box's id is the link's id, `""` for the current file.
+    /// linked canvas, seamless in a row. Each box is as wide and tall as
+    /// its canvas's notes are laid out, and at least large enough for its
+    /// file name. The box's id is the link's id, `""` for the current
+    /// file.
     pub fn canvas_boxes(&self, scene: &Scene) -> Vec<(NodeId, Rect)> {
         let scale = unit(scene.metrics) * self.zoom;
-        let cell = (node_units(scene) + COLUMN_GAP) as f32 * unit(scene.metrics);
-        let (bw, bh) = (4.0 * cell * scale, 3.0 * cell * scale);
-        let mut boxes = vec![(
-            NodeId::from(""),
-            Rect {
-                x: self.origin.0.round(),
-                y: self.origin.1.round(),
-                w: bw.round(),
-                h: bh.round(),
-            },
-        )];
-        for (i, loaded) in scene.canvases.iter().enumerate() {
+        let width = node_units(scene);
+        let slot = overview_slot(scene);
+        let mut boxes = Vec::with_capacity(scene.canvases.len() + 1);
+        let mut x = self.origin.0.round();
+        let mut push = |id: NodeId, name: &str, document: &Document| {
+            let (label_w, label_h) = Self::canvas_label_size(scene, name);
+            let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
+            let w = ((bounds_w as f32).max(label_w / scale) * scale).round();
+            let h = ((bounds_h as f32).max(label_h / scale) * scale).round();
             boxes.push((
-                loaded.id.clone(),
+                id,
                 Rect {
-                    x: (self.origin.0 + (i as f32 + 1.0) * bw).round(),
+                    x,
                     y: self.origin.1.round(),
-                    w: bw.round(),
-                    h: bh.round(),
+                    w,
+                    h,
                 },
             ));
+            x += w;
+        };
+        push(NodeId::from(""), scene.current_file, scene.document);
+        for loaded in scene.canvases {
+            push(loaded.id.clone(), &loaded.file, &loaded.canvas.document);
         }
         boxes
+    }
+
+    /// The full-size text box a canvas's file name is drawn in, in
+    /// logical pixels: its size is the smallest a canvas box may be.
+    fn canvas_label_size(scene: &Scene, name: &str) -> (f32, f32) {
+        let m = scene.metrics;
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        (
+            name.chars().count() as f32 * grid.advance() + 2.0 * pad,
+            grid.line_height() + 2.0 * pad,
+        )
     }
 
     /// The canvas box holding (`x`, `y`), if any: its link id (`""` for
@@ -797,14 +813,15 @@ impl GraphView {
 
     /// The canvas overview: each canvas as a box with its own background
     /// pattern, a triple-thick border in its color separating it from its
-    /// neighbours, its file name centred in it, and its notes inside.
+    /// neighbours, and its file name centred in it. Notes are not drawn:
+    /// the box stands for the whole canvas.
     fn draw_canvas_overview(
         &self,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
         scene: &Scene,
         window: &Rect,
-        editing: &Editing,
+        _editing: &Editing,
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
         let bw = frame_width(m).max(1.0);
@@ -870,42 +887,6 @@ impl GraphView {
                 r.y + pad,
                 theme.text.0,
             );
-            // The canvas's notes inside its box.
-            let doc = if id.as_str().is_empty() {
-                scene.document
-            } else {
-                &loaded.unwrap().canvas.document
-            };
-            let dragged = editing
-                .moving
-                .zip(editing.note)
-                .filter(|_| id.as_str().is_empty())
-                .map(|(_, n)| n.clone());
-            for page in doc.pages() {
-                let mut node = self.canvas_node(scene, &id, page.id(), &rect);
-                if dragged.as_ref() == Some(page.id()) {
-                    if let Some((dx, dy)) = editing.moving {
-                        node.rect.x += dx;
-                        node.rect.y += dy;
-                    }
-                }
-                let r = node.rect;
-                if r.intersect(window).w <= 0.0 || r.intersect(window).h <= 0.0 {
-                    continue;
-                }
-                let frame = scene
-                    .page_color(doc.page(page.id()).unwrap())
-                    .and_then(|c| theme.canvas_color(c))
-                    .map_or(theme.border.0, |c| c.0);
-                r.fill(canvas, frame);
-                let inner = Rect {
-                    x: r.x + bw,
-                    y: r.y + bw,
-                    w: r.w - 2.0 * bw,
-                    h: r.h - 2.0 * bw,
-                };
-                inner.fill(canvas, theme.background.0);
-            }
         }
     }
 
@@ -2057,7 +2038,7 @@ fn max_note_height(scene: &Scene) -> i64 {
 /// row of title and [`OVERVIEW_ROWS`] of paragraphs, as laid out where
 /// the overview starts. Text scales with the canvas below that, so this holds at any
 /// overview zoom.
-fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+fn overview_slot(scene: &Scene) -> i64 {
     let zoom = OVERVIEW_ZOOM;
     let m = &scene.metrics.scaled(OVERVIEW_ZOOM * OVERVIEW_EMPHASIS);
     let unit = unit(scene.metrics);
@@ -2068,8 +2049,26 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
     let tallest = Page::from_parts(NodeId::from("overview"), "x".into(), rows);
     let h = overview_layout(&tallest, columns, OVERVIEW_ROWS, m).height + 2.0 * pad;
-    let h = (h / (unit * zoom)).ceil() as i64;
+    (h / (unit * zoom)).ceil() as i64
+}
+
+fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+    let h = overview_slot(scene);
     scene.document.pages().iter().map(|p| (p.id(), h)).collect()
+}
+
+/// The width and height of `document`'s notes laid out on the overview's
+/// grid, in canvas units: the box its canvas fills in the canvas
+/// overview.
+fn canvas_bounds(document: &Document, width: i64, slot: i64) -> (i64, i64) {
+    if document.pages().is_empty() {
+        return (width + COLUMN_GAP, slot);
+    }
+    let cells = grid::cells(document);
+    let rects = table_layout(&cells, width, |_| slot);
+    let right = rects.values().map(|r| r.x + r.width).max().unwrap_or(width);
+    let bottom = rects.values().map(|r| r.y + r.height).max().unwrap_or(slot);
+    (right.max(width), bottom.max(slot))
 }
 
 /// Physical pixels to one canvas unit at full size.

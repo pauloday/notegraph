@@ -5463,7 +5463,24 @@ mod tests {
         let ws = workspace(&doc, &root);
         let m = test_metrics();
         let theme = Theme::default();
-        let other = notegraph_core::jsoncanvas::Canvas::default();
+
+        // A linked canvas whose notes reach further right than this one's,
+        // so its box is wider.
+        let mut other = notegraph_core::jsoncanvas::Canvas::default();
+        let other_root = other.document.pages()[0].id().clone();
+        other
+            .document
+            .page_mut(&other_root)
+            .unwrap()
+            .insert("Other");
+        let far = other.document.create_page();
+        other.document.page_mut(&far).unwrap().insert("Far");
+        notegraph_core::grid::move_note(
+            &mut other.document,
+            &far,
+            notegraph_core::grid::Cell { col: 3, row: 2 },
+        );
+
         let others = [crate::graph::LoadedCanvas {
             id: NodeId::from("c1"),
             file: "other.canvas".into(),
@@ -5484,6 +5501,24 @@ mod tests {
             (boxes[1].1.x - boxes[0].1.right()).abs() < 1.0,
             "seamless: the boxes touch"
         );
+        assert!(
+            boxes[1].1.w > boxes[0].1.w,
+            "each box is as wide as its canvas"
+        );
+        // The current canvas's box encloses every note the canvas view
+        // lays out for it.
+        for node in view.nodes(&scene) {
+            assert!(node.rect.x >= boxes[0].1.x, "left edge: {node:?}");
+            assert!(node.rect.y >= boxes[0].1.y, "top edge: {node:?}");
+            assert!(
+                node.rect.right() <= boxes[0].1.right() + 1.0,
+                "right edge: {node:?}"
+            );
+            assert!(
+                node.rect.bottom() <= boxes[0].1.bottom() + 1.0,
+                "bottom edge: {node:?}"
+            );
+        }
         assert_eq!(
             view.canvas_at(&scene, boxes[1].1.x + 1.0, boxes[1].1.y + 1.0)
                 .map(|id| id.as_str().to_owned()),
@@ -5493,6 +5528,39 @@ mod tests {
             view.canvas_at(&scene, boxes[0].1.x + 1.0, boxes[0].1.y + 1.0)
                 .map(|id| id.as_str().to_owned()),
             Some(String::new())
+        );
+    }
+
+    #[test]
+    fn the_canvas_overview_does_not_draw_notes_inside_the_canvas_boxes() {
+        let (mut doc, root, ..) = grid_document();
+        doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        let box_rect = view.canvas_boxes(&scene)[0].1;
+        let interior = Rect {
+            x: box_rect.x + 4.0,
+            y: box_rect.y + 4.0,
+            w: box_rect.w - 8.0,
+            h: box_rect.h - 8.0,
+        };
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &Editing::default(),
+        );
+        assert!(
+            !any_in(&pixels, scene.width, interior, theme.canvas[1].0),
+            "a note's frame color must not be drawn in the canvas overview"
         );
     }
 
