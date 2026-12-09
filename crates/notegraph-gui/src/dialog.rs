@@ -54,7 +54,6 @@ pub fn choose_new_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
             "--getsavefilename",
             &dir,
             "*.canvas|JSON Canvas files (*.canvas)\n*|All files",
-            "--confirm-overwrite",
         ])
         .output();
     let output = match kdialog {

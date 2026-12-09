@@ -105,6 +105,13 @@
       "id": "1e785e27d84c63ef-p0-626d425225d8010c-p0",
       "toNode": "626d425225d8010c",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd10",
+      "fromSide": "right",
+      "id": "e14",
+      "toNode": "626d425225d8010c",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -112,8 +119,8 @@
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd01",
-      "text": "Added \"New canvas…\" above \"Open…\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points",
-      "title": "Reply: New canvas… menu item and plain color rows",
+      "text": "Added \"New canvas\u2026\" above \"Open\u2026\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points",
+      "title": "Reply: New canvas\u2026 menu item and plain color rows",
       "type": "text",
       "width": 400,
       "x": 0,
@@ -123,8 +130,8 @@
       "color": "3",
       "height": 588,
       "id": "aa01bb02cc03dd02",
-      "text": "The item sits directly above \"Open…\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open…, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs.",
-      "title": "New canvas… in the menus",
+      "text": "The item sits directly above \"Open\u2026\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open\u2026, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs.",
+      "title": "New canvas\u2026 in the menus",
       "type": "text",
       "width": 400,
       "x": 640,
@@ -134,7 +141,7 @@
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd03",
-      "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none ■ ■ ■ ■ ■ ■\" (or \"[none] …\" when nothing is colored) instead of \"Note: none …\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches.",
+      "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none \u25a0 \u25a0 \u25a0 \u25a0 \u25a0 \u25a0\" (or \"[none] \u2026\" when nothing is colored) instead of \"Note: none \u2026\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches.",
       "title": "Color rows without their headings",
       "type": "text",
       "width": 400,
@@ -156,7 +163,7 @@
       "color": "3",
       "height": 396,
       "id": "aa01bb02cc03dd05",
-      "text": "A chosen path is created and then opened, like Open… switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas… (it is reachable from the menus and the palette), since the request named only the right-click menu.",
+      "text": "A chosen path is created and then opened, like Open\u2026 switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas\u2026 (it is reachable from the menus and the palette), since the request named only the right-click menu.",
       "title": "Decisions and open points",
       "type": "text",
       "width": 400,
@@ -187,7 +194,7 @@
       "color": "3",
       "height": 252,
       "id": "aa01bb02cc03dd09",
-      "text": "The new-canvas dialog now logs its whole lifecycle to the terminal: launch, chosen path or cancel, and any error. Run the debug build from a terminal and click the item — the lines will show exactly where it stops.\nThe log lines and what each means\nIf it logs a launch but no window appears",
+      "text": "The new-canvas dialog now logs its whole lifecycle to the terminal: launch, chosen path or cancel, and any error. Run the debug build from a terminal and click the item \u2014 the lines will show exactly where it stops.\nThe log lines and what each means\nIf it logs a launch but no window appears",
       "title": "Reply: dialog lifecycle is now logged",
       "type": "text",
       "width": 400,
@@ -198,7 +205,7 @@
       "color": "3",
       "height": 324,
       "id": "aa01bb02cc03dd0a",
-      "text": "Clicking \"New canvas…\" prints \"notegraph: opening the new-canvas dialog in <folder>\"; then one of: \"…chose <path>\", \"…cancelled\", or an error such as \"no file dialog found: install kdialog or zenity\". Open… and the log/file-note input dialog log the same way.\nThe click-to-handler path was re-checked in code: right-click → menu → run_menu_action → choose_new_canvas, so a silent no-op would itself print \"a file dialog is already open\".",
+      "text": "Clicking \"New canvas\u2026\" prints \"notegraph: opening the new-canvas dialog in <folder>\"; then one of: \"\u2026chose <path>\", \"\u2026cancelled\", or an error such as \"no file dialog found: install kdialog or zenity\". Open\u2026 and the log/file-note input dialog log the same way.\nThe click-to-handler path was re-checked in code: right-click \u2192 menu \u2192 run_menu_action \u2192 choose_new_canvas, so a silent no-op would itself print \"a file dialog is already open\".",
       "title": "The log lines and what each means",
       "type": "text",
       "width": 400,
@@ -241,7 +248,7 @@
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd0d",
-      "text": "\"opening the new-canvas dialog in …\" followed by \"cancelled\" means the dialog process ran and exited non-success or printed nothing — not that notegraph did nothing. \"chose <path>\" (as the open-file dialog printed) is a real pick.\nIf a \"file dialog stderr:\" line appears, save-mode itself is failing — try `kdialog --getsavefilename <dir>` or `zenity --save --file-selection` by hand in a terminal. No stderr line means the dialog window was dismissed without a choice.",
+      "text": "\"opening the new-canvas dialog in \u2026\" followed by \"cancelled\" means the dialog process ran and exited non-success or printed nothing \u2014 not that notegraph did nothing. \"chose <path>\" (as the open-file dialog printed) is a real pick.\nIf a \"file dialog stderr:\" line appears, save-mode itself is failing \u2014 try `kdialog --getsavefilename <dir>` or `zenity --save --file-selection` by hand in a terminal. No stderr line means the dialog window was dismissed without a choice.",
       "title": "What the log says",
       "type": "text",
       "width": 400,
@@ -252,7 +259,7 @@
       "color": "3",
       "height": 324,
       "id": "aa01bb02cc03dd0e",
-      "text": "All agent-written notes in this file now use color \"3\" (retroactive), each reply links to your most recent note, and AGENT_NOTES.md section 5 now records these plus the red-note rule (a red-marked note gets a reply, then is unmarked).\nNot done: \"dialog when the open file is updated externally\" is an app feature (file watching plus a prompt), not a note convention — say the word and it gets its own branch.",
+      "text": "All agent-written notes in this file now use color \"3\" (retroactive), each reply links to your most recent note, and AGENT_NOTES.md section 5 now records these plus the red-note rule (a red-marked note gets a reply, then is unmarked).\nNot done: \"dialog when the open file is updated externally\" is an app feature (file watching plus a prompt), not a note convention \u2014 say the word and it gets its own branch.",
       "title": "Conventions applied",
       "type": "text",
       "width": 400,
@@ -268,10 +275,20 @@
       "width": 400,
       "x": 1920,
       "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd10",
+      "text": "Root cause in your log: \"kdialog: Unknown option 'confirm-overwrite'\" \u2014 the save dialog died before showing and exited as \"cancelled\". The flag is dropped from the kdialog call (zenity keeps it; storage::create never overwrites an existing file regardless). Open\u2026 always worked because it never passed the flag.\nThe external-file-change dialog is specced on its own branch: vibe/file-change-dialog-8d5be6.",
+      "title": "Reply 4: kdialog rejected --confirm-overwrite",
+      "type": "text",
+      "x": 2560,
+      "y": 0
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd10",
       "626d425225d8010c",
       "aa01bb02cc03dd0c",
       "1e785e27d84c63ef",
@@ -289,6 +306,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd10",
       "aa01bb02cc03dd09",
       "626d425225d8010c",
       "1e785e27d84c63ef",

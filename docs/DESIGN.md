@@ -445,9 +445,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
 - **New canvas…** (above Open… in every right-click menu) shows the desktop's
-  save dialog, makes a fresh empty `.canvas` file at the chosen path (an
-  existing file is asked about first and left alone), and switches to it
-  after saving the current one.
+  save dialog (zenity asks before overwriting; kdialog's
+  `--confirm-overwrite` is not portable), makes a fresh empty `.canvas` file
+  at the chosen path (an existing file is never clobbered), and switches to
+  it after saving the current one.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from the user's defaults. A file
