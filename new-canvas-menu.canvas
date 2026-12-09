@@ -40,27 +40,10 @@
       "toSide": "left"
     },
     {
-      "fromNode": "aa01bb02cc03dd06",
-      "fromParagraph": 1,
+      "fromNode": "aa01bb02cc03dd01",
       "fromSide": "right",
-      "id": "e5",
-      "toNode": "aa01bb02cc03dd07",
-      "toSide": "left"
-    },
-    {
-      "fromNode": "aa01bb02cc03dd06",
-      "fromParagraph": 2,
-      "fromSide": "right",
-      "id": "e6",
-      "toNode": "aa01bb02cc03dd08",
-      "toSide": "left"
-    },
-    {
-      "fromNode": "aa01bb02cc03dd06",
-      "fromSide": "right",
-      "id": "e7",
-      "label": "then",
-      "toNode": "aa01bb02cc03dd01",
+      "id": "aa01bb02cc03dd01-p0-5f894c278f17efb2-p0",
+      "toNode": "5f894c278f17efb2",
       "toSide": "left"
     }
   ],
@@ -73,7 +56,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 0
+      "y": 708
     },
     {
       "height": 588,
@@ -83,7 +66,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 0
+      "y": 708
     },
     {
       "height": 372,
@@ -93,7 +76,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 708
+      "y": 1416
     },
     {
       "height": 516,
@@ -103,7 +86,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 1416
+      "y": 2124
     },
     {
       "height": 396,
@@ -113,7 +96,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 2124
+      "y": 2832
     },
     {
       "height": 252,
@@ -123,36 +106,22 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 708
-    },
-    {
-      "id": "aa01bb02cc03dd06",
-      "text": "Both fixed: the color row's \"none\" now starts in the row's first column like every other row, and a file dialog that cannot be shown (no kdialog or zenity installed) now writes \"notegraph: …\" to stderr as well as the status line, so a debug build is no longer silent. The menu closing when the item is clicked is normal: the command runs and the desktop dialog is a separate process.\nColor rows start in the first column\nDialog failures are logged",
-      "title": "Reply: color rows aligned, dialog failures logged",
-      "type": "text",
-      "x": 0,
-      "y": 708
-    },
-    {
-      "id": "aa01bb02cc03dd07",
-      "text": "color_row in overlay.rs no longer has a heading item at all: the row is \"none\" (or \"[none]\"), then the six swatches, and \"none\" begins in column 0, lined up with the first character of every other row's commands.\nThe swatches follow two columns each with one space between; the color-row test now clicks column 0 for \"none\" and column 12 for the third swatch.",
-      "title": "Color rows start in the first column",
-      "type": "text",
-      "x": 1280,
       "y": 1416
     },
     {
-      "id": "aa01bb02cc03dd08",
-      "text": "Clicking \"New canvas…\" closes the menu and starts the save dialog on a background thread, like any command. If kdialog and zenity are both missing (or the dialog process fails), the error is now logged with eprintln (\"notegraph: no file dialog found: install kdialog or zenity\") in addition to the 4-second status line — before, only the status line carried it.\nThe same logging covers Open…, the log/file note input dialog, a \"file dialog is already open\" early return, and a failure to write the new canvas file.",
-      "title": "Dialog failures are logged",
+      "height": 276,
+      "id": "5f894c278f17efb2",
+      "text": "new canvas dialog still isn't opening, no messages in terminal.\nkeep a running log of what was done in this canvas. respond to this with a linked note that links subnotes. each response gets its own new note that contains only new information. since everything is linked here you don't need to re-summarize as much as normal.",
+      "title": "dialog missing",
       "type": "text",
-      "x": 1280,
-      "y": 2124
+      "width": 400,
+      "x": 640,
+      "y": 0
     }
   ],
   "notegraph": {
     "edited": [
-      "aa01bb02cc03dd06",
+      "5f894c278f17efb2",
       "30be8d49633968b1",
       "aa01bb02cc03dd01",
       "aa01bb02cc03dd02",
@@ -165,19 +134,25 @@
       "width": 640
     },
     "open": [
-      "aa01bb02cc03dd06",
+      "5f894c278f17efb2",
+      "aa01bb02cc03dd01",
       "30be8d49633968b1",
       "aa01bb02cc03dd04",
       "aa01bb02cc03dd03",
-      "aa01bb02cc03dd01",
       "aa01bb02cc03dd02",
       "aa01bb02cc03dd05"
     ],
     "state": {
       "cursor": [
         2,
-        65
-      ]
+        91
+      ],
+      "map": {
+        "x": 1093.9,
+        "y": 1108.0,
+        "zoom": 0.6575
+      },
+      "view": "map"
     }
   }
 }
