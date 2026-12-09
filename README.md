@@ -99,7 +99,8 @@ file, created if missing), by default
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
-  Delete (with confirmation), Open…
+  Delete (with confirmation), New canvas…
+  (makes a new canvas file at a chosen path and opens it), Open…
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as

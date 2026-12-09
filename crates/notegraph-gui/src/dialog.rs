@@ -39,6 +39,44 @@ pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Asks the user where to put a new `.canvas` file, starting in `dir`,
+/// asking before overwriting an existing file. `Ok(None)` means the
+/// user cancelled. Blocks until the dialog closes.
+pub fn choose_new_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = dir.display().to_string();
+    let kdialog = Command::new("kdialog")
+        .args([
+            "--title",
+            "New canvas",
+            "--getsavefilename",
+            &dir,
+            "*.canvas|JSON Canvas files (*.canvas)\n*|All files",
+            "--confirm-overwrite",
+        ])
+        .output();
+    let output = match kdialog {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=New canvas",
+                &format!("--filename={dir}/"),
+                "--file-filter=JSON Canvas files | *.canvas",
+                "--file-filter=All files | *",
+            ])
+            .output(),
+        other => other,
+    };
+    match output {
+        Ok(output) => Ok(chosen_path(&output)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err("no file dialog found: install kdialog or zenity".into())
+        }
+        Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
 /// Asks the user for a note's input file, starting in `dir`: a file
 /// that exists (`existing`, a file note's), else where to save one (a log
 /// note's, which notegraph creates). `Ok(None)` means the user

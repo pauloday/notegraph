@@ -79,6 +79,8 @@ pub enum UserEvent {
     /// The file dialog closed: a chosen path, `None` if cancelled, or why
     /// no dialog could be shown.
     FileChosen(Result<Option<PathBuf>, String>),
+    /// The file dialog for a new canvas file closed, as above.
+    NewCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
@@ -1269,22 +1271,50 @@ impl App {
         PickerKey::Stay
     }
 
+    /// The folder a file dialog starts in: the notes file's.
+    fn dialog_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    }
+
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
             return;
         }
         self.dialog_open = true;
-        let dir = self
-            .path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let chosen = dialog::choose_canvas_file(&dir);
             let _ = proxy.send_event(UserEvent::FileChosen(chosen));
         });
+    }
+
+    /// Shows the desktop's save dialog, for where to put a new canvas
+    /// file, on a background thread.
+    fn choose_new_canvas(&mut self) {
+        if self.dialog_open {
+            return;
+        }
+        self.dialog_open = true;
+        let dir = self.dialog_dir();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let chosen = dialog::choose_new_canvas_file(&dir);
+            let _ = proxy.send_event(UserEvent::NewCanvasPath(chosen));
+        });
+    }
+
+    /// Makes a fresh canvas file at `path`, unless one is there already,
+    /// and opens it.
+    fn new_canvas_file(&mut self, path: PathBuf) {
+        match storage::create(&path) {
+            Ok(_) => self.open_file(path),
+            Err(err) => self.set_status(format!("Could not create {}: {err}", path.display())),
+        }
     }
 
     /// Switches to the notes file at `path`, saving the current one first.
@@ -2145,6 +2175,14 @@ impl ApplicationHandler<UserEvent> for App {
                 self.dialog_open = false;
                 match result {
                     Ok(Some(path)) => self.open_file(path),
+                    Ok(None) => {}
+                    Err(message) => self.set_status(message),
+                }
+            }
+            UserEvent::NewCanvasPath(result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => self.new_canvas_file(path),
                     Ok(None) => {}
                     Err(message) => self.set_status(message),
                 }

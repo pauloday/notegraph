@@ -92,6 +92,15 @@ pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
     write_atomic(path, &canvas.to_json())
 }
 
+/// Creates a fresh, empty canvas at `path`; an existing file is left
+/// alone. `Ok(true)` when the file was created.
+pub fn create(path: &Path) -> io::Result<bool> {
+    if path.exists() {
+        return Ok(false);
+    }
+    save(path, &Canvas::default()).map(|_| true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +144,17 @@ mod tests {
         values.insert("border_width".into(), 3.into());
         save_defaults(&path, &values).unwrap();
         assert_eq!(load_defaults(&path), values);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn create_makes_a_fresh_file_once_and_never_clobbers() {
+        let dir = temp_dir("create");
+        let path = dir.join("new.canvas");
+        assert!(create(&path).unwrap());
+        let canvas = load(&path).unwrap();
+        assert_eq!(canvas.document.pages().len(), 1);
+        assert!(!create(&path).unwrap(), "already there: left alone");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
