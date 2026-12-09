@@ -37,6 +37,14 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Linen => linen,
         Wallpaper::Treadplate => treadplate,
         Wallpaper::Residue => residue,
+        Wallpaper::Agate => agate,
+        Wallpaper::Cobbles => cobbles,
+        Wallpaper::Tartan => tartan,
+        Wallpaper::Gears => gears,
+        Wallpaper::Synthwave => synthwave,
+        Wallpaper::Fireflies => fireflies,
+        Wallpaper::Moire => moire,
+        Wallpaper::Ulam => ulam,
         _ => return None,
     })
 }
@@ -891,6 +899,377 @@ fn residue(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+// ------------------------------------------- the next eight, one per kind
+
+/// Side of an agate's centre grid, in texels.
+const AGATE_CELL: f32 = 90.0;
+
+/// Agate (nature, light): a slice of banded stone, wavy closed rings
+/// round a few wandering centres, in alternating pale and mid bands with
+/// a dark seam between, over fine grain.
+fn agate(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    // Warp space once for every centre alike, so the bands never seam.
+    let wx = fx + 24.0 * fbm(fx / 70.0, fy / 70.0, 131, 3);
+    let wy = fy + 24.0 * fbm(fx / 70.0, fy / 70.0, 132, 3);
+    let (gx, gy) = (
+        (wx / AGATE_CELL).floor() as i64,
+        (wy / AGATE_CELL).floor() as i64,
+    );
+    let mut best = f32::MAX;
+    let mut centre = (0, 0);
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xa6a, j);
+            let c = (
+                (i as f32 + 0.5 + (unit(h) - 0.5) * 0.7) * AGATE_CELL,
+                (j as f32 + 0.5 + (unit(h >> 16) - 0.5) * 0.7) * AGATE_CELL,
+            );
+            let d = ((wx - c.0).powi(2) + (wy - c.1).powi(2)).sqrt();
+            if d < best {
+                best = d;
+                centre = (i, j);
+            }
+        }
+    }
+    let band = best / 6.5;
+    let seam = band.fract();
+    // A few slices are darker overall.
+    let tone = if rnd(centre.0, centre.1, 133) < 0.3 {
+        [t.mid, t.dark]
+    } else {
+        [t.base, t.mid]
+    };
+    if seam < 0.1 {
+        return t.dark;
+    }
+    if seam < 0.2 {
+        return t.light;
+    }
+    if unit(hash(x ^ 0xa6b6, y)) < 0.012 {
+        return t.mid;
+    }
+    tone[(band as i64) as usize % 2]
+}
+
+/// Side of a cobblestone's cell, in texels.
+const COBBLE: i64 = 14;
+
+/// Cobbles (city, light): a street of rounded-square stones, each its own
+/// shade, lit along its top edge and shadowed below, set in wide dark
+/// mortar.
+fn cobbles(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(COBBLE), y.div_euclid(COBBLE));
+    let (lx, ly) = (x.rem_euclid(COBBLE), y.rem_euclid(COBBLE));
+    let h = hash(cx ^ 0xc0b, cy);
+    let (jx, jy) = ((unit(h) - 0.5) * 3.0, (unit(h >> 16) - 0.5) * 3.0);
+    let (dx, dy) = (
+        lx as f32 - (COBBLE - 1) as f32 / 2.0 - jx,
+        ly as f32 - (COBBLE - 1) as f32 / 2.0 - jy,
+    );
+    // A rounded-square distance, so the stones' corners are soft.
+    let d = (dx.powi(4) + dy.powi(4)).sqrt().sqrt();
+    let edge = 4.3;
+    if d > edge + 0.7 {
+        // The mortar, speckled.
+        return if unit(hash(x ^ 0xc0c, y)) < 0.12 {
+            t.deep
+        } else {
+            t.dark
+        };
+    }
+    if (d - edge).abs() <= 0.65 {
+        // The rim, lit from above.
+        return if dy < 0.0 { t.light } else { t.mid };
+    }
+    if unit(h >> 32) < 0.3 {
+        pick(x, y, 0.5, &[t.mid, t.base])
+    } else {
+        t.base
+    }
+}
+
+/// Period of the tartan's bands, in texels.
+const PLAID: i64 = 28;
+
+/// Tartan (textile, light): a plaid of crossing bands in the border color
+/// with a pale hairline at each band's edge, on the surface ground.
+fn tartan(x: i64, y: i64, t: &Tones) -> u8 {
+    let band = |v: i64| {
+        let r = v.rem_euclid(PLAID);
+        if r < 3 || (14..17).contains(&r) {
+            1
+        } else if r == 3 || r == 17 {
+            2
+        } else {
+            0
+        }
+    };
+    let (bx, by) = (band(x), band(y));
+    if bx == 2 || by == 2 {
+        return t.light;
+    }
+    if bx == 1 && by == 1 {
+        return t.dark;
+    }
+    if bx == 1 || by == 1 {
+        return pick(x, y, 0.55, &[t.mid, t.dark]);
+    }
+    if unit(hash(x ^ 0x7a7, y ^ 0x7b7)) < 0.05 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Side of a gear's cell, in texels.
+const GEAR_CELL: i64 = 40;
+
+/// Gears (machine, light): one gear per cell, its tooth count and turn
+/// its own, meshed with its neighbours: toothed rim, lit on the upper
+/// left, a hub and an axle hole, on the bare plate between.
+fn gears(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let (gx, gy) = (x.div_euclid(GEAR_CELL), y.div_euclid(GEAR_CELL));
+    // The nearest gear centre, among the cells around.
+    let mut best = f32::MAX;
+    let mut c = (0.0f32, 0.0f32);
+    let mut h = 0u64;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let hh = hash(i ^ 0x6ea, j);
+            let cc = (
+                (i as f32 + 0.5 + (unit(hh) - 0.5) * 0.3) * GEAR_CELL as f32,
+                (j as f32 + 0.5 + (unit(hh >> 16) - 0.5) * 0.3) * GEAR_CELL as f32,
+            );
+            let d = ((fx - cc.0).powi(2) + (fy - cc.1).powi(2)).sqrt();
+            if d < best {
+                best = d;
+                c = cc;
+                h = hh;
+            }
+        }
+    }
+    let (dx, dy) = (fx - c.0, fy - c.1);
+    let r = (dx * dx + dy * dy).sqrt();
+    let teeth = 9 + (h >> 32) as i64 % 5;
+    let turn = unit(h >> 40) * TAU;
+    // The rim's radius: a flat-topped tooth every tooth-countth of a turn.
+    let phase = ((dy.atan2(dx) - turn) * teeth as f32 / TAU).rem_euclid(1.0);
+    let rise = (phase / 0.08).min(1.0);
+    let fall = ((0.5 - phase) / 0.08).clamp(0.0, 1.0);
+    let tooth = rise * fall;
+    let rim = 14.0 + 4.5 * tooth;
+    if r > rim + 0.8 {
+        // The plate between gears, with the odd scuff.
+        return if unit(hash(x ^ 0x6eb, y)) < 0.01 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    if (r - rim).abs() < 0.9 {
+        return t.dark;
+    }
+    if r > rim - 1.8 && tooth < 0.5 {
+        // The side of a tooth, in shade.
+        return t.mid;
+    }
+    if r < 7.5 {
+        // The hub, around the axle hole.
+        return if r < 4.5 {
+            if r < 1.2 {
+                t.light
+            } else {
+                t.dark
+            }
+        } else {
+            t.mid
+        };
+    }
+    // The valley between two teeth is shaded.
+    if tooth < 0.3 {
+        return t.mid;
+    }
+    // Brushed metal: lit toward the upper left, shaded lower right.
+    let lit = (-(dx + dy) / (r.max(1e-3) * std::f32::consts::SQRT_2)).clamp(-1.0, 1.0);
+    let brush = 0.5 + 0.25 * value_noise(fx / 3.0, fy / 3.0, 141);
+    pick(
+        x,
+        y,
+        ((lit + 1.0) * 0.5 * 0.8 + brush * 0.2).clamp(0.0, 1.0),
+        &[t.mid, t.base, t.light],
+    )
+}
+
+/// Height of the synthwave horizon above the world origin, and the sun's
+/// centre and radius, in texels.
+const HORIZON: f32 = 0.0;
+const SUN: (f32, f32, f32) = (0.0, -120.0, 58.0);
+
+/// Synthwave (90s, dark): a retro-futurist scene fixed in the world: a
+/// striped sun over the horizon, a sparse star field above it, and below
+/// a perspective grid of neon lines rushing past the vanishing point.
+fn synthwave(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    if fy <= HORIZON {
+        // The sky: stars, and the sun with its stripes cut out of it.
+        if unit(hash(x ^ 0x5f5f, y)) < 0.0018 {
+            return t.ink2;
+        }
+        if unit(hash(x ^ 0x5f6f, y)) < 0.0004 {
+            return t.ink_sel;
+        }
+        let (dx, dy) = (fx - SUN.0, fy - SUN.1);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < SUN.2 {
+            // Stripes: wider gaps nearer the sun's foot.
+            let stripe = ((fy - (SUN.1 - SUN.2)) / 9.0).floor() as i64;
+            let gap = 1.0 + stripe as f32 * 0.55;
+            if (fy - (SUN.1 - SUN.2)).rem_euclid(9.0) > gap {
+                return if d < SUN.2 * 0.55 {
+                    t.ink_imp
+                } else {
+                    t.ink_sel
+                };
+            }
+        }
+        return t.ink;
+    }
+    // The grid floor below the horizon, through the vanishing point.
+    if (fy - HORIZON) < 1.5 {
+        return t.ink3;
+    }
+    let depth = fy - HORIZON + 24.0;
+    let ray = (fx / depth / 0.055).rem_euclid(1.0);
+    let lane = (24.0 / depth / 0.16).rem_euclid(1.0);
+    let thin = (0.12 * 24.0 / depth).min(0.1);
+    if ray < thin || lane < thin {
+        return t.ink2;
+    }
+    if ray < thin * 2.2 || lane < thin * 2.2 {
+        return t.ink1;
+    }
+    t.ink
+}
+
+/// Spacing of the fireflies' cells, in texels.
+const FLY_CELL: f32 = 26.0;
+
+/// Fireflies (dark): a night ground with soft glowing specks drifting in
+/// loose swarms, each a warm core in a wide faint halo, a few of them
+/// cooler in the selection tint.
+fn fireflies(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = (
+        (p.0 / FLY_CELL).floor() as i64,
+        (p.1 / FLY_CELL).floor() as i64,
+    );
+    let mut glow = 0.0f32;
+    let mut core = t.ink1;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xf17, j);
+            if unit(h) > 0.32 {
+                continue;
+            }
+            // Drift: each fly wanders within its cell's neighbourhood.
+            let c = (
+                (i as f32 + 0.5) * FLY_CELL
+                    + (value_noise(i as f32 * 3.1, j as f32 * 3.1, 151) - 0.5) * 30.0,
+                (j as f32 + 0.5) * FLY_CELL
+                    + (value_noise(i as f32 * 3.1 + 9.0, j as f32 * 3.1, 152) - 0.5) * 30.0,
+            );
+            let d2 = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+            let g = (-d2 / 42.0).exp();
+            if g > glow {
+                glow = g;
+                core = if unit(h >> 48) < 0.35 {
+                    if (h >> 56) & 1 == 0 {
+                        t.ink_sel
+                    } else {
+                        t.ink_imp
+                    }
+                } else {
+                    t.ink3
+                };
+            }
+        }
+    }
+    if glow > 0.42 {
+        core
+    } else if glow > 0.12 {
+        pick(x, y, (glow - 0.12) / 0.3, &[t.ink, t.ink2])
+    } else if unit(hash(x ^ 0xf18, y)) < 0.01 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Moire (crazy-subtle, dark): two fine line gratings a breath apart in
+/// angle, beating into broad rosettes of interference that never repeat.
+fn moire(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let a = cos_turns((fx + fy * 0.055) / 8.0);
+    let b = cos_turns((fx * 0.055 + fy) / 8.0 + 0.7);
+    let v = a + b;
+    if v > 1.8 {
+        t.ink2
+    } else if v > 1.15 {
+        pick(x, y, (v - 1.15) / 0.65, &[t.ink, t.ink1])
+    } else {
+        t.ink
+    }
+}
+
+/// Ulam (the unthinkable one, dark): the square spiral of the natural
+/// numbers, each texel the number its place on the spiral holds, with
+/// the (probable) primes lit up: the famous diagonal runs of primes
+/// appear from nothing but the arithmetic. A Fermat base-2 test per
+/// texel, one modular power, cheap at any distance panned.
+fn ulam(x: i64, y: i64, t: &Tones) -> u8 {
+    let r = x.abs().max(y.abs());
+    let n = if r == 0 {
+        1i128
+    } else {
+        let base = (2 * r as i128 - 1) * (2 * r as i128 - 1);
+        if x == r && y > -r {
+            base + (y as i128 + r as i128)
+        } else if y == r {
+            base + 2 * r as i128 + (r as i128 - x as i128)
+        } else if x == -r {
+            base + 4 * r as i128 + (r as i128 - y as i128)
+        } else {
+            base + 6 * r as i128 + (x as i128 + r as i128)
+        }
+    };
+    if n == 1 {
+        return t.ink2;
+    }
+    let n = n as u128;
+    if n.is_multiple_of(2) {
+        return t.ink;
+    }
+    // 2^(n-1) mod n == 1: every prime passes, and so do the far rarer
+    // base-2 pseudoprimes, which at this scale look the same.
+    let mut result = 1u128;
+    let mut base = 2u128 % n;
+    let mut e = n - 1;
+    while e > 0 {
+        if e & 1 == 1 {
+            result = result * base % n;
+        }
+        base = base * base % n;
+        e >>= 1;
+    }
+    if result == 1 {
+        t.ink3
+    } else {
+        t.ink
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -926,12 +1305,12 @@ mod tests {
     }
 
     #[test]
-    fn twenty_new_textures() {
+    fn twenty_eight_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 20);
+        assert_eq!(count, 28);
     }
 
     #[test]

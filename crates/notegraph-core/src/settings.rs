@@ -758,10 +758,26 @@ pub enum Wallpaper {
     Treadplate,
     /// Quadratic residues of the texel's coordinates.
     Residue,
+    /// Banded agate: wavy closed rings round a few centres.
+    Agate,
+    /// Cobblestones: rounded stones in dark mortar.
+    Cobbles,
+    /// Tartan plaid: crossing bands of the border color.
+    Tartan,
+    /// Meshing gears with teeth, hubs and axle holes.
+    Gears,
+    /// A retro-futurist grid floor under a striped sun.
+    Synthwave,
+    /// Fireflies: soft glowing specks drifting on a night ground.
+    Fireflies,
+    /// Two fine gratings a breath apart, beating into moire rosettes.
+    Moire,
+    /// Primes as dots on the Ulam spiral.
+    Ulam,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 27] = [
+    pub const ALL: [Wallpaper; 35] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -789,9 +805,17 @@ impl Wallpaper {
         Wallpaper::Linen,
         Wallpaper::Treadplate,
         Wallpaper::Residue,
+        Wallpaper::Agate,
+        Wallpaper::Cobbles,
+        Wallpaper::Tartan,
+        Wallpaper::Gears,
+        Wallpaper::Synthwave,
+        Wallpaper::Fireflies,
+        Wallpaper::Moire,
+        Wallpaper::Ulam,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 27] = [
+    const TEXTURES: [&'static str; 35] = [
         "stipple",
         "weave",
         "bubbles",
@@ -819,6 +843,14 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "agate",
+        "cobbles",
+        "tartan",
+        "gears",
+        "synthwave",
+        "fireflies",
+        "moire",
+        "ulam",
     ];
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
@@ -851,6 +883,14 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "agate",
+        "cobbles",
+        "tartan",
+        "gears",
+        "synthwave",
+        "fireflies",
+        "moire",
+        "ulam",
         "background",
         "surface",
         "text",
@@ -1569,7 +1609,7 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("residue").as_deref(), Some("background"));
+        assert_eq!(kind.next("ulam").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

@@ -41,5 +41,18 @@ are laid on the surface.
 | turing | crazy-subtle, dark | reaction-diffusion mazes and spots |
 | residue | the unthinkable one | x²+y² mod a prime: number theory draws rosettes |
 
+Eight more, one per kind, on `vibe/wallpapers-8cb397`:
+
+| name | kind | idea |
+|---|---|---|
+| agate | nature, light | wavy closed bands round wandering centres |
+| cobbles | city, light | rounded stones in dark mortar, lit from above |
+| tartan | textile, light | crossing plaid bands with pale hairlines |
+| gears | machine, light | toothed gears meshed on a bare plate |
+| synthwave | 90s, dark | striped sun and perspective grid, fixed in the world |
+| fireflies | dark | warm glowing specks with wide halos in swarms |
+| moire | crazy-subtle, dark | two gratings a breath apart beating into rosettes |
+| ulam | the unthinkable one | primes lit on the Ulam spiral, a Fermat test per texel |
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
