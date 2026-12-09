@@ -141,9 +141,9 @@ file, created if missing), by default
   `dim_others`, `vim` and `panel_help` (click a value to switch it),
   `settings_bg` (the map's background, in the spirit of old tiled
   desktops: `starfield` (the default, a fresh stretch each time the map
-  opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
-  `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu),
+  opens), `granite`, `woodgrain`, `maze`, `turing` and some thirty
+  more, or a plain color by name or `#rrggbb`; click it to pick one
+  from columns of nature, city, pattern and math textures and colors, or use "Background…" in the map's right-click menu),
   `bg_default_colors` (draw the background in the built-in colors rather
   than yours), `border_width`,
   `note_width` and `note_height` (the map's notes, in percent of the window),

@@ -429,6 +429,7 @@ impl App {
                 Some(PickItem {
                     label: label.to_owned(),
                     value: id.as_str().to_owned(),
+                    group: "",
                 })
             })
             .collect();

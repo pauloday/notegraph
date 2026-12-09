@@ -689,71 +689,57 @@ pub fn align(lines: &[String], cursor: Option<Cursor>) -> (Vec<String>, Option<C
 pub enum Wallpaper {
     /// One plain color.
     Solid(Fill),
-    /// Scattered dots, lines and rings in five colors.
-    Stipple,
-    /// Woven strands, each square turned its own way.
-    Weave,
-    /// Scattered bubbles with a highlight.
-    Bubbles,
-    /// Quarter-circle tiles, each turned at random, joining into
-    /// meandering lines.
-    Arcs,
-    /// Stars of the background color, of many sizes, on a sky of the
-    /// text color.
+    /// Stars of the background color, of many sizes, on a sky of the text color.
     #[default]
     Starfield,
-    /// Dense speckled grains with a few flecks of the selection color.
+    /// Grains gathered in broad patches, with a few flecks of the selection color.
     Granite,
-    /// Television snow with faint scanlines and a few streaks of the info
-    /// color.
-    Static,
-    /// A dark slab of wood, the grain flowing round knots.
+    /// A pale slab of wood, the grain flowing round knots.
     Woodgrain,
-    /// The cut face of a felled tree: rings, checks and bark.
+    /// Cut tree faces, one filling each cell of a Voronoi mosaic.
     Stump,
     /// Contour lines of an endless relief map.
     Topo,
-    /// Printed-circuit traces, vias and chips.
-    Circuit,
-    /// A night city seen from above: roofs, lit streets.
-    Metropolis,
-    /// Drafting grid with circles and frames, tinted info.
-    Blueprint,
-    /// Arcade-carpet squiggles, triangles and zigzags.
-    Arcade,
-    /// Interfering ripples from scattered drops.
-    Ripples,
-    /// Basins of Newton's method among scattered roots, fractal at their
-    /// borders.
-    Newton,
-    /// Reaction-diffusion labyrinths and spots.
-    Turing,
-    /// Streams of rising bubbles.
-    Fizz,
-    /// Double-lined quarter arcs joining into pipes.
-    Truchet,
-    /// Twill weave, worn and faded.
-    Denim,
-    /// Chips of stone set in a pale floor.
-    Terrazzo,
-    /// Chevron parquet planks.
-    Parquet,
     /// Wind ripples in sand.
     Dunes,
     /// The crackle of old glaze.
     Craquelure,
     /// Veined marble.
     Marble,
-    /// Slubby plain-woven linen.
-    Linen,
+    /// Printed-circuit traces, vias and chips.
+    Circuit,
+    /// A night city seen from above: roofs, lit streets.
+    Metropolis,
+    /// A winding maze carved by a random walk.
+    Maze,
     /// Diamond tread plate.
     Treadplate,
-    /// Quadratic residues of the texel's coordinates.
-    Residue,
-    /// A maze carved by recursive division.
-    Maze,
+    /// Chevron parquet planks.
+    Parquet,
+    /// Chips of stone set in a pale floor.
+    Terrazzo,
+    /// Scattered dots, lines and rings in five colors.
+    Stipple,
+    /// Quarter-circle tiles, each turned at random, joining into meandering lines.
+    Arcs,
+    /// Double-lined quarter arcs joining into pipes.
+    Truchet,
+    /// Arcade-carpet squiggles, bolts, triangles and confetti.
+    Arcade,
+    /// Streams of rising bubbles.
+    Fizz,
+    /// Slubby plain-woven linen.
+    Linen,
+    /// Interfering ripples from scattered drops.
+    Ripples,
     /// Ripples on a light ground.
     RipplesLight,
+    /// Reaction-diffusion labyrinths and spots.
+    Turing,
+    /// Reaction-diffusion labyrinths on a light ground.
+    TuringLight,
+    /// Basins of Newton's method among scattered roots, fractal at their borders.
+    Newton,
     /// Noise bent by noise bent by noise.
     Warp,
     /// Lyapunov exponents of the logistic map, forced in turns.
@@ -764,127 +750,144 @@ pub enum Wallpaper {
     Bitfield,
     /// Primes along a square spiral.
     Ulam,
+    /// Quadratic residues of the texel's coordinates.
+    Residue,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 35] = [
-        Wallpaper::Stipple,
-        Wallpaper::Weave,
-        Wallpaper::Bubbles,
-        Wallpaper::Arcs,
+    pub const ALL: [Wallpaper; 31] = [
         Wallpaper::Starfield,
         Wallpaper::Granite,
-        Wallpaper::Static,
         Wallpaper::Woodgrain,
         Wallpaper::Stump,
         Wallpaper::Topo,
-        Wallpaper::Circuit,
-        Wallpaper::Metropolis,
-        Wallpaper::Blueprint,
-        Wallpaper::Arcade,
-        Wallpaper::Ripples,
-        Wallpaper::Newton,
-        Wallpaper::Turing,
-        Wallpaper::Fizz,
-        Wallpaper::Truchet,
-        Wallpaper::Denim,
-        Wallpaper::Terrazzo,
-        Wallpaper::Parquet,
         Wallpaper::Dunes,
         Wallpaper::Craquelure,
         Wallpaper::Marble,
-        Wallpaper::Linen,
-        Wallpaper::Treadplate,
-        Wallpaper::Residue,
+        Wallpaper::Circuit,
+        Wallpaper::Metropolis,
         Wallpaper::Maze,
+        Wallpaper::Treadplate,
+        Wallpaper::Parquet,
+        Wallpaper::Terrazzo,
+        Wallpaper::Stipple,
+        Wallpaper::Arcs,
+        Wallpaper::Truchet,
+        Wallpaper::Arcade,
+        Wallpaper::Fizz,
+        Wallpaper::Linen,
+        Wallpaper::Ripples,
         Wallpaper::RipplesLight,
+        Wallpaper::Turing,
+        Wallpaper::TuringLight,
+        Wallpaper::Newton,
         Wallpaper::Warp,
         Wallpaper::Lyapunov,
         Wallpaper::Chladni,
         Wallpaper::Bitfield,
         Wallpaper::Ulam,
+        Wallpaper::Residue,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 35] = [
-        "stipple",
-        "weave",
-        "bubbles",
-        "arcs",
+    const TEXTURES: [&'static str; 31] = [
         "starfield",
         "granite",
-        "static",
         "woodgrain",
         "stump",
         "topo",
-        "circuit",
-        "metropolis",
-        "blueprint",
-        "arcade",
-        "ripples",
-        "newton",
-        "turing",
-        "fizz",
-        "truchet",
-        "denim",
-        "terrazzo",
-        "parquet",
         "dunes",
         "craquelure",
         "marble",
-        "linen",
-        "treadplate",
-        "residue",
+        "circuit",
+        "metropolis",
         "maze",
+        "treadplate",
+        "parquet",
+        "terrazzo",
+        "stipple",
+        "arcs",
+        "truchet",
+        "arcade",
+        "fizz",
+        "linen",
+        "ripples",
         "ripples_light",
+        "turing",
+        "turing_light",
+        "newton",
         "warp",
         "lyapunov",
         "chladni",
         "bitfield",
         "ulam",
+        "residue",
     ];
+    /// The textures' categories, in [`Wallpaper::ALL`] order.
+    const CATEGORIES: [&'static str; 31] = [
+        "nature", "nature", "nature", "nature", "nature", "nature", "nature", "nature", "city",
+        "city", "city", "city", "city", "city", "pattern", "pattern", "pattern", "pattern",
+        "pattern", "pattern", "math", "math", "math", "math", "math", "math", "math", "math",
+        "math", "math", "math",
+    ];
+    /// The background picker's columns, in order: the textures' kinds,
+    /// then [`Wallpaper::COLOR_CATEGORY`].
+    pub const CATEGORY_ORDER: [&'static str; 5] = ["nature", "city", "pattern", "math", "color"];
+    /// The category of the plain colors.
+    pub const COLOR_CATEGORY: &'static str = "color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
     pub const NAMES: &'static [&'static str] = &[
-        "stipple",
-        "weave",
-        "bubbles",
-        "arcs",
         "starfield",
         "granite",
-        "static",
         "woodgrain",
         "stump",
         "topo",
-        "circuit",
-        "metropolis",
-        "blueprint",
-        "arcade",
-        "ripples",
-        "newton",
-        "turing",
-        "fizz",
-        "truchet",
-        "denim",
-        "terrazzo",
-        "parquet",
         "dunes",
         "craquelure",
         "marble",
-        "linen",
-        "treadplate",
-        "residue",
+        "circuit",
+        "metropolis",
         "maze",
+        "treadplate",
+        "parquet",
+        "terrazzo",
+        "stipple",
+        "arcs",
+        "truchet",
+        "arcade",
+        "fizz",
+        "linen",
+        "ripples",
         "ripples_light",
+        "turing",
+        "turing_light",
+        "newton",
         "warp",
         "lyapunov",
         "chladni",
         "bitfield",
         "ulam",
+        "residue",
         "background",
         "surface",
         "text",
     ];
+
+    /// What kind of background this is, for the picker's columns: a
+    /// texture's category, or [`Wallpaper::COLOR_CATEGORY`].
+    pub fn category(self) -> &'static str {
+        match Self::ALL.iter().position(|w| *w == self) {
+            Some(i) => Self::CATEGORIES[i],
+            None => Self::COLOR_CATEGORY,
+        }
+    }
+
+    /// Every color a plain background can be named by: the color
+    /// settings, then the canvas colors.
+    pub fn color_names() -> impl Iterator<Item = &'static str> {
+        COLORS.iter().map(|key| key.name).chain(CANVAS_COLORS)
+    }
 
     pub fn name(self) -> String {
         match self {
@@ -1592,21 +1595,25 @@ mod tests {
     #[test]
     fn a_choice_setting_cycles_through_its_names_by_click() {
         let kind = kind_of(SETTINGS_BG).unwrap();
-        assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
-        assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
-        assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("ulam").as_deref(), Some("background"));
-        assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
-        assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
+        assert_eq!(kind.next("stipple").as_deref(), Some("arcs"));
+        assert_eq!(kind.next("marble").as_deref(), Some("circuit"));
+        assert_eq!(kind.next("starfield").as_deref(), Some("granite"));
+        assert_eq!(kind.next("residue").as_deref(), Some("background"));
+        assert_eq!(
+            kind.next("text").as_deref(),
+            Some("starfield"),
+            "round again"
+        );
+        assert_eq!(kind.next("junk").as_deref(), Some("starfield"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
         assert_eq!(Kind::Number.next("3"), None);
         for wallpaper in Wallpaper::ALL {
             assert_eq!(Wallpaper::parse(&wallpaper.name()), Some(wallpaper));
         }
         let mut values = Values::new();
-        values.insert(SETTINGS_BG.into(), "weave".into());
+        values.insert(SETTINGS_BG.into(), "truchet".into());
         let settings = Settings::from_values(&values, &Values::new());
-        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        assert_eq!(settings.wallpaper, Wallpaper::Truchet);
         values.insert(SETTINGS_BG.into(), "plaid".into());
         let settings = Settings::from_values(&values, &Values::new());
         assert_eq!(
@@ -1615,7 +1622,15 @@ mod tests {
             "unknown names are ignored"
         );
         assert_eq!(Wallpaper::default(), Wallpaper::Starfield);
-        for dropped in ["sandstone", "stone"] {
+        for dropped in [
+            "sandstone",
+            "stone",
+            "weave",
+            "bubbles",
+            "static",
+            "blueprint",
+            "denim",
+        ] {
             values.insert(SETTINGS_BG.into(), dropped.into());
             let settings = Settings::from_values(&values, &Values::new());
             assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
@@ -1652,6 +1667,20 @@ mod tests {
     }
 
     #[test]
+    fn every_background_has_a_category_of_the_pickers() {
+        for wallpaper in Wallpaper::ALL {
+            let category = wallpaper.category();
+            assert!(Wallpaper::CATEGORY_ORDER.contains(&category), "{category}");
+            assert_ne!(category, Wallpaper::COLOR_CATEGORY);
+        }
+        let plain = Wallpaper::parse("color_2").unwrap();
+        assert_eq!(plain.category(), Wallpaper::COLOR_CATEGORY);
+        let colors: Vec<_> = Wallpaper::color_names().collect();
+        assert_eq!(colors.len(), COLORS.len() + CANVAS_COLORS.len());
+        assert!(colors.iter().all(|c| Wallpaper::parse(c).is_some()));
+    }
+
+    #[test]
     fn the_background_can_keep_the_built_in_colors() {
         let mut values = Values::new();
         let settings = Settings::from_values(&values, &Values::new());
@@ -1667,12 +1696,16 @@ mod tests {
     #[test]
     fn the_map_background_was_once_called_wallpaper() {
         let mut values = Values::new();
-        values.insert(LEGACY_SETTINGS_BG.into(), "weave".into());
+        values.insert(LEGACY_SETTINGS_BG.into(), "truchet".into());
         let settings = Settings::from_values(&values, &Values::new());
-        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        assert_eq!(settings.wallpaper, Wallpaper::Truchet);
         let text = view_text(Scope::File, &values, &Values::new());
-        assert!(text.contains("settings_bg: weave"));
-        store(&text.replace("weave", "arcs"), &mut values, &Values::new());
+        assert!(text.contains("settings_bg: truchet"));
+        store(
+            &text.replace("truchet", "arcs"),
+            &mut values,
+            &Values::new(),
+        );
         assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
         assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
     }

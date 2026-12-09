@@ -508,15 +508,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     only its hint and "F1: help".
   - `settings_bg` (called `wallpaper` before, which is still read and
     renamed when the settings are next saved): the map's background (see
-    **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
-    `starfield`, `granite` or `static`, default `starfield`) or a plain
-    color: a color setting's name (`background`, `text`, `color_3`, …) or
-    a `#rrggbb` / `#rgb` code (`rrggbb` alone too). A click on its value
-    opens a list of the textures and the three plainest colors,
-    `background`, `surface` and `text`, as the map's "Background…" does;
-    its hint says another color can be typed by name or code, and Enter
-    uses it. (The spike branch adds many more textures; see
-    `docs/spike/WALLPAPERS.md`.)
+    **Canvas view**), a texture (default `starfield`; the list is
+    `Wallpaper::ALL` in core `settings.rs`, each with its category:
+    nature, city, pattern or math) or a plain color: a color setting's
+    name (`background`, `text`, `color_3`, …) or a `#rrggbb` / `#rgb`
+    code (`rrggbb` alone too). A click on its value opens the background
+    picker, as the map's "Background…" does: the textures in a named
+    column per category, and a `color` column holding every color
+    setting's name. Up and Down move within a column; the columns scroll
+    together, under headers that stay put. Its hint says another color
+    can be typed by name or code, and Enter uses it. A saved name that is
+    no longer a texture (`weave`, `bubbles`, `static`, `blueprint`,
+    `denim`) falls back to the default. (`docs/spike/WALLPAPERS.md`
+    describes each texture.)
   - `bg_default_colors` (`true` or `false`, default `false`, beside
     `settings_bg`): draw the map's background, and the backgrounds groups
     have of their own, in the built-in theme's colors rather than the
@@ -649,12 +653,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   drawn in texels of one logical pixel (chunky on dense displays), only
   in the theme's own colors (never the canvas colors): mostly `surface`,
   `background` and `border`, with 4×4 ordered dithering for the tones
-  between:
-  - `weave`: a basket weave of three-strand squares, across and down in
-    turn, each strand lit on one edge, shaded where it passes under, and
-    mottled by its own random amount.
-  - `bubbles`: about half the squares of a 30-texel grid hold a bubble
-    of random size, ringed with a lit rim and a highlight.
+  between. A few of them (the rest are in `docs/spike/WALLPAPERS.md`):
   - `arcs`: Truchet tiles 14 texels square, two quarter circles each,
     turned at random so they join into winding grooves with a lit edge.
   - `starfield`: a sky of `text` with faint `dim` stars, thicker along
@@ -667,9 +666,6 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `granite`: dense grains, fine noise mixed with smooth noise at two
     sizes, in `border` and `background` crystals, with flecks of
     `selection` in about one texel in 250.
-  - `static`: television snow, each texel random, the rows faintly
-    lighter or darker by turns like scanlines, and rare short streaks of
-    `info` along a row.
   - `stipple`: the earlier texture, dots of `important`, `info`, `border`,
   `selection` and `background`, a layer
   per color on a grid fixed to the canvas, drawn

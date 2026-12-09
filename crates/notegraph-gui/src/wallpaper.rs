@@ -1,12 +1,12 @@
 //! The map's background textures, after the tiled desktop wallpapers of
-//! old: each a simple pattern (weave, bubbles, arcs, stars,
-//! speckles, snow) with enough randomness from a hash of where it
+//! old: each a simple pattern (arcs, stars, speckles, and the many
+//! more in `extra`) with enough randomness from a hash of where it
 //! is that it never visibly repeats. They are drawn on a grid of texels
 //! (a logical pixel each, so chunky on dense displays) fixed to the
 //! canvas, only in the theme's own colors (never the six canvas colors):
 //! mostly its surface, background and border, with ordered dithering for
 //! the tones between; the starfield's sky is the text color, and granite
-//! and static fleck in a little selection and info.
+//! flecks in a little selection.
 
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::Theme;
@@ -15,12 +15,6 @@ use crate::canvas::Canvas;
 
 mod extra;
 
-/// Side of a weave square, in texels.
-const WEAVE_CELL: i64 = 15;
-/// Width of a woven strand, gap included, in texels.
-const WEAVE_STRAND: i64 = 5;
-/// Spacing of the bubbles, in texels.
-const BUBBLE_SPACING: f32 = 30.0;
 /// Side of an arc tile, in texels.
 const ARC_TILE: i64 = 14;
 /// Size of the starfield's dim clouds' noise, in texels: the larger, the
@@ -43,6 +37,7 @@ pub(crate) struct Tones {
     pub dark: u8,
     pub ink: u8,
     pub faint: u8,
+    #[allow(dead_code)]
     pub info: u8,
     pub selection: u8,
     #[allow(dead_code)]
@@ -195,12 +190,9 @@ pub fn draw(
     (origin, shift): ((f32, f32), (i64, i64)),
 ) {
     let shade: Shade = match wallpaper {
-        Wallpaper::Weave => weave,
-        Wallpaper::Bubbles => bubbles,
         Wallpaper::Arcs => arcs,
         Wallpaper::Starfield => starfield,
         Wallpaper::Granite => granite,
-        Wallpaper::Static => snow,
         Wallpaper::Stipple => return,
         Wallpaper::Solid(fill) => return canvas.clear(fill.color(theme).0),
         other => match extra::shade(other) {
@@ -220,76 +212,6 @@ pub fn draw(
     let rows = (last(height, origin.1) - y + 1) as usize;
     cache.cover((wallpaper, shift), shade, (x, y), (columns, rows));
     canvas.fill_texels(texel, origin, |tx, ty| colors[cache.get(tx, ty) as usize]);
-}
-
-/// Basket weave: squares of three strands, across and down in turn,
-/// each strand lit along one edge and shaded at its ends where it passes
-/// under the next square, and mottled by its own random amount, like
-/// straw.
-fn weave(x: i64, y: i64, t: &Tones) -> u8 {
-    let (cx, cy) = (x.div_euclid(WEAVE_CELL), y.div_euclid(WEAVE_CELL));
-    let across = (cx + cy) & 1 == 0;
-    let (lx, ly) = (x.rem_euclid(WEAVE_CELL), y.rem_euclid(WEAVE_CELL));
-    // Position across the strands and along them.
-    let (a, b) = if across { (ly, lx) } else { (lx, ly) };
-    let strand = a / WEAVE_STRAND;
-    match a % WEAVE_STRAND {
-        0 => return t.dark,
-        1 => return t.light,
-        _ => {}
-    }
-    let threshold = bayer(x, y);
-    let end = b.min(WEAVE_CELL - 1 - b);
-    if end == 0 && threshold < 0.5 {
-        return t.dark;
-    }
-    let h = hash(cx * 3 + strand, cy);
-    let mottle = unit(h) * 0.3;
-    if threshold < mottle {
-        t.light
-    } else if unit(hash(x, y)) < 0.015 {
-        t.dark
-    } else {
-        t.base
-    }
-}
-
-/// Bubbles: about half the grid squares hold one, of a random size,
-/// ringed in the border color with a light rim and highlight up and left.
-fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
-    let p = (x as f32 + 0.5, y as f32 + 0.5);
-    let s = BUBBLE_SPACING;
-    let (gx, gy) = ((p.0 / s).floor() as i64, (p.1 / s).floor() as i64);
-    for j in gy - 1..=gy + 1 {
-        for i in gx - 1..=gx + 1 {
-            let h = hash(i ^ 0x2b, j);
-            if unit(h) > 0.55 {
-                continue;
-            }
-            let r = 3.0 + 10.0 * unit(h >> 16).powi(3);
-            let c = (
-                (i as f32 + 0.5) * s + (unit(h >> 32) - 0.5) * (s - 2.0 * r),
-                (j as f32 + 0.5) * s + (unit(h >> 44) - 0.5) * (s - 2.0 * r),
-            );
-            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
-            let d = (dx * dx + dy * dy).sqrt();
-            if d > r + 0.7 {
-                continue;
-            }
-            // Up and left of the centre is towards the light.
-            let toward = -(dx + dy) / (d.max(1e-3) * std::f32::consts::SQRT_2);
-            if (d - r).abs() < 0.7 {
-                return if toward > 0.35 { t.light } else { t.dark };
-            }
-            let spot = (r * 0.18).max(0.8);
-            let (sx, sy) = (dx + 0.45 * r, dy + 0.45 * r);
-            if sx * sx + sy * sy < spot * spot {
-                return t.light;
-            }
-            return t.base;
-        }
-    }
-    t.base
 }
 
 /// Arcs: square tiles each holding two quarter circles about opposite
@@ -411,25 +333,6 @@ fn granite(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Static: television snow, each texel its own random shade, the rows
-/// faintly lighter or darker by turns like scanlines, and now and then a
-/// short streak of the info color across a row.
-fn snow(x: i64, y: i64, t: &Tones) -> u8 {
-    let row = (unit(hash(0x51, y)) - 0.5) * 0.12;
-    let streak = hash(x.div_euclid(9) ^ 0x6d, y);
-    if unit(streak) < 0.002 && x.rem_euclid(9) < 1 + (streak >> 20) as i64 % 4 {
-        return t.info;
-    }
-    let level = unit(hash(x ^ 0x1f1f, y)) + row;
-    if level < 0.16 {
-        t.dark
-    } else if level > 0.8 {
-        t.light
-    } else {
-        t.base
-    }
-}
-
 /// A 4×4 ordered-dither threshold for texel (`x`, `y`), 0 to 15/16.
 pub(crate) fn bayer(x: i64, y: i64) -> f32 {
     const MATRIX: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -510,13 +413,7 @@ mod tests {
 
     #[test]
     fn every_texture_is_mostly_surface_with_both_other_tones() {
-        let textures: [(&str, Shade); 5] = [
-            ("weave", weave),
-            ("bubbles", bubbles),
-            ("arcs", arcs),
-            ("granite", granite),
-            ("static", snow),
-        ];
+        let textures: [(&str, Shade); 2] = [("arcs", arcs), ("granite", granite)];
         for (name, shade) in textures {
             let [light, base, dark, ..] = shares(shade, 200);
             assert!(base > 0.45, "{name}: surface {base}");
@@ -528,15 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn granite_and_static_fleck_a_little_of_one_bright_color() {
+    fn granite_flecks_a_little_of_one_bright_color() {
         let granite = shares(granite, 200);
         assert!(granite[TONES.selection as usize] > 0.001);
         assert!(granite[TONES.selection as usize] < 0.01, "subtly");
         assert_eq!(granite[TONES.info as usize], 0.0);
-        let snow = shares(snow, 400);
-        assert!(snow[TONES.info as usize] > 0.0005);
-        assert!(snow[TONES.info as usize] < 0.01, "subtly");
-        assert_eq!(snow[TONES.selection as usize], 0.0);
     }
 
     #[test]
@@ -581,9 +474,7 @@ mod tests {
             (0..step)
                 .any(|y| (0..8 * step).any(|x| shade(x, y, &TONES) != shade(x + step, y, &TONES)))
         };
-        assert!(differs(weave, WEAVE_CELL * 2), "strands are mottled apart");
         assert!(differs(arcs, ARC_TILE));
-        assert!(differs(bubbles, BUBBLE_SPACING as i64));
         assert!(differs(starfield, STAR_CELL));
     }
 
@@ -642,33 +533,33 @@ mod tests {
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         fn counted(x: i64, y: i64, t: &Tones) -> u8 {
             CALLS.fetch_add(1, Ordering::Relaxed);
-            bubbles(x, y, t)
+            arcs(x, y, t)
         }
         let mut cache = Cache::default();
-        cache.cover((Wallpaper::Bubbles, (0, 0)), counted, (0, 0), (10, 10));
+        cache.cover((Wallpaper::Arcs, (0, 0)), counted, (0, 0), (10, 10));
         assert_eq!(CALLS.swap(0, Ordering::Relaxed), 100);
         let before = cache.get(5, 5);
-        cache.cover((Wallpaper::Bubbles, (0, 0)), counted, (2, 1), (10, 10));
+        cache.cover((Wallpaper::Arcs, (0, 0)), counted, (2, 1), (10, 10));
         assert_eq!(
             CALLS.swap(0, Ordering::Relaxed),
             100 - 8 * 9,
             "only the new strip"
         );
         assert_eq!(cache.get(5, 5), before);
-        assert_eq!(cache.get(11, 10), bubbles(11, 10, &TONES));
-        cache.cover((Wallpaper::Arcs, (0, 0)), counted, (2, 1), (10, 10));
+        assert_eq!(cache.get(11, 10), arcs(11, 10, &TONES));
+        cache.cover((Wallpaper::Granite, (0, 0)), counted, (2, 1), (10, 10));
         assert_eq!(
             CALLS.swap(0, Ordering::Relaxed),
             100,
             "another texture starts over"
         );
-        cache.cover((Wallpaper::Arcs, (40, 7)), counted, (2, 1), (10, 10));
+        cache.cover((Wallpaper::Granite, (40, 7)), counted, (2, 1), (10, 10));
         assert_eq!(
             CALLS.swap(0, Ordering::Relaxed),
             100,
             "so does another stretch of it"
         );
-        assert_eq!(cache.get(2, 1), bubbles(42, 8, &TONES));
+        assert_eq!(cache.get(2, 1), arcs(42, 8, &TONES));
     }
 
     #[test]
@@ -769,12 +660,9 @@ mod tests {
         let mut rows = Vec::new();
         for wallpaper in Wallpaper::ALL {
             let shade: Shade = match wallpaper {
-                Wallpaper::Weave => weave,
-                Wallpaper::Bubbles => bubbles,
                 Wallpaper::Arcs => arcs,
                 Wallpaper::Starfield => starfield,
                 Wallpaper::Granite => granite,
-                Wallpaper::Static => snow,
                 other => match extra::shade(other) {
                     Some(shade) => shade,
                     None => continue,

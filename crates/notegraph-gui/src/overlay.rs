@@ -1308,6 +1308,8 @@ fn entry_height(entry: &Entry, m: &Metrics) -> f32 {
 pub struct PickItem {
     pub label: String,
     pub value: String,
+    /// The column it is listed in, in a picker [in columns](Picker::in_columns).
+    pub group: &'static str,
 }
 
 impl PickItem {
@@ -1317,7 +1319,14 @@ impl PickItem {
         Self {
             value: label.clone(),
             label,
+            group: "",
         }
+    }
+
+    /// This item, listed in column `group`.
+    pub fn in_group(mut self, group: &'static str) -> Self {
+        self.group = group;
+        self
     }
 }
 
@@ -1343,6 +1352,9 @@ pub struct Picker {
     no_match: &'static str,
     /// Before the typed text when it matches nothing: what Enter does.
     new_text: &'static str,
+    /// Whether the list is laid out in columns by the items' groups,
+    /// under their names, all scrolled together.
+    columns: bool,
 }
 
 /// What Enter or a click chose in a [`Picker`].
@@ -1375,7 +1387,7 @@ impl Picker {
         self.input.apply(EditCommand::SelectAll);
         self.matches = (0..self.items.len()).collect();
         self.selected = Some(item);
-        self.scroll = item.saturating_sub(PICKER_ROWS / 2);
+        self.scroll = self.row_of(item).saturating_sub(PICKER_ROWS / 2);
         self.scroll_by(0);
         self
     }
@@ -1399,9 +1411,99 @@ impl Picker {
             free_text,
             no_match,
             new_text: "Enter adds",
+            columns: false,
         };
         picker.refilter();
         picker
+    }
+
+    /// This picker with its list in columns, one per group of items in
+    /// the order the groups first come, each headed by its name; the
+    /// columns scroll together.
+    pub fn in_columns(mut self) -> Self {
+        self.columns = true;
+        self
+    }
+
+    /// The list's columns: each group's name and the list positions in
+    /// it, best first. One unnamed column unless the picker is in
+    /// columns.
+    fn column_lists(&self) -> Vec<(&'static str, Vec<usize>)> {
+        if !self.columns {
+            return vec![("", (0..self.matches.len()).collect())];
+        }
+        let mut columns: Vec<(&'static str, Vec<usize>)> = Vec::new();
+        for item in &self.items {
+            if !columns.iter().any(|(name, _)| *name == item.group) {
+                columns.push((item.group, Vec::new()));
+            }
+        }
+        for (position, &item) in self.matches.iter().enumerate() {
+            let group = self.items[item].group;
+            if let Some((_, list)) = columns.iter_mut().find(|(name, _)| *name == group) {
+                list.push(position);
+            }
+        }
+        columns
+    }
+
+    /// The columns' names, in order.
+    #[cfg(test)]
+    pub fn column_names(&self) -> Vec<&'static str> {
+        self.column_lists()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// The labels listed in column `name`, top to bottom.
+    #[cfg(test)]
+    pub fn column(&self, name: &str) -> Vec<String> {
+        let columns = self.column_lists();
+        let list = columns.iter().find(|(n, _)| *n == name);
+        list.map(|(_, positions)| {
+            let label = |p: &usize| self.items[self.matches[*p]].label.clone();
+            positions.iter().map(label).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// How many rows the list has: its longest column.
+    fn row_count(&self) -> usize {
+        self.column_lists()
+            .iter()
+            .map(|(_, list)| list.len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The row list position `position` is shown on.
+    fn row_of(&self, position: usize) -> usize {
+        self.column_lists()
+            .iter()
+            .find_map(|(_, list)| list.iter().position(|p| *p == position))
+            .unwrap_or(position)
+    }
+
+    /// Rows above the entries: the columns' names.
+    fn header_rows(&self) -> usize {
+        usize::from(self.columns)
+    }
+
+    /// Width of one column, in pixels: room for the longest label or
+    /// name; the whole list's for a single column.
+    fn column_width(&self, m: &Metrics, list_w: f32) -> f32 {
+        if !self.columns {
+            return list_w;
+        }
+        let longest = self
+            .items
+            .iter()
+            .map(|i| i.label.chars().count())
+            .chain(self.items.iter().map(|i| i.group.chars().count()))
+            .max()
+            .unwrap_or(0);
+        (longest + 3) as f32 * m.advance()
     }
 
     /// This picker saying `text` before typed text that matches nothing.
@@ -1466,10 +1568,11 @@ impl Picker {
             (Some(i), false) => Some((i + 1).min(last)),
         };
         if let Some(i) = self.selected {
-            if i < self.scroll {
-                self.scroll = i;
-            } else if i >= self.scroll + PICKER_ROWS {
-                self.scroll = i + 1 - PICKER_ROWS;
+            let row = self.row_of(i);
+            if row < self.scroll {
+                self.scroll = row;
+            } else if row >= self.scroll + PICKER_ROWS {
+                self.scroll = row + 1 - PICKER_ROWS;
             }
         }
     }
@@ -1531,9 +1634,9 @@ impl Picker {
             .map(|&item| self.items[item].value.clone())
     }
 
-    /// Scrolls the list by `rows`.
+    /// Scrolls the list by `rows`, every column together.
     pub fn scroll_by(&mut self, rows: i32) {
-        let max = self.matches.len().saturating_sub(PICKER_ROWS);
+        let max = self.row_count().saturating_sub(PICKER_ROWS);
         self.scroll = (self.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
     }
 
@@ -1551,14 +1654,20 @@ impl Picker {
     /// The input field and the list below it.
     fn rects(&self, width: f32, height: f32, m: &Metrics) -> (Rect, Rect) {
         let margin = m.px(PADDING);
-        let w = m.px(PICKER_WIDTH).min(width - 2.0 * margin).max(1.0);
+        let columns = self.column_lists().len() as f32;
+        let wide = 2.0 * m.px(PICKER_PAD) + columns * self.column_width(m, 0.0);
+        let w = m
+            .px(PICKER_WIDTH)
+            .max(wide)
+            .min(width - 2.0 * margin)
+            .max(1.0);
         let field = Rect {
             x: ((width - w) / 2.0).floor(),
             y: m.px(PICKER_TOP),
             w,
             h: m.line_height() + 2.0 * m.px(PICKER_PAD),
         };
-        let rows = self.matches.len().clamp(1, PICKER_ROWS);
+        let rows = self.row_count().clamp(1, PICKER_ROWS) + self.header_rows();
         let list_top = field.y + field.h - 1.0;
         let list_h = (rows as f32 * Self::row_height(m) + 2.0 * m.px(MENU_PAD_Y))
             .min(height - list_top - margin)
@@ -1586,8 +1695,16 @@ impl Picker {
         if offset < 0.0 {
             return None;
         }
-        let index = self.scroll + (offset / Self::row_height(m)) as usize;
-        (index < self.matches.len() && index < self.scroll + PICKER_ROWS).then_some(index)
+        let row = (offset / Self::row_height(m)) as usize;
+        let row = row.checked_sub(self.header_rows())?;
+        if row >= PICKER_ROWS {
+            return None;
+        }
+        let column_w = self.column_width(m, list.w);
+        let column = ((x - list.x - m.px(PICKER_PAD)).max(0.0) / column_w) as usize;
+        let columns = self.column_lists();
+        let (_, list) = columns.get(column)?;
+        list.get(self.scroll + row).copied()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1631,29 +1748,57 @@ impl Picker {
                 color,
             );
         }
-        let shown = self.matches.iter().enumerate().skip(self.scroll);
-        for (row, (index, &item)) in shown.take(PICKER_ROWS).enumerate() {
-            let top = list_top + row as f32 * row_h;
-            if self.selected == Some(index) || self.hover == Some(index) {
-                canvas.fill_rect(x + 1, top as i32, w - 2, row_h as i32, theme.selection.0);
+        let column_w = self.column_width(m, list.w);
+        let headed = self.header_rows() as f32 * row_h;
+        let column_chars = if self.columns {
+            ((column_w / m.advance()) as usize).saturating_sub(1).max(1)
+        } else {
+            max_chars
+        };
+        for (column, (name, positions)) in self.column_lists().into_iter().enumerate() {
+            let left = list.x + pad + column as f32 * column_w;
+            if self.columns {
+                draw_chars(
+                    canvas,
+                    fonts.face(Face::Bold),
+                    m,
+                    &truncate(name, column_chars),
+                    left,
+                    list_top + m.px(MENU_PAD_Y),
+                    theme.dim.0,
+                );
             }
-            let label = truncate(&self.items[item].label, max_chars);
-            let text_top = top + m.px(MENU_PAD_Y);
-            let color = theme.text.0;
-            draw_chars(
-                canvas,
-                &mut fonts.regular,
-                m,
-                &label,
-                list.x + pad,
-                text_top,
-                color,
-            );
+            let shown = positions.iter().skip(self.scroll).take(PICKER_ROWS);
+            for (row, &index) in shown.enumerate() {
+                let item = self.matches[index];
+                let top = list_top + headed + row as f32 * row_h;
+                if self.selected == Some(index) || self.hover == Some(index) {
+                    let (sx, sw) = if self.columns {
+                        ((left - pad / 2.0) as i32, column_w as i32)
+                    } else {
+                        (x + 1, w - 2)
+                    };
+                    canvas.fill_rect(sx, top as i32, sw, row_h as i32, theme.selection.0);
+                }
+                let label = truncate(&self.items[item].label, column_chars);
+                let text_top = top + m.px(MENU_PAD_Y);
+                draw_chars(
+                    canvas,
+                    &mut fonts.regular,
+                    m,
+                    &label,
+                    left,
+                    text_top,
+                    theme.text.0,
+                );
+            }
         }
-        if self.matches.len() > PICKER_ROWS {
+        let rows = self.row_count();
+        if rows > PICKER_ROWS {
+            let list_top = list_top + headed;
             let track = PICKER_ROWS as f32 * row_h;
-            let thumb_h = (track * PICKER_ROWS as f32 / self.matches.len() as f32).max(m.px(8.0));
-            let max_scroll = (self.matches.len() - PICKER_ROWS) as f32;
+            let thumb_h = (track * PICKER_ROWS as f32 / rows as f32).max(m.px(8.0));
+            let max_scroll = (rows - PICKER_ROWS) as f32;
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
@@ -2621,6 +2766,63 @@ mod tests {
         assert!(menu.rect.x >= 0.0 && menu.rect.y >= 0.0);
     }
 
+    /// A picker in two columns: "a" with 3 entries, "b" with 12.
+    fn columns_picker() -> Picker {
+        let a = (0..3).map(|i| PickItem::plain(format!("a{i}")).in_group("a"));
+        let b = (0..12).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
+        Picker::new("", a.chain(b).collect(), true, "").in_columns()
+    }
+
+    #[test]
+    fn a_picker_in_columns_lists_each_group_under_its_name() {
+        let picker = columns_picker();
+        let columns = picker.column_lists();
+        let names: Vec<_> = columns.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(columns[0].1.len(), 3);
+        assert_eq!(picker.row_count(), 12, "the longest column");
+        assert_eq!(picker.row_of(4), 1, "b1 is on the second row");
+    }
+
+    #[test]
+    fn a_picker_in_columns_scrolls_them_all_and_hits_by_column() {
+        let m = metrics();
+        let (w, h) = (1000.0, 800.0);
+        let mut picker = columns_picker();
+        let (_, list) = picker.rects(w, h, &m);
+        let column_w = picker.column_width(&m, list.w);
+        let row_h = Picker::row_height(&m);
+        // The first entry row, under the names.
+        let y = list.y + m.px(MENU_PAD_Y) + row_h * 1.5;
+        let in_column = |c: f32| list.x + m.px(PICKER_PAD) + column_w * (c + 0.5);
+        let label = |p: &Picker, i: Option<usize>| i.and_then(|i| p.value_at(i));
+        let hit = |p: &Picker, c: f32| label(p, p.item_at(in_column(c), y, w, h, &m));
+        assert_eq!(hit(&picker, 0.0).as_deref(), Some("a0"));
+        assert_eq!(hit(&picker, 1.0).as_deref(), Some("b0"));
+        picker.scroll_by(2);
+        assert_eq!(hit(&picker, 1.0).as_deref(), Some("b2"), "scrolled");
+        assert_eq!(hit(&picker, 0.0).as_deref(), Some("a2"), "together");
+        picker.scroll_by(100);
+        assert_eq!(
+            hit(&picker, 1.0).as_deref(),
+            Some("b4"),
+            "to the longest's end"
+        );
+        assert_eq!(hit(&picker, 0.0), None, "the short column has run out");
+    }
+
+    #[test]
+    fn moving_down_a_picker_in_columns_keeps_the_selection_in_view() {
+        let mut picker = columns_picker().with_value("b11");
+        assert_eq!(picker.choice().as_deref(), Some("b11"));
+        assert!(picker.scroll + PICKER_ROWS > 11, "its row shown");
+        for _ in 0..14 {
+            picker.apply(EditCommand::Move(Motion::Up));
+        }
+        assert_eq!(picker.choice().as_deref(), Some("a0"));
+        assert_eq!(picker.scroll, 0);
+    }
+
     fn fonts_picker() -> Picker {
         let items = [
             "DejaVu Sans Mono",
@@ -2692,6 +2894,7 @@ mod tests {
         let items = vec![PickItem {
             label: "Rust".into(),
             value: "id-1".into(),
+            group: "",
         }];
         let mut picker = Picker::new("", items, true, "");
         picker.insert("rust");

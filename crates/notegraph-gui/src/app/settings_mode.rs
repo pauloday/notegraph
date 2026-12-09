@@ -119,6 +119,7 @@ impl App {
         let default = PickItem {
             label: font_default_label(name, &self.system_font),
             value: String::new(),
+            group: "",
         };
         let families = fonts::monospace_families().into_iter().map(PickItem::plain);
         let items = std::iter::once(default).chain(families).collect();
@@ -375,20 +376,37 @@ impl App {
     }
 }
 
-/// The list of map backgrounds, `current` selected: the textures and the
-/// plainest colors, or any color typed by name or code.
+/// The background picker's entries, in columns by kind: the textures of
+/// each category, then every color by name; `first` heads the color
+/// column.
+fn background_items(first: Option<PickItem>) -> Vec<PickItem> {
+    let mut items = Vec::new();
+    for category in Wallpaper::CATEGORY_ORDER {
+        if category == Wallpaper::COLOR_CATEGORY {
+            items.extend(first.clone().map(|item| item.in_group(category)));
+            let colors = Wallpaper::color_names();
+            items.extend(colors.map(|name| PickItem::plain(name).in_group(category)));
+            continue;
+        }
+        let textures = Wallpaper::ALL
+            .into_iter()
+            .filter(|w| w.category() == category);
+        items.extend(textures.map(|w| PickItem::plain(w.name()).in_group(category)));
+    }
+    items
+}
+
 /// The background picker for inside a group, whose `current` one is
 /// its own or, empty, the map's.
 pub(super) fn group_background_picker(current: &str) -> Picker {
     let same = PickItem {
         label: GROUP_SAME_AS_MAP.to_owned(),
         value: String::new(),
+        group: "",
     };
-    let items = std::iter::once(same)
-        .chain(Wallpaper::NAMES.iter().map(|n| PickItem::plain(*n)))
-        .collect();
     let hint = "choose the group's background, or type a color's name or #rrggbb";
-    Picker::new(hint, items, true, "")
+    Picker::new(hint, background_items(Some(same)), true, "")
+        .in_columns()
         .with_new_text("Enter uses")
         .with_value(current)
 }
@@ -396,13 +414,68 @@ pub(super) fn group_background_picker(current: &str) -> Picker {
 /// The group background picker's entry for the map's own background.
 pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
 
+/// The list of map backgrounds, `current` selected, in columns by kind:
+/// the textures, and every color by name; any color can also be typed by
+/// name or code.
 pub(super) fn background_picker(current: &str) -> Picker {
-    let items = Wallpaper::NAMES
-        .iter()
-        .map(|n| PickItem::plain(*n))
-        .collect();
     let hint = "choose a background, or type a color's name or #rrggbb";
-    Picker::new(hint, items, true, "")
+    Picker::new(hint, background_items(None), true, "")
+        .in_columns()
         .with_new_text("Enter uses")
         .with_value(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_background_picker_has_a_column_per_kind_and_every_color() {
+        let picker = background_picker("granite");
+        assert_eq!(picker.choice(), Some("granite".to_string()));
+        let names: Vec<_> = picker.column_names();
+        assert_eq!(names, Wallpaper::CATEGORY_ORDER);
+        let colors = picker.column(Wallpaper::COLOR_CATEGORY);
+        let all: Vec<_> = Wallpaper::color_names().collect();
+        assert_eq!(colors, all, "every color, by name");
+        let group = group_background_picker("");
+        let colors = group.column(Wallpaper::COLOR_CATEGORY);
+        assert_eq!(colors[0], GROUP_SAME_AS_MAP, "heads the color column");
+    }
+
+    /// Draws the background picker, then scrolled, as PPM images into
+    /// `$SWATCH_DIR`; run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn dump_background_picker() {
+        use crate::canvas::Canvas;
+        use crate::view::{Fonts, Metrics};
+        let Ok(dir) = std::env::var("SWATCH_DIR") else {
+            return;
+        };
+        let mut fonts = Fonts::load("", crate::view::FONT_SIZE).unwrap();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = notegraph_core::Theme::default();
+        let (w, h) = (1200usize, 500usize);
+        let mut picker = background_picker("starfield");
+        for (n, scroll) in [(1, 0), (2, 5)] {
+            picker.scroll_by(scroll);
+            let mut pixels = vec![theme.surface.0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            picker.draw(
+                &mut canvas,
+                &mut fonts,
+                &m,
+                &theme,
+                w as f32,
+                h as f32,
+                false,
+            );
+            let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for p in &pixels {
+                out.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/picker{n}.ppm"), out).unwrap();
+        }
+    }
 }
