@@ -441,7 +441,21 @@ impl GraphView {
                 chars as f32 * grid.advance() + 2.0 * pad,
                 grid.line_height() + 2.0 * pad,
             );
-            let (r, edge) = place_tag(&rect, size, 2.0 * pad, &taken);
+            // In the group overview the label is an editable area centred
+            // in the block, not a tag on an edge.
+            let (r, edge) = if self.stage() == Stage::GroupOverview {
+                (
+                    Rect {
+                        x: rect.x + (rect.w - size.0) / 2.0,
+                        y: rect.y + (rect.h - size.1) / 2.0,
+                        w: size.0,
+                        h: size.1,
+                    },
+                    BoxEdge::Top,
+                )
+            } else {
+                place_tag(&rect, size, 2.0 * pad, &taken)
+            };
             taken.push(r);
             tags.push(GroupTag {
                 group: id,
@@ -462,10 +476,6 @@ impl GraphView {
         x: f32,
         y: f32,
     ) -> Option<(NodeId, usize)> {
-        // In the group overview the label is in the block, not an edge tag.
-        if self.stage() == Stage::GroupOverview {
-            return None;
-        }
         let tag = self
             .group_tags(scene, editing)
             .into_iter()
@@ -1327,24 +1337,10 @@ impl GraphView {
                 .map_or(theme.border.0, |c| c.0);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             if group_overview {
-                // The group overview shows groups as blocks, their name
-                // in the middle.
+                // The group overview shows groups as filled blocks; their
+                // name is the editable label centred in the block (drawn
+                // with the other group tags, at full size).
                 canvas.fill_rect(x, y, w, h, color);
-                let label = group.and_then(|g| g.label.as_deref()).unwrap_or("");
-                if !label.is_empty() {
-                    let lw = label.chars().count() as f32 * tm.advance();
-                    let lx = rect.x + (rect.w - lw) / 2.0;
-                    let ly = rect.y + (rect.h - tm.line_height()) / 2.0;
-                    draw_chars(
-                        canvas,
-                        &mut fonts.regular,
-                        &tm,
-                        label,
-                        lx,
-                        ly,
-                        theme.background.0,
-                    );
-                }
             }
             canvas.stroke_rect(x, y, w, h, bw as i32, color);
         }
@@ -1503,9 +1499,6 @@ impl GraphView {
         scene: &Scene,
         editing: &Editing,
     ) {
-        if self.stage() == Stage::GroupOverview {
-            return;
-        }
         let (m, theme) = (scene.metrics, scene.theme);
         let bw = frame_width(m);
         let window = Rect {

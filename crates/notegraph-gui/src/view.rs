@@ -4420,6 +4420,7 @@ mod tests {
         // A group round the root's and the child's cells.
         let cells = grid::cells(&doc);
         let (group_id, _) = grid::add_group(&mut doc, cells[&root], cells[&child]);
+        doc.set_group_label(&group_id, Some("Plan".into()));
         let ws = workspace(&doc, &root);
         let m = test_metrics();
         let theme = Theme::default();
@@ -4446,6 +4447,20 @@ mod tests {
                 col: group.from.col + 1,
                 row: group.from.row,
             })
+        );
+        // The group's label is an editable tag centred in its block, not
+        // on an edge.
+        let tags = view.group_tags(&scene, None);
+        assert_eq!(tags.len(), 1);
+        let (_, grect) = view.groups(&scene)[0];
+        let tag = &tags[0];
+        assert!((tag.rect.x + tag.rect.w / 2.0 - (grect.x + grect.w / 2.0)).abs() < 1.0);
+        assert!((tag.rect.y + tag.rect.h / 2.0 - (grect.y + grect.h / 2.0)).abs() < 1.0);
+        assert_eq!(tag.text, "Plan");
+        // Clicking it starts editing the label.
+        assert_eq!(
+            view.group_tag_at(&scene, None, tag.rect.x + 1.0, tag.rect.y + 1.0),
+            Some((group_id.clone(), 0))
         );
         // In the plain overview, every note is still drawn.
         view.zoom = OVERVIEW_ZOOM * 0.8;
