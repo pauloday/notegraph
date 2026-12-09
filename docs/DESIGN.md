@@ -750,7 +750,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
     return to full size when the view closes. Below the *group overview
-    zoom*, 30%, the map is a *group overview*: groups become blocks,
+    zoom*, 15%, the map is a *group overview*: groups become blocks,
     filled in their color with their name centred in the middle, and
     only notes outside every group are shown, as in the overview.
     Dragging a block rearranges it: on release the group and every note

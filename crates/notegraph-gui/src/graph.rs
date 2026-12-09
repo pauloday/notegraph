@@ -75,7 +75,7 @@ pub const OVERVIEW_ZOOM: f32 = 0.5;
 /// The zoom below which the map is the group overview: groups become
 /// blocks, dragged to be rearranged, and only notes outside every group
 /// are shown, as in the overview.
-pub const GROUP_OVERVIEW_ZOOM: f32 = 0.3;
+pub const GROUP_OVERVIEW_ZOOM: f32 = 0.15;
 
 /// How much larger than with the canvas the overview draws its text.
 const OVERVIEW_EMPHASIS: f32 = 1.25;
@@ -462,6 +462,10 @@ impl GraphView {
         x: f32,
         y: f32,
     ) -> Option<(NodeId, usize)> {
+        // In the group overview the label is in the block, not an edge tag.
+        if self.stage() == Stage::GroupOverview {
+            return None;
+        }
         let tag = self
             .group_tags(scene, editing)
             .into_iter()
@@ -1352,9 +1356,23 @@ impl GraphView {
                 let at_target = |cell: Cell| Some(cell) == target;
                 self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
             } else if let Some((group, offset)) = editing.moving_group {
+                // Every cell the group's block would cover at its drop.
                 let target = self.drop_group_cell(scene, group, offset);
-                let at_target = |cell: Cell| Some(cell) == target;
-                self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
+                let span = target.and_then(|t| {
+                    scene
+                        .document
+                        .group(group)
+                        .map(|g| (t, g.to.col - g.from.col, g.to.row - g.from.row))
+                });
+                let inside = |cell: Cell| {
+                    span.is_some_and(|(t, w, h)| {
+                        cell.col >= t.col
+                            && cell.col <= t.col + w
+                            && cell.row >= t.row
+                            && cell.row <= t.row + h
+                    })
+                };
+                self.draw_grid(canvas, scene, &nodes, (&inside, false), &window);
             } else if editing.grouping.is_some() {
                 let inside = |cell: Cell| within(grouped, cell);
                 self.draw_grid(canvas, scene, &nodes, (&inside, true), &window);
@@ -1477,6 +1495,7 @@ impl GraphView {
     }
 
     /// Groups' labels, last, at full size whatever the zoom, over all.
+    /// In the group overview the label is centred in the block instead.
     fn draw_group_tags(
         &self,
         canvas: &mut Canvas,
@@ -1484,6 +1503,9 @@ impl GraphView {
         scene: &Scene,
         editing: &Editing,
     ) {
+        if self.stage() == Stage::GroupOverview {
+            return;
+        }
         let (m, theme) = (scene.metrics, scene.theme);
         let bw = frame_width(m);
         let window = Rect {
@@ -1716,12 +1738,13 @@ fn node_units(scene: &Scene) -> i64 {
     ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
-/// The smallest zoom: the overview's start, scaled down until text is
-/// [`MIN_FONT_SIZE`].
+/// The smallest zoom. The group overview hides most notes' text, so it
+/// may go half again below its threshold even where the overview's text
+/// would be under [`MIN_FONT_SIZE`].
 pub fn min_zoom(scene: &Scene) -> f32 {
     let m = scene.metrics;
-    let largest = m.font_px() * GROUP_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
-    GROUP_OVERVIEW_ZOOM * (m.px(MIN_FONT_SIZE) / largest).min(1.0)
+    let at_group_overview = m.font_px() * GROUP_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
+    GROUP_OVERVIEW_ZOOM * 0.5 * (m.px(MIN_FONT_SIZE) / at_group_overview).min(1.0)
 }
 
 /// Each shown paragraph of a note laid out in `area` (its title left

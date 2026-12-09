@@ -59,7 +59,7 @@ file, created if missing), by default
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Zoomed out past 30%, a group overview:
+  file keeps the arrangement). Zoomed out past 15%, a group overview:
   each group is a block, filled in its color with its name in the middle,
   draggable to rearrange (its notes move with it); notes outside every
   group are shown as in the overview and can be moved. Right-click there and choose +Group, then

@@ -3653,10 +3653,12 @@ mod tests {
         assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
-        // Further out the text shrinks with the canvas, down to 4px.
+        // Further out, into the group overview, capped at half its
+        // threshold: there most notes' text is hidden, so the 4px floor
+        // does not bind.
         view.zoom_at(&scene, 0.01, (0.0, 0.0));
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
-        assert_eq!(view.text_scale(&scene), 4.0 / m.font_px());
+        assert_eq!(view.stage(), Stage::GroupOverview);
         let tiny = view.nodes(&scene);
         assert!(tiny[0].rect.w < overview[0].rect.w);
         assert_eq!(tiny[0].text.lines[0].rows, words, "same title");
