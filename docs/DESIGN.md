@@ -94,8 +94,6 @@ prompt, verbatim). This document summarizes the design derived from it.
     most-recently-opened and most-recently-edited order. The saved lists
     keep at most the 10 most recent ids and are written on a single line
     each, so the volatile recency lists diff as one line.
-  - top-level `color`: this canvas file's own color, a canvas preset; it
-    is the canvas's border in the canvas overview, never its background.
   - top-level `canvases`: `{"id", "file"}` entries linking other canvas
     files (paths relative to this file's), shown as boxes in the canvas
     overview.
@@ -777,16 +775,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     filled in their color with their name on the upper left edge of the
     block, outside it, and
     only notes outside every group are shown, as in the overview.
-    Below the *canvas overview zoom*, 5%, the map is the *canvas
-    overview*: this file and every canvas linked in its `canvases`
-    array as boxes seamless in a row — each filled with its own
-    background pattern, framed in a triple-thick border in its own
-    `color` (the border between two boxes is both theirs, up to six
-    times the frame width, separating the files), its file name in a
-    centred text box like a group's label. Each box is as wide and tall
-    as that canvas's notes laid out on the overview's grid, at least
-    enough for its file name; the notes themselves are not drawn. The
-    map's "Add canvas…" menu makes a new canvas file, links
+    Below the *canvas overview zoom*, 10%, the map is the *canvas
+    overview*; a file without groups skips the group overview and goes
+    there below 15% instead. This file and every canvas linked in its
+    `canvases` array are boxes seamless in a row — each filled with its
+    own background pattern, framed in a triple-thick border (the border
+    between two boxes is both theirs, up to six times the frame width,
+    separating the files), its file name in an overview-note-sized title
+    box centred in it. Each box is five snap-grid squares clear of that
+    canvas's notes, at least large enough for its file name; the notes
+    themselves are not drawn. The map's "Add canvas…" menu makes a new
+    canvas file, links
     it, and zooms out to here; right-clicking a canvas's box offers its
     color rows (only there — the color is the border, not the
     background). Dragging a note into another canvas's box moves it:

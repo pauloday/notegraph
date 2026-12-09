@@ -51,9 +51,6 @@ pub enum MenuAction {
     NewCanvas,
     /// Make a new canvas file at a chosen path and link it to this one.
     AddCanvas,
-    /// Give the canvas the menu was opened on a canvas preset color, `1`
-    /// to `6`, or none; only in the canvas overview, for its border.
-    CanvasColor(Option<u8>),
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -327,8 +324,6 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
-    /// A canvas box the menu was opened on, in the canvas overview.
-    pub canvas: Option<Option<String>>,
 }
 
 impl ColorChoices {
@@ -343,9 +338,6 @@ impl ColorChoices {
         }
         if let Some(color) = &self.group {
             rows.push(color_row(color.as_deref(), MenuAction::GroupColor));
-        }
-        if let Some(color) = &self.canvas {
-            rows.push(color_row(color.as_deref(), MenuAction::CanvasColor));
         }
         rows
     }
@@ -994,9 +986,6 @@ impl Menu {
         }
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
-        }
-        if let Some(color) = &colors.canvas {
-            first.push(color_row(color.as_deref(), MenuAction::CanvasColor));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
@@ -2158,6 +2147,7 @@ mod tests {
                 MenuAction::NewFileNote,
                 MenuAction::Background,
                 MenuAction::NewCanvas,
+                MenuAction::AddCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -2259,7 +2249,7 @@ mod tests {
         menu.move_items(-1, true);
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         // The pointer takes over once it moves, not before.
-        let x = menu.rect.x + 20.0;
+        let x = menu.rect.x + 1.0;
         let y = entry_y(&menu, 0, &m);
         assert!(!menu.point(x, y, &m), "where it was when the menu opened");
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
@@ -2448,7 +2438,7 @@ mod tests {
         let new_note = row_of(MenuAction::NewNote).unwrap();
         assert_eq!(new_note.len(), 1);
         assert_eq!(new_note[0].hint, "Ctrl+N");
-        assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 8);
+        assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 7);
         // Centred at the top, with a line to type into first.
         assert_eq!(palette.rect.y, m.px(PICKER_TOP));
         assert!((palette.rect.x + palette.rect.w / 2.0 - 400.0).abs() <= 1.0);
@@ -2599,7 +2589,6 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
-            canvas: None,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);

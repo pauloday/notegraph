@@ -281,7 +281,6 @@ pub struct App {
     /// (`""` for the open file).
     drag_canvas: Option<NodeId>,
     /// The canvas box the map menu was opened on, in the canvas overview.
-    menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
     /// The input files of log notes, created and watched.
@@ -381,7 +380,6 @@ impl App {
                 .unwrap_or_default(),
             others: Vec::new(),
             drag_canvas: None,
-            menu_canvas: None,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -1043,7 +1041,7 @@ impl App {
         else {
             return;
         };
-        if view.stage() == Stage::CanvasOverview {
+        if view.stage_in(&self.scene()) == Stage::CanvasOverview {
             // Groups cannot bridge canvases: a group dropped across two
             // is put back where it was.
             self.drag = None;
@@ -1075,7 +1073,7 @@ impl App {
             return;
         };
         let mut view = view.clone();
-        if view.stage() == Stage::CanvasOverview {
+        if view.stage_in(&self.scene()) == Stage::CanvasOverview {
             // Drop into the canvas box under the pointer: another canvas
             // and the note moves files; the same one and it stays.
             let (x, y) = self.pointer_xy();
@@ -1642,7 +1640,8 @@ impl App {
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
         if self.grouping.is_some() {
-            self.grouping = (view.stage() == Stage::Overview).then_some(Some((x, y)));
+            self.grouping =
+                (view.stage_in(&self.scene()) == Stage::Overview).then_some(Some((x, y)));
             return;
         }
         // Groups' labels are over everything: a click edits one.
@@ -1733,7 +1732,7 @@ impl App {
                 self.map_group = None;
                 self.leave_label();
                 self.drag = Some(Target::Pan(x, y));
-                if view.stage() == Stage::GroupOverview {
+                if view.stage_in(&self.scene()) == Stage::GroupOverview {
                     // In the group overview, dragging a group's block
                     // rearranges it.
                     if let Some(id) = view.group_at(&self.scene(), x, y) {
@@ -1741,7 +1740,7 @@ impl App {
                         self.drag = Some(Target::MoveGroup(x, y));
                     }
                 }
-                if view.stage() == Stage::CanvasOverview {
+                if view.stage_in(&self.scene()) == Stage::CanvasOverview {
                     // In the canvas overview, dragging any canvas's note
                     // moves it, ready to drop into another canvas.
                     if let Some((canvas, page)) = view.canvas_note_at(&self.scene(), x, y) {

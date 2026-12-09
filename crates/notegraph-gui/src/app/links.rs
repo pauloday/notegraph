@@ -80,7 +80,6 @@ impl App {
             link: link
                 .and_then(|id| document.link(id))
                 .map(|l| l.color.clone()),
-            canvas: None,
         }
     }
 
@@ -102,23 +101,6 @@ impl App {
         } else {
             return;
         }
-        self.changed(now);
-    }
-
-    /// Gives the canvas the menu was opened on in the canvas overview
-    /// canvas preset color `preset`, or none, and saves its file.
-    fn recolor_canvas(&mut self, preset: Option<u8>, now: Instant) {
-        let Some(id) = self.menu_canvas.clone() else {
-            return;
-        };
-        let dir = self.dialog_dir();
-        let Some(loaded) = self.others.iter_mut().find(|c| c.id == id) else {
-            return;
-        };
-        loaded.canvas.color = preset.map(|n| n.to_string());
-        let path = dir.join(&loaded.file);
-        let canvas = loaded.canvas.clone();
-        let _ = crate::storage::save(&path, &canvas);
         self.changed(now);
     }
 
@@ -158,21 +140,7 @@ impl App {
         // The group there, the note's or label's or the background's.
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
-        // In the canvas overview, a right click on a canvas's box offers
-        // to recolor that canvas's border.
-        self.menu_canvas = (view.stage() == crate::graph::Stage::CanvasOverview)
-            .then(|| view.canvas_at(&self.scene(), x, y))
-            .flatten();
-        let mut colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
-        colors.canvas = self.menu_canvas.as_ref().and_then(|id| {
-            self.others
-                .iter()
-                .find(|c| c.id == *id)
-                .map(|c| c.canvas.color.clone())
-        });
-        if self.menu_canvas.is_some() {
-            self.menu_group = None;
-        }
+        let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
         let (width, height) = self.window_size();
         let title = page
             .as_ref()
@@ -410,7 +378,6 @@ impl App {
             MenuAction::Open => self.choose_file(),
             MenuAction::NewCanvas => self.choose_new_canvas(),
             MenuAction::AddCanvas => self.choose_add_canvas(),
-            MenuAction::CanvasColor(preset) => self.recolor_canvas(preset, now),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),
@@ -456,7 +423,7 @@ impl App {
             .filter(|id| Some(id) != except)
             .filter_map(|id| {
                 let page = self.file.document.page(&id)?;
-                let title = page.shown_title();
+                let title = self.file.document.shown_title(page);
                 let label = match title.trim() {
                     "" => "Untitled",
                     title => title,

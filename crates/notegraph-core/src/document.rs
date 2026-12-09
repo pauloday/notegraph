@@ -132,6 +132,45 @@ impl Document {
         &self.pages
     }
 
+    /// The input files of every log or file note, for choosing a title
+    /// that tells same-named files apart.
+    pub fn input_paths(&self) -> Vec<&str> {
+        self.pages
+            .iter()
+            .filter_map(|p| p.log())
+            .map(|log| log.input.trim())
+            .filter(|input| !input.is_empty())
+            .collect()
+    }
+
+    /// What an untitled log or file note goes by, choosing as much of its
+    /// path as tells it apart from the other log and file notes: `log: `
+    /// and the path, or just the path.
+    pub fn title_hint<'a>(&'a self, page: &'a Page) -> Option<String> {
+        let Some(log) = page.log().filter(|_| page.title().trim().is_empty()) else {
+            return None;
+        };
+        let input = log.input.trim().trim_end_matches('/');
+        if input.is_empty() {
+            return None;
+        }
+        let paths = self.input_paths();
+        let name = crate::log::display_path(input, &paths);
+        Some(match log.kind {
+            crate::log::Kind::Log => format!("log: {name}"),
+            crate::log::Kind::File => name,
+        })
+    }
+
+    /// `page`'s title, or its [`Self::title_hint`] when it is an untitled
+    /// log or file note.
+    pub fn shown_title<'a>(&'a self, page: &'a Page) -> std::borrow::Cow<'a, str> {
+        match self.title_hint(page) {
+            Some(hint) => hint.into(),
+            None => page.title().into(),
+        }
+    }
+
     pub fn page(&self, id: &NodeId) -> Option<&Page> {
         self.pages.iter().find(|p| p.id() == id)
     }
@@ -588,5 +627,22 @@ mod tests {
         assert!(saved.page(&empty).is_none());
         assert!(saved.links().is_empty());
         assert_eq!(doc.pages().len(), 3, "the original is untouched");
+    }
+    #[test]
+    fn untitled_log_and_file_titles_disambiguate_shared_file_names() {
+        let mut doc = Document::new();
+        let a = doc.create_log_page();
+        let b = doc.create_log_page();
+        let c = doc.create_file_page();
+        for (id, input) in [
+            (&a, "./one/build.log"),
+            (&b, "./two/build.log"),
+            (&c, "./one/todo.md"),
+        ] {
+            doc.page_mut(id).unwrap().set_log_input((*input).into());
+        }
+        assert_eq!(doc.shown_title(doc.page(&a).unwrap()), "log: one/build.log");
+        assert_eq!(doc.shown_title(doc.page(&b).unwrap()), "log: two/build.log");
+        assert_eq!(doc.shown_title(doc.page(&c).unwrap()), "todo.md");
     }
 }

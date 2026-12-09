@@ -3,8 +3,6 @@
 //! and groups can be dragged from one canvas into another.
 //!
 //! The file format additions, all optional:
-//! - top-level `"color"`: this canvas's color, shown as its border in the
-//!   canvas overview;
 //! - top-level `"canvases"`: `{"id": ..., "file": ...}` entries, the linked
 //!   canvas files (paths relative to this file);
 //! - top-level `"link_edges"`: links that bridge two canvases, as
@@ -97,14 +95,13 @@ impl LinkEdge {
     }
 }
 
-/// Parses the top-level `canvases`, `link_edges` and `color` a JSON Canvas
-/// file may carry; returns them and leaves the rest of the object alone.
+/// Parses the top-level `canvases` and `link_edges` a JSON Canvas file may
+/// carry, discarding a `color` if an older file had one, and leaves the
+/// rest of the object alone.
 pub fn take_multicanvas(
     top: &mut serde_json::Map<String, Value>,
-) -> (Option<String>, Vec<CanvasLink>, Vec<LinkEdge>) {
-    let color = top
-        .remove("color")
-        .and_then(|c| c.as_str().map(str::to_owned));
+) -> (Vec<CanvasLink>, Vec<LinkEdge>) {
+    top.remove("color");
     let canvases = match top.remove("canvases") {
         Some(Value::Array(list)) => list.iter().filter_map(CanvasLink::from_value).collect(),
         _ => Vec::new(),
@@ -113,19 +110,15 @@ pub fn take_multicanvas(
         Some(Value::Array(list)) => list.iter().filter_map(LinkEdge::from_value).collect(),
         _ => Vec::new(),
     };
-    (color, canvases, link_edges)
+    (canvases, link_edges)
 }
 
 /// Writes the multicanvas fields back into the top-level object.
 pub fn put_multicanvas(
     top: &mut serde_json::Map<String, Value>,
-    color: &Option<String>,
     canvases: &[CanvasLink],
     link_edges: &[LinkEdge],
 ) {
-    if let Some(color) = color {
-        top.insert("color".into(), json!(color));
-    }
     if !canvases.is_empty() {
         top.insert(
             "canvases".into(),
@@ -155,20 +148,27 @@ pub fn move_note_between(
     let Some(page_data) = src.document.page(page).cloned() else {
         return None;
     };
-    let links: Vec<(String, crate::document::End, usize)> = src
+    let links: Vec<(String, crate::document::End, usize, usize)> = src
         .document
         .links()
         .iter()
         .filter(|l| l.ends.iter().any(|e| e.page == *page))
         .map(|l| {
+            let moved = l
+                .ends
+                .iter()
+                .find(|e| e.page == *page)
+                .cloned()
+                .unwrap_or_else(|| l.ends[0].clone());
             let other = l
                 .ends
                 .iter()
                 .find(|e| e.page != *page)
                 .cloned()
                 .unwrap_or_else(|| l.ends[0].clone());
-            let line = src.document.line_of(&other).unwrap_or(0);
-            (l.label.clone(), other, line)
+            let moved_line = src.document.line_of(&moved).unwrap_or(0);
+            let other_line = src.document.line_of(&other).unwrap_or(0);
+            (l.label.clone(), other, moved_line, other_line)
         })
         .collect();
     let extra = src.extra_page_fields.remove(page);
@@ -178,13 +178,13 @@ pub fn move_note_between(
     }
     dst.document.add_page(page_data);
     let mut made = Vec::new();
-    for (label, other, other_line) in links {
+    for (label, other, moved_line, other_line) in links {
         let edge = LinkEdge {
             id: format!("x{}", NodeId::generate().as_str()),
             from: LinkEnd {
                 canvas: dst_canvas.to_owned(),
                 note: page.clone(),
-                line: 0,
+                line: moved_line,
             },
             to: LinkEnd {
                 canvas: src_canvas.to_owned(),
@@ -242,7 +242,6 @@ mod tests {
     #[test]
     fn multicanvas_fields_round_trip_through_json() {
         let (mut canvas, ..) = canvas_with_note();
-        canvas.color = Some("3".into());
         canvas.canvases = vec![CanvasLink {
             id: NodeId::from("abc123"),
             file: "other.canvas".into(),
@@ -263,7 +262,6 @@ mod tests {
         }];
         let json = canvas.to_json();
         let loaded = Canvas::from_json(&json).unwrap();
-        assert_eq!(loaded.color.as_deref(), Some("3"));
         assert_eq!(loaded.canvases, canvas.canvases);
         assert_eq!(loaded.link_edges, canvas.link_edges);
     }

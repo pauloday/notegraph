@@ -839,9 +839,15 @@ pub const OVERVIEW_TITLE_SIZES: [f32; 7] = [4.0, 3.2, 2.5, 2.0, 1.6, 1.25, 1.0];
 /// largest of [`OVERVIEW_TITLE_SIZES`] whose words each fit on a row of
 /// `columns` and whose rows all fit in `height`; at the smallest, as many
 /// rows as fit, cut with a `…`.
-pub fn overview_title_layout(page: &Page, columns: usize, height: f32, m: &Metrics) -> TextLayout {
-    if let Some(stand_in) = hint_page(page) {
-        return overview_title_layout(&stand_in, columns, height, m);
+pub fn overview_title_layout(
+    document: &Document,
+    page: &Page,
+    columns: usize,
+    height: f32,
+    m: &Metrics,
+) -> TextLayout {
+    if let Some(stand_in) = hint_page(document, page) {
+        return overview_title_layout(document, &stand_in, columns, height, m);
     }
     // Words, after the title's `# `, are never broken while a smaller
     // size would keep them whole.
@@ -2695,7 +2701,7 @@ pub(crate) fn draw_page(
     // nothing but the cursor.
     // An untitled log or file note shows what it goes by as a dim italic
     // hint in its empty title.
-    let hint = page.title_hint();
+    let hint = scene.document.title_hint(page);
     let show_prefix = !page.title().is_empty() || page.buffer().line_count() > 1 || hint.is_some();
     if show_prefix {
         let title = &area.layout.lines[0];
@@ -2757,8 +2763,8 @@ pub(crate) fn draw_page(
 /// For an untitled log or file note, a page titled with its
 /// [`Page::title_hint`] alone, which the overview lays out and draws (see
 /// [`draw_hint_page`]) in its place.
-pub(crate) fn hint_page(page: &Page) -> Option<Page> {
-    let hint = page.title_hint()?;
+pub(crate) fn hint_page(document: &Document, page: &Page) -> Option<Page> {
+    let hint = document.title_hint(page)?;
     Some(Page::from_parts(page.id().clone(), hint, Vec::new()))
 }
 
@@ -3484,15 +3490,16 @@ mod tests {
         // with the title's `# `.
         let word = "enhancements";
         let page = Page::from_parts(NodeId::from("a"), word.into(), Vec::new());
+        let document = Document::new();
         let columns = 30;
-        let text = overview_title_layout(&page, columns, 1000.0, &m);
+        let text = overview_title_layout(&document, &page, columns, 1000.0, &m);
         assert_eq!(text.lines[0].rows.len(), 1, "never broken mid-word");
         let mut log = Page::new_log(NodeId::from("l"), String::new());
         log.set_log_input("./Cargo.toml".into());
-        let stand_in = hint_page(&log).unwrap();
+        let stand_in = hint_page(&document, &log).unwrap();
         assert_eq!(stand_in.title(), "log: Cargo.toml");
         assert_eq!(stand_in.buffer().line_count(), 1, "the title alone");
-        let text = overview_title_layout(&log, columns, 1000.0, &m);
+        let text = overview_title_layout(&document, &log, columns, 1000.0, &m);
         assert_eq!(text.lines.len(), 1);
         assert!(text.lines[0].rows.len() > 1, "wrapped like a title");
     }
@@ -5458,6 +5465,41 @@ mod tests {
     }
 
     #[test]
+    fn files_without_groups_go_straight_to_the_canvas_overview() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::GroupOverview);
+        assert_eq!(view.stage_in(&scene), Stage::CanvasOverview);
+    }
+
+    #[test]
+    fn empty_linked_canvases_still_show_a_box() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let other = notegraph_core::jsoncanvas::Canvas::default();
+        let others = [crate::graph::LoadedCanvas {
+            id: NodeId::from("empty"),
+            file: "empty.canvas".into(),
+            canvas: other,
+        }];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        let boxes = view.canvas_boxes(&scene);
+        assert_eq!(boxes.len(), 2);
+        assert!(boxes[1].1.w > 0.0 && boxes[1].1.h > 0.0, "{:?}", boxes[1].1);
+    }
+    #[test]
     fn the_canvas_overview_shows_each_linked_canvas_as_a_box_seamless_next_to_this_one() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
@@ -5492,6 +5534,7 @@ mod tests {
         };
         let mut view = GraphView::new(&scene);
         view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        view.origin = (0.0, 0.0);
         assert_eq!(view.stage(), Stage::CanvasOverview);
         let boxes = view.canvas_boxes(&scene);
         assert_eq!(boxes.len(), 2, "this file and the linked one");
@@ -5528,6 +5571,38 @@ mod tests {
             view.canvas_at(&scene, boxes[0].1.x + 1.0, boxes[0].1.y + 1.0)
                 .map(|id| id.as_str().to_owned()),
             Some(String::new())
+        );
+        // A note's draggable hit area sits where the canvas layout puts
+        // it, inside the box's margins.
+        let nodes = view.nodes(&scene);
+        let min_x = nodes.iter().map(|n| n.rect.x).fold(f32::INFINITY, f32::min);
+        let max_right = nodes
+            .iter()
+            .map(|n| n.rect.right())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_y = nodes.iter().map(|n| n.rect.y).fold(f32::INFINITY, f32::min);
+        let max_bottom = nodes
+            .iter()
+            .map(|n| n.rect.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let margin_x = (boxes[0].1.w - (max_right - min_x)) / 2.0;
+        let margin_y = (boxes[0].1.h - (max_bottom - min_y)) / 2.0;
+        let first = nodes
+            .iter()
+            .min_by(|a, b| {
+                (a.rect.y, a.rect.x)
+                    .partial_cmp(&(b.rect.y, b.rect.x))
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(
+            view.canvas_note_at(
+                &scene,
+                boxes[0].1.x + margin_x + first.rect.x + first.rect.w / 2.0,
+                boxes[0].1.y + margin_y + first.rect.y + first.rect.h / 2.0,
+            )
+            .is_some(),
+            "a note is draggable from its place in the canvas box"
         );
     }
 

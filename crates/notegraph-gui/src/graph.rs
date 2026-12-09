@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::log::display_path;
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
@@ -80,7 +81,7 @@ pub const GROUP_OVERVIEW_ZOOM: f32 = 0.15;
 /// The zoom below which the map is the canvas overview: every canvas
 /// file linked to this one as a box, seamless next to each other, each
 /// with its own background.
-pub const CANVAS_OVERVIEW_ZOOM: f32 = 0.05;
+pub const CANVAS_OVERVIEW_ZOOM: f32 = 0.1;
 
 /// How much larger than with the canvas the overview draws its text.
 const OVERVIEW_EMPHASIS: f32 = 1.25;
@@ -460,7 +461,7 @@ impl GraphView {
             // In the group overview the label is an editable area on the
             // upper left edge of the block, outside it, not a tag on an
             // edge or centred in it.
-            let (r, edge) = if self.stage() == Stage::GroupOverview {
+            let (r, edge) = if self.stage_in(scene) == Stage::GroupOverview {
                 (
                     Rect {
                         x: rect.x,
@@ -693,13 +694,25 @@ impl GraphView {
         let scale = unit(scene.metrics) * self.zoom;
         let width = node_units(scene);
         let slot = overview_slot(scene);
-        let mut boxes = Vec::with_capacity(scene.canvases.len() + 1);
+        let note_size = (
+            width as f32 * unit(scene.metrics) * self.zoom,
+            slot as f32 * scale,
+        );
+
+        let mut items = vec![(NodeId::from(""), scene.current_file, scene.document)];
+        for loaded in scene.canvases {
+            items.push((
+                loaded.id.clone(),
+                loaded.file.as_str(),
+                &loaded.canvas.document,
+            ));
+        }
+        let mut boxes = Vec::with_capacity(items.len());
         let mut x = self.origin.0.round();
-        let mut push = |id: NodeId, name: &str, document: &Document| {
-            let (label_w, label_h) = Self::canvas_label_size(scene, name);
+        for (id, _path, document) in items {
             let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
-            let w = ((bounds_w as f32).max(label_w / scale) * scale).round();
-            let h = ((bounds_h as f32).max(label_h / scale) * scale).round();
+            let w = (bounds_w as f32 * scale).max(note_size.0).round();
+            let h = (bounds_h as f32 * scale).max(note_size.1).round();
             boxes.push((
                 id,
                 Rect {
@@ -710,24 +723,8 @@ impl GraphView {
                 },
             ));
             x += w;
-        };
-        push(NodeId::from(""), scene.current_file, scene.document);
-        for loaded in scene.canvases {
-            push(loaded.id.clone(), &loaded.file, &loaded.canvas.document);
         }
         boxes
-    }
-
-    /// The full-size text box a canvas's file name is drawn in, in
-    /// logical pixels: its size is the smallest a canvas box may be.
-    fn canvas_label_size(scene: &Scene, name: &str) -> (f32, f32) {
-        let m = scene.metrics;
-        let grid = m.info_grid();
-        let pad = m.px(MAP_LABEL_PAD);
-        (
-            name.chars().count() as f32 * grid.advance() + 2.0 * pad,
-            grid.line_height() + 2.0 * pad,
-        )
     }
 
     /// The canvas box holding (`x`, `y`), if any: its link id (`""` for
@@ -766,8 +763,10 @@ impl GraphView {
         None
     }
 
-    /// Where a canvas's note is drawn inside its box in the canvas
-    /// overview: a grid of equal cells filling the box.
+    /// Where a canvas's note would be drawn inside its box in the canvas
+    /// overview, were notes drawn: its place on the canvas's real
+    /// overview grid, inside the box's five-cell margins. This is the
+    /// hit area used to drag a note between canvases.
     fn canvas_node(&self, scene: &Scene, canvas_id: &NodeId, page: &NodeId, area: &Rect) -> Node {
         let doc = if canvas_id.as_str().is_empty() {
             scene.document
@@ -780,27 +779,29 @@ impl GraphView {
                 .canvas
                 .document
         };
+        let width = node_units(scene);
+        let slot = overview_slot(scene);
         let cells = grid::cells(doc);
-        let cell = cells
+        let places = table_layout(&cells, width, |_| slot);
+        let place = places
             .get(page)
             .copied()
-            .unwrap_or(grid::Cell { col: 0, row: 0 });
-        let n = doc.pages().len().max(1);
-        let cols = (n as f32).sqrt().ceil().max(1.0) as i64;
-        let (cw, ch) = (
-            area.w / cols as f32,
-            area.h / (n as f32 / cols as f32).ceil().max(1.0),
-        );
-        let col = cell.col.rem_euclid(cols);
-        let row = cell.row;
-        let _ = n;
+            .unwrap_or(notegraph_core::jsoncanvas::Rect {
+                x: 0,
+                y: 0,
+                width,
+                height: slot,
+            });
+        let scale = unit(scene.metrics) * self.zoom;
+        let margin_x = 5.0 * (width + COLUMN_GAP) as f32 * scale;
+        let margin_y = 5.0 * (slot + ROW_GAP) as f32 * scale;
         Node {
             page: page.clone(),
             rect: Rect {
-                x: area.x + col as f32 * cw,
-                y: area.y + row as f32 * ch,
-                w: cw,
-                h: ch,
+                x: area.x + margin_x + place.x as f32 * scale,
+                y: area.y + margin_y + place.y as f32 * scale,
+                w: width as f32 * scale,
+                h: slot as f32 * scale,
             },
             text: TextLayout {
                 lines: Vec::new(),
@@ -812,9 +813,10 @@ impl GraphView {
     }
 
     /// The canvas overview: each canvas as a box with its own background
-    /// pattern, a triple-thick border in its color separating it from its
-    /// neighbours, and its file name centred in it. Notes are not drawn:
-    /// the box stands for the whole canvas.
+    /// pattern and a triple-thick border separating it from its
+    /// neighbours, and its file name in an overview-note-sized title box
+    /// centred in it. Notes are not drawn: the box stands for the whole
+    /// canvas.
     fn draw_canvas_overview(
         &self,
         canvas: &mut Canvas,
@@ -826,7 +828,35 @@ impl GraphView {
         let (m, theme) = (scene.metrics, scene.theme);
         let bw = frame_width(m).max(1.0);
         let t = (bw * 3.0) as i32;
-        for (id, rect) in self.canvas_boxes(scene) {
+        let tm = self.text_metrics(scene);
+        let text_scene = Scene {
+            metrics: &tm,
+            ..*scene
+        };
+        let scale = unit(m) * self.zoom;
+        let note_w = self.node_width(scene);
+        let note_h = overview_slot(scene) as f32 * scale;
+        let pad = tm.px(NODE_PAD);
+        let columns = text_columns(note_w, pad, &tm);
+        let inner_h = (note_h - 2.0 * pad).max(0.0);
+        canvas.clear(theme.background.0);
+
+        let items = self.canvas_boxes(scene);
+        let paths: Vec<&str> = items
+            .iter()
+            .map(|(id, _)| {
+                if id.as_str().is_empty() {
+                    scene.current_file
+                } else {
+                    scene
+                        .canvases
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .map_or("", |c| c.file.as_str())
+                }
+            })
+            .collect();
+        for (id, rect) in items {
             let shown = rect.intersect(window);
             if shown.w <= 0.0 || shown.h <= 0.0 {
                 continue;
@@ -846,31 +876,23 @@ impl GraphView {
                 let mut backdrop = Backdrop::default();
                 self.draw_wallpaper(canvas, scene, wallpaper, &mut backdrop, (x, y, w, h));
             }
-            let color = loaded
-                .and_then(|c| c.canvas.color.clone())
-                .and_then(|c| theme.canvas_color(&c))
-                .map_or(theme.border.0, |c| c.0);
-            canvas.stroke_rect(x, y, w, h, t, color);
-            // The file name, centred, as a text box like a group's label.
-            let name = if id.as_str().is_empty() {
-                scene.current_file.to_owned()
+            canvas.stroke_rect(x, y, w, h, t, theme.border.0);
+
+            let path = if id.as_str().is_empty() {
+                scene.current_file
             } else {
-                loaded.map(|c| c.file.clone()).unwrap_or_default()
+                loaded.map_or("", |c| c.file.as_str())
             };
-            fonts.zoom(1.0);
-            let grid = m.info_grid();
-            let pad = m.px(MAP_LABEL_PAD);
-            let size = (
-                name.chars().count() as f32 * grid.advance() + 2.0 * pad,
-                grid.line_height() + 2.0 * pad,
-            );
+            let name = display_path(path, &paths);
+            let page = Page::from_parts(NodeId::from("canvas"), name, Vec::new());
+            let text = overview_title_layout(scene.document, &page, columns, inner_h, &tm);
             let r = Rect {
-                x: rect.x + (rect.w - size.0) / 2.0,
-                y: rect.y + (rect.h - size.1) / 2.0,
-                w: size.0,
-                h: size.1,
+                x: rect.x + (rect.w - note_w) / 2.0,
+                y: rect.y + (rect.h - note_h) / 2.0,
+                w: note_w,
+                h: note_h,
             };
-            r.fill(canvas, color);
+            r.fill(canvas, theme.border.0);
             let inner = Rect {
                 x: r.x + bw,
                 y: r.y + bw,
@@ -878,15 +900,13 @@ impl GraphView {
                 h: r.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
-            draw_chars(
-                canvas,
-                fonts.face(Face::Info),
-                &grid,
-                &name,
-                r.x + pad,
-                r.y + pad,
-                theme.text.0,
-            );
+            let area = TextArea {
+                layout: &text,
+                x: r.x + pad,
+                origin: r.y + pad,
+                clip: inner.intersect(window),
+            };
+            draw_hint_page(canvas, fonts, &text_scene, &page, &area);
         }
     }
 
@@ -912,7 +932,7 @@ impl GraphView {
         let pad = m.px(NODE_PAD);
         let w = self.node_width(scene);
         let columns = text_columns(w, pad, m);
-        let stage = self.stage();
+        let stage = self.stage_in(scene);
         let pages = scene.document.pages().iter();
         // Notes are placed by their height at full size, so zooming only
         // scales where they are; in the overview, all alike, by the
@@ -934,7 +954,10 @@ impl GraphView {
             let texts = pages
                 .map(|page| {
                     let inner = slots[page.id()] as f32 * scale - 2.0 * pad;
-                    (page.id(), overview_title_layout(page, columns, inner, m))
+                    (
+                        page.id(),
+                        overview_title_layout(scene.document, page, columns, inner, m),
+                    )
                 })
                 .collect();
             (texts, slots, HashSet::new())
@@ -1025,7 +1048,7 @@ impl GraphView {
     /// steps of half a pixel: with the canvas, and in the overview
     /// [`OVERVIEW_EMPHASIS`] times that.
     pub fn text_scale(&self, scene: &Scene) -> f32 {
-        let t = match self.stage() {
+        let t = match self.stage_in(scene) {
             Stage::Full => self.zoom,
             Stage::Overview | Stage::GroupOverview | Stage::CanvasOverview => {
                 self.zoom * OVERVIEW_EMPHASIS
@@ -1044,7 +1067,8 @@ impl GraphView {
         self.stage() != Stage::Full
     }
 
-    /// How much of themselves notes show at this zoom.
+    /// How much of themselves notes show at this zoom, without knowing
+    /// whether the file has groups.
     pub fn stage(&self) -> Stage {
         if self.zoom >= OVERVIEW_ZOOM {
             Stage::Full
@@ -1057,10 +1081,22 @@ impl GraphView {
         }
     }
 
+    /// [`Self::stage`], but a file without groups goes straight from the
+    /// overview to the canvas overview: there is no group overview to
+    /// show.
+    pub fn stage_in(&self, scene: &Scene) -> Stage {
+        let stage = self.stage();
+        if stage == Stage::GroupOverview && scene.document.groups().is_empty() {
+            Stage::CanvasOverview
+        } else {
+            stage
+        }
+    }
+
     /// The width of a note frame on screen. Until the overview, a note is
     /// as wide as its text scaled, so the text wraps as at full size.
     fn node_width(&self, scene: &Scene) -> f32 {
-        let scale = match self.stage() {
+        let scale = match self.stage_in(scene) {
             Stage::Overview | Stage::GroupOverview | Stage::CanvasOverview => self.zoom,
             Stage::Full => self.text_scale(scene),
         };
@@ -1361,7 +1397,7 @@ impl GraphView {
     /// The cells a group dragged over `rect` (on screen) in the overview
     /// would span.
     pub fn group_cells(&self, scene: &Scene, rect: &Rect) -> Option<(Cell, Cell)> {
-        if self.stage() != Stage::Overview {
+        if self.stage_in(scene) != Stage::Overview {
             return None;
         }
         self.cells_within(scene, &self.nodes(scene), rect)
@@ -1415,7 +1451,7 @@ impl GraphView {
     /// screen: the nearest to its top left corner. Notes are moved only
     /// in the overview, and pinned notes not at all.
     pub fn drop_cell(&self, scene: &Scene, page: &NodeId, offset: (f32, f32)) -> Option<Cell> {
-        if self.stage() == Stage::Full || scene.pinned_at(page).is_some() {
+        if self.stage_in(scene) == Stage::Full || scene.pinned_at(page).is_some() {
             return None;
         }
         let node = self.nodes(scene).into_iter().find(|n| n.page == *page)?;
@@ -1426,7 +1462,7 @@ impl GraphView {
     /// screen: the nearest to its top left corner. Groups are moved only
     /// in the group overview.
     pub fn drop_group_cell(&self, scene: &Scene, id: &NodeId, offset: (f32, f32)) -> Option<Cell> {
-        if self.stage() != Stage::GroupOverview {
+        if self.stage_in(scene) != Stage::GroupOverview {
             return None;
         }
         let (_, groups) = self.layout(scene);
@@ -1565,17 +1601,17 @@ impl GraphView {
             ..*scene
         };
         let m = scene.metrics;
-        self.draw_backdrop(canvas, scene, editing.backdrop);
         let window = Rect {
             x: 0.0,
             y: 0.0,
             w: scene.width,
             h: scene.height,
         };
-        if self.stage() == Stage::CanvasOverview {
+        if self.stage_in(scene) == Stage::CanvasOverview {
             self.draw_canvas_overview(canvas, fonts, scene, &window, editing);
             return;
         }
+        self.draw_backdrop(canvas, scene, editing.backdrop);
         let (mut nodes, groups) = self.layout(scene);
         // The note being moved follows the pointer, over the others, its
         // links with it.
@@ -1616,7 +1652,7 @@ impl GraphView {
             .flatten()
             .filter(|_| overview)
             .and_then(|r| self.cells_within(scene, &nodes, &r));
-        let group_overview = self.stage() == Stage::GroupOverview;
+        let group_overview = self.stage_in(scene) == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
         let grid_shown = overview
@@ -1740,7 +1776,7 @@ impl GraphView {
             let cursor = typed && editing.cursor;
             // The note typed into dims its other paragraphs, as the editor.
             let current = (typed && scene.dim_others).then(|| page.cursor().line);
-            match hint_page(page).filter(|_| self.stage() != Stage::Full) {
+            match hint_page(scene.document, page).filter(|_| self.stage_in(scene) != Stage::Full) {
                 Some(stand_in) => draw_hint_page(canvas, fonts, &text_scene, &stand_in, &area),
                 None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
             }
@@ -2061,14 +2097,22 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
 /// grid, in canvas units: the box its canvas fills in the canvas
 /// overview.
 fn canvas_bounds(document: &Document, width: i64, slot: i64) -> (i64, i64) {
+    // Canvas edges sit five snap-grid squares clear of their notes; a
+    // note moved or added closer than that extends its canvas's box.
+    const MARGIN_CELLS: i64 = 5;
+    let margin_x = MARGIN_CELLS * (width + COLUMN_GAP);
+    let margin_y = MARGIN_CELLS * (slot + ROW_GAP);
     if document.pages().is_empty() {
-        return (width + COLUMN_GAP, slot);
+        return (width + 2 * margin_x, slot + 2 * margin_y);
     }
     let cells = grid::cells(document);
     let rects = table_layout(&cells, width, |_| slot);
     let right = rects.values().map(|r| r.x + r.width).max().unwrap_or(width);
     let bottom = rects.values().map(|r| r.y + r.height).max().unwrap_or(slot);
-    (right.max(width), bottom.max(slot))
+    (
+        right.max(width) + 2 * margin_x,
+        bottom.max(slot) + 2 * margin_y,
+    )
 }
 
 /// Physical pixels to one canvas unit at full size.
@@ -2083,9 +2127,8 @@ fn node_units(scene: &Scene) -> i64 {
     ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
-/// The smallest zoom. The canvas overview draws only file names, at full
-/// size, and plain boxes for notes, so it may go half again below its
-/// threshold.
+/// The smallest zoom. The canvas overview draws only file names and
+/// backgrounds, so it may go half again below its threshold.
 pub fn min_zoom(_scene: &Scene) -> f32 {
     CANVAS_OVERVIEW_ZOOM * 0.5
 }
