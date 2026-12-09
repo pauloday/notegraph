@@ -2666,7 +2666,6 @@ pub(crate) fn draw_page(
         0 => LineStyle::whole(color, Face::Bold),
         _ => paragraph_style(page, line, color, dim, theme),
     };
-    draw_locked(canvas, m, page, area, theme.surface.0);
     area.draw_text(canvas, fonts, m, buffer, theme.selection.0, |line| {
         let color = match current {
             Some(current) if current != line => theme.dim.0,
@@ -2818,38 +2817,6 @@ fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme)
             }
         }
     }
-}
-
-/// Fills `color` behind the text of `page` that cannot be edited: a log
-/// note's header, but for what is typed after its labels.
-fn draw_locked(canvas: &mut Canvas, m: &Metrics, page: &Page, area: &TextArea, color: Rgb) {
-    if page.log().is_none() {
-        return;
-    }
-    area.clip.clip(canvas);
-    for line in area.visible().filter(|l| page.log_line(l.line).is_some()) {
-        let length = page.buffer().line_len(line.line);
-        let locked = page.locked_columns(line.line).min(length);
-        let lm = line.metrics(m);
-        let pad = (lm.advance() / 2.0).round();
-        for (row, cols) in line.rows.iter().enumerate() {
-            let end = cols.end.min(locked);
-            if end <= cols.start {
-                continue;
-            }
-            let x = area.column_x(line.locate(cols.start).1, &lm);
-            let w = (end - cols.start) as f32 * lm.advance();
-            let top = area.row_top(line, row, m);
-            canvas.fill_rect(
-                (x - pad) as i32,
-                top as i32,
-                (w + 2.0 * pad) as i32,
-                lm.line_height().ceil() as i32,
-                color,
-            );
-        }
-    }
-    canvas.reset_clip();
 }
 
 /// How table row `text` is drawn: pipes as dim rules, a separator row as
