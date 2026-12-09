@@ -749,7 +749,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     out; full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
-    return to full size when the view closes.
+    return to full size when the view closes. Below the *group overview
+    zoom*, 30%, the map is a *group overview*: groups become blocks,
+    filled in their color with their name centred in the middle, and
+    only notes outside every group are shown, as in the overview.
+    Dragging a block rearranges it: on release the group and every note
+    seated in its rectangle move by the same cells
+    (`grid::move_group`); dragging an ungrouped note moves it as in the
+    overview.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;

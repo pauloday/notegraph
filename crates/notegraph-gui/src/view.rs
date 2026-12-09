@@ -3117,7 +3117,9 @@ pub(crate) fn draw_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{label_box, min_zoom, Editing, GraphView, Stage, OVERVIEW_ZOOM};
+    use crate::graph::{
+        label_box, min_zoom, Editing, GraphView, Stage, GROUP_OVERVIEW_ZOOM, OVERVIEW_ZOOM,
+    };
     use notegraph_core::{EditCommand, Motion};
 
     fn fonts() -> Fonts {
@@ -4404,6 +4406,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_group_overview_shows_groups_as_blocks_and_only_notes_outside_them() {
+        use notegraph_core::grid::{self, Cell};
+        use notegraph_core::jsoncanvas::COLUMN_GAP;
+        let (mut doc, root, child) = linked_document(&["first"]);
+        let alone = doc.create_page();
+        doc.page_mut(&alone).unwrap().insert("Alone\nits text");
+        // A group round the root's and the child's cells.
+        let cells = grid::cells(&doc);
+        let (group_id, _) = grid::add_group(&mut doc, cells[&root], cells[&child]);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::GroupOverview);
+        let nodes = view.nodes(&scene);
+        assert_eq!(nodes.len(), 1, "only the ungrouped note is drawn");
+        assert_eq!(nodes[0].page, alone);
+        assert_eq!(view.groups(&scene).len(), 1);
+        // Dropping the block where it is keeps its cells; one column
+        // pitch to the right moves it one column.
+        let group = doc.group(&group_id).unwrap();
+        assert_eq!(
+            view.drop_group_cell(&scene, &group_id, (0.0, 0.0)),
+            Some(group.from)
+        );
+        let scale = m.px(1000.0) / 1000.0 * view.zoom;
+        let pitch = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
+        assert_eq!(
+            view.drop_group_cell(&scene, &group_id, (pitch, 0.0)),
+            Some(Cell {
+                col: group.from.col + 1,
+                row: group.from.row,
+            })
+        );
+        // In the plain overview, every note is still drawn.
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::Overview);
+        assert_eq!(view.nodes(&scene).len(), 3);
     }
 
     #[test]

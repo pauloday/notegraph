@@ -155,6 +155,42 @@ pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
     cells
 }
 
+/// Moves group `id` so its top left cell is `to`: the group's rectangle
+/// and every note seated inside it shift by the same delta. Returns the
+/// grid's shift, as [`move_note`] does, or `None` if there is no such
+/// group.
+pub fn move_group(document: &mut Document, id: &NodeId, to: Cell) -> Option<Cell> {
+    let group = document.group(id)?.clone();
+    let delta = Cell {
+        col: to.col - group.from.col,
+        row: to.row - group.from.row,
+    };
+    if delta.col == 0 && delta.row == 0 {
+        return None;
+    }
+    // The notes seated in the group's rectangle move with it.
+    let cells = cells(document);
+    let seated: Vec<NodeId> = cells
+        .iter()
+        .filter(|(_, c)| group.contains(**c))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for page in seated {
+        if let Some(p) = document.page_mut(&page) {
+            if let Some(cell) = p.cell() {
+                p.set_cell(Some(Cell {
+                    col: cell.col + delta.col,
+                    row: cell.row + delta.row,
+                }));
+            }
+        }
+    }
+    if let Some(g) = document.groups_mut().iter_mut().find(|g| g.id == *id) {
+        g.shift(delta);
+    }
+    Some(normalize(document))
+}
+
 /// Moves `page` to `to`, swapping with the note there, if any. Every
 /// note keeps its cell from then on, and the whole grid is then shifted
 /// so its first column and row are 0 (a note dropped left of or above
@@ -312,6 +348,39 @@ mod tests {
         assert_eq!(cells[&ids[1]], cell(0, 0));
         assert_eq!(cells[&ids[0]], cell(2, 1), "the root, shifted too");
         assert_eq!(cells[&ids[2]], cell(3, 1), "and the rest");
+    }
+
+    #[test]
+    fn moving_a_group_moves_its_notes_with_it() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let (group_id, _) = add_group(&mut doc, Cell { col: 2, row: 0 }, Cell { col: 3, row: 0 });
+        let a = doc.create_page();
+        doc.page_mut(&a)
+            .unwrap()
+            .set_cell(Some(Cell { col: 2, row: 0 }));
+        let b = doc.create_page();
+        doc.page_mut(&b)
+            .unwrap()
+            .set_cell(Some(Cell { col: 3, row: 0 }));
+        let shift = move_group(&mut doc, &group_id, Cell { col: 0, row: 1 });
+        assert!(shift.is_some());
+        let group = doc.group(&group_id).unwrap();
+        assert_eq!(group.from, Cell { col: 0, row: 1 });
+        assert_eq!(group.to, Cell { col: 1, row: 1 });
+        let cells = cells(&doc);
+        assert_eq!(cells[&a], Cell { col: 0, row: 1 }, "seated note moved");
+        assert_eq!(cells[&b], Cell { col: 1, row: 1 });
+        assert_eq!(
+            cells[&root],
+            Cell { col: 0, row: 0 },
+            "a note outside the group stays"
+        );
+        assert_eq!(
+            move_group(&mut doc, &group_id, Cell { col: 0, row: 1 }),
+            None,
+            "no move"
+        );
     }
 
     #[test]
