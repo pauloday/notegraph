@@ -783,7 +783,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     anything is dragged: solid segments in the group's own color exactly
     on its box's edges (over the drag highlight while dragging); where
     two groups' borders lie on the same line, the overlap is a dashed
-    line in their two colors. The cells the drag
+    line in their two colors; the group being dragged has no border —
+    the highlight shows where it would land. The cells the drag
     would land on are one box inverting the pixels under it,
     extending half a gap past the outer cells plus half a frame width;
     the box

@@ -5468,7 +5468,13 @@ mod tests {
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         let mut canvas = Canvas::new(&mut pixels, w, h);
-        view.draw_group_borders(&mut canvas, &scene, &groups, crate::graph::frame_width(&m));
+        view.draw_group_borders(
+            &mut canvas,
+            &scene,
+            &groups,
+            None,
+            crate::graph::frame_width(&m),
+        );
         // The shared edge: the first box's right edge, the second's left.
         let shared_x = groups[0].1.right().round() as usize;
         let y0 = groups[0].1.y.round() as usize;
@@ -5486,6 +5492,21 @@ mod tests {
             }
         }
         assert!(seen.0 && seen.1, "the shared border dashes in both colors");
+        // The group being dragged has no border drawn.
+        let mut pixels = vec![0; w * h];
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        view.draw_group_borders(
+            &mut canvas,
+            &scene,
+            &groups,
+            Some(&a),
+            crate::graph::frame_width(&m),
+        );
+        let still = |y: usize, x: usize| pixels[y * w + x] == c4;
+        assert!(
+            !(y0..y1).any(|y| (shared_x..shared_x + 2).any(|x| still(y, x))),
+            "the dragged group's border is not drawn"
+        );
     }
 
     #[test]

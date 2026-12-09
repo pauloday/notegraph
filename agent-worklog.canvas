@@ -413,6 +413,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd34",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd36",
+      "fromSide": "right",
+      "id": "e58",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd36",
+      "fromSide": "right",
+      "id": "e59",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd35",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -944,15 +959,24 @@
       "type": "text",
       "x": 2560,
       "y": 13248
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd36",
+      "text": "Done on vibe/group-overview-8d5be6: draw_group_borders now skips the group being dragged, so a block being moved in the group overview shows no border of its own \u2014 the inverted highlight box marks where it would land. Test extended; DESIGN.md updated.",
+      "title": "Reply 33: no border on the group being dragged",
+      "type": "text",
+      "x": 2560,
+      "y": 14076
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd35", "aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c"],
+    "edited": ["aa01bb02cc03dd36", "aa01bb02cc03dd35", "aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd35", "aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c"],
+    "open": ["aa01bb02cc03dd36", "aa01bb02cc03dd35", "aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d"],
     "state": {
       "cursor": [
         2,

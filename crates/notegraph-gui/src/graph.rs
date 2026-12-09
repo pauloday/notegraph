@@ -967,16 +967,18 @@ impl GraphView {
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
-    /// The groups' borders while the snap grid shows, drawn over the
-    /// drag highlight: each group's box edges as solid segments in its
-    /// own color (`bw` thick, on the edges), and where two groups'
+    /// The groups' borders: each group's box edges as solid segments in
+    /// its own color (`bw` thick, on the edges), and where two groups'
     /// borders lie on the same line, the overlap drawn dashed in their
-    /// two colors. No other grid lines are drawn.
+    /// two colors. The group being dragged (`moving_group`) has no
+    /// border: the highlight shows where it would land. No grid lines
+    /// are drawn.
     pub(crate) fn draw_group_borders(
         &self,
         canvas: &mut Canvas,
         scene: &Scene,
         groups: &[(NodeId, Rect)],
+        moving_group: Option<&NodeId>,
         bw: f32,
     ) {
         let theme = scene.theme;
@@ -985,6 +987,9 @@ impl GraphView {
         // (vertical, line coordinate, from, to, color)
         let mut segs: Vec<(bool, i32, i32, i32, u32)> = Vec::new();
         for (id, rect) in groups {
+            if moving_group == Some(id) {
+                continue;
+            }
             let Some(g) = scene.document.group(id) else {
                 continue;
             };
@@ -1457,8 +1462,14 @@ impl GraphView {
         // The groups' borders, one codepath whether or not the snap grid
         // shows: solid segments in each group's color on its box's edges,
         // and where two groups' borders lie on the same line, a dashed
-        // line in their two colors.
-        self.draw_group_borders(canvas, scene, &groups, bw);
+        // line in their two colors. The group being dragged has none.
+        self.draw_group_borders(
+            canvas,
+            scene,
+            &groups,
+            editing.moving_group.map(|(g, _)| g),
+            bw,
+        );
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
         // their own color, like its frame.
