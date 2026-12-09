@@ -249,6 +249,9 @@ pub struct App {
     mode: Mode,
     /// The expanded section, if any.
     expanded: Option<Expanded>,
+    /// The sections expanded so far, most recent first: in overflow the
+    /// right panel orders by this, like a stack.
+    section_stack: Vec<(NodeId, usize)>,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkId, TextBuffer)>,
@@ -363,6 +366,7 @@ impl App {
             map_last_click: None,
             note_last_click: None,
             expanded: None,
+            section_stack: Vec::new(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
@@ -462,6 +466,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
+            section_stack: &self.section_stack,
         })
     }
 
@@ -542,6 +547,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
+            section_stack: &self.section_stack,
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -2088,6 +2094,8 @@ struct SceneParts<'a> {
     /// The group the canvas view's menu was opened in.
     menu_group: Option<&'a NodeId>,
     pins: &'a [Pin],
+    /// The sections expanded so far, most recent first.
+    section_stack: &'a [(NodeId, usize)],
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2131,6 +2139,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         note_size: previewed_note_size(parts.mode, parts.settings)
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
+        max_visible_sections: parts.settings.max_visible_sections,
+        section_stack: parts.section_stack,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),

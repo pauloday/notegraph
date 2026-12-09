@@ -1108,6 +1108,12 @@ pub struct Scene<'a> {
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
+    /// How many sections the right panel shows in full; more are shown
+    /// as titlebars only.
+    pub max_visible_sections: usize,
+    /// The sections expanded so far, most recent first: in overflow the
+    /// panel orders by this, like a stack.
+    pub section_stack: &'a [(NodeId, usize)],
     /// The vim mode's letter (N, I or V), which shapes the editors'
     /// cursor; `None` without vim keys.
     pub vim: Option<char>,
@@ -1507,6 +1513,9 @@ impl Screen {
 
     /// The sections, stacked and centred in the right panel. The expanded
     /// one goes first and fills what the others' headers, below it, leave.
+    /// In overflow (more sections than `max_visible_sections`), the order
+    /// is the expansion stack and only the first `max_visible_sections`
+    /// show a body; the rest are titlebars only.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
         let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
             return Vec::new();
@@ -1514,14 +1523,35 @@ impl Screen {
         let m = scene.metrics;
         let shown = scene.shown();
         let expanded = scene.expanded_section();
-        let headers: Vec<f32> = shown
+        // In overflow (more sections than may show in full) the sections
+        // are ordered like a stack: the most recently expanded first,
+        // the never-expanded ones after, in their original order.
+        let max = scene.max_visible_sections.max(1);
+        let overflow = shown.len() > max;
+        let mut order: Vec<usize> = (0..shown.len()).collect();
+        if overflow {
+            let mut rest = order.clone();
+            let mut stacked = Vec::new();
+            for (page, line) in scene.section_stack {
+                if let Some(at) = rest
+                    .iter()
+                    .position(|&i| shown[i].page == *page && shown[i].line == *line)
+                {
+                    stacked.push(rest.remove(at));
+                }
+            }
+            stacked.extend(rest);
+            order = stacked;
+        }
+        let expanded = expanded.and_then(|e| order.iter().position(|&i| i == e));
+        let headers: Vec<f32> = order
             .iter()
             .enumerate()
-            .map(|(i, s)| {
-                if expanded == Some(i) {
+            .map(|(pos, &i)| {
+                if expanded == Some(pos) {
                     0.0
                 } else {
-                    Self::header_height(scene, s, panel.w)
+                    Self::header_height(scene, &shown[i], panel.w)
                 }
             })
             .collect();
@@ -1530,8 +1560,8 @@ impl Screen {
             Some(e) => headers
                 .iter()
                 .enumerate()
-                .map(|(i, &header)| {
-                    if i == e {
+                .map(|(pos, &header)| {
+                    if pos == e {
                         let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
                         (panel.h - others).max(least)
                     } else {
@@ -1540,15 +1570,22 @@ impl Screen {
                 })
                 .collect(),
             None => {
-                let wants: Vec<(f32, f32)> = shown
+                // In overflow only the first `max` sections show a body;
+                // the rest are titlebars only (their header height).
+                let visible = if overflow { max } else { order.len() };
+                let titlebars: f32 = headers[visible..].iter().sum();
+                let wants: Vec<(f32, f32)> = order[..visible]
                     .iter()
-                    .zip(&headers)
-                    .map(|(s, &header)| {
-                        let (least, natural) = Self::body_heights(scene, s, panel);
-                        (header + least, header + natural.max(least))
+                    .enumerate()
+                    .map(|(k, &i)| {
+                        let (least, natural) = Self::body_heights(scene, &shown[i], panel);
+                        (headers[k] + least, headers[k] + natural.max(least))
                     })
                     .collect();
-                fill_heights(&wants, panel.h)
+                let filled = fill_heights(&wants, (panel.h - titlebars).max(0.0));
+                let mut heights = headers.clone();
+                heights[..visible].copy_from_slice(&filled);
+                heights
             }
         };
         let total: f32 = heights.iter().sum();
@@ -1561,10 +1598,10 @@ impl Screen {
             (free / 2.0).round()
         };
         let mut y = panel.y + above - self.right_scroll;
-        let mut boxes: Vec<_> = shown
-            .into_iter()
-            .zip(heights.into_iter().zip(headers))
+        let mut boxes: Vec<_> = order
+            .iter()
             .enumerate()
+            .map(|(pos, &i)| (pos, i, heights[pos], headers[pos]))
             .collect();
         // The expanded section on top, the others' headers below it.
         if let Some(e) = expanded {
@@ -1573,7 +1610,7 @@ impl Screen {
         }
         boxes
             .into_iter()
-            .map(|(i, (shown, (h, header)))| {
+            .map(|(pos, i, h, header)| {
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -1583,7 +1620,7 @@ impl Screen {
                 y += h;
                 SectionBox {
                     index: i,
-                    shown,
+                    shown: shown[i].clone(),
                     rect,
                     header: Rect {
                         x: full.x,
@@ -1596,7 +1633,7 @@ impl Screen {
                         h: (rect.h - header).max(0.0),
                         ..rect
                     },
-                    expanded: expanded == Some(i),
+                    expanded: expanded == Some(pos),
                 }
             })
             .collect()
@@ -3169,6 +3206,8 @@ mod tests {
             // were written for.
             note_size: (56.0, 80.0),
             panel_help: true,
+            max_visible_sections: 3,
+            section_stack: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -5412,6 +5451,63 @@ mod tests {
         for y in ends {
             assert!(!colored(y), "row {y}: no color by the corners");
         }
+    }
+
+    #[test]
+    fn in_overflow_only_the_visible_sections_show_bodies_ordered_by_the_stack() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&root).unwrap();
+        page.insert("Root\nshared line");
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let mut children = Vec::new();
+        for i in 0..5 {
+            let c = doc.create_linked_page(&root, 1).unwrap();
+            doc.page_mut(&c)
+                .unwrap()
+                .insert(&format!("Child {i}\nbody {i}"));
+            children.push(c);
+        }
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        assert_eq!(scene.shown().len(), 5, "five sections: overflow at 3");
+        let screen = Screen::default();
+        // Without a stack, the first three in connection order are the
+        // visible ones; the rest are titlebars only.
+        let sections = screen.sections(&scene, &scene.layout());
+        assert_eq!(sections.len(), 5);
+        for (pos, s) in sections.iter().enumerate() {
+            assert_eq!(s.body.h > 0.0, pos < 3, "section {pos}");
+        }
+        // Raising the cap above the count leaves every section in full.
+        let wide = Scene {
+            max_visible_sections: 5,
+            ..scene
+        };
+        let sections = screen.sections(&wide, &wide.layout());
+        assert!(sections.iter().all(|s| s.body.h > 0.0), "no overflow");
+        // With a stack, the most recently expanded sections come first
+        // and stay visible; the rest drop to titlebars.
+        let stack = [(children[4].clone(), 0), (children[2].clone(), 0)];
+        let stacked = Scene {
+            section_stack: &stack,
+            ..scene
+        };
+        let sections = screen.sections(&stacked, &stacked.layout());
+        assert_eq!(sections[0].shown.page, children[4]);
+        assert_eq!(sections[1].shown.page, children[2]);
+        assert!(
+            sections[..3].iter().all(|s| s.body.h > 0.0),
+            "the stack's top three are visible"
+        );
+        assert!(
+            sections[3..].iter().all(|s| s.body.h == 0.0),
+            "the rest are titlebars only"
+        );
+        // The section indexes still name the original connection order.
+        assert_eq!(sections[0].index, 4);
     }
 
     #[test]

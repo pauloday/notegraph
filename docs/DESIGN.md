@@ -315,7 +315,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   The right panel keeps following the link's main paragraph rather than
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
-  links.
+  links. Expanding a section also puts it at the top of a stack: while
+  more sections are shown than `max_visible_sections`, only that many
+  show in full — the rest are titlebars only — ordered most recently
+  expanded first, like a stack.
   - Both ends of the link are marked on the outline in dashes
     (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
@@ -520,6 +523,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
     the whole help in the right panel while it has no sections; off,
     only its hint and "F1: help".
+  - `max_visible_sections` (a number, 1 to 10, default `3`, beside
+    `panel_help`): how many sections the right panel shows in full; when
+    more are shown, the rest are titlebars only, and the sections are
+    ordered like a stack by how recently each was expanded from a
+    titlebar to one of the visible ones (most recent first).
   - `settings_bg` (called `wallpaper` before, which is still read and
     renamed when the settings are next saved): the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,

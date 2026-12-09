@@ -353,6 +353,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd30",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd32",
+      "fromSide": "right",
+      "id": "e50",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd32",
+      "fromSide": "right",
+      "id": "e51",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd31",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -848,15 +863,24 @@
       "type": "text",
       "x": 2560,
       "y": 9936
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd32",
+      "text": "Done on vibe/group-overview-8d5be6: the editor side panel now caps full sections at `max_visible_sections` (new setting, default 3, 1-10) \u2014 with more sections shown, the rest render as titlebars only. In that overflow state the sections are ordered like a stack by how recently each was expanded from a titlebar to a visible one (most recent first); expanding a section pushes it to the top of the stack. DESIGN.md updated; tests cover the cap, the setting range and the stack ordering.",
+      "title": "Reply 29: side panel shows at most N sections in full, rest titlebars",
+      "type": "text",
+      "x": 2560,
+      "y": 10764
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28"],
+    "edited": ["aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28"],
+    "open": ["aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29"],
     "state": {
       "cursor": [
         2,
