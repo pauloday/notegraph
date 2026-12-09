@@ -732,15 +732,47 @@ impl GraphView {
         let groups = groups
             .into_iter()
             .map(|(id, r)| {
-                let x = (self.origin.0 + r.x as f32 * scale).round();
-                let y = (self.origin.1 + r.y as f32 * scale).round();
-                let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
-                let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
-                let rect = Rect {
-                    x,
-                    y,
-                    w: right - x,
-                    h: bottom - y,
+                let rect = if stage == Stage::Full {
+                    let x = (self.origin.0 + r.x as f32 * scale).round();
+                    let y = (self.origin.1 + r.y as f32 * scale).round();
+                    let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
+                    let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
+                    Rect {
+                        x,
+                        y,
+                        w: right - x,
+                        h: bottom - y,
+                    }
+                } else {
+                    // In an overview, draw the group's border exactly on
+                    // the snap grid's lines: half a gap out from the
+                    // outer cells' corners.
+                    let group = scene.document.group(&id);
+                    let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
+                    let slot = slots.values().next().copied().unwrap_or(0) as f32 * scale;
+                    let pitch_y = slot + ROW_GAP as f32 * scale;
+                    let gx = |col: i64| {
+                        (self.origin.0 + col as f32 * pitch_x - COLUMN_GAP as f32 * scale / 2.0)
+                            .round()
+                    };
+                    let gy = |row: i64| {
+                        (self.origin.1 + row as f32 * pitch_y - ROW_GAP as f32 * scale / 2.0)
+                            .round()
+                    };
+                    match group {
+                        Some(g) => Rect {
+                            x: gx(g.from.col),
+                            y: gy(g.from.row),
+                            w: gx(g.to.col + 1) - gx(g.from.col),
+                            h: gy(g.to.row + 1) - gy(g.from.row),
+                        },
+                        None => Rect {
+                            x: (self.origin.0 + r.x as f32 * scale).round(),
+                            y: (self.origin.1 + r.y as f32 * scale).round(),
+                            w: (r.width as f32 * scale).round(),
+                            h: (r.height as f32 * scale).round(),
+                        },
+                    }
                 };
                 (id, rect)
             })

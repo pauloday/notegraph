@@ -245,6 +245,13 @@
       "id": "e34",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd26",
+      "fromSide": "right",
+      "id": "e35",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -632,10 +639,20 @@
       "type": "text",
       "x": 1280,
       "y": 7452
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd26",
+      "text": "Done on vibe/group-overview-8d5be6: in the overview stages the group box's four edges are drawn exactly on the snap grid's bisecting lines (half a gap out from the outer cells' corners), instead of at the fixed group margin. The saved file format is unchanged (only the drawn rect snaps). Test asserts all four edges within a pixel of the lines.",
+      "title": "Reply 17: group borders drawn exactly on the snap grid lines",
+      "type": "text",
+      "x": 1280,
+      "y": 6624
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",
@@ -666,6 +683,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",

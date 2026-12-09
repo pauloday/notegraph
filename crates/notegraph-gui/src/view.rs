@@ -4486,6 +4486,30 @@ mod tests {
             view.group_tag_at(&scene, None, tag.rect.x + 1.0, tag.rect.y + 1.0),
             Some((group_id.clone(), 0))
         );
+        // Group borders sit exactly on the snap grid's bisecting lines.
+        let scale = m.px(1000.0) / 1000.0 * view.zoom;
+        let pitch_x = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
+        let pitch_y = nodes[0].rect.h + notegraph_core::jsoncanvas::ROW_GAP as f32 * scale;
+        let line_x = |col: i64| {
+            (view.origin.0 + col as f32 * pitch_x - COLUMN_GAP as f32 * scale / 2.0).round()
+        };
+        let line_y = |row: i64| {
+            (view.origin.1 + row as f32 * pitch_y
+                - notegraph_core::jsoncanvas::ROW_GAP as f32 * scale / 2.0)
+                .round()
+        };
+        let (_, grect) = view.groups(&scene)[0];
+        // Pixel rounding in the pitch: within a pixel of the line.
+        assert!((grect.x - line_x(group.from.col)).abs() <= 1.0, "left edge");
+        assert!((grect.y - line_y(group.from.row)).abs() <= 1.0, "top edge");
+        assert!(
+            (grect.right() - line_x(group.to.col + 1)).abs() <= 1.0,
+            "right edge"
+        );
+        assert!(
+            (grect.bottom() - line_y(group.to.row + 1)).abs() <= 1.0,
+            "bottom edge"
+        );
         // In the plain overview, every note is still drawn.
         view.zoom = OVERVIEW_ZOOM * 0.8;
         assert_eq!(view.stage(), Stage::Overview);
