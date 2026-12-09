@@ -45,6 +45,29 @@
       "id": "aa01bb02cc03dd01-p0-5f894c278f17efb2-p0",
       "toNode": "5f894c278f17efb2",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd09",
+      "fromSide": "right",
+      "id": "e8",
+      "toNode": "5f894c278f17efb2",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd09",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e9",
+      "toNode": "aa01bb02cc03dd0a",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd09",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e10",
+      "toNode": "aa01bb02cc03dd0b",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -117,10 +140,35 @@
       "width": 400,
       "x": 640,
       "y": 0
+    },
+    {
+      "id": "aa01bb02cc03dd09",
+      "text": "The new-canvas dialog now logs its whole lifecycle to the terminal: launch, chosen path or cancel, and any error. Run the debug build from a terminal and click the item — the lines will show exactly where it stops.\nThe log lines and what each means\nIf it logs a launch but no window appears",
+      "title": "Reply: dialog lifecycle is now logged",
+      "type": "text",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "aa01bb02cc03dd0a",
+      "text": "Clicking \"New canvas…\" prints \"notegraph: opening the new-canvas dialog in <folder>\"; then one of: \"…chose <path>\", \"…cancelled\", or an error such as \"no file dialog found: install kdialog or zenity\". Open… and the log/file-note input dialog log the same way.\nThe click-to-handler path was re-checked in code: right-click → menu → run_menu_action → choose_new_canvas, so a silent no-op would itself print \"a file dialog is already open\".",
+      "title": "The log lines and what each means",
+      "type": "text",
+      "x": 1280,
+      "y": 0
+    },
+    {
+      "id": "aa01bb02cc03dd0b",
+      "text": "A launch line with no dialog window means kdialog/zenity started but the dialog never mapped, or mapped behind the notegraph window; if the process then fails, its error line follows. Paste the terminal lines here and the next note will say which case it is.",
+      "title": "Launched but no window appears",
+      "type": "text",
+      "x": 0,
+      "y": 1416
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd09",
       "5f894c278f17efb2",
       "30be8d49633968b1",
       "aa01bb02cc03dd01",
@@ -134,6 +182,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd09",
       "5f894c278f17efb2",
       "aa01bb02cc03dd01",
       "30be8d49633968b1",

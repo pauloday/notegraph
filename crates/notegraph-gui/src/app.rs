@@ -1296,6 +1296,10 @@ impl App {
         let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            eprintln!(
+                "notegraph: opening the open-file dialog in {}",
+                dir.display()
+            );
             let chosen = dialog::choose_canvas_file(&dir);
             let _ = proxy.send_event(UserEvent::FileChosen(chosen));
         });
@@ -1312,6 +1316,10 @@ impl App {
         let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            eprintln!(
+                "notegraph: opening the new-canvas dialog in {}",
+                dir.display()
+            );
             let chosen = dialog::choose_new_canvas_file(&dir);
             let _ = proxy.send_event(UserEvent::NewCanvasPath(chosen));
         });
@@ -2187,24 +2195,33 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::FileChosen(result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(Some(path)) => self.open_file(path),
-                    Ok(None) => {}
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: open-file dialog chose {}", path.display());
+                        self.open_file(path);
+                    }
+                    Ok(None) => eprintln!("notegraph: open-file dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }
             UserEvent::NewCanvasPath(result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(Some(path)) => self.new_canvas_file(path),
-                    Ok(None) => {}
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: new-canvas dialog chose {}", path.display());
+                        self.new_canvas_file(path);
+                    }
+                    Ok(None) => eprintln!("notegraph: new-canvas dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }
             UserEvent::LogFileChosen(id, result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(Some(path)) => self.log_file_chosen(&id, path, Instant::now()),
-                    Ok(None) => {}
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: input-file dialog chose {}", path.display());
+                        self.log_file_chosen(&id, path, Instant::now());
+                    }
+                    Ok(None) => eprintln!("notegraph: input-file dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }
