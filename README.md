@@ -105,7 +105,10 @@ file, created if missing), by default
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as
   its dashes beside its section and its line on the map. On the map,
-  a note's, label's or group's menu holds only what is for it, with
+  a note's menu offers "New linked note…" (an empty note linked to it),
+  and a group's menu starts with "+Note" (an empty note placed inside
+  the group). Those menus hold only what is for their note, label or
+  group, with
   "Group ›" (when it is in a group) and "Map ›" rows at its end that
   expand the menus for those beside it. A right-click with a menu open
   closes it.

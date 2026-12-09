@@ -155,6 +155,24 @@ pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
     cells
 }
 
+/// The first free cell in `group`'s rectangle, scanning rows from the top
+/// and columns from the left; if the group is full, the cell below its
+/// first column.
+pub fn free_cell_in(group: &Group, cells: &HashMap<NodeId, Cell>) -> Cell {
+    for row in group.from.row..=group.to.row {
+        for col in group.from.col..=group.to.col {
+            let cell = Cell { col, row };
+            if !cells.values().any(|&taken| taken == cell) {
+                return cell;
+            }
+        }
+    }
+    Cell {
+        col: group.from.col,
+        row: group.to.row + 1,
+    }
+}
+
 /// Moves `page` to `to`, swapping with the note there, if any. Every
 /// note keeps its cell from then on, and the whole grid is then shifted
 /// so its first column and row are 0 (a note dropped left of or above
@@ -312,6 +330,38 @@ mod tests {
         assert_eq!(cells[&ids[1]], cell(0, 0));
         assert_eq!(cells[&ids[0]], cell(2, 1), "the root, shifted too");
         assert_eq!(cells[&ids[2]], cell(3, 1), "and the rest");
+    }
+
+    #[test]
+    fn free_cell_in_takes_the_first_free_cell_else_below_the_group() {
+        let mut doc = Document::new();
+        let (group_id, _) = add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
+        let group = doc.group(&group_id).unwrap().clone();
+        // The root's tree cell (0, 0) is taken.
+        let taken = cells(&doc);
+        assert_eq!(
+            free_cell_in(&group, &taken),
+            Cell { col: 1, row: 0 },
+            "(0, 0) is taken, so the next in the rectangle"
+        );
+        // Fill the whole rectangle: the cell goes below the group.
+        let other = doc.create_page();
+        doc.page_mut(&other)
+            .unwrap()
+            .set_cell(Some(Cell { col: 1, row: 0 }));
+        let a = doc.create_page();
+        doc.page_mut(&a)
+            .unwrap()
+            .set_cell(Some(Cell { col: 0, row: 1 }));
+        let b = doc.create_page();
+        doc.page_mut(&b)
+            .unwrap()
+            .set_cell(Some(Cell { col: 1, row: 1 }));
+        assert_eq!(
+            free_cell_in(&group, &cells(&doc)),
+            Cell { col: 0, row: 2 },
+            "full: below the group"
+        );
     }
 
     #[test]

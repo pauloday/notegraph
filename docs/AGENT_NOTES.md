@@ -308,6 +308,13 @@ has marked red (color `"1"`) gets a reply and is then unmarked, and
 that a colored edge means respond to both of its notes and the edge's
 label, linking the reply to both.
 
+**TODO notes and placement.** Check a note titled `TODO` (or holding a
+`- [ ]` task list) each turn: do its unchecked tasks, then check them
+off (`- [x]`); link a note to the task's paragraph only when a task
+could not be completed. Add new notes as physically close to the
+origin — the note being answered — as a free cell allows, and not
+inside groups.
+
 ## 6. Before you return the file
 
 - It is valid JSON, and it is the whole file: everything you were given

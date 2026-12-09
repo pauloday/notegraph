@@ -811,7 +811,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen) and
     "Delete group", which removes the box and never its notes; and on a note
     "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
-    dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    dialog over the map). A note's menu also offers "New linked note…": an
+    empty note linked as a whole to that note, opened for typing. The
+    group's menu starts with "+Note", which makes an empty note in the
+    group's first free cell (below the group if it is full). The
+    background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
