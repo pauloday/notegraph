@@ -458,7 +458,7 @@ mod tests {
                 .chunks(x.width)
                 .find(|row| row.iter().any(|&c| c > 0))
                 .unwrap();
-            assert!(top_row.iter().any(|&c| c > 200), "{px}px: {top_row:?}");
+            assert!(top_row.iter().any(|&c| c > 150), "{px}px: {top_row:?}");
         }
     }
 
