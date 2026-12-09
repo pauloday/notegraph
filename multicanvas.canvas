@@ -1,0 +1,19 @@
+{
+  "edges": [],
+  "nodes": [
+    {
+      "height": 876,
+      "id": "7eb81c3cddfc65b0",
+      "text": "you can link canvases with a right click menu \"add canvas\" option. new canvas links a new canvas to this file.\nwhen a canvas is added switch to a new zoom level above group overview mode.\nthis canvas overview shows the canvases as boxes with their filename in the middle.\nthe bg in this mode is the canvas bg, but each canvas has its own bg displayed.\nso any canvases that have bg that matches the current file's have a empty border with a text box (reuse the group label) in the center with the name.\ncanvas json file can now have a color. right clicking on a canvas in the overview allows you to pick it. this is just for the border, not the bg. only add it to the canvas overview right click as it's only used there.\ncanvases sit seamlessly next to each other. the border between them is a triple thick border for each right next to each othe. so a 6x thick border potentially of two colors. separates files.\ngroups and nodes can be dragged seamlesly between canvases. this moves the node, deleting it from one file and adding it to the other. if a link bridges a canvas it's removed, and a special inter-canvas link object is added. this is in its own link_edges array to avoid messing with other programs. to other programs the link just disapears like the node.\ngroups cannot bridge canvases. if a group is dropped across two canvases it's put back.",
+      "title": "multicanvas",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 0
+    }
+  ],
+  "notegraph": {
+    "edited": [ "7eb81c3cddfc65b0"],
+    "open": [ "7eb81c3cddfc65b0"]
+  }
+}
