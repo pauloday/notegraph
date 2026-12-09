@@ -112,9 +112,61 @@
       "id": "e14",
       "toNode": "626d425225d8010c",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e15",
+      "toNode": "aa01bb02cc03dd12",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e16",
+      "toNode": "aa01bb02cc03dd13",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "e17",
+      "toNode": "aa01bb02cc03dd14",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromSide": "right",
+      "id": "e18",
+      "label": "spec for",
+      "toNode": "aa01bb02cc03dd10",
+      "toSide": "left"
     }
   ],
   "nodes": [
+    {
+      "color": "5",
+      "height": 4928,
+      "id": "aa01bb02cc03dd0f",
+      "label": "New canvas\u2026 menu feature",
+      "type": "group",
+      "width": 3080,
+      "x": -60,
+      "y": -40
+    },
+    {
+      "color": "5",
+      "height": 1616,
+      "id": "aa01bb02cc03dd15",
+      "label": "Spec: external file change dialog",
+      "type": "group",
+      "width": 1160,
+      "x": 3140,
+      "y": -40
+    },
     {
       "color": "3",
       "height": 372,
@@ -284,6 +336,42 @@
       "type": "text",
       "x": 2560,
       "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd11",
+      "text": "If the notes file changes on disk while it is open (another editor, a sync tool, git checkout), ask before touching it: a centred dialog with Reload (discard local edits, load the file), Keep mine (the next save overwrites the file) and Ignore (snooze until the next external change).\nWhen to check\nHow to implement\nEdge cases",
+      "title": "Spec: dialog when the open file changes on disk",
+      "type": "text",
+      "x": 3200,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd12",
+      "text": "Cheaply, with no new dependency: stat the file (mtime + size) on window focus, on a roughly 1s timer while the window is focused, and right before every save. A change we did not cause ourselves \u2014 we record the mtime our own atomic save wrote \u2014 means the file changed externally.",
+      "title": "When to check",
+      "type": "text",
+      "x": 3840,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd13",
+      "text": "storage: remember the mtime written by the last save; a check() compares it with the file's current stat and reports changed or not. GUI: a Confirm-style dialog with Reload / Keep mine / Ignore; Reload runs the existing open_file(path), Keep mine just marks the document unsaved so the next autosave overwrites, Ignore snoozes until the next external change. One stat call per second fits the memory budget; no watcher library.",
+      "title": "How to implement",
+      "type": "text",
+      "x": 3200,
+      "y": 828
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd14",
+      "text": "Our own saves must not trigger it (record the mtime after write_atomic's rename). The file deleted externally: say so and offer Keep mine (recreated on the next save). Log and file notes' input files are separate and out of scope. A change while a file dialog is open still just queues the prompt.",
+      "title": "Edge cases",
+      "type": "text",
+      "x": 3840,
+      "y": 828
     }
   ],
   "notegraph": {
