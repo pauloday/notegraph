@@ -169,13 +169,6 @@
       "toSide": "left"
     },
     {
-      "fromNode": "aa01bb02cc03dd19",
-      "fromSide": "right",
-      "id": "e22",
-      "toNode": "60525609f3aec2a5",
-      "toSide": "left"
-    },
-    {
       "fromNode": "aa01bb02cc03dd1c",
       "fromSide": "right",
       "id": "e25",
@@ -189,6 +182,13 @@
       "id": "e26",
       "toNode": "aa01bb02cc03dd1d",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd1c",
+      "fromSide": "right",
+      "id": "aa01bb02cc03dd1c-p0-82451345904a87ce-p0",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -196,11 +196,11 @@
       "color": "5",
       "height": 4928,
       "id": "aa01bb02cc03dd0f",
-      "label": "New canvas\u2026 menu feature",
+      "label": "New canvas… menu feature",
       "type": "group",
       "width": 3080,
       "x": -60,
-      "y": 788
+      "y": -40
     },
     {
       "color": "5",
@@ -210,40 +210,40 @@
       "type": "group",
       "width": 1160,
       "x": 3140,
-      "y": 788
+      "y": -40
     },
     {
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd01",
-      "text": "Added \"New canvas\u2026\" above \"Open\u2026\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points",
-      "title": "Reply: New canvas\u2026 menu item and plain color rows",
+      "text": "Added \"New canvas…\" above \"Open…\" in every right-click menu: it opens the desktop save dialog, makes a fresh canvas file at the chosen path and opens it. Also removed the \"Note:\", \"Link:\" and \"Group:\" headings from the color rows, so those rows start at \"none\" and the swatches.\nThe menu item and how it works\nThe color rows without their headings\nHow it was checked\nDecisions and open points",
+      "title": "Reply: New canvas… menu item and plain color rows",
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 3312
+      "y": 2484
     },
     {
       "color": "3",
       "height": 588,
       "id": "aa01bb02cc03dd02",
-      "text": "The item sits directly above \"Open\u2026\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open\u2026, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs.",
-      "title": "New canvas\u2026 in the menus",
+      "text": "The item sits directly above \"Open…\" in the editor's right-click menu and in the map's background menu, and so in the command palette too. It has no command key; it is a menu command only.\nThe dialog is the desktop's save dialog (kdialog --getsavefilename, else zenity --save, both with --confirm-overwrite), filtered to *.canvas, starting in the current notes file's folder.\nChoosing a path makes a fresh empty canvas file there via storage::create, which leaves an existing file alone, then switches to it with the same open_file path as Open…, saving the current file first. Cancelling does nothing.\nCode: MenuAction::NewCanvas and the two menu items in overlay.rs, the handler in app/links.rs (choose_new_canvas in app.rs), the UserEvent::NewCanvasPath event, and dialog::choose_new_canvas_file in dialog.rs.",
+      "title": "New canvas… in the menus",
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 3312
+      "y": 2484
     },
     {
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd03",
-      "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none \u25a0 \u25a0 \u25a0 \u25a0 \u25a0 \u25a0\" (or \"[none] \u2026\" when nothing is colored) instead of \"Note: none \u2026\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches.",
+      "text": "color_row in overlay.rs now gets an empty heading for the note, link and group rows, so each row reads \"none ■ ■ ■ ■ ■ ■\" (or \"[none] …\" when nothing is colored) instead of \"Note: none …\".\nTyping in a menu still finds a swatch by its color name; the row heading it used to also match on (\"Note:\") is gone, while the \"Width:\" and \"Height:\" size rows keep theirs.\nThe color-row test in overlay.rs was updated for the new column positions of \"none\" and the swatches.",
       "title": "Color rows without their headings",
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 4140
+      "y": 3312
     },
     {
       "color": "3",
@@ -254,18 +254,18 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 4968
+      "y": 4140
     },
     {
       "color": "3",
       "height": 396,
       "id": "aa01bb02cc03dd05",
-      "text": "A chosen path is created and then opened, like Open\u2026 switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas\u2026 (it is reachable from the menus and the palette), since the request named only the right-click menu.",
+      "text": "A chosen path is created and then opened, like Open… switches to a file; stopping after creating the file would leave no feedback. An existing file at that path is never overwritten: the dialog asks first and storage::create leaves it untouched.\nBranch vibe/new-canvas-menu-8d5be6; docs/DESIGN.md and README.md were updated in the same change, as AGENTS.md requires.\nNo keyboard shortcut was added for New canvas… (it is reachable from the menus and the palette), since the request named only the right-click menu.",
       "title": "Decisions and open points",
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 3312
+      "y": 2484
     },
     {
       "height": 252,
@@ -275,7 +275,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 4140
+      "y": 3312
     },
     {
       "height": 276,
@@ -285,29 +285,29 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 2484
+      "y": 1656
     },
     {
       "color": "3",
       "height": 252,
       "id": "aa01bb02cc03dd09",
-      "text": "The new-canvas dialog now logs its whole lifecycle to the terminal: launch, chosen path or cancel, and any error. Run the debug build from a terminal and click the item \u2014 the lines will show exactly where it stops.\nThe log lines and what each means\nIf it logs a launch but no window appears",
+      "text": "The new-canvas dialog now logs its whole lifecycle to the terminal: launch, chosen path or cancel, and any error. Run the debug build from a terminal and click the item — the lines will show exactly where it stops.\nThe log lines and what each means\nIf it logs a launch but no window appears",
       "title": "Reply: dialog lifecycle is now logged",
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 2484
+      "y": 1656
     },
     {
       "color": "3",
       "height": 324,
       "id": "aa01bb02cc03dd0a",
-      "text": "Clicking \"New canvas\u2026\" prints \"notegraph: opening the new-canvas dialog in <folder>\"; then one of: \"\u2026chose <path>\", \"\u2026cancelled\", or an error such as \"no file dialog found: install kdialog or zenity\". Open\u2026 and the log/file-note input dialog log the same way.\nThe click-to-handler path was re-checked in code: right-click \u2192 menu \u2192 run_menu_action \u2192 choose_new_canvas, so a silent no-op would itself print \"a file dialog is already open\".",
+      "text": "Clicking \"New canvas…\" prints \"notegraph: opening the new-canvas dialog in <folder>\"; then one of: \"…chose <path>\", \"…cancelled\", or an error such as \"no file dialog found: install kdialog or zenity\". Open… and the log/file-note input dialog log the same way.\nThe click-to-handler path was re-checked in code: right-click → menu → run_menu_action → choose_new_canvas, so a silent no-op would itself print \"a file dialog is already open\".",
       "title": "The log lines and what each means",
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 2484
+      "y": 1656
     },
     {
       "color": "3",
@@ -318,7 +318,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 1656
+      "y": 828
     },
     {
       "height": 708,
@@ -328,7 +328,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 828
+      "y": 0
     },
     {
       "color": "3",
@@ -339,29 +339,29 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 1656
+      "y": 828
     },
     {
       "color": "3",
       "height": 372,
       "id": "aa01bb02cc03dd0d",
-      "text": "\"opening the new-canvas dialog in \u2026\" followed by \"cancelled\" means the dialog process ran and exited non-success or printed nothing \u2014 not that notegraph did nothing. \"chose <path>\" (as the open-file dialog printed) is a real pick.\nIf a \"file dialog stderr:\" line appears, save-mode itself is failing \u2014 try `kdialog --getsavefilename <dir>` or `zenity --save --file-selection` by hand in a terminal. No stderr line means the dialog window was dismissed without a choice.",
+      "text": "\"opening the new-canvas dialog in …\" followed by \"cancelled\" means the dialog process ran and exited non-success or printed nothing — not that notegraph did nothing. \"chose <path>\" (as the open-file dialog printed) is a real pick.\nIf a \"file dialog stderr:\" line appears, save-mode itself is failing — try `kdialog --getsavefilename <dir>` or `zenity --save --file-selection` by hand in a terminal. No stderr line means the dialog window was dismissed without a choice.",
       "title": "What the log says",
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 1656
+      "y": 828
     },
     {
       "color": "3",
       "height": 324,
       "id": "aa01bb02cc03dd0e",
-      "text": "All agent-written notes in this file now use color \"3\" (retroactive), each reply links to your most recent note, and AGENT_NOTES.md section 5 now records these plus the red-note rule (a red-marked note gets a reply, then is unmarked).\nNot done: \"dialog when the open file is updated externally\" is an app feature (file watching plus a prompt), not a note convention \u2014 say the word and it gets its own branch.",
+      "text": "All agent-written notes in this file now use color \"3\" (retroactive), each reply links to your most recent note, and AGENT_NOTES.md section 5 now records these plus the red-note rule (a red-marked note gets a reply, then is unmarked).\nNot done: \"dialog when the open file is updated externally\" is an app feature (file watching plus a prompt), not a note convention — say the word and it gets its own branch.",
       "title": "Conventions applied",
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 4140
+      "y": 3312
     },
     {
       "height": 588,
@@ -371,18 +371,18 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 828
+      "y": 0
     },
     {
       "color": "3",
       "height": 324,
       "id": "aa01bb02cc03dd10",
-      "text": "Root cause in your log: \"kdialog: Unknown option 'confirm-overwrite'\" \u2014 the save dialog died before showing and exited as \"cancelled\". The flag is dropped from the kdialog call (zenity keeps it; storage::create never overwrites an existing file regardless). Open\u2026 always worked because it never passed the flag.\nThe external-file-change dialog is specced on its own branch: vibe/file-change-dialog-8d5be6.",
+      "text": "Root cause in your log: \"kdialog: Unknown option 'confirm-overwrite'\" — the save dialog died before showing and exited as \"cancelled\". The flag is dropped from the kdialog call (zenity keeps it; storage::create never overwrites an existing file regardless). Open… always worked because it never passed the flag.\nThe external-file-change dialog is specced on its own branch: vibe/file-change-dialog-8d5be6.",
       "title": "Reply 4: kdialog rejected --confirm-overwrite",
       "type": "text",
       "width": 400,
       "x": 2560,
-      "y": 828
+      "y": 0
     },
     {
       "color": "3",
@@ -393,18 +393,18 @@
       "type": "text",
       "width": 400,
       "x": 3200,
-      "y": 828
+      "y": 0
     },
     {
       "color": "3",
       "height": 252,
       "id": "aa01bb02cc03dd12",
-      "text": "Cheaply, with no new dependency: stat the file (mtime + size) on window focus, on a roughly 1s timer while the window is focused, and right before every save. A change we did not cause ourselves \u2014 we record the mtime our own atomic save wrote \u2014 means the file changed externally.",
+      "text": "Cheaply, with no new dependency: stat the file (mtime + size) on window focus, on a roughly 1s timer while the window is focused, and right before every save. A change we did not cause ourselves — we record the mtime our own atomic save wrote — means the file changed externally.",
       "title": "When to check",
       "type": "text",
       "width": 400,
       "x": 3840,
-      "y": 828
+      "y": 0
     },
     {
       "color": "3",
@@ -415,7 +415,7 @@
       "type": "text",
       "width": 400,
       "x": 3200,
-      "y": 1656
+      "y": 828
     },
     {
       "color": "3",
@@ -426,7 +426,7 @@
       "type": "text",
       "width": 400,
       "x": 3840,
-      "y": 1656
+      "y": 828
     },
     {
       "color": "3",
@@ -437,7 +437,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 1656
+      "y": 828
     },
     {
       "color": "3",
@@ -448,7 +448,7 @@
       "type": "text",
       "width": 400,
       "x": 2560,
-      "y": 2484
+      "y": 1656
     },
     {
       "color": "3",
@@ -459,17 +459,7 @@
       "type": "text",
       "width": 400,
       "x": 2560,
-      "y": 1656
-    },
-    {
-      "height": 468,
-      "id": "60525609f3aec2a5",
-      "text": "Each turn, check this note for things to do. Tasks have checkboxes, do them then check them off. Don't link a note to enhancements when a task is completed successfully. Only if there's warnings or some reason it wasn't completed can you link a note to the paragraph with the task.\n- [ ] Add the above information about how to handle the TODO note to the agent notes.md\n- [ ] New notes should be added as physically close to the origin as possible. don't put them in groups.\n- [ ] add a new note option to the group right click menu which adds the note in the group\n- [ ] add a new linked note option on the right click menu for a note",
-      "title": "TODO",
-      "type": "text",
-      "width": 400,
-      "x": 0,
-      "y": 0
+      "y": 828
     },
     {
       "height": 300,
@@ -479,42 +469,47 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 5796
-    },
-    {
-      "color": "3",
-      "id": "aa01bb02cc03dd19",
-      "text": "PR #14 merged into main; the external-file-change dialog branch was rebased onto main and PR #15 is now open and ready for review (base main): https://github.com/pauloday/notegraph/pull/15.\nYour TODO note is registered; its items stay queued for their own turns/branches.",
-      "title": "Reply 6: PR #15 created, ready on main",
-      "type": "text",
-      "x": 0,
-      "y": 828
-    },
-    {
-      "color": "3",
-      "id": "aa01bb02cc03dd1c",
-      "text": "The group-overview spec is implemented on vibe/group-overview-8d5be6: below 30% zoom the map is a group overview \u2014 groups become filled blocks with their name centred, draggable to rearrange (grid::move_group moves the group and its seated notes together), and only ungrouped notes are shown, movable as in the overview.\nWhat changed in code",
-      "title": "Reply 8: group overview implemented on vibe/group-overview-8d5be6",
-      "type": "text",
-      "x": 0,
       "y": 4968
     },
     {
       "color": "3",
+      "height": 324,
+      "id": "aa01bb02cc03dd1c",
+      "text": "The group-overview spec is implemented on vibe/group-overview-8d5be6: below 30% zoom the map is a group overview — groups become filled blocks with their name centred, draggable to rearrange (grid::move_group moves the group and its seated notes together), and only ungrouped notes are shown, movable as in the overview.\nWhat changed in code",
+      "title": "Reply 8: group overview implemented on vibe/group-overview-8d5be6",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 4968
+    },
+    {
+      "color": "3",
+      "height": 324,
       "id": "aa01bb02cc03dd1d",
       "text": "graph.rs: new Stage::GroupOverview under GROUP_OVERVIEW_ZOOM (0.3), layout hides grouped notes, group blocks drawn filled with the label centred, drop_group_cell for drops, min_zoom lowered to reach it. core grid.rs: move_group + Group::contains, unit-tested. app.rs: Target::MoveGroup drag handling. Tests: stage thresholds, group-overview layout and drop (pass here), plus core move_group. DESIGN.md and README.md updated.",
       "title": "What changed in code",
       "type": "text",
-      "x": 0,
+      "width": 400,
+      "x": 1280,
+      "y": 4968
+    },
+    {
+      "color": "1",
+      "height": 228,
+      "id": "82451345904a87ce",
+      "text": "- [ ] draw the label in the center instead of on the edge. don't draw the current tiny text in the middle anymore\n- [ ] when dragging a group highlight every grid cell it will land on\n- [ ] make it appear at below 15%",
+      "title": "Group overview todo",
+      "type": "text",
+      "width": 400,
+      "x": 640,
       "y": 5796
     }
   ],
   "notegraph": {
     "edited": [
+      "82451345904a87ce",
       "aa01bb02cc03dd1c",
-      "aa01bb02cc03dd19",
       "f7c9e7609a6789f1",
-      "60525609f3aec2a5",
       "aa01bb02cc03dd16",
       "aa01bb02cc03dd10",
       "626d425225d8010c",
@@ -534,10 +529,10 @@
       "width": 640
     },
     "open": [
+      "82451345904a87ce",
       "aa01bb02cc03dd1c",
-      "aa01bb02cc03dd19",
-      "60525609f3aec2a5",
       "f7c9e7609a6789f1",
+      "aa01bb02cc03dd1d",
       "aa01bb02cc03dd05",
       "aa01bb02cc03dd17",
       "aa01bb02cc03dd18",
