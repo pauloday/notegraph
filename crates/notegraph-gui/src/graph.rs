@@ -1016,8 +1016,9 @@ impl GraphView {
     /// as one filled box in the selection, extending half a gap past the
     /// outer cells so its top and left edges cover the bisecting grid
     /// lines and they show solid there, plus half a border width so the
-    /// right and bottom lines are half covered. Drawn after the notes and
-    /// groups, so it sits on top of them.
+    /// right and bottom lines are half covered. Drawn after the groups
+    /// and links but before the notes, so the notes — the dragged one
+    /// included — sit on top of it.
     fn draw_grid_highlight(
         &self,
         canvas: &mut Canvas,
@@ -1444,18 +1445,11 @@ impl GraphView {
         }
         if grid_shown {
             // Where a group's border lies on a grid line, the line is a
-            // solid segment in the group's color, drawn exactly where the
-            // line is (a line `bw` thick sits at its column, not inside
-            // it) — after the fills so it stays visible over them.
-            let Some(((pitch_x, pitch_y), _)) = self.snap_grid(scene, &nodes) else {
-                return;
-            };
-            let scale = unit(scene.metrics) * self.zoom;
-            let gap_x = (COLUMN_GAP as f32 * scale / 2.0).round() as i32;
-            let gap_y = (ROW_GAP as f32 * scale / 2.0).round() as i32;
-            let gx = |col: i64| (self.origin.0 + col as f32 * pitch_x).round() as i32 - gap_x;
-            let gy = |row: i64| (self.origin.1 + row as f32 * pitch_y).round() as i32 - gap_y;
-            for (id, _) in &groups {
+            // solid segment in the group's color, drawn exactly on the
+            // group's drawn box edges (a line `bw` thick sits at its
+            // column, not inside it) — after the fills so it stays
+            // visible over them.
+            for (id, rect) in &groups {
                 let Some(g) = scene.document.group(id) else {
                     continue;
                 };
@@ -1463,13 +1457,12 @@ impl GraphView {
                     .group_color(g)
                     .and_then(|c| theme.canvas_color(c))
                     .map_or(theme.border.0, |c| c.0);
-                let (x0, x1) = (gx(g.from.col), gx(g.to.col + 1));
-                let (y0, y1) = (gy(g.from.row), gy(g.to.row + 1));
+                let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
                 let t = bw as i32;
-                canvas.fill_rect(x0, y0, x1 - x0 + t, t, color);
-                canvas.fill_rect(x0, y1, x1 - x0 + t, t, color);
-                canvas.fill_rect(x0, y0, t, y1 - y0 + t, color);
-                canvas.fill_rect(x1, y0, t, y1 - y0 + t, color);
+                canvas.fill_rect(x, y, w + t, t, color);
+                canvas.fill_rect(x, y + h, w + t, t, color);
+                canvas.fill_rect(x, y, t, h + t, color);
+                canvas.fill_rect(x + w, y, t, h + t, color);
             }
         }
         let dash = m.px(DASH).max(1.0);
@@ -1481,6 +1474,11 @@ impl GraphView {
         };
         for edge in &edges {
             draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
+        }
+        // The drag highlight over the groups and links, but under the
+        // notes, so the dragged note sits on top of it.
+        if let Some(marked) = &highlight {
+            self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
         }
         for node in &nodes {
             let rect = node.rect;
@@ -1537,10 +1535,6 @@ impl GraphView {
                     draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
                 }
             }
-        }
-        // The drag highlight over the notes and groups too, on top.
-        if let Some(marked) = &highlight {
-            self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
         }
         // Over the notes too, outlined just outside them.
         if let Some(span) = grouped {

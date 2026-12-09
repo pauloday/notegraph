@@ -338,6 +338,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd2f",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd31",
+      "fromSide": "right",
+      "id": "e48",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd31",
+      "fromSide": "right",
+      "id": "e49",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd30",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -824,15 +839,24 @@
       "type": "text",
       "x": 2560,
       "y": 9108
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd31",
+      "text": "Done on vibe/group-overview-8d5be6, two fixes: the solid group-border segments while the snap grid shows are now drawn exactly on the group's drawn box edges (top/left/right/bottom), so they no longer sit a pixel off the bottom and right borders; and the drag highlight box is now drawn before the notes, so the dragged note or group is drawn above the highlight instead of under it. DESIGN.md updated.",
+      "title": "Reply 28: border segments on the box edges; note drawn above the highlight",
+      "type": "text",
+      "x": 2560,
+      "y": 9936
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27"],
+    "edited": ["aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27"],
+    "open": ["aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28"],
     "state": {
       "cursor": [
         2,

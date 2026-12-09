@@ -780,7 +780,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     extending half a gap past the outer cells so its top and left edges
     cover the bisecting lines there and they show solid, plus half a
     frame width so the right and bottom lines are half covered; the box
-    is drawn after the notes and groups, on top of them. A dragged group
+    is drawn after the groups and links but before the notes, so the
+    dragged note or group sits on top of it. A dragged group
     takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its

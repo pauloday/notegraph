@@ -3488,11 +3488,10 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // The target's highlight is one box drawn on top of the dragged
-        // note (which sits on the target cell); the grid lines themselves
-        // bisect the gaps between cells (half a gap left of each cell's
-        // left edge) and invert the background. Neither is drawn when
-        // not dragging.
+        // The target's highlight is one box under the dragged note (which
+        // sits on the target cell); the grid lines themselves bisect the
+        // gaps between cells (half a gap left of each cell's left edge)
+        // and invert the background. Neither is drawn when not dragging.
         let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
@@ -3504,14 +3503,21 @@ mod tests {
             x: a.x + col * pitch - gap,
             ..edge(col, row)
         };
-        // Inside the target's filled, inset box — on top of the dragged
-        // note that sits on that cell, so solid selection there.
+        // The dragged note sits on the target cell, above the highlight:
+        // no selection inside its frame, but solid selection in the
+        // box's gap ring left of the cell.
         let target = Rect {
             x: edge(2.0, 0.0).x + 6.0,
             ..edge(2.0, 0.0)
         };
-        assert!(any_in(&dragging, scene.width, target, theme.selection.0));
-        assert!(!any_in(&still, scene.width, target, theme.selection.0));
+        assert!(!any_in(&dragging, scene.width, target, theme.selection.0));
+        let ring = Rect {
+            x: edge(2.0, 0.0).x - gap + 1.0,
+            w: 1.0,
+            ..edge(2.0, 0.0)
+        };
+        assert!(any_in(&dragging, scene.width, ring, theme.selection.0));
+        assert!(!any_in(&still, scene.width, ring, theme.selection.0));
         // The plain background, inverted, on an empty cell's bisecting line.
         let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let empty = line(3.0, 1.0);
