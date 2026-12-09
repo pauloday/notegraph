@@ -3755,12 +3755,18 @@ mod tests {
         assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
-        // Further out, into the group overview, capped at half its
-        // threshold: there most notes' text is hidden, so the 4px floor
-        // does not bind.
+        // Further out, into the group and then the canvas overview,
+        // capped at half the canvas overview's threshold: there most
+        // notes' text is hidden, so the 4px floor does not bind.
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::CanvasOverview);
+        assert!(
+            view.zoom >= min_zoom(&scene),
+            "the canvas overview is reachable"
+        );
         view.zoom_at(&scene, 0.01, (0.0, 0.0));
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
-        assert_eq!(view.stage(), Stage::GroupOverview);
+        assert_eq!(view.stage(), Stage::CanvasOverview);
         let tiny = view.nodes(&scene);
         assert!(tiny[0].rect.w < overview[0].rect.w);
         assert_eq!(tiny[0].text.lines[0].rows, words, "same title");

@@ -2089,11 +2089,12 @@ fn node_units(scene: &Scene) -> i64 {
 
 /// The smallest zoom. The group overview hides most notes' text, so it
 /// may go half again below its threshold even where the overview's text
-/// would be under [`MIN_FONT_SIZE`].
+/// would be under [`MIN_FONT_SIZE`], down to half the canvas overview
+/// zoom, so the canvas overview is reachable.
 pub fn min_zoom(scene: &Scene) -> f32 {
     let m = scene.metrics;
-    let at_group_overview = m.font_px() * GROUP_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
-    GROUP_OVERVIEW_ZOOM * 0.5 * (m.px(MIN_FONT_SIZE) / at_group_overview).min(1.0)
+    let at_canvas_overview = m.font_px() * CANVAS_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
+    CANVAS_OVERVIEW_ZOOM * 0.5 * (m.px(MIN_FONT_SIZE) / at_canvas_overview).min(1.0)
 }
 
 /// Each shown paragraph of a note laid out in `area` (its title left

@@ -6,6 +6,14 @@
       "id": "e1",
       "toNode": "7eb81c3cddfc65b0",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd41",
+      "fromSide": "right",
+      "id": "e2",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd40",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -27,10 +35,19 @@
       "type": "text",
       "x": 0,
       "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd41",
+      "text": "Fixed on vibe/multicanvas-8d5be6: the canvas overview never appeared when zooming all the way out because min_zoom capped at half the group overview zoom (0.075), above the canvas overview threshold (0.05). min_zoom now caps at half the canvas overview zoom, so zooming out reaches it; the zoom test asserts the canvas overview stage is reached at and below its threshold.",
+      "title": "Reply 2: canvas overview reachable when zoomed all the way out",
+      "type": "text",
+      "x": 0,
+      "y": 0
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"],
-    "open": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"]
+    "edited": ["aa01bb02cc03dd41", "aa01bb02cc03dd40", "7eb81c3cddfc65b0"],
+    "open": ["aa01bb02cc03dd41", "aa01bb02cc03dd40", "7eb81c3cddfc65b0"]
   }
 }
