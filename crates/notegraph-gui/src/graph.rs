@@ -1423,22 +1423,32 @@ impl GraphView {
         }
         if grid_shown {
             // Where a group's border lies on a grid line, the line is a
-            // solid segment in the group's color — drawn after the fills
-            // so it stays visible over them.
-            for (id, gr) in &groups {
+            // solid segment in the group's color, drawn exactly where the
+            // line is (a line `bw` thick sits at its column, not inside
+            // it) — after the fills so it stays visible over them.
+            let Some(((pitch_x, pitch_y), _)) = self.snap_grid(scene, &nodes) else {
+                return;
+            };
+            let scale = unit(scene.metrics) * self.zoom;
+            let gap_x = (COLUMN_GAP as f32 * scale / 2.0).round() as i32;
+            let gap_y = (ROW_GAP as f32 * scale / 2.0).round() as i32;
+            let gx = |col: i64| (self.origin.0 + col as f32 * pitch_x).round() as i32 - gap_x;
+            let gy = |row: i64| (self.origin.1 + row as f32 * pitch_y).round() as i32 - gap_y;
+            for (id, _) in &groups {
+                let Some(g) = scene.document.group(id) else {
+                    continue;
+                };
                 let color = scene
-                    .document
-                    .group(id)
-                    .and_then(|g| scene.group_color(g))
+                    .group_color(g)
                     .and_then(|c| theme.canvas_color(c))
                     .map_or(theme.border.0, |c| c.0);
-                let (x0, y0) = (gr.x.round() as i32, gr.y.round() as i32);
-                let (x1, y1) = (gr.right().round() as i32, gr.bottom().round() as i32);
+                let (x0, x1) = (gx(g.from.col), gx(g.to.col + 1));
+                let (y0, y1) = (gy(g.from.row), gy(g.to.row + 1));
                 let t = bw as i32;
-                canvas.fill_rect(x0, y0, x1 - x0, t, color);
-                canvas.fill_rect(x0, y1 - t, x1 - x0, t, color);
-                canvas.fill_rect(x0, y0, t, y1 - y0, color);
-                canvas.fill_rect(x1 - t, y0, t, y1 - y0, color);
+                canvas.fill_rect(x0, y0, x1 - x0 + t, t, color);
+                canvas.fill_rect(x0, y1, x1 - x0 + t, t, color);
+                canvas.fill_rect(x0, y0, t, y1 - y0 + t, color);
+                canvas.fill_rect(x1, y0, t, y1 - y0 + t, color);
             }
         }
         let dash = m.px(DASH).max(1.0);

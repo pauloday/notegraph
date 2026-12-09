@@ -273,6 +273,13 @@
       "id": "e38",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2a",
+      "fromSide": "right",
+      "id": "e39",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -696,10 +703,20 @@
       "type": "text",
       "x": 1920,
       "y": 4968
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd2a",
+      "text": "Fixed on vibe/group-overview-8d5be6: the solid group-border segments were drawn one line-thickness inside the right and bottom edges of the group rect, while the grid line sits at the edge column. The segments are now computed from the same line positions as the grid itself (col/row pitch minus half gap), so all four edges coincide exactly with the line, in the group's color.",
+      "title": "Reply 21: border segments drawn at the line position, right/bottom included",
+      "type": "text",
+      "x": 1920,
+      "y": 4140
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd2a",
       "aa01bb02cc03dd29",
       "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
@@ -734,6 +751,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd2a",
       "aa01bb02cc03dd29",
       "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
