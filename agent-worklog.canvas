@@ -252,6 +252,13 @@
       "id": "e35",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd27",
+      "fromSide": "right",
+      "id": "e36",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -648,10 +655,20 @@
       "type": "text",
       "x": 1280,
       "y": 6624
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd27",
+      "text": "Done on vibe/group-overview-8d5be6: GROUP_MARGIN is now half the column/row gap (120, 60), so saved group x/y/width/height land exactly on the snap-grid line coordinates \u2014 whole numbers, no fractions (COLUMN_GAP 240 and ROW_GAP 120 are even). AGENT_NOTES' group formula updated. While the snap grid shows, a group border is drawn as the solid segment of the grid line itself, and the separate rect outline is skipped \u2014 no pixel-offset double drawing.",
+      "title": "Reply 18: group coords on the grid lines in the file; borders are solid grid segments",
+      "type": "text",
+      "x": 1280,
+      "y": 5796
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",
@@ -683,6 +700,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",

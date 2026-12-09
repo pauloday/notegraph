@@ -26,10 +26,10 @@ pub struct Cell {
 }
 
 /// Margins a group's box leaves round its cells, across and down, in
-/// canvas units: a quarter of the gap between columns, and a third of
-/// the gap between rows, leaving a third between the boxes of groups in
-/// rows one above the other (where the lower one's name sits).
-pub const GROUP_MARGIN: (i64, i64) = (COLUMN_GAP / 4, ROW_GAP / 3);
+/// canvas units: half the gap between columns and between rows, so the
+/// box's edges sit exactly on the snap grid's lines (which bisect the
+/// gaps). Both gaps are even, so the coordinates stay whole.
+pub const GROUP_MARGIN: (i64, i64) = (COLUMN_GAP / 2, ROW_GAP / 2);
 
 /// A box drawn round the cells from `from` to `to`, both included.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -732,47 +732,15 @@ impl GraphView {
         let groups = groups
             .into_iter()
             .map(|(id, r)| {
-                let rect = if stage == Stage::Full {
-                    let x = (self.origin.0 + r.x as f32 * scale).round();
-                    let y = (self.origin.1 + r.y as f32 * scale).round();
-                    let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
-                    let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
-                    Rect {
-                        x,
-                        y,
-                        w: right - x,
-                        h: bottom - y,
-                    }
-                } else {
-                    // In an overview, draw the group's border exactly on
-                    // the snap grid's lines: half a gap out from the
-                    // outer cells' corners.
-                    let group = scene.document.group(&id);
-                    let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
-                    let slot = slots.values().next().copied().unwrap_or(0) as f32 * scale;
-                    let pitch_y = slot + ROW_GAP as f32 * scale;
-                    let gx = |col: i64| {
-                        (self.origin.0 + col as f32 * pitch_x - COLUMN_GAP as f32 * scale / 2.0)
-                            .round()
-                    };
-                    let gy = |row: i64| {
-                        (self.origin.1 + row as f32 * pitch_y - ROW_GAP as f32 * scale / 2.0)
-                            .round()
-                    };
-                    match group {
-                        Some(g) => Rect {
-                            x: gx(g.from.col),
-                            y: gy(g.from.row),
-                            w: gx(g.to.col + 1) - gx(g.from.col),
-                            h: gy(g.to.row + 1) - gy(g.from.row),
-                        },
-                        None => Rect {
-                            x: (self.origin.0 + r.x as f32 * scale).round(),
-                            y: (self.origin.1 + r.y as f32 * scale).round(),
-                            w: (r.width as f32 * scale).round(),
-                            h: (r.height as f32 * scale).round(),
-                        },
-                    }
+                let x = (self.origin.0 + r.x as f32 * scale).round();
+                let y = (self.origin.1 + r.y as f32 * scale).round();
+                let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
+                let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
+                let rect = Rect {
+                    x,
+                    y,
+                    w: right - x,
+                    h: bottom - y,
                 };
                 (id, rect)
             })
@@ -1046,6 +1014,16 @@ impl GraphView {
                 bw,
                 dash,
             );
+        }
+        // Where a group's border lies on a grid line, the line is solid
+        // there (the border is not drawn separately while the grid shows).
+        for (_, gr) in self.layout(scene).1 {
+            let (x0, y0) = (gr.x.round() as i32, gr.y.round() as i32);
+            let (x1, y1) = (gr.right().round() as i32, gr.bottom().round() as i32);
+            canvas.invert_rect(x0, y0, x1 - x0, bw);
+            canvas.invert_rect(x0, y1 - bw, x1 - x0, bw);
+            canvas.invert_rect(x0, y0, bw, y1 - y0);
+            canvas.invert_rect(x1 - bw, y0, bw, y1 - y0);
         }
         // One box over every marked cell, extending over the dashed
         // lines at its edges, so they show solid where the highlight ends.
@@ -1383,7 +1361,11 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        if overview {
+        let grid_shown = overview
+            && (editing.moving.is_some()
+                || editing.moving_group.is_some()
+                || editing.grouping.is_some());
+        if grid_shown {
             // A pinned note moves its pin, not into a cell.
             let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
@@ -1443,7 +1425,11 @@ impl GraphView {
                 // with the other group tags, at full size).
                 canvas.fill_rect(x, y, w, h, color);
             }
-            canvas.stroke_rect(x, y, w, h, bw as i32, color);
+            // While the snap grid shows, a group's border is the solid
+            // line segment drawn with it, not a separate outline.
+            if !grid_shown {
+                canvas.stroke_rect(x, y, w, h, bw as i32, color);
+            }
         }
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between

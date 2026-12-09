@@ -105,8 +105,8 @@ to column `c1`, row `r1` (inclusive):
 
 ```json
 {"id": "...", "type": "group", "label": "Renovation plan", "color": "5",
- "x": c0*W - 60, "y": r0*H - 40,
- "width": (c1-c0)*W + 520, "height": (r1-r0)*H + H - 40}
+ "x": c0*W - 120, "y": r0*H - 60,
+ "width": (c1-c0)*W + 640, "height": (r1-r0)*H + H}
 ```
 
 Groups go **before** the notes in `nodes`. To add the first group to a

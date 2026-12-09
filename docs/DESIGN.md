@@ -769,8 +769,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     grid shows like grid paper, across the whole window: long straight
     dashed lines as thick as the map's frames, inverting the pixels under
     them so they show on any background, bisecting the gaps between the
-    cells; group borders are drawn exactly on those lines. The cells it
-    would land on are one box filled in `selection`,
+    cells. A group's box leaves half a gap round its cells, so its edges
+    lie exactly on those lines: while the grid shows, the border is the
+    line drawn solid there, not a separate outline. The cells it would
+    land on are one box filled in `selection`,
     extending half a gap past the outer cells so its edges cover the
     bisecting lines and they show solid where the highlight ends; the box
     is drawn under the notes and groups. A dragged group takes its label with it. Every note has a cell
