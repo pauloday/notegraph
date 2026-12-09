@@ -383,6 +383,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd32",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd34",
+      "fromSide": "right",
+      "id": "e54",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd34",
+      "fromSide": "right",
+      "id": "e55",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd33",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -896,15 +911,24 @@
       "type": "text",
       "x": 2560,
       "y": 11592
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd34",
+      "text": "Done on vibe/group-overview-8d5be6: the separate stroke_rect group outline (drawn only when the grid was hidden) is gone \u2014 group borders now always come from the one codepath (solid segments in the group's color on the box edges, dashed two-color where two groups share a line), and the now-unused invert/dashed-invert canvas ops were removed (CPU and GPU). Also, the drag highlight is now drawn under the groups too, so groups are no longer hidden beneath it while dragging. DESIGN.md updated.",
+      "title": "Reply 31: one border codepath; highlight under the groups",
+      "type": "text",
+      "x": 2560,
+      "y": 12420
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a"],
+    "edited": ["aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a"],
+    "open": ["aa01bb02cc03dd34", "aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b"],
     "state": {
       "cursor": [
         2,

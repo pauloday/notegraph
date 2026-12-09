@@ -289,48 +289,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Inverts every pixel of the rectangle: each channel becomes its
-    /// opposite, so it shows against whatever is there.
-    pub fn invert_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let Some((x0, y0, x1, y1)) = self.clip_rect(x, y, w, h) else {
-            return;
-        };
-        match &mut self.target {
-            Target::Pixels(pixels) => {
-                for row in y0..y1 {
-                    for pixel in &mut pixels[row * self.width + x0..row * self.width + x1] {
-                        *pixel ^= 0x00ff_ffff;
-                    }
-                }
-            }
-            Target::Record(recording) => recording.ops.push(Op::Invert {
-                rect: [x0, y0, x1, y1].map(|v| v as i32),
-            }),
-        }
-    }
-
-    /// [`Canvas::dashed_hline`], its dashes inverting what is there.
-    pub fn inverted_dashed_hline(&mut self, x0: i32, x1: i32, y: i32, h: i32, dash: i32) {
-        let dash = dash.max(1);
-        let mut x = x0.div_euclid(2 * dash) * 2 * dash;
-        while x < x1 {
-            let start = x.max(x0);
-            self.invert_rect(start, y, (x + dash).min(x1) - start, h);
-            x += 2 * dash;
-        }
-    }
-
-    /// [`Canvas::dashed_vline`], its dashes inverting what is there.
-    pub fn inverted_dashed_vline(&mut self, x: i32, y0: i32, y1: i32, w: i32, dash: i32) {
-        let dash = dash.max(1);
-        let mut y = y0.div_euclid(2 * dash) * 2 * dash;
-        while y < y1 {
-            let start = y.max(y0);
-            self.invert_rect(x, start, w, (y + dash).min(y1) - start);
-            y += 2 * dash;
-        }
-    }
-
     /// An outline `t` pixels thick just inside the rectangle, in dashes
     /// of `on` and gaps of `off`.
     pub fn dashed_rect(
@@ -377,8 +335,6 @@ pub enum Op {
         uv: [i32; 4],
         color: Rgb,
     },
-    /// Every pixel's channels turned to their opposites.
-    Invert { rect: [i32; 4] },
     /// Part of the recording's tile `tile`, copied: its pixels from `uv`
     /// (in tile pixels) onwards, as large as `rect`.
     Tile {
@@ -613,19 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn inverting_twice_restores_and_dashes_invert_only_their_pixels() {
-        let mut pixels = vec![0x0012_3456; 20 * 4];
-        let mut canvas = Canvas::new(&mut pixels, 20, 4);
-        canvas.invert_rect(0, 0, 2, 1);
-        canvas.invert_rect(0, 0, 1, 1);
-        canvas.inverted_dashed_hline(0, 20, 2, 1, 4);
-        assert_eq!(pixels[0], 0x0012_3456, "inverted twice");
-        assert_eq!(pixels[1], 0x00ed_cba9);
-        let row: Vec<bool> = (0..20).map(|x| pixels[40 + x] != 0x0012_3456).collect();
-        assert!(row[..4].iter().all(|&i| i) && row[4..8].iter().all(|&i| !i));
-    }
-
-    #[test]
     fn clip_rectangle_limits_drawing() {
         let mut pixels = vec![WHITE; 4];
         let mut canvas = Canvas::new(&mut pixels, 4, 1);
@@ -793,15 +736,6 @@ mod tests {
             let (rect, uv, color) = match *op {
                 Op::Fill { rect, color } => (rect, None, color),
                 Op::Glyph { rect, uv, color } => (rect, Some(uv), color),
-                Op::Invert { rect } => {
-                    let [x0, y0, x1, y1] = rect.map(|v| v as usize);
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            pixels[y * recording.width + x] ^= 0x00ff_ffff;
-                        }
-                    }
-                    continue;
-                }
                 Op::Tile { rect, uv, tile } => {
                     // As the GPU samples it: each pixel's centre, nearest.
                     let tile = &recording.tiles[tile];
@@ -841,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn recorded_texels_tiles_and_inversions_replay_as_drawn() {
+    fn recorded_texels_and_tiles_replay_as_drawn() {
         let pixels: Vec<_> = (0..16).map(|i| rgb(i * 15, 255 - i * 15, 9)).collect();
         let tile = Rc::new(Tile::new(1, 4, &pixels));
         let draw = |canvas: &mut Canvas| {
@@ -852,8 +786,6 @@ mod tests {
             canvas.reset_clip();
             canvas.draw_tile(-1, 6, &tile);
             canvas.draw_tile(10, 0, &tile);
-            canvas.invert_rect(2, 1, 5, 4);
-            canvas.inverted_dashed_hline(0, 12, 8, 1, 2);
         };
         let (w, h) = (12, 9);
         let mut pixels = vec![0; w * h];

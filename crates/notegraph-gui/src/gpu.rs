@@ -76,7 +76,6 @@ const VERTEX_FLOATS: usize = 7;
 enum Kind {
     Fill,
     Glyph,
-    Invert,
     Tile,
 }
 
@@ -287,13 +286,6 @@ impl GpuSurface {
                         gl.uniform_1_i32(self.pass_uniform.as_ref(), 2);
                         gl.draw_arrays(glow::TRIANGLES, 0, count);
                     }
-                    Kind::Invert => {
-                        // White, blended as 1 - dst.
-                        gl.enable(glow::BLEND);
-                        gl.blend_func(glow::ONE_MINUS_DST_COLOR, glow::ZERO);
-                        gl.uniform_1_i32(self.pass_uniform.as_ref(), 0);
-                        gl.draw_arrays(glow::TRIANGLES, 0, count);
-                    }
                     Kind::Tile => unreachable!("drawn above"),
                 }
             }
@@ -415,7 +407,6 @@ fn kind_of(op: &Op) -> Kind {
     match op {
         Op::Fill { .. } => Kind::Fill,
         Op::Glyph { .. } => Kind::Glyph,
-        Op::Invert { .. } => Kind::Invert,
         Op::Tile { .. } => Kind::Tile,
     }
 }
@@ -426,7 +417,6 @@ fn push_quad(vertices: &mut Vec<f32>, op: &Op, texture_size: (f32, f32)) {
     let (rect, uv, color) = match *op {
         Op::Fill { rect, color } => (rect, [0.0; 4], color),
         Op::Glyph { rect, uv, color } => (rect, uv.map(|v| v as f32), color),
-        Op::Invert { rect } => (rect, [0.0; 4], 0x00ff_ffff),
         Op::Tile { rect, uv, .. } => {
             let [x0, y0, x1, y1] = rect;
             let [u, v] = uv;
@@ -513,20 +503,13 @@ mod tests {
         assert_eq!(first, [10.0, 20.0, 0.25, 0.5]);
         let last = &vertices[5 * VERTEX_FLOATS..5 * VERTEX_FLOATS + 4];
         assert_eq!(last, [13.0, 22.0, 1.0, 1.0]);
-        let ops = [op, Op::Invert { rect: [0; 4] }];
+        let fill = Op::Fill {
+            rect: [0, 0, 1, 1],
+            color: 0,
+        };
+        let ops = [op, fill];
         let kinds: Vec<_> = runs(&ops).map(|(kind, _)| kind).collect();
-        assert_eq!(kinds, [Kind::Tile, Kind::Invert]);
-    }
-
-    #[test]
-    fn inversions_are_white_quads() {
-        let mut vertices = Vec::new();
-        push_quad(
-            &mut vertices,
-            &Op::Invert { rect: [0, 0, 1, 1] },
-            (1.0, 1.0),
-        );
-        assert_eq!(vertices[4..VERTEX_FLOATS], [1.0, 1.0, 1.0]);
+        assert_eq!(kinds, [Kind::Tile, Kind::Fill]);
     }
 
     #[test]

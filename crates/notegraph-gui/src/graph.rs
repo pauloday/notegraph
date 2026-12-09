@@ -1035,9 +1035,8 @@ impl GraphView {
     /// as one filled box in the selection, extending half a gap past the
     /// outer cells so its top and left edges cover the bisecting grid
     /// lines and they show solid there, plus half a border width so the
-    /// right and bottom lines are half covered. Drawn after the groups
-    /// and links but before the notes, so the notes — the dragged one
-    /// included — sit on top of it.
+    /// right and bottom lines are half covered. Drawn first, under the
+    /// groups and notes, so the dragged note or group sits on top of it.
     fn draw_grid_highlight(
         &self,
         canvas: &mut Canvas,
@@ -1422,8 +1421,12 @@ impl GraphView {
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
             }
         }
-        // Groups under everything else, filled with their own backgrounds
-        // and framed in their color.
+        // The drag highlight under everything else, groups and notes
+        // included: the dragged note or group sits on top of it.
+        if let Some(marked) = &highlight {
+            self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
+        }
+        // Groups above the highlight, filled with their own backgrounds.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
         for (id, rect) in &groups {
             // A group dragged in the group overview is drawn where the
@@ -1453,12 +1456,12 @@ impl GraphView {
                 // full size).
                 canvas.fill_rect(x, y, w, h, color);
             }
-            // While the snap grid shows, a group's border is the solid
-            // line segment drawn after it, not a separate outline.
-            if !grid_shown {
-                canvas.stroke_rect(x, y, w, h, bw as i32, color);
-            }
         }
+        // The groups' borders, one codepath whether or not the snap grid
+        // shows: solid segments in each group's color on its box's edges,
+        // and where two groups' borders lie on the same line, a dashed
+        // line in their two colors.
+        self.draw_group_borders(canvas, scene, &groups, bw);
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
         // their own color, like its frame.
@@ -1468,18 +1471,6 @@ impl GraphView {
         };
         for edge in &edges {
             draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
-        }
-        // The drag highlight over the groups and links, but under the
-        // notes, so the dragged note sits on top of it.
-        if let Some(marked) = &highlight {
-            self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
-        }
-        // While the grid shows, the groups' borders are the grid, drawn
-        // over the highlight: solid segments in each group's color on its
-        // box's edges, and where two groups' borders overlap, a dashed
-        // line in their two colors.
-        if grid_shown {
-            self.draw_group_borders(canvas, scene, &groups, bw);
         }
         for node in &nodes {
             let rect = node.rect;

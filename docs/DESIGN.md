@@ -779,10 +779,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     so nothing jumps on screen. While a note or group is dragged the
     grid shows, but no dashed lines are drawn at all: the groups'
     borders are the grid. A group's box leaves half a gap round its
-    cells, so while the grid shows its border is drawn as solid
-    segments in the group's own color exactly on its box's edges, over
-    the drag highlight; where two groups' borders lie on the same line,
-    the overlap is a dashed line in their two colors. The cells the drag
+    cells, and its border is always drawn the same way, whether or not
+    anything is dragged: solid segments in the group's own color exactly
+    on its box's edges (over the drag highlight while dragging); where
+    two groups' borders lie on the same line, the overlap is a dashed
+    line in their two colors. The cells the drag
     would land on are one box filled in `selection`,
     extending half a gap past the outer cells plus half a frame width;
     the box
