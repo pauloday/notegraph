@@ -1032,11 +1032,13 @@ impl GraphView {
         }
         if let Some((c0, r0, c1, r1)) = span {
             // Extend half a gap past the outer cells, so the box's edges
-            // cover the bisecting grid lines and they show solid there.
+            // cover the bisecting grid lines and they show solid there
+            // (a line `bw` thick at the right/bottom edge needs `bw`
+            // more, since the fill covers up to its edge minus one).
             let x = (self.origin.0 + c0 as f32 * pitch_x).round() as i32 - gap_x;
             let y = (self.origin.1 + r0 as f32 * pitch_y).round() as i32 - gap_y;
-            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32 + 2 * gap_x;
-            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32 + 2 * gap_y;
+            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32 + 2 * gap_x + bw;
+            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32 + 2 * gap_y + bw;
             if w > 0 && h > 0 {
                 canvas.fill_rect(x, y, w, h, theme.selection.0);
                 canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);

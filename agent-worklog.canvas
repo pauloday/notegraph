@@ -238,6 +238,13 @@
       "id": "e33",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd25",
+      "fromSide": "right",
+      "id": "e34",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -616,10 +623,20 @@
       "type": "text",
       "x": 640,
       "y": 7452
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd25",
+      "text": "Fixed on vibe/group-overview-8d5be6: the fill covers pixels up to its edge minus one, so the box is now extended by the line thickness past the right/bottom bisecting lines as well \u2014 all four edges render as solid selection where the highlight ends. The grid test now probes the right and bottom edges for solid selection.",
+      "title": "Reply 16: highlight now covers the right and bottom grid lines too",
+      "type": "text",
+      "x": 1280,
+      "y": 7452
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",
@@ -649,6 +666,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd25",
       "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",

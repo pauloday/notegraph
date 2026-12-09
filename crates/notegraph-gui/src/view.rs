@@ -3515,6 +3515,19 @@ mod tests {
         let empty = line(3.0, 1.0);
         assert!(any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
+        // The highlight extends over the bisecting lines at its right and
+        // bottom edges: solid selection there, not inverted.
+        let row_pitch = nodes[2].rect.y - a.y;
+        let gap_y = (row_pitch - a.h) / 2.0;
+        let right = line(3.0, 0.0);
+        assert!(any_in(&dragging, scene.width, right, theme.selection.0));
+        let bottom = Rect {
+            x: a.x + 2.0 * pitch,
+            y: a.y + row_pitch - gap_y,
+            w: a.w,
+            h: 1.0,
+        };
+        assert!(any_in(&dragging, scene.width, bottom, theme.selection.0));
     }
 
     #[test]
