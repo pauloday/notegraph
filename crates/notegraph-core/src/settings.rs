@@ -27,6 +27,7 @@ pub const DIM_OTHERS: &str = "dim_others";
 pub const VIM: &str = "vim";
 pub const PANEL_HELP: &str = "panel_help";
 pub const SETTINGS_BG: &str = "settings_bg";
+pub const BG_DEFAULT_COLORS: &str = "bg_default_colors";
 /// What [`SETTINGS_BG`] was called before, still read from older files.
 const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
@@ -252,6 +253,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (VIM, Kind::Bool),
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
+        (BG_DEFAULT_COLORS, Kind::Bool),
         (BORDER_WIDTH, Kind::Number),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
@@ -288,11 +290,11 @@ fn groups() -> Vec<Group> {
             vec![vec![Some(DIM_OTHERS), Some(VIM), Some(PANEL_HELP)]],
         ),
         (
-            "The map's background: stipple, weave, bubbles, arcs, starfield,\n\
-             granite or static, or a plain color: the name of a color below\n\
-             (background, surface, text, ...) or a #rrggbb code. Click the value\n\
-             to pick one or type a color.\n",
-            one(SETTINGS_BG),
+            "The map's background: a texture (starfield, granite, woodgrain, ...)\n\
+             or a plain color: the name of a color below (background, surface,\n\
+             text, ...) or a #rrggbb code. Click the value to pick one or type a\n\
+             color. bg_default_colors draws it in the built-in colors, not yours.\n",
+            vec![vec![Some(SETTINGS_BG), Some(BG_DEFAULT_COLORS)]],
         ),
         (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
@@ -332,6 +334,7 @@ fn default_value(name: &str) -> String {
         VIM => defaults.vim.to_string(),
         PANEL_HELP => defaults.panel_help.to_string(),
         SETTINGS_BG => defaults.wallpaper.name(),
+        BG_DEFAULT_COLORS => defaults.bg_default_colors.to_string(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
         NOTE_WIDTH => format!("{}", defaults.note_width),
         NOTE_HEIGHT => format!("{}", defaults.note_height),
@@ -1012,6 +1015,9 @@ pub struct Settings {
     pub panel_help: bool,
     /// The texture the map is drawn on.
     pub wallpaper: Wallpaper,
+    /// Draw the map's background (and groups' own) in the built-in
+    /// theme's colors rather than the user's.
+    pub bg_default_colors: bool,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
     /// The map's notes' width at full size, in percent of the window's.
@@ -1040,6 +1046,7 @@ impl Default for Settings {
             vim: true,
             panel_help: false,
             wallpaper: Wallpaper::default(),
+            bg_default_colors: false,
             border_width: 2.0,
             note_width: 30.0,
             note_height: 80.0,
@@ -1104,6 +1111,11 @@ impl Settings {
                 PANEL_HELP => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.panel_help = on;
+                    }
+                }
+                BG_DEFAULT_COLORS => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.bg_default_colors = on;
                     }
                 }
                 SETTINGS_BG => {
@@ -1637,6 +1649,19 @@ mod tests {
             .filter(|n| matches!(Wallpaper::parse(n), Some(Wallpaper::Solid(_))))
             .collect();
         assert_eq!(colors, [&"background", &"surface", &"text"]);
+    }
+
+    #[test]
+    fn the_background_can_keep_the_built_in_colors() {
+        let mut values = Values::new();
+        let settings = Settings::from_values(&values, &Values::new());
+        assert!(!settings.bg_default_colors, "off by default");
+        let text = view_text(Scope::File, &values, &Values::new());
+        assert!(text.contains("bg_default_colors: false"), "listed");
+        values.insert(BG_DEFAULT_COLORS.into(), "true".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert!(settings.bg_default_colors);
+        assert_eq!(kind_of(BG_DEFAULT_COLORS), Some(Kind::Bool));
     }
 
     #[test]

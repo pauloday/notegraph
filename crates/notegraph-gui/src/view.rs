@@ -1113,6 +1113,8 @@ pub struct Scene<'a> {
     pub vim: Option<char>,
     /// The map's background texture.
     pub wallpaper: notegraph_core::settings::Wallpaper,
+    /// Draw the map's backgrounds in the built-in theme's colors.
+    pub bg_default_colors: bool,
     /// A color shown in place of a note's or link's own while it is
     /// hovered in the right-click menu.
     pub recolor: Option<Recolor<'a>>,
@@ -3169,6 +3171,7 @@ mod tests {
             panel_help: true,
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            bg_default_colors: false,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -4460,6 +4463,41 @@ mod tests {
             };
             assert!(any_in(&pixels, scene.width, top, theme.border.0), "framed");
         }
+    }
+
+    #[test]
+    fn the_background_can_keep_the_built_in_colors() {
+        use notegraph_core::settings::{Fill, Wallpaper};
+        use notegraph_core::Color;
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme {
+            surface: Color(0x102030),
+            ..Theme::default()
+        };
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        scene.wallpaper = Wallpaper::Solid(Fill::Named("surface"));
+        let view = GraphView::new(&scene);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let corner = |scene: &Scene, fonts: &mut Fonts| {
+            let mut pixels = vec![0; w * h];
+            let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+            let editing = Editing {
+                backdrop: Some(&cache),
+                ..Editing::default()
+            };
+            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, scene, &editing);
+            pixels[0]
+        };
+        assert_eq!(corner(&scene, &mut fonts), 0x102030, "the user's surface");
+        scene.bg_default_colors = true;
+        assert_eq!(
+            corner(&scene, &mut fonts),
+            Theme::default().surface.0,
+            "the built-in surface"
+        );
     }
 
     #[test]

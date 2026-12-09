@@ -143,7 +143,9 @@ file, created if missing), by default
   desktops: `starfield` (the default, a fresh stretch each time the map
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu), `border_width`,
+  one, or use "Background…" in the map's right-click menu),
+  `bg_default_colors` (draw the background in the built-in colors rather
+  than yours), `border_width`,
   `note_width` and `note_height` (the map's notes, in percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight

@@ -515,7 +515,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     opens a list of the textures and the three plainest colors,
     `background`, `surface` and `text`, as the map's "Background…" does;
     its hint says another color can be typed by name or code, and Enter
-    uses it.
+    uses it. (The spike branch adds many more textures; see
+    `docs/spike/WALLPAPERS.md`.)
+  - `bg_default_colors` (`true` or `false`, default `false`, beside
+    `settings_bg`): draw the map's background, and the backgrounds groups
+    have of their own, in the built-in theme's colors rather than the
+    user's, textures and named plain colors alike (a `#rrggbb` stays as
+    typed). The textures use only the theme's own colors and blends of
+    them, never the canvas colors.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.

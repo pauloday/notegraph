@@ -1965,6 +1965,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         panel_help: parts.settings.panel_help,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
+        bg_default_colors: parts.settings.bg_default_colors,
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,

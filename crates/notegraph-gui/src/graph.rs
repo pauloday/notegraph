@@ -817,7 +817,7 @@ impl GraphView {
         kept: Option<&RefCell<MapBackdrop>>,
     ) {
         if let Wallpaper::Solid(fill) = scene.wallpaper {
-            return canvas.clear(fill.color(scene.theme).0);
+            return canvas.clear(fill.color(&backdrop_theme(scene)).0);
         }
         let mut fresh = Backdrop::default();
         let mut kept = kept.map(RefCell::borrow_mut);
@@ -864,7 +864,8 @@ impl GraphView {
             }
             let area = (x0, y0, x1 - x0, y1 - y0);
             if let Wallpaper::Solid(fill) = wallpaper {
-                canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
+                let color = fill.color(&backdrop_theme(scene)).0;
+                canvas.fill_rect(area.0, area.1, area.2, area.3, color);
                 continue;
             }
             let key = self.backdrop_key(scene, wallpaper);
@@ -890,7 +891,7 @@ impl GraphView {
     fn backdrop_key(&self, scene: &Scene, wallpaper: Wallpaper) -> BackdropKey {
         BackdropKey {
             wallpaper,
-            theme: *scene.theme,
+            theme: backdrop_theme(scene),
             scale: scene.metrics.px(1.0),
             shift: self.pattern_shift(),
         }
@@ -906,7 +907,8 @@ impl GraphView {
         backdrop: &mut Backdrop<BackdropKey>,
         area: (i32, i32, i32, i32),
     ) {
-        let (m, theme) = (scene.metrics, scene.theme);
+        let theme = &backdrop_theme(scene);
+        let m = scene.metrics;
         let key = self.backdrop_key(scene, wallpaper);
         let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
         // Painted on several threads at once: only plain data is shared.
@@ -1982,6 +1984,16 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
         };
         let (x, y) = (x.floor() as i32 - back, y.floor() as i32 - back);
         canvas.fill_rect(x, y, size, size, color);
+    }
+}
+
+/// The colors the map's backgrounds are drawn in: the theme's, or with
+/// `bg_default_colors` the built-in theme's, whatever the user set.
+fn backdrop_theme(scene: &Scene) -> Theme {
+    if scene.bg_default_colors {
+        Theme::default()
+    } else {
+        *scene.theme
     }
 }
 
