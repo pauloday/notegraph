@@ -501,6 +501,7 @@
       "y": 4968
     },
     {
+      "color": "1",
       "height": 348,
       "id": "82451345904a87ce",
       "text": "- [x] draw the label in the center instead of on the edge. don't draw the current tiny text in the middle anymore\n- [x] when dragging a group highlight every grid cell it will land on\n- [x] make it appear at below 15%\n- [ ] draw a editable text area just like the group label in the middle of the group block.\n- [ ] don't draw the tiny group title text that's currently there anymore",
