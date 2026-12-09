@@ -32,6 +32,8 @@ pub enum MenuAction {
     Map,
     /// Make an empty note and open it.
     NewNote,
+    /// Make an empty log note and open it.
+    NewLogNote,
     /// Make a note titled with the selected text and open it; `linked`,
     /// linked as a whole to the selection's paragraph.
     NoteFromSelection {
@@ -373,6 +375,7 @@ impl Menu {
         let mut entries = vec![
             Entry::Items(vec![
                 command("+Note", MenuAction::NewNote, true),
+                command("+Log", MenuAction::NewLogNote, true),
                 command("Map", MenuAction::Map, true),
                 command("Index", MenuAction::Index, true),
             ]),
@@ -919,7 +922,10 @@ impl Menu {
         let command = |label: &str, action| command(label, action, true);
         let item = |label: &str, action| Entry::Items(vec![command(label, action)]);
         // What the background offers; elsewhere, found by typing.
-        let mut top = vec![command("+Note", MenuAction::NewNote)];
+        let mut top = vec![
+            command("+Note", MenuAction::NewNote),
+            command("+Log", MenuAction::NewLogNote),
+        ];
         if grouping {
             top.push(command("+Group", MenuAction::AddGroup));
         }
@@ -1813,6 +1819,7 @@ mod tests {
             actions,
             [
                 MenuAction::NewNote,
+                MenuAction::NewLogNote,
                 MenuAction::Map,
                 MenuAction::Index,
                 MenuAction::Cut,
@@ -1840,7 +1847,7 @@ mod tests {
         };
         let table = actions(Some((0, 2)));
         assert_eq!(
-            table[8..12],
+            table[9..13],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -1867,7 +1874,7 @@ mod tests {
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(5));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(6));
         assert_eq!(
             menu.item_at(x, entry_y(&menu, 5, &m), &m),
             None,
@@ -1907,7 +1914,7 @@ mod tests {
     }
 
     #[test]
-    fn new_note_map_and_index_share_the_top_row() {
+    fn new_notes_map_and_index_share_the_top_row() {
         let m = metrics();
         let menu = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         let y = entry_y(&menu, 0, &m);
@@ -1916,12 +1923,14 @@ mod tests {
             menu.item_at(at_col(col), y, &m)
                 .and_then(|i| menu.action(i))
         };
-        // "+Note | Map | Index": Map starts at column 8, Index at 14.
+        // "+Note | +Log | Map | Index": +Log starts at column 8, Map at
+        // 15, Index at 21.
         assert_eq!(action(1.0), Some(MenuAction::NewNote));
-        assert_eq!(action(9.0), Some(MenuAction::Map));
-        assert_eq!(action(15.0), Some(MenuAction::Index));
+        assert_eq!(action(9.0), Some(MenuAction::NewLogNote));
+        assert_eq!(action(16.0), Some(MenuAction::Map));
+        assert_eq!(action(22.0), Some(MenuAction::Index));
         assert_eq!(
-            action(12.0),
+            action(19.0),
             Some(MenuAction::Map),
             "the bar's left half is Map's"
         );
@@ -1937,7 +1946,7 @@ mod tests {
             &m,
         );
         let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
-        assert_eq!(first_row.len(), 2, "+Note | Index on the map");
+        assert_eq!(first_row.len(), 3, "+Note | +Log | Index on the map");
     }
 
     #[test]
@@ -2007,6 +2016,7 @@ mod tests {
             actions(&menu),
             [
                 MenuAction::NewNote,
+                MenuAction::NewLogNote,
                 MenuAction::Index,
                 MenuAction::Background,
                 MenuAction::Open,
@@ -2405,8 +2415,13 @@ mod tests {
             &m,
         );
         assert_eq!(
-            actions(&overview)[..3],
-            [MenuAction::NewNote, MenuAction::AddGroup, MenuAction::Index]
+            actions(&overview)[..4],
+            [
+                MenuAction::NewNote,
+                MenuAction::NewLogNote,
+                MenuAction::AddGroup,
+                MenuAction::Index
+            ]
         );
         let full = Menu::map(
             &none,

@@ -27,6 +27,7 @@ use std::collections::HashMap;
 
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
+use notegraph_core::page::LogLine;
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
@@ -2663,8 +2664,9 @@ pub(crate) fn draw_page(
     let buffer = page.buffer();
     let style = |line: usize, color: Rgb, dim: Rgb| match line {
         0 => LineStyle::whole(color, Face::Bold),
-        _ => paragraph_style(page, line, color, dim),
+        _ => paragraph_style(page, line, color, dim, theme),
     };
+    draw_locked(canvas, m, page, area, theme.surface.0);
     area.draw_text(canvas, fonts, m, buffer, theme.selection.0, |line| {
         let color = match current {
             Some(current) if current != line => theme.dim.0,
@@ -2767,13 +2769,16 @@ fn draw_context(
             l if l == linked_line || linked_line == 0 => theme.text.0,
             _ => theme.dim.0,
         };
-        paragraph_style(page, line, color, theme.dim.0)
+        paragraph_style(page, line, color, theme.dim.0, theme)
     });
 }
 
-/// How paragraph `line` of `page` is drawn: as a table row or with its
-/// markdown.
-fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb) -> LineStyle {
+/// How paragraph `line` of `page` is drawn: as a log note's header line,
+/// a table row or with its markdown.
+fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb, theme: &Theme) -> LineStyle {
+    if let Some(kind) = page.log_line(line) {
+        return log_style(page, line, kind, color, theme);
+    }
     let text = page.buffer().line(line);
     if !page.is_table_row(line) {
         return markdown_style(text, color, dim);
@@ -2781,6 +2786,70 @@ fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb) -> LineStyle 
     let next = page.buffer().lines().get(line + 1);
     let header = next.is_some_and(|n| table::is_separator(n));
     table_style(text, header, color, dim)
+}
+
+/// How header line `line` of log note `page` is drawn: the conflict in
+/// `info`, the time in the info face but `color`; the labels as links,
+/// the path after its label in `important` while its file already
+/// existed.
+fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme) -> LineStyle {
+    let length = page.buffer().line_len(line);
+    let whole = |color| LineStyle {
+        spans: vec![Span::new(0..length, color, Face::Info)],
+    };
+    match kind {
+        LogLine::Conflict => whole(theme.info.0),
+        LogLine::Time => whole(color),
+        LogLine::Input | LogLine::Session => {
+            let label = page.log_label(line).map_or(0, |l| l.chars().count());
+            let conflict = page.log().is_some_and(|l| l.conflict);
+            let typed = match kind {
+                LogLine::Input if conflict => theme.important.0,
+                _ => color,
+            };
+            LineStyle {
+                spans: vec![
+                    Span {
+                        underline: true,
+                        ..Span::new(0..label, theme.info.0, Face::Info)
+                    },
+                    Span::new(label..length, typed, Face::Regular),
+                ],
+            }
+        }
+    }
+}
+
+/// Fills `color` behind the text of `page` that cannot be edited: a log
+/// note's header, but for what is typed after its labels.
+fn draw_locked(canvas: &mut Canvas, m: &Metrics, page: &Page, area: &TextArea, color: Rgb) {
+    if page.log().is_none() {
+        return;
+    }
+    area.clip.clip(canvas);
+    for line in area.visible().filter(|l| page.log_line(l.line).is_some()) {
+        let length = page.buffer().line_len(line.line);
+        let locked = page.locked_columns(line.line).min(length);
+        let lm = line.metrics(m);
+        let pad = (lm.advance() / 2.0).round();
+        for (row, cols) in line.rows.iter().enumerate() {
+            let end = cols.end.min(locked);
+            if end <= cols.start {
+                continue;
+            }
+            let x = area.column_x(line.locate(cols.start).1, &lm);
+            let w = (end - cols.start) as f32 * lm.advance();
+            let top = area.row_top(line, row, m);
+            canvas.fill_rect(
+                (x - pad) as i32,
+                top as i32,
+                (w + 2.0 * pad) as i32,
+                lm.line_height().ceil() as i32,
+                color,
+            );
+        }
+    }
+    canvas.reset_clip();
 }
 
 /// How table row `text` is drawn: pipes as dim rules, a separator row as

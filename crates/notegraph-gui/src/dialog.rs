@@ -39,6 +39,34 @@ pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Asks the user where a log note's input file should be, starting in
+/// `dir`: a save dialog, as notegraph creates the file. `Ok(None)` means
+/// the user cancelled. Blocks until the dialog closes.
+pub fn choose_log_file(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = dir.display().to_string();
+    let kdialog = Command::new("kdialog")
+        .args(["--title", "Input file", "--getsavefilename", &dir])
+        .output();
+    let output = match kdialog {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--title=Input file",
+                &format!("--filename={dir}/"),
+            ])
+            .output(),
+        other => other,
+    };
+    match output {
+        Ok(output) => Ok(chosen_path(&output)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err("no file dialog found: install kdialog or zenity".into())
+        }
+        Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
 /// The path a dialog printed, or `None` if it was cancelled.
 fn chosen_path(output: &Output) -> Option<PathBuf> {
     if !output.status.success() {

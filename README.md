@@ -86,7 +86,13 @@ file, created if missing), by default
   solid blue border beside the gutter. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
-- Right-click for the menu: +Note, Map and Index (pages by last edit)
+- Log notes (+Log in the menu) take their text from a file notegraph
+  creates: pick the input file with the `input file:` link (or type a
+  path after it; `./` is next to the notes file). Whatever writes the
+  file fills the note's current session, and editing the note writes the
+  file. Deleting or moving the file ends the session and starts a new
+  one; `(n) session:` picks an older session to show.
+- Right-click for the menu: +Note, +Log, Map and Index (pages by last edit)
   in its top row, Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
   Delete (with confirmation), Open…

@@ -4,6 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod links;
+mod log_notes;
 mod map_keys;
 mod session;
 mod settings_mode;
@@ -43,6 +44,7 @@ use crate::graph::{Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
+use crate::logfiles::LogFiles;
 use crate::overlay::{
     draw_status, Choice, Click, Confirm, ConfirmButton, Menu, MenuAction, Picker,
 };
@@ -77,6 +79,8 @@ pub enum UserEvent {
     /// The file dialog closed: a chosen path, `None` if cancelled, or why
     /// no dialog could be shown.
     FileChosen(Result<Option<PathBuf>, String>),
+    /// The file dialog for a log note's input file closed, as above.
+    LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
 
 /// How frames reach the window.
@@ -116,6 +120,8 @@ enum Purpose {
     /// Make the chosen wallpaper (empty: the map's) this group's
     /// background.
     GroupWallpaper(NodeId),
+    /// Show the chosen session of this log note.
+    LogSession(NodeId),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -247,6 +253,10 @@ pub struct App {
     hover: Hit,
     status: Option<(String, Instant)>,
     dialog_open: bool,
+    /// The input files of log notes, created and watched.
+    log_files: LogFiles,
+    /// When the input files were last looked at.
+    log_polled: Option<Instant>,
     /// When the document first changed since the last save.
     unsaved_since: Option<Instant>,
     /// The pointer has moved since what it is over was last worked out.
@@ -348,6 +358,8 @@ impl App {
             hover: Hit::Nothing,
             status,
             dialog_open: false,
+            log_files: LogFiles::default(),
+            log_polled: None,
             unsaved_since: None,
             hover_stale: false,
             gpu_at_start,
@@ -357,6 +369,7 @@ impl App {
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
+        app.open_log_files();
         Ok(app)
     }
 
@@ -592,11 +605,13 @@ impl App {
     /// Records a change to the document and shows the cursor.
     fn changed(&mut self, now: Instant) {
         self.unsaved_since.get_or_insert(now);
+        self.write_log_files();
         self.after_input(now);
     }
 
     /// Restarts the blink and keeps the cursor in view after input.
     fn after_input(&mut self, now: Instant) {
+        self.settle_log_input(now);
         self.blink.restart(now);
         self.screen.follow_cursor = true;
         self.follow_map_cursor();
@@ -854,6 +869,14 @@ impl App {
                     page.move_to(cursor, shift);
                 }
                 on_check = !shift && on_checkbox(page.buffer().line(cursor.line), cursor);
+            }
+        }
+        if !double && !shift {
+            if let Some(id) = self.focused_page() {
+                if self.log_click(&id, cursor, now) {
+                    self.after_input(now);
+                    return;
+                }
             }
         }
         if on_check {
@@ -1272,6 +1295,7 @@ impl App {
         let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
             Ok(file) => {
+                self.close_log_files();
                 self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
                 let settings = Settings::from_values(&file.settings, &self.defaults);
                 self.file = file;
@@ -1292,6 +1316,7 @@ impl App {
                 if let Some(gui) = &self.gui {
                     gui.window.set_title(&window_title(&self.path));
                 }
+                self.open_log_files();
                 self.set_status(format!("Opened {}", self.path.display()));
             }
             Err(err) => self.set_status(format!("Could not open {}: {err}", path.display())),
@@ -1793,6 +1818,7 @@ impl App {
             Mode::Normal if escape && self.label.is_some() => self.escape(now),
             Mode::Normal if self.label.is_some() => self.label_key(event, now),
             Mode::Normal if self.panel_key(event, now) => {}
+            Mode::Normal if self.log_enter(event, now) => {}
             Mode::Normal if self.vim_edit_key(event, now) => {}
             Mode::Normal if escape => self.escape(now),
             Mode::Normal => match self.shortcut(event) {
@@ -2123,6 +2149,14 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.set_status(message),
                 }
             }
+            UserEvent::LogFileChosen(id, result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => self.log_file_chosen(&id, path, Instant::now()),
+                    Ok(None) => {}
+                    Err(message) => self.set_status(message),
+                }
+            }
         }
     }
 
@@ -2225,6 +2259,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.blink.tick(now) {
             self.request_redraw();
         }
+        self.tick_log_files(now);
         let autosave_at = self.unsaved_since.map(|since| since + AUTOSAVE_DELAY);
         if autosave_at.is_some_and(|at| at <= now) {
             self.save();
@@ -2248,6 +2283,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.blink.next_wakeup(),
             self.unsaved_since.map(|since| since + AUTOSAVE_DELAY),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
+            self.next_log_poll(now),
         ];
         let wakeup = wakeups.into_iter().flatten().min();
         event_loop.set_control_flow(wakeup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
@@ -2256,6 +2292,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.keep_session();
         self.save();
+        self.close_log_files();
         self.gui = None;
     }
 }

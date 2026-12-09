@@ -112,8 +112,48 @@ prompt, verbatim). This document summarizes the design derived from it.
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
     reads as a fresh start.
+  - nodes of `type` `log` are log notes (below), which other viewers
+    skip: `title`, `inputFile` (the path as typed) and `sessions`, an
+    object keyed by each session's start time (RFC 3339 in UTC, such as
+    `2026-12-08T09:30:00Z`) whose values hold the session's `text` and,
+    once the user gives one, its `name`. Sessions with neither text nor
+    a name are not written (but for the live one). Link ends in a log
+    note count paragraphs from the first line of the shown session's
+    text; its header is the whole note.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
+- A **log note** (`notegraph_core::log`) is fed from outside, a session
+  at a time. For now the only feed is a file: its **input file**, which
+  notegraph creates. Whatever is written to the file is the text of the
+  note's **live session**, and editing that text in notegraph writes the
+  file, so editing the file in vim is editing the note. Deleting or
+  moving the file ends the session; notegraph creates it again at once,
+  starting a new session, keyed by the file's creation time. Opening the
+  notes file creates every log note's file (a new session each time);
+  closing notegraph removes them, silently ignoring failures (a
+  permission changed, say). A file that already exists is never taken
+  over: the note shows the conflict until another path is chosen, and
+  two log notes cannot share a file. The files are polled every half
+  second (their inode, size and modification time; no watcher thread or
+  library). In the editor a log note is its title, then a header, then
+  the shown session's text, which is edited like any paragraphs:
+  - only while the input file already existed: `That file already
+    exists…` in the info face and `info`;
+  - `input file: ` and the path, typed after the label (`./` is
+    relative to the notes file's folder, `~/` the home folder). The
+    label is a link: a click (or Enter on it) opens the desktop's save
+    dialog (`kdialog`, else `zenity`). A typed path is taken when Enter
+    is pressed after the label or the cursor leaves the line; the path
+    is drawn in `important` while its file already existed;
+  - `(n) session: ` and the shown session's name, typed after the
+    label: `n` counts the sessions, and the label opens a picker of
+    them, newest first, the live one marked;
+  - the time the shown session started, in the info face and the text's
+    color.
+  The labels and the time are locked: an edit that would change them,
+  or join or split the header's lines, is rolled back before it shows.
+  Locked text is drawn on `surface`. A log note with no session yet has
+  no text to type into. Enter on the title goes to the text.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
 - A **paragraph** is a block of text separated by Enter. A **link**

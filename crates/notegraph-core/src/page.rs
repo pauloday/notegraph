@@ -887,15 +887,21 @@ impl Page {
     /// Every session, the shown one as the note has it, to save. Sessions
     /// with no text and no name are left out, but for the live one.
     pub fn log_sessions(&self) -> BTreeMap<String, Session> {
-        let mut page = self.clone();
-        page.sync_shown();
-        let Some(log) = page.log else {
+        let Some(log) = &self.log else {
             return BTreeMap::new();
         };
-        let live = log.live;
+        let name = self.typed(LogLine::Session).map(|n| n.trim().to_owned());
         log.sessions
-            .into_iter()
-            .filter(|(k, s)| Some(k) == live.as_ref() || !s.text.is_empty() || s.name.is_some())
+            .iter()
+            .map(|(key, session)| match log.shown.as_ref() == Some(key) {
+                true => {
+                    let name = name.clone().filter(|n| !n.is_empty());
+                    let text = self.body();
+                    (key.clone(), Session { name, text })
+                }
+                false => (key.clone(), session.clone()),
+            })
+            .filter(|(k, s)| log.live.as_ref() == Some(k) || !s.text.is_empty() || s.name.is_some())
             .collect()
     }
 

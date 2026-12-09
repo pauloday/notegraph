@@ -17,6 +17,7 @@ mod graph;
 mod help;
 mod keymap;
 mod link;
+mod logfiles;
 mod outline;
 mod overlay;
 mod present;

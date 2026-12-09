@@ -134,6 +134,13 @@ impl Document {
         self.pages.iter_mut().find(|p| p.id() == id)
     }
 
+    /// Adds an empty log note (see [`crate::log`]) and returns its id.
+    pub fn create_log_page(&mut self) -> NodeId {
+        let id = NodeId::generate();
+        self.pages.push(Page::new_log(id.clone(), String::new()));
+        id
+    }
+
     /// Adds an empty page and returns its id.
     pub fn create_page(&mut self) -> NodeId {
         let id = NodeId::generate();

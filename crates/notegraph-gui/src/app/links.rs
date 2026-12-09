@@ -323,10 +323,13 @@ impl App {
                 self.mode = Mode::Graph(GraphView::new(&self.scene()));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
-            MenuAction::NewNote => {
+            MenuAction::NewNote | MenuAction::NewLogNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
-                let page = self.file.document.create_page();
+                let page = match action {
+                    MenuAction::NewLogNote => self.file.document.create_log_page(),
+                    _ => self.file.document.create_page(),
+                };
                 self.open_page(&page, now);
                 // A new note is for typing into.
                 self.vim.insert();
@@ -442,7 +445,7 @@ impl App {
     }
 
     /// Shows `picker` over the window, for `purpose`, its cursor visible.
-    fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
+    pub(super) fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
         self.mode = Mode::PickNote {
             picker: Box::new(picker),
             purpose,
@@ -463,6 +466,9 @@ impl App {
                     self.changed(now);
                 }
             }
+            (Purpose::LogSession(page), Choice::Item(key)) => {
+                self.log_session_chosen(&page, &key, now)
+            }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -478,11 +484,11 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) => {}
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
-            (Purpose::Open | Purpose::Centre, Choice::New(_)) => {}
+            (Purpose::Open | Purpose::Centre | Purpose::LogSession(_), Choice::New(_)) => {}
         }
     }
 
