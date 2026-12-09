@@ -63,6 +63,8 @@ const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 /// How long a status message stays on screen.
 const STATUS_DURATION: Duration = Duration::from_secs(4);
+/// How often the open notes file is checked for changes made on disk.
+const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 /// Lines scrolled per mouse-wheel notch.
 const WHEEL_LINES: f32 = 3.0;
 
@@ -146,6 +148,11 @@ enum Mode {
     ConfirmUnlink {
         dialog: Confirm,
         link: LinkId,
+    },
+    /// The open notes file changed on disk: reload it, keep the open
+    /// version, or ignore until the next change.
+    ConfirmFileChanged {
+        dialog: Confirm,
     },
     /// Picking a note from a list.
     PickNote {
@@ -255,6 +262,8 @@ pub struct App {
     hover: Hit,
     status: Option<(String, Instant)>,
     dialog_open: bool,
+    /// Watches the open notes file for changes made outside the app.
+    watch: storage::Watch,
     /// The input files of log notes, created and watched.
     log_files: LogFiles,
     /// When the input files were last looked at.
@@ -324,7 +333,7 @@ impl App {
         let mut app = Self {
             gui: None,
             proxy,
-            path,
+            path: path.clone(),
             file,
             workspace,
             settings,
@@ -360,6 +369,7 @@ impl App {
             hover: Hit::Nothing,
             status,
             dialog_open: false,
+            watch: storage::Watch::new(&path),
             log_files: LogFiles::default(),
             log_polled: None,
             unsaved_since: None,
@@ -585,7 +595,9 @@ impl App {
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
             Mode::Help(help) => help.draw(&mut canvas, fonts, m, theme, (w, h)),
             Mode::Graph(_) => {}
-            Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
+            Mode::ConfirmDelete { dialog, .. }
+            | Mode::ConfirmUnlink { dialog, .. }
+            | Mode::ConfirmFileChanged { dialog } => {
                 dialog.draw(&mut canvas, fonts, m, theme, (w, h))
             }
             Mode::Normal => {}
@@ -655,9 +667,33 @@ impl App {
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
         match storage::save(&self.path, &self.file) {
-            Ok(()) => self.unsaved_since = None,
+            Ok(()) => {
+                self.unsaved_since = None;
+                self.watch.note_current();
+            }
             Err(err) => self.set_status(format!("Could not save {}: {err}", self.path.display())),
         }
+    }
+
+    /// Whether the open notes file changed on disk since it was last
+    /// loaded or saved; if so, asks what to do about it. A change is
+    /// reported once, until the next one.
+    fn poll_file_change(&mut self) -> bool {
+        if !self.watch.poll() {
+            return false;
+        }
+        let dialog = Confirm::with_middle(
+            vec![
+                "The notes file changed on disk:".into(),
+                self.path.display().to_string(),
+            ],
+            "Reload",
+            Some("Keep mine"),
+        );
+        self.mode = Mode::ConfirmFileChanged { dialog };
+        self.set_status("The notes file changed on disk");
+        self.request_redraw();
+        true
     }
 
     fn clipboard_text(&mut self) -> Option<String> {
@@ -1345,33 +1381,47 @@ impl App {
         // A file opened from the canvas view opens in it.
         let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
-            Ok(file) => {
-                self.close_log_files();
-                self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
-                let settings = Settings::from_values(&file.settings, &self.defaults);
-                self.file = file;
-                self.apply_settings(settings);
-                self.path = path;
-                self.screen = Screen::default();
-                self.mode = Mode::Normal;
-                self.collapse();
-                self.map = None;
-                self.map_note = None;
-                self.label = None;
-                if in_map {
-                    self.mode = Mode::Graph(GraphView::new(&self.scene()));
-                }
-                self.unsaved_since = None;
-                self.pending_session = Some(self.file.session.clone());
-                self.request_redraw();
-                if let Some(gui) = &self.gui {
-                    gui.window.set_title(&window_title(&self.path));
-                }
-                self.open_log_files();
-                self.set_status(format!("Opened {}", self.path.display()));
-            }
+            Ok(file) => self.adopt_file(file, path, in_map),
             Err(err) => self.set_status(format!("Could not open {}: {err}", path.display())),
         }
+    }
+
+    /// Reloads the open notes file from disk, discarding local edits.
+    fn reload_file(&mut self) {
+        let path = self.path.clone();
+        let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
+        match storage::load(&path) {
+            Ok(file) => self.adopt_file(file, path, in_map),
+            Err(err) => self.set_status(format!("Could not reload {}: {err}", path.display())),
+        }
+    }
+
+    /// Makes `file` the open one, at `path`.
+    fn adopt_file(&mut self, file: CanvasFile, path: PathBuf, in_map: bool) {
+        self.close_log_files();
+        self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
+        let settings = Settings::from_values(&file.settings, &self.defaults);
+        self.file = file;
+        self.apply_settings(settings);
+        self.path = path;
+        self.watch = storage::Watch::new(&self.path);
+        self.screen = Screen::default();
+        self.mode = Mode::Normal;
+        self.collapse();
+        self.map = None;
+        self.map_note = None;
+        self.label = None;
+        if in_map {
+            self.mode = Mode::Graph(GraphView::new(&self.scene()));
+        }
+        self.unsaved_since = None;
+        self.pending_session = Some(self.file.session.clone());
+        self.request_redraw();
+        if let Some(gui) = &self.gui {
+            gui.window.set_title(&window_title(&self.path));
+        }
+        self.open_log_files();
+        self.set_status(format!("Opened {}", self.path.display()));
     }
 
     fn set_cursor_icon(&self, icon: CursorIcon) {
@@ -1605,7 +1655,9 @@ impl App {
             Mode::Settings(_) => self.settings_hover(x, y),
             Mode::Help(_) => CursorIcon::Default,
             Mode::Graph(_) => map_icon,
-            Mode::ConfirmDelete { dialog, .. } | Mode::ConfirmUnlink { dialog, .. } => {
+            Mode::ConfirmDelete { dialog, .. }
+            | Mode::ConfirmUnlink { dialog, .. }
+            | Mode::ConfirmFileChanged { dialog } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
                 button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
@@ -1688,6 +1740,7 @@ impl App {
             Mode::Menu { .. }
             | Mode::ConfirmDelete { .. }
             | Mode::ConfirmUnlink { .. }
+            | Mode::ConfirmFileChanged { .. }
             | Mode::Graph(_) => return,
         };
         if let Some(picker) = picker {
@@ -1721,14 +1774,26 @@ impl App {
             },
             Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
-                Some(ConfirmButton::Cancel) => {}
+                Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 // The dialog is modal: other clicks do nothing.
                 None => self.mode = Mode::ConfirmDelete { dialog, page },
             },
             Mode::ConfirmUnlink { dialog, link } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.unlink(link, now),
-                Some(ConfirmButton::Cancel) => {}
+                Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 None => self.mode = Mode::ConfirmUnlink { dialog, link },
+            },
+            Mode::ConfirmFileChanged { dialog } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.reload_file(),
+                Some(ConfirmButton::Middle) => {
+                    // Keep the open version: the next save overwrites the
+                    // file. The change was already recorded as seen.
+                    self.unsaved_since = Some(now);
+                    self.set_status("Kept the open version; the next save overwrites the file");
+                }
+                Some(ConfirmButton::Cancel) => {}
+                // The dialog is modal: other clicks do nothing.
+                None => self.mode = Mode::ConfirmFileChanged { dialog },
             },
             Mode::PickNote { picker, purpose } => {
                 let m = &self.metrics;
@@ -1896,6 +1961,13 @@ impl App {
                     self.unlink(link, now);
                 } else if !escape {
                     self.mode = Mode::ConfirmUnlink { dialog, link };
+                }
+            }
+            Mode::ConfirmFileChanged { dialog } => {
+                if enter {
+                    self.reload_file();
+                } else if !escape {
+                    self.mode = Mode::ConfirmFileChanged { dialog };
                 }
             }
             Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
@@ -2252,6 +2324,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.blink.set_active(focused, now);
+                if focused {
+                    self.poll_file_change();
+                }
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -2328,8 +2403,9 @@ impl ApplicationHandler<UserEvent> for App {
             self.request_redraw();
         }
         self.tick_log_files(now);
+        let file_changed = self.poll_file_change();
         let autosave_at = self.unsaved_since.map(|since| since + AUTOSAVE_DELAY);
-        if autosave_at.is_some_and(|at| at <= now) {
+        if autosave_at.is_some_and(|at| at <= now) && !file_changed {
             self.save();
         }
         let status_until = self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION);
@@ -2352,6 +2428,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.unsaved_since.map(|since| since + AUTOSAVE_DELAY),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
             self.next_log_poll(now),
+            Some(now + WATCH_INTERVAL),
         ];
         let wakeup = wakeups.into_iter().flatten().min();
         event_loop.set_control_flow(wakeup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));

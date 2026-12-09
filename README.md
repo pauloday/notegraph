@@ -109,6 +109,9 @@ file, created if missing), by default
   "Group ›" (when it is in a group) and "Map ›" rows at its end that
   expand the menus for those beside it. A right-click with a menu open
   closes it.
+- If the open notes file changes on disk (another editor, a sync tool, git),
+  a dialog offers Reload (discard local edits), Keep mine (the next save
+  overwrites the file) or ignore until the next change.
 - Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
   it at the cursor or on the map's selected note, the arrows choose,
   Enter runs, and typing finds any command, even ones the menu does not

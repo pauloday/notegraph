@@ -449,6 +449,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   `--confirm-overwrite` is not portable), makes a fresh empty `.canvas` file
   at the chosen path (an existing file is never clobbered), and switches to
   it after saving the current one.
+- **File changed on disk.** The open notes file is stat-ed (mtime and size)
+  on window focus, about once a second while running, and before autosaving.
+  A change the app did not make — its own atomic saves record the mtime they
+  wrote — opens a centred dialog: **Reload** (discard local edits and load the
+  file), **Keep mine** (the next save overwrites the file on disk), or
+  **Cancel** (ignore until the next external change). A change is reported
+  once. No watcher library: one stat call per second.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from the user's defaults. A file

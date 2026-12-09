@@ -231,7 +231,7 @@ impl App {
         } else if let Some(dialog) = editor.confirm.take() {
             match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.reset_settings(&mut editor),
-                Some(ConfirmButton::Cancel) => {}
+                Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 // The dialog is modal: other clicks do nothing.
                 None => editor.confirm = Some(dialog),
             }

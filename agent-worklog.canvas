@@ -144,6 +144,29 @@
       "label": "spec for",
       "toNode": "aa01bb02cc03dd10",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromSide": "right",
+      "id": "e19",
+      "toNode": "626d425225d8010c",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e20",
+      "toNode": "aa01bb02cc03dd17",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e21",
+      "toNode": "aa01bb02cc03dd18",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -372,10 +395,38 @@
       "type": "text",
       "x": 3840,
       "y": 828
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd16",
+      "text": "Implemented per the spec: the open file is stat-ed (mtime+size) on focus, about once a second, and before autosaves; an external change opens a Reload / Keep mine / Cancel dialog. storage::Watch reports each change once, and our own saves record their mtime so they never trigger it.\nImplementation\nChecked",
+      "title": "Reply 5: external-change dialog implemented on this branch",
+      "type": "text",
+      "x": 4480,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd17",
+      "text": "storage::Watch (new) + Confirm::with_middle + Mode::ConfirmFileChanged. Poll points: about_to_wait's 1s wakeup, WindowEvent::Focused(true), and before the autosave. Reload runs reload_file (loads without saving first); Keep mine marks the document unsaved so the next autosave overwrites the file; Cancel ignores until the next external change. DESIGN.md and README.md updated.",
+      "title": "Implementation",
+      "type": "text",
+      "x": 4480,
+      "y": 828
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd18",
+      "text": "New unit test watch_reports_an_external_change_once passes (change reported once; own save and delete handled); a three-button Confirm test added. cargo test: core 196/196, gui 161 pass with the same 76 font-environment failures as clean main. cargo fmt and clippy clean on the gui crate.",
+      "title": "Checked",
+      "type": "text",
+      "x": 4480,
+      "y": 1656
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd16",
       "aa01bb02cc03dd10",
       "626d425225d8010c",
       "aa01bb02cc03dd0c",
@@ -394,6 +445,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd16",
       "aa01bb02cc03dd10",
       "aa01bb02cc03dd09",
       "626d425225d8010c",

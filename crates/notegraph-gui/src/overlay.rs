@@ -1712,14 +1712,18 @@ impl Picker {
 pub enum ConfirmButton {
     Cancel,
     Confirm,
+    /// An optional middle choice, such as "Keep mine".
+    Middle,
 }
 
-/// A centred yes/no question, such as "Delete this note?", answered with
-/// two links: Cancel, and the confirming action in the important color.
+/// A centred question, such as "Delete this note?", answered with links:
+/// Cancel, the confirming action in the important color, and optionally a
+/// middle choice between them.
 #[derive(Debug, Clone)]
 pub struct Confirm {
     lines: Vec<String>,
     confirm_label: &'static str,
+    middle_label: Option<&'static str>,
     pub hover: Option<ConfirmButton>,
     /// Where the links were last drawn.
     links: Vec<(ConfirmButton, Rect)>,
@@ -1727,9 +1731,19 @@ pub struct Confirm {
 
 impl Confirm {
     pub fn new(lines: Vec<String>, confirm_label: &'static str) -> Self {
+        Self::with_middle(lines, confirm_label, None)
+    }
+
+    /// A question with a third, middle choice, such as "Keep mine".
+    pub fn with_middle(
+        lines: Vec<String>,
+        confirm_label: &'static str,
+        middle_label: Option<&'static str>,
+    ) -> Self {
         Self {
             lines,
             confirm_label,
+            middle_label,
             hover: None,
             links: Vec::new(),
         }
@@ -1738,11 +1752,15 @@ impl Confirm {
     /// The dialog box, sized for its text.
     fn frame(&self, width: f32, height: f32, m: &Metrics) -> Rect {
         let pad = 2.0 * m.px(PICKER_PAD);
+        let mut buttons = "Cancel  ".len() + self.confirm_label.len();
+        if let Some(middle) = self.middle_label {
+            buttons += middle.len() + 2;
+        }
         let columns = self
             .lines
             .iter()
             .map(|l| l.chars().count())
-            .chain(["Cancel  ".len() + self.confirm_label.len()])
+            .chain([buttons])
             .max()
             .unwrap_or(0);
         let w = (columns as f32 * m.advance() + 2.0 * pad).min(width);
@@ -1796,14 +1814,15 @@ impl Confirm {
         let gap = 2.0 * m.advance();
         let mut right = r.right() - pad;
         self.links.clear();
-        let links = [
-            (
-                ConfirmButton::Confirm,
-                self.confirm_label,
-                theme.important.0,
-            ),
-            (ConfirmButton::Cancel, "Cancel", theme.info.0),
-        ];
+        let mut links = vec![(
+            ConfirmButton::Confirm,
+            self.confirm_label,
+            theme.important.0,
+        )];
+        if let Some(middle) = self.middle_label {
+            links.push((ConfirmButton::Middle, middle, theme.info.0));
+        }
+        links.push((ConfirmButton::Cancel, "Cancel", theme.info.0));
         for (button, label, color) in links {
             let x = right - fonts.info.width(label);
             let hovered = self.hover == Some(button);
@@ -2820,6 +2839,32 @@ mod tests {
         assert_eq!(dialog.button_at(kx, ky), Some(ConfirmButton::Cancel));
         assert!(kx < cx, "Cancel comes first");
         assert_eq!(dialog.button_at(1.0, 1.0), None);
+    }
+
+    #[test]
+    fn a_confirm_dialog_may_have_a_middle_choice() {
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let mut dialog = Confirm::with_middle(
+            vec!["The notes file changed on disk:".into()],
+            "Reload",
+            Some("Keep mine"),
+        );
+        let mut pixels = vec![0; 800 * 600];
+        let theme = Theme::default();
+        let mut canvas = Canvas::new(&mut pixels, 800, 600);
+        dialog.draw(&mut canvas, &mut fonts, &m, &theme, (800.0, 600.0));
+        let centre = |button| {
+            let (_, r) = dialog.links.iter().find(|(b, _)| *b == button).unwrap();
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let (rx, ry) = centre(ConfirmButton::Confirm);
+        let (mx, my) = centre(ConfirmButton::Middle);
+        let (kx, ky) = centre(ConfirmButton::Cancel);
+        assert_eq!(dialog.button_at(rx, ry), Some(ConfirmButton::Confirm));
+        assert_eq!(dialog.button_at(mx, my), Some(ConfirmButton::Middle));
+        assert_eq!(dialog.button_at(kx, ky), Some(ConfirmButton::Cancel));
+        assert!(kx < mx && mx < rx, "Cancel, Keep mine, Reload");
     }
 
     #[test]

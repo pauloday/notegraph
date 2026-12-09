@@ -101,6 +101,60 @@ pub fn create(path: &Path) -> io::Result<bool> {
     save(path, &Canvas::default()).map(|_| true)
 }
 
+/// A file's identity on disk: modified time and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    mtime: std::time::SystemTime,
+    len: u64,
+}
+
+/// The file's identity now, or `None` if it is missing or unreadable.
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(Stamp {
+        mtime: meta.modified().ok()?,
+        len: meta.len(),
+    })
+}
+
+/// Watches the open notes file for changes made outside the app: each
+/// [`Watch::poll`] compares the file's identity on disk with the one
+/// last seen (loaded or saved).
+#[derive(Debug)]
+pub struct Watch {
+    path: PathBuf,
+    seen: Option<Stamp>,
+}
+
+impl Watch {
+    /// Watches `path`, seeing its current identity as known.
+    pub fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            seen: stamp_of(path),
+        }
+    }
+
+    /// Records the file's current identity as known: after loading or
+    /// saving it, so our own writes are not reported as external changes.
+    pub fn note_current(&mut self) {
+        self.seen = stamp_of(&self.path);
+    }
+
+    /// Whether the file changed on disk since it was last seen (a change
+    /// is reported once, until the next one). A missing file counts as
+    /// changed.
+    pub fn poll(&mut self) -> bool {
+        let now = stamp_of(&self.path);
+        if now != self.seen {
+            self.seen = now;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +198,24 @@ mod tests {
         values.insert("border_width".into(), 3.into());
         save_defaults(&path, &values).unwrap();
         assert_eq!(load_defaults(&path), values);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn watch_reports_an_external_change_once() {
+        let dir = temp_dir("watch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.canvas");
+        std::fs::write(&path, "one").unwrap();
+        let mut watch = Watch::new(&path);
+        assert!(!watch.poll(), "just loaded");
+        std::fs::write(&path, "two, longer").unwrap();
+        assert!(watch.poll(), "changed on disk");
+        assert!(!watch.poll(), "reported once");
+        watch.note_current();
+        assert!(!watch.poll(), "a save is not a change");
+        std::fs::remove_file(&path).unwrap();
+        assert!(watch.poll(), "deleting is a change");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
