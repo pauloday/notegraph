@@ -31,7 +31,10 @@ A note is a node with `"type": "text"`:
   paragraphs.
 - Paragraphs are numbered from **0, starting after the title**. An empty
   paragraph (two `\n` in a row) is still a paragraph and still counts. In
-  the note above, `Not sure about flooring.` is paragraph **3**.
+  the note above, `Not sure about flooring.` is paragraph **3**. These
+  numbers exist only in the file, for links: **the user never sees them**
+  (nor ids). Never refer to "paragraph 3" or an id in anything you write
+  for the user; link to the paragraph, or quote a few words of it.
 - `id`: any unique string. For new notes use 16 lowercase hex characters,
   like the app does. Never change or reuse an existing id.
 - `x`, `y`, `width`, `height`: see *Positions and groups*. `width` and
@@ -164,8 +167,9 @@ Combine these as the content needs. Some common shapes:
 - **Steps to follow**: a hub lists the steps in order, a paragraph each,
   each linked to its step note; each step note also links to the next.
   The hub gives the overview and order; the chain lets the reader walk
-  from one step to the next without going back. This is a hub plus a
-  chain, not a special list format.
+  from step to step, forward or back (links go both ways), without
+  returning to the hub. This is a hub plus a chain, not a special list
+  format.
 - **A decision**: a question note, options as paragraphs or notes,
   `because` links to the evidence, the decision linked to what it
   unblocks.
@@ -205,6 +209,13 @@ shares a word.
 
 ## 5. Talking to the user
 
+**Be concise and direct.** Lead with the answer or the outcome, in plain
+words. Say each thing once; link to detail instead of summarizing it.
+No preamble ("Great question", "I have carefully..."), no restating the
+prompt, no recap of what the linked notes already say, no closing
+offers. If the honest answer is short, the reply is short. The same
+goes for every note you write: say what the note is for, then say it.
+
 Each time you return the file, add **one reply note** for that turn:
 
 - Title: what you did, in a few words (`Reply: a plan for the kitchen`).
@@ -227,8 +238,9 @@ Put the reply note's id **first in `notegraph.open`** (and in
 the most recently opened note in its main panel, so the user sees your
 reply first, with the notes it links to one click away.
 
-Say what you did not do or could not decide, too. A short reply that
-links to the work beats a long one that repeats it.
+Say what you did not do or could not decide, plainly and in one
+paragraph each. A short reply that links to the work beats a long one
+that repeats it.
 
 ## 6. Before you return the file
 
@@ -242,6 +254,8 @@ links to the work beats a long one that repeats it.
   to itself.
 - No paragraph contains `\n`. No new note is much longer than five short
   paragraphs, unless it is a running list, hub or table.
+- Nothing written for the user mentions paragraph numbers or ids, and
+  the reply note leads with the answer, without preamble or recap.
 - If there is a grid: every note, new ones included, has `x = col * W`,
   `y = row * H` in a cell of its own, and each group's box matches the
   formula. If there is no grid and you added no group, you didn't add

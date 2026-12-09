@@ -5,7 +5,7 @@
     {"id": "kitchen", "type": "text", "x": 0, "y": 0, "title": "Kitchen renovation",
      "text": "Budget is about $15k.\nWant more counter space.\n\nNot sure about flooring."},
     {"id": "reply-1", "type": "text", "x": 0, "y": 400, "title": "Reply: a plan for the kitchen",
-     "text": "I drafted a four-step plan from your notes. The flooring choice blocks step 3, so I split it into a question for you.\nThe plan\nYour call: tile or vinyl?"},
+     "text": "A four-step plan from your notes. Step 3 waits on one choice from you.\nThe plan\nTile or vinyl for the floor?"},
     {"id": "floor-q", "type": "text", "x": 640, "y": 0, "title": "Flooring: tile or vinyl?", "color": "3",
      "text": "Tile lasts longer and suits a wet kitchen, but costs about twice as much fitted.\nVinyl is cheaper and warmer underfoot; good sheet vinyl lasts 15-20 years."},
     {"id": "open-q", "type": "text", "x": 640, "y": 400, "title": "Open questions", "text": ""},
