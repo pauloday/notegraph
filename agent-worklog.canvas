@@ -323,6 +323,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd2e",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd30",
+      "fromSide": "right",
+      "id": "e46",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd30",
+      "fromSide": "right",
+      "id": "e47",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd2f",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -800,15 +815,24 @@
       "type": "text",
       "x": 2560,
       "y": 8280
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd30",
+      "text": "Done on vibe/group-overview-8d5be6: AGENT_NOTES.md heuristics updated \u2014 every turn gets a reply summarizing what was done, chained off the last reply with `then` (or, with no last reply, off the note the user most recently linked to); every red (color \"1\") note now gets a link from a paragraph of the reply or its own note if big enough, never just a title link from the reply, and is then unmarked; and new notes are never placed inside an existing group, even if that means an unusually far cell. This reply chains off Reply 26 per the new default.",
+      "title": "Reply 27: note-adding heuristics updated in AGENT_NOTES",
+      "type": "text",
+      "x": 2560,
+      "y": 9108
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26"],
+    "edited": ["aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26"],
+    "open": ["aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27"],
     "state": {
       "cursor": [
         2,
