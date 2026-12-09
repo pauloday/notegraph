@@ -589,27 +589,30 @@ mod tests {
 
     #[test]
     fn textures_use_only_the_themes_own_colors() {
-        let theme = Theme::default();
-        let (w, h) = (300, 200);
-        let mut pixels = vec![0; w * h];
-        let allowed = colors(&theme);
-        for canvas in theme.canvas {
-            assert!(!allowed.contains(&canvas.0), "no canvas color");
-        }
-        for wallpaper in Wallpaper::ALL {
-            let mut canvas = Canvas::new(&mut pixels, w, h);
-            canvas.clear(theme.surface.0);
-            let mut cache = Cache::default();
-            draw(
-                &mut canvas,
-                &mut cache,
-                wallpaper,
-                &theme,
-                2,
-                ((-37.0, 11.0), (5, -9)),
-            );
-            let stray = pixels.iter().find(|p| !allowed.contains(p));
-            assert_eq!(stray, None, "{}", wallpaper.name());
+        for theme in [Theme::default(), dark_theme()] {
+            let (w, h) = (300, 200);
+            let mut pixels = vec![0; w * h];
+            let allowed = colors(&theme);
+            // The palette is the eight base theme colors and blends of
+            // them; never the six canvas colors (the `color_n` settings).
+            for canvas in theme.canvas {
+                assert!(!allowed.contains(&canvas.0), "no canvas color");
+            }
+            for wallpaper in Wallpaper::ALL {
+                let mut canvas = Canvas::new(&mut pixels, w, h);
+                canvas.clear(theme.surface.0);
+                let mut cache = Cache::default();
+                draw(
+                    &mut canvas,
+                    &mut cache,
+                    wallpaper,
+                    &theme,
+                    2,
+                    ((-37.0, 11.0), (5, -9)),
+                );
+                let stray = pixels.iter().find(|p| !allowed.contains(p));
+                assert_eq!(stray, None, "{}", wallpaper.name());
+            }
         }
     }
 
