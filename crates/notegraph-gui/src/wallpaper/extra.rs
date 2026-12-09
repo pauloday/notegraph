@@ -1,0 +1,975 @@
+//! Spike: twenty more map backgrounds, to try side by side. Each is a
+//! function of the texel alone (with hashes and smooth noise for its
+//! randomness), worked out once per texel and kept by the wallpaper
+//! cache, so panning costs only the strips newly in view.
+//!
+//! The "dark" ones are laid on the text color and drawn in steps from it
+//! toward the dim color, so on a light theme they are dark and on a dark
+//! theme light; the "light" ones are laid on the surface and drawn in the
+//! surface, border and background colors.
+
+use std::f32::consts::{PI, TAU};
+
+use notegraph_core::settings::Wallpaper;
+
+use super::{bayer, hash, unit, value_noise, Shade, Tones};
+
+/// The texture for `wallpaper`, if it is one of these.
+pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
+    Some(match wallpaper {
+        Wallpaper::Woodgrain => woodgrain,
+        Wallpaper::Topo => topo,
+        Wallpaper::Circuit => circuit,
+        Wallpaper::Metropolis => metropolis,
+        Wallpaper::Blueprint => blueprint,
+        Wallpaper::Arcade => arcade,
+        Wallpaper::Ripples => ripples,
+        Wallpaper::Quasicrystal => quasicrystal,
+        Wallpaper::Turing => turing,
+        Wallpaper::Fizz => fizz,
+        Wallpaper::Truchet => truchet,
+        Wallpaper::Denim => denim,
+        Wallpaper::Terrazzo => terrazzo,
+        Wallpaper::Parquet => parquet,
+        Wallpaper::Dunes => dunes,
+        Wallpaper::Craquelure => craquelure,
+        Wallpaper::Marble => marble,
+        Wallpaper::Linen => linen,
+        Wallpaper::Treadplate => treadplate,
+        Wallpaper::Residue => residue,
+        _ => return None,
+    })
+}
+
+/// `level` (0 to 1) as one of `tones`, from first to last, ordered
+/// dithering between neighbours for the levels between.
+fn pick(x: i64, y: i64, level: f32, tones: &[u8]) -> u8 {
+    let steps = (tones.len() - 1) as f32;
+    let at = level.clamp(0.0, 0.9999) * steps;
+    let i = at.floor() as usize;
+    if bayer(x, y) < at - i as f32 {
+        tones[i + 1]
+    } else {
+        tones[i]
+    }
+}
+
+/// Fractal noise: `octaves` of [`value_noise`], each twice as fine and
+/// half as strong, 0 to 1.
+fn fbm(x: f32, y: f32, seed: i64, octaves: u32) -> f32 {
+    let (mut sum, mut amp, mut freq, mut norm) = (0.0, 1.0, 1.0, 0.0);
+    for o in 0..octaves {
+        sum += amp * value_noise(x * freq, y * freq, seed + o as i64);
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.03;
+    }
+    sum / norm
+}
+
+/// `sin(TAU * turns)`, to within about 0.001: a parabola refined once,
+/// several times cheaper than `f32::sin` and plenty for textures that
+/// only compare it against thresholds.
+fn sin_turns(turns: f32) -> f32 {
+    // -PI..PI, where sin(x) = -sin(TAU * turns).
+    let x = (turns - turns.floor() - 0.5) * TAU;
+    const B: f32 = 4.0 / PI;
+    const C: f32 = -4.0 / (PI * PI);
+    let y = B * x + C * x * x.abs();
+    -(0.225 * (y * y.abs() - y) + y)
+}
+
+/// `cos(TAU * turns)`, as [`sin_turns`].
+fn cos_turns(turns: f32) -> f32 {
+    sin_turns(turns + 0.25)
+}
+
+/// A random number from 0 to 1 for cell (`i`, `j`) and `salt`.
+fn rnd(i: i64, j: i64, salt: i64) -> f32 {
+    unit(hash(i.wrapping_mul(31).wrapping_add(salt), j))
+}
+
+// ---------------------------------------------------------------- nature
+
+/// Board width of the wood grain, in texels.
+const BOARD: i64 = 28;
+
+/// Woodgrain (dark): boards of staggered lengths, each cut from its own
+/// log, so the growth rings run along it in long flattened loops, bend
+/// round the odd knot, and are crossed by faint flecks of ray.
+fn woodgrain(x: i64, y: i64, t: &Tones) -> u8 {
+    let row = y.div_euclid(BOARD);
+    let ly = y.rem_euclid(BOARD);
+    let offset = (hash(row, 0x77) % 997) as i64;
+    let length = 180 + (hash(row, 0x78) % 160) as i64;
+    let xs = x + offset;
+    let board = xs.div_euclid(length);
+    let lx = xs.rem_euclid(length);
+    if ly == 0 || lx == 0 {
+        return t.ink;
+    }
+    let id = row * 7919 + board;
+    let (fx, fy) = (x as f32, ly as f32);
+    // Where the board's pith runs, often outside the board, so the rings
+    // cross it as long flat arches.
+    let pith = BOARD as f32 * (0.5 + (rnd(id, 1, 3) - 0.5) * 3.0);
+    let along = lx as f32 / length as f32 - rnd(id, 2, 3);
+    let warp = 9.0 * value_noise(fx / 110.0, fy / 14.0 + id as f32, 21)
+        + 0.8 * value_noise(fx / 40.0, fy / 6.0, 22);
+    let mut d = (fy - pith).abs() + along * along * 70.0 + warp;
+    // A knot pushes the rings out around it.
+    let knotted = rnd(id, 4, 3) < 0.4;
+    if knotted {
+        let kx = (rnd(id, 5, 3) * (length - 30) as f32 + 15.0) as i64;
+        let ky = 6.0 + rnd(id, 6, 3) * (BOARD - 12) as f32;
+        let (dx, dy) = ((lx - kx) as f32, fy - ky);
+        let r2 = dx * dx * 0.25 + dy * dy;
+        if r2 < 3.0 {
+            return t.ink;
+        }
+        // Close to the knot the rings circle it; further off they bulge.
+        let near = 1.0 / (1.0 + r2 / 25.0);
+        d = d * (1.0 - near) + r2.sqrt() * 1.8 * near + 12.0 * near;
+    }
+    let spacing = 4.0 + 3.0 * rnd(id, 7, 3);
+    let f = (d / spacing).fract();
+    // Rays: short streaks along the board.
+    if unit(hash(x.div_euclid(5) ^ 0x4a4a, y)) < 0.004 {
+        return t.ink2;
+    }
+    // Boards of two shades; the latewood a sharp line on the darker side
+    // of each ring, the earlywood just after it a step lighter.
+    let pale = rnd(id, 8, 3) < 0.5;
+    match (f < 0.14, f < 0.3, pale) {
+        (true, _, _) => t.ink,
+        (false, true, true) => t.ink2,
+        (false, true, false) => t.ink1,
+        (false, false, true) => t.ink1,
+        (false, false, false) => t.ink,
+    }
+}
+
+/// Topo (dark): contour lines of a rolling relief, every fifth an index
+/// line, kept thin on steep ground and gentle alike by their slope.
+fn topo(x: i64, y: i64, t: &Tones) -> u8 {
+    let height = |x: f32, y: f32| fbm(x / 110.0, y / 110.0, 31, 3) * 26.0;
+    let (fx, fy) = (x as f32, y as f32);
+    let h = height(fx, fy);
+    let gx = height(fx + 1.0, fy) - h;
+    let gy = height(fx, fy + 1.0) - h;
+    let slope = (gx * gx + gy * gy).sqrt().max(0.02);
+    let f = h.fract();
+    let distance = f.min(1.0 - f) / slope;
+    let index = (h.round() as i64).rem_euclid(5) == 0;
+    if distance < 0.55 {
+        if index {
+            t.ink2
+        } else {
+            t.ink1
+        }
+    } else if (index && distance < 1.1) || unit(hash(x ^ 0x2e2e, y)) < 0.004 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Dunes (light): wind ripples in sand, each a sharp crest with a shaded
+/// lee and a long lit slope, bent by the wind, over fine grains.
+fn dunes(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let bend = 16.0 * fbm(fx / 140.0, fy / 90.0, 41, 3) + 2.5 * (fx / 23.0).sin();
+    let v = (fy + bend + 0.15 * fx) / 8.0;
+    let f = v.fract();
+    let grain = unit(hash(x ^ 0x5a5a, y));
+    if grain < 0.02 {
+        return t.mid;
+    }
+    if grain > 0.985 {
+        return t.light;
+    }
+    if f < 0.1 {
+        t.dark
+    } else if f < 0.35 {
+        pick(x, y, 1.0 - (f - 0.1) / 0.25, &[t.base, t.mid])
+    } else if f > 0.85 {
+        pick(x, y, (f - 0.85) / 0.15 * 0.6, &[t.base, t.light])
+    } else {
+        t.base
+    }
+}
+
+/// The distances from `p` to the nearest and second-nearest of a
+/// jittered grid's points (one per `cell`-sized square), and the nearest
+/// one's cell.
+fn voronoi(p: (f32, f32), cell: f32, seed: i64) -> (f32, f32, (i64, i64)) {
+    let (gx, gy) = ((p.0 / cell).floor() as i64, (p.1 / cell).floor() as i64);
+    let (mut d1, mut d2, mut nearest) = (f32::MAX, f32::MAX, (0, 0));
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ seed, j);
+            let cx = (i as f32 + 0.1 + 0.8 * unit(h)) * cell;
+            let cy = (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * cell;
+            let d = ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt();
+            if d < d1 {
+                (d2, d1, nearest) = (d1, d, (i, j));
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    (d1, d2, nearest)
+}
+
+/// Craquelure (light): the crackle of an old glaze, large plates split by
+/// wandering cracks with finer crazing inside some of them.
+fn craquelure(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let w = (
+        fx + 5.0 * value_noise(fx / 13.0, fy / 13.0, 51),
+        fy + 5.0 * value_noise(fx / 13.0, fy / 13.0, 52),
+    );
+    let (d1, d2, plate) = voronoi(w, 46.0, 0x5151);
+    if d2 - d1 < 0.8 {
+        return t.deep;
+    }
+    if d2 - d1 < 1.5 {
+        return t.dark;
+    }
+    let crazed = rnd(plate.0, plate.1, 53) < 0.5;
+    if crazed {
+        let (e1, e2, _) = voronoi(w, 13.0, 0x5353);
+        if e2 - e1 < 0.8 {
+            return t.mid;
+        }
+    }
+    if rnd(plate.0, plate.1, 54) < 0.25 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Marble (light): soft clouds in the surface, crossed by long veins of
+/// the border color that fork and fade.
+fn marble(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let n = fbm(fx / 80.0, fy / 80.0, 61, 4);
+    // sin(k * PI) is sin_turns(k / 2).
+    let vein = sin_turns((fx * 0.011 + fy * 0.006 + 5.0 * n) / 2.0).abs();
+    if vein < 0.025 {
+        return t.deep;
+    }
+    if vein < 0.08 {
+        return t.dark;
+    }
+    let fine = fbm(fx / 50.0, fy / 50.0, 62, 3);
+    if sin_turns((fx * 0.004 - fy * 0.017 + 7.0 * fine) / 2.0).abs() < 0.02 {
+        return t.dark;
+    }
+    if vein < 0.16 {
+        return pick(x, y, 0.5, &[t.base, t.mid]);
+    }
+    let cloud = fbm(fx / 35.0, fy / 35.0, 63, 2);
+    if cloud > 0.68 {
+        pick(x, y, (cloud - 0.68) * 3.0, &[t.base, t.light])
+    } else {
+        t.base
+    }
+}
+
+/// Linen (light): a plain weave of slubby threads, across and down by
+/// turns, each thread thicker and paler along its own stretches.
+fn linen(x: i64, y: i64, t: &Tones) -> u8 {
+    let across = (x + y) & 1 == 0;
+    let (along, thread) = if across { (x, y) } else { (y, x) };
+    let seed = if across { 71 } else { 72 };
+    let slub = value_noise(along as f32 / 26.0, thread as f32 * 7.31, seed);
+    let fleck = unit(hash(x ^ 0x7171, y));
+    if fleck < 0.003 {
+        return t.dark;
+    }
+    if slub > 0.78 {
+        t.light
+    } else if slub < 0.22 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Terrazzo (light): chips of stone of every size and a few colors set
+/// in a pale floor, each chip its own angular shape.
+fn terrazzo(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 11;
+    let (gx, gy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x7e77, j);
+            if unit(h) > 0.55 {
+                continue;
+            }
+            let size = 1.0 + 3.5 * unit(h >> 16).powi(3);
+            let cx = (i * CELL) as f32 + unit(h >> 24) * CELL as f32;
+            let cy = (j * CELL) as f32 + unit(h >> 40) * CELL as f32;
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            if dx.abs() > size * 1.6 || dy.abs() > size * 1.6 {
+                continue;
+            }
+            // A convex chip: inside every one of a few random edges.
+            let turn = unit(h >> 48) * TAU;
+            let sides = 3 + (h >> 56) as i32 % 3;
+            let inside = (0..sides).all(|k| {
+                let a = turn + k as f32 * TAU / sides as f32 + 0.4 * rnd(i, j, k as i64);
+                dx * a.cos() + dy * a.sin() < size * (0.7 + 0.5 * rnd(j, i, k as i64))
+            });
+            if inside {
+                let palette = [
+                    t.dark,
+                    t.mid,
+                    t.mid,
+                    t.dark,
+                    t.light,
+                    t.light,
+                    t.deep,
+                    t.selection,
+                ];
+                return palette[(hash(i, j ^ 0x99) % palette.len() as u64) as usize];
+            }
+        }
+    }
+    if unit(hash(x ^ 0x7373, y)) < 0.01 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+// ------------------------------------------------------- machine and city
+
+/// Pitch of the circuit's traces, in texels.
+const TRACE: i64 = 7;
+
+/// Circuit (dark): traces on a grid, running in buses that turn with the
+/// board's regions, ending in vias, past the odd chip with its pins.
+fn circuit(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(TRACE), y.div_euclid(TRACE));
+    let (lx, ly) = (x.rem_euclid(TRACE), y.rem_euclid(TRACE));
+    let mid = TRACE / 2;
+    // A chip: a dark package with pins down two sides.
+    let (bx, by) = (cx.div_euclid(12), cy.div_euclid(12));
+    let hb = hash(bx ^ 0xc41, by);
+    if unit(hb) < 0.25 {
+        let (x0, y0) = (bx * 12 * TRACE + 2 * TRACE, by * 12 * TRACE + 3 * TRACE);
+        let (w, h) = (
+            (4 + (hb >> 20) % 5) as i64 * TRACE,
+            (3 + (hb >> 28) % 4) as i64 * TRACE,
+        );
+        let (px, py) = (x - x0, y - y0);
+        if (0..w).contains(&px) && (0..h).contains(&py) {
+            return if px == 0 || py == 0 || px == w - 1 || py == h - 1 {
+                t.ink2
+            } else if (px - 3, py - 3) == (0, 0) {
+                t.ink3
+            } else {
+                t.ink1
+            };
+        }
+        let pin = (px.rem_euclid(TRACE) - mid).abs() <= 1;
+        if (0..w).contains(&px) && (py == -1 || py == -2 || py == h || py == h + 1) && pin {
+            return t.ink3;
+        }
+    }
+    // Whether cell (i, j) joins the next to its right (or below): along
+    // its region's way often, across it rarely, and in quiet regions not.
+    let joins = |i: i64, j: i64, right: bool| {
+        let reg = hash(i.div_euclid(9) ^ 0xb05, j.div_euclid(9));
+        if unit(reg >> 32) >= 0.75 {
+            return false;
+        }
+        let along = (reg & 1 == 0) == right;
+        let p = if along { 0.88 } else { 0.08 };
+        rnd(i, j, if right { 0x11 } else { 0x12 }) < p
+    };
+    let right = joins(cx, cy, true);
+    let left = joins(cx - 1, cy, true);
+    let down = joins(cx, cy, false);
+    let up = joins(cx, cy - 1, false);
+    let degree = [right, left, down, up].iter().filter(|b| **b).count();
+    let (ax, ay) = ((lx - mid).abs(), (ly - mid).abs());
+    if degree == 1 && ax.max(ay) <= 2 {
+        // A via: a ring with a hole.
+        return match ax.max(ay) {
+            0 => t.ink,
+            1 => {
+                if rnd(cx, cy, 0x13) < 0.08 {
+                    t.ink_info2
+                } else {
+                    t.ink3
+                }
+            }
+            _ => t.ink2,
+        };
+    }
+    let on_row = ly == mid && ((lx >= mid && right) || (lx <= mid && left));
+    let on_column = lx == mid && ((ly >= mid && down) || (ly <= mid && up));
+    if on_row || on_column {
+        t.ink2
+    } else if unit(hash(x ^ 0xc1c1, y)) < 0.003 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Side of a city block, street included, in texels.
+const BLOCK: i64 = 44;
+
+/// Metropolis (dark): a night city from above: blocks of flat roofs of
+/// several shades, with rooftop plant, between streets dotted with lamps,
+/// avenues brighter, and the odd park.
+fn metropolis(x: i64, y: i64, t: &Tones) -> u8 {
+    let (bx, by) = (x.div_euclid(BLOCK), y.div_euclid(BLOCK));
+    let (lx, ly) = (x.rem_euclid(BLOCK), y.rem_euclid(BLOCK));
+    let avenue_x = bx.rem_euclid(4) == 0;
+    let avenue_y = by.rem_euclid(3) == 0;
+    let street_x = if avenue_x { 5 } else { 3 };
+    let street_y = if avenue_y { 5 } else { 3 };
+    if lx < street_x || ly < street_y {
+        // Lamps along the middle of the street.
+        let lamp_x = lx < street_x && lx == street_x / 2 && y.rem_euclid(6) == 0;
+        let lamp_y = ly < street_y && ly == street_y / 2 && x.rem_euclid(6) == 0;
+        if lamp_x || lamp_y {
+            let avenue = (lamp_x && avenue_x) || (lamp_y && avenue_y);
+            return if avenue { t.ink_imp } else { t.ink3 };
+        }
+        return t.ink1;
+    }
+    let hb = hash(bx ^ 0xc17, by);
+    let (inner_x, inner_y) = (lx - street_x, ly - street_y);
+    let (w, h) = (BLOCK - street_x, BLOCK - street_y);
+    if unit(hb) < 0.06 {
+        // A park: trees as soft clumps.
+        let tree = value_noise(x as f32 / 3.0, y as f32 / 3.0, 81);
+        return if tree > 0.6 { t.ink1 } else { t.ink };
+    }
+    // Lots: the block split once or twice each way.
+    let split_x = 6 + (hb >> 8) as i64 % (w - 12).max(1);
+    let split_y = 6 + (hb >> 20) as i64 % (h - 12).max(1);
+    let lot = ((inner_x >= split_x) as i64, (inner_y >= split_y) as i64);
+    let (lot_x0, lot_x1) = if lot.0 == 0 {
+        (0, split_x)
+    } else {
+        (split_x, w)
+    };
+    let (lot_y0, lot_y1) = if lot.1 == 0 {
+        (0, split_y)
+    } else {
+        (split_y, h)
+    };
+    let (px, py) = (inner_x - lot_x0, inner_y - lot_y0);
+    let (lw, lh) = (lot_x1 - lot_x0, lot_y1 - lot_y0);
+    if px == 0 || py == 0 {
+        return t.ink;
+    }
+    let hl = hash((bx * 4 + lot.0) ^ 0xc18, by * 4 + lot.1);
+    // Rooftop plant: a box or two.
+    let (ux, uy) = (
+        1 + (hl >> 8) as i64 % (lw - 4).max(1),
+        1 + (hl >> 16) as i64 % (lh - 4).max(1),
+    );
+    if (ux..ux + 3).contains(&px) && (uy..uy + 2).contains(&py) {
+        return t.ink3;
+    }
+    // A lit window light on the roof edge, now and then.
+    if (px == lw - 1 || py == lh - 1) && rnd(x, y, 0x83) < 0.05 {
+        return t.ink_sel;
+    }
+    // Flat roofs of a few shades, a few with a lighter parapet.
+    let roof = [t.ink, t.ink, t.ink1, t.ink1, t.ink2][(hl >> 40) as usize % 5];
+    if (px == 1 || py == 1 || px == lw - 1 || py == lh - 1) && hl & 3 == 0 {
+        return t.ink2;
+    }
+    roof
+}
+
+/// Blueprint (dark, info-tinted): a drafting grid, dotted fine and drawn
+/// coarse, with circles, centre marks and framed parts drafted here and
+/// there.
+fn blueprint(x: i64, y: i64, t: &Tones) -> u8 {
+    const MAJOR: i64 = 48;
+    let (lx, ly) = (x.rem_euclid(MAJOR), y.rem_euclid(MAJOR));
+    let (gx, gy) = (x.div_euclid(MAJOR), y.div_euclid(MAJOR));
+    let h = hash(gx ^ 0xb1, gy);
+    let (fx, fy) = (lx as f32 - 24.0, ly as f32 - 24.0);
+    match h % 5 {
+        0 => {
+            let r = 8.0 + unit(h >> 8) * 12.0;
+            let d = (fx * fx + fy * fy).sqrt();
+            if (d - r).abs() < 0.55 {
+                return t.ink3;
+            }
+            let cross = (fx.abs() < 0.5 || fy.abs() < 0.5) && fx.abs().max(fy.abs()) < r + 4.0;
+            if cross && (lx + ly) % 6 < 4 {
+                return t.ink3;
+            }
+        }
+        1 => {
+            let (w, hh) = (6 + (h >> 8) as i64 % 14, 6 + (h >> 16) as i64 % 14);
+            let (ax, ay) = (fx.abs() as i64, fy.abs() as i64);
+            if (ax == w && ay <= hh) || (ay == hh && ax <= w) {
+                return t.ink3;
+            }
+            // A dimension line under it with ticks.
+            if ay == hh + 4 && ax <= w {
+                return t.ink_info2;
+            }
+            if ax == w && (hh + 2..=hh + 6).contains(&ay) && fy > 0.0 {
+                return t.ink_info2;
+            }
+        }
+        _ => {}
+    }
+    if lx == 0 || ly == 0 {
+        return t.ink_info2;
+    }
+    if (lx % 8 == 0 && ly % 2 == 0) || (ly % 8 == 0 && lx % 2 == 0) {
+        return t.ink_info2;
+    }
+    t.ink_info
+}
+
+/// Treadplate (light): diamond plate, raised lozenges in two directions
+/// by turns, each lit along its upper edge and shadowed below.
+fn treadplate(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 12;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let (lx, ly) = (
+        x.rem_euclid(CELL) as f32 - 5.5,
+        y.rem_euclid(CELL) as f32 - 5.5,
+    );
+    let flip = (cx + cy) & 1 == 0;
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let (u, v) = if flip {
+        ((lx + ly) * s, (ly - lx) * s)
+    } else {
+        ((lx - ly) * s, (lx + ly) * s)
+    };
+    let shape = (u / 5.0).powi(2) + (v / 1.6).powi(2);
+    // Wear: a few texels of each lozenge rubbed flat.
+    let worn = value_noise(x as f32 / 30.0, y as f32 / 30.0, 91) > 0.75;
+    if shape < 1.0 {
+        if shape > 0.45 {
+            let up = if flip { v < 0.0 } else { u + v < 0.0 };
+            if up {
+                return if worn { t.base } else { t.light };
+            }
+            return t.dark;
+        }
+        return t.mid;
+    }
+    if unit(hash(x ^ 0x9191, y)) < 0.01 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Parquet (light): chevron parquet, columns of planks slanting up and
+/// down by turns, each plank its own shade with a grain along it.
+fn parquet(x: i64, y: i64, t: &Tones) -> u8 {
+    const LENGTH: i64 = 24;
+    const WIDTH: i64 = 8;
+    let column = x.div_euclid(LENGTH);
+    let lx = x.rem_euclid(LENGTH);
+    let slant = if column & 1 == 0 { lx } else { LENGTH - 1 - lx };
+    let v = y + slant;
+    let plank = v.div_euclid(WIDTH);
+    let across = v.rem_euclid(WIDTH);
+    if across == 0 || lx == 0 {
+        return t.dark;
+    }
+    let h = hash(column ^ 0x9a, plank);
+    let grain = value_noise(
+        lx as f32 / 9.0,
+        across as f32 * 1.7 + plank as f32 * 3.3,
+        92,
+    );
+    let level = 0.15 + 0.5 * unit(h) + 0.4 * (grain - 0.5);
+    pick(x, y, level, &[t.light, t.base, t.mid])
+}
+
+// ------------------------------------------------------------- textiles
+
+/// Denim (dark, info-tinted): a three-to-one twill of indigo warp over
+/// pale weft, faded along worn stretches.
+fn denim(x: i64, y: i64, t: &Tones) -> u8 {
+    const THREAD: i64 = 2;
+    let (cx, cy) = (x.div_euclid(THREAD), y.div_euclid(THREAD));
+    let warp_up = (cx - cy).rem_euclid(4) != 0;
+    let (fx, fy) = (x as f32, y as f32);
+    let wear = fbm(fx / 120.0, fy / 60.0, 101, 3);
+    let slub = value_noise(fx * 0.9, fy / 40.0, 102);
+    if warp_up {
+        let fade = ((wear - 0.45) * 2.5).max(0.0) + 0.3 * (slub - 0.5);
+        pick(x, y, fade, &[t.ink_info, t.ink_info2])
+    } else if slub > 0.7 {
+        t.ink3
+    } else {
+        t.ink2
+    }
+}
+
+// ------------------------------------------------------ playful and busy
+
+/// Arcade (dark): the carpet of an arcade or a paper cup of the 1990s:
+/// squiggles, zigzags, triangles and confetti strewn every which way in
+/// muted tints of the theme's accents.
+fn arcade(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 16;
+    let (gx, gy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let tints = [t.ink_info2, t.ink_imp, t.ink_sel, t.ink3, t.ink_info];
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xa4c, j);
+            if unit(h) > 0.55 {
+                continue;
+            }
+            let c = (
+                (i as f32 + unit(h >> 8)) * CELL as f32,
+                (j as f32 + unit(h >> 20)) * CELL as f32,
+            );
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            if dx.abs() > 14.0 || dy.abs() > 14.0 {
+                continue;
+            }
+            let angle = unit(h >> 32) * PI;
+            let (ca, sa) = (angle.cos(), angle.sin());
+            let (u, v) = (dx * ca + dy * sa, -dx * sa + dy * ca);
+            let tint = tints[((h >> 48) % tints.len() as u64) as usize];
+            let hit = match (h >> 56) % 6 {
+                // A squiggle.
+                0 | 1 => u.abs() < 9.0 && (v - 2.2 * (u * 0.7).sin()).abs() < 0.75,
+                // A zigzag.
+                2 => {
+                    let tri = ((u / 3.0).rem_euclid(2.0) - 1.0).abs() * 4.0 - 2.0;
+                    u.abs() < 8.0 && (v - tri).abs() < 0.7
+                }
+                // A triangle's outline.
+                3 => {
+                    let r = 4.5;
+                    let edges = (0..3).map(|k| {
+                        let a = k as f32 * TAU / 3.0;
+                        u * a.cos() + v * a.sin()
+                    });
+                    let d = edges.fold(f32::MIN, f32::max);
+                    (d - r * 0.5).abs() < 0.6 && d < r
+                }
+                // A crescent.
+                4 => {
+                    let d1 = (u * u + v * v).sqrt();
+                    let d2 = ((u - 1.8).powi(2) + v * v).sqrt();
+                    d1 < 4.0 && d2 > 3.6
+                }
+                // Confetti: a few dots.
+                _ => (0..4).any(|k| {
+                    let ox = (rnd(i, j, k) - 0.5) * 14.0;
+                    let oy = (rnd(j, i, k) - 0.5) * 14.0;
+                    (dx - ox).abs() < 1.0 && (dy - oy).abs() < 1.0
+                }),
+            };
+            if hit {
+                return tint;
+            }
+        }
+    }
+    if unit(hash(x ^ 0xa1a1, y)) < 0.006 {
+        t.ink2
+    } else {
+        t.ink
+    }
+}
+
+/// Fizz (dark): bubbles rising in streams, small and many near the
+/// bottom of a stream and fewer and larger above, each a thin ring with
+/// a glint.
+fn fizz(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 10;
+    let (gx, gy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let cx = (i as f32 + 0.5) * CELL as f32;
+            // Streams: bands across, wavering as they rise.
+            let stream = value_noise(cx / 70.0, j as f32 / 40.0, 111);
+            let h = hash(i ^ 0xf122, j);
+            if unit(h) > (stream - 0.45) * 2.2 {
+                continue;
+            }
+            let r = 1.2 + 4.5 * unit(h >> 16).powi(2);
+            let c = (
+                cx + (unit(h >> 24) - 0.5) * 6.0,
+                (j as f32 + 0.5) * CELL as f32 + (unit(h >> 40) - 0.5) * 6.0,
+            );
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > r + 0.6 {
+                continue;
+            }
+            if (d - r).abs() < 0.55 {
+                return t.ink2;
+            }
+            if r > 2.5 && (dx + r * 0.4).abs() < 0.7 && (dy + r * 0.4).abs() < 0.7 {
+                return t.ink3;
+            }
+            return t.ink;
+        }
+    }
+    let dust = value_noise(x as f32 / 70.0, y as f32 / 300.0, 111);
+    if unit(hash(x ^ 0xf1f1, y)) < 0.015 * dust {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Truchet (dark): the arcs again, quieter: each tile two pairs of thin
+/// concentric quarter circles about opposite corners, so they join into
+/// winding pipes.
+fn truchet(x: i64, y: i64, t: &Tones) -> u8 {
+    const TILE: i64 = 16;
+    let (tx, ty) = (x.div_euclid(TILE), y.div_euclid(TILE));
+    let (mut lx, ly) = (x.rem_euclid(TILE), y.rem_euclid(TILE));
+    if hash(tx ^ 0x7c, ty) & 1 == 0 {
+        lx = TILE - 1 - lx;
+    }
+    let size = TILE as f32;
+    let (px, py) = (lx as f32 + 0.5, ly as f32 + 0.5);
+    let d1 = (px * px + py * py).sqrt();
+    let d2 = ((size - px).powi(2) + (size - py).powi(2)).sqrt();
+    for d in [d1, d2] {
+        for r in [size / 2.0 - 2.5, size / 2.0 + 2.5] {
+            if (d - r).abs() < 0.5 {
+                return t.ink2;
+            }
+        }
+        if (d - size / 2.0).abs() < 2.0 {
+            return t.ink1;
+        }
+    }
+    t.ink
+}
+
+/// Ripples (dark): rings spreading from drops scattered over a pond,
+/// each fading with distance, their crests and troughs adding up where
+/// they cross into moire beats.
+fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 90.0;
+    const PITCH: f32 = 5.0;
+    let p = (x as f32, y as f32);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    const REACH: f32 = CELL * 1.4;
+    let mut sum = 0.0;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x41b, j);
+            let c = (
+                (i as f32 + unit(h)) * CELL,
+                (j as f32 + unit(h >> 16)) * CELL,
+            );
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let d2 = dx * dx + dy * dy;
+            // Past its reach a drop's rings have faded out.
+            if d2 >= REACH * REACH {
+                continue;
+            }
+            let d = d2.sqrt();
+            let fade = 1.0 - d / REACH;
+            sum += fade * fade * cos_turns(d / PITCH + unit(h >> 32));
+        }
+    }
+    if sum > 0.45 {
+        t.ink2
+    } else if sum > 0.12 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Five directions at a fifth of a turn apart, for [`quasicrystal`].
+const FIVEFOLD: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (0.309_017, 0.951_056_5),
+    (-0.809_017, 0.587_785_3),
+    (-0.809_017, -0.587_785_3),
+    (0.309_017, -0.951_056_5),
+];
+
+/// Quasicrystal (dark): five plane waves at fifths of a turn summed into
+/// an order of tenfold rosettes that never repeats, in bands of shade.
+fn quasicrystal(x: i64, y: i64, t: &Tones) -> u8 {
+    let k = TAU / 15.0;
+    let (fx, fy) = (x as f32, y as f32);
+    let sum: f32 = FIVEFOLD
+        .iter()
+        .map(|(c, s)| (k * (fx * c + fy * s)).cos())
+        .sum();
+    // -5 to 5, folded into stripes of level.
+    let level = (sum + 5.0) / 10.0;
+    let band = (level * 4.0).fract();
+    if band < 0.12 {
+        t.ink2
+    } else if band < 0.45 {
+        pick(x, y, (0.45 - band) * 1.2, &[t.ink, t.ink1])
+    } else {
+        t.ink
+    }
+}
+
+/// The wave directions of [`turing`]: twelve, a twelfth of a turn apart
+/// and slightly irregular, with their phases.
+const TURING_WAVES: [(f32, f32, f32); 12] = [
+    (1.0, 0.0, 0.3),
+    (0.87, 0.49, 1.9),
+    (0.52, 0.85, 4.1),
+    (0.02, 1.0, 2.2),
+    (-0.49, 0.87, 5.3),
+    (-0.85, 0.53, 0.7),
+    (-1.0, 0.03, 3.6),
+    (-0.86, -0.51, 1.1),
+    (-0.5, -0.87, 2.8),
+    (0.04, -1.0, 4.9),
+    (0.51, -0.86, 0.1),
+    (0.88, -0.47, 3.3),
+];
+
+/// Turing (dark): the labyrinths and spots of a reaction-diffusion,
+/// as one wavelength of many waves thresholded; where the threshold
+/// drifts the maze breaks up into spots.
+fn turing(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    // Bend the space so the waves do not line up across the screen.
+    let wx = fx + 30.0 * value_noise(fx / 160.0, fy / 160.0, 121);
+    let wy = fy + 30.0 * value_noise(fx / 160.0, fy / 160.0, 122);
+    let k = TAU / 11.0;
+    let sum: f32 = TURING_WAVES
+        .iter()
+        .map(|(c, s, phase)| (k * (wx * c + wy * s) + phase).cos())
+        .sum();
+    let bias = (value_noise(fx / 220.0, fy / 220.0, 123) - 0.5) * 5.0;
+    let v = sum - bias;
+    if v > 0.6 {
+        t.ink1
+    } else if v > 0.0 {
+        pick(x, y, v / 0.6, &[t.ink, t.ink1])
+    } else {
+        t.ink
+    }
+}
+
+/// Residue (dark): whether x² + y² is a quadratic residue of a large
+/// prime, drawn texel by texel. Nobody draws this: the arithmetic of
+/// squares alone lays out its nested rosettes, lattices of rings and
+/// sudden parallel lines, which change as you pan and repeat only after
+/// thousands of texels.
+fn residue(x: i64, y: i64, t: &Tones) -> u8 {
+    const P: i64 = 2003;
+    let n = (x * x + y * y).rem_euclid(P);
+    // Euler's criterion would cost a modular power per texel; the residue
+    // of the scaled square is as good a rhythm and much cheaper.
+    let phase = (n * 977).rem_euclid(P) as f32 / P as f32;
+    let m = (x * y).rem_euclid(P) as f32 / P as f32;
+    let level = if phase < 0.5 { 0.0 } else { 0.5 } + if m < 0.08 { 0.5 } else { 0.0 };
+    if level >= 1.0 {
+        t.ink2
+    } else if level > 0.0 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::TONES;
+    use super::*;
+
+    /// The share of the most common tone over a square of `shade`, and
+    /// how many tones it uses.
+    fn spread(shade: Shade) -> (f32, usize) {
+        let mut counts = [0usize; 32];
+        let size = 240;
+        for y in -size / 2..size / 2 {
+            for x in -size / 2..size / 2 {
+                counts[shade(x * 3 + 1000, y * 2 - 500, &TONES) as usize] += 1;
+                counts[shade(x, y, &TONES) as usize] += 1;
+            }
+        }
+        let total: usize = counts.iter().sum();
+        let top = *counts.iter().max().unwrap() as f32 / total as f32;
+        (top, counts.iter().filter(|c| **c > 0).count())
+    }
+
+    #[test]
+    fn every_new_texture_has_a_ground_and_a_pattern() {
+        for wallpaper in Wallpaper::ALL {
+            let Some(shade) = shade(wallpaper) else {
+                continue;
+            };
+            let (top, tones) = spread(shade);
+            assert!(top > 0.3, "{}: ground only {top}", wallpaper.name());
+            assert!(top < 0.97, "{}: nearly plain, {top}", wallpaper.name());
+            assert!(tones >= 2, "{}", wallpaper.name());
+        }
+    }
+
+    #[test]
+    fn twenty_new_textures() {
+        let count = Wallpaper::ALL
+            .iter()
+            .filter(|w| shade(**w).is_some())
+            .count();
+        assert_eq!(count, 20);
+    }
+
+    #[test]
+    fn new_textures_do_not_repeat_over_a_screen() {
+        for wallpaper in Wallpaper::ALL {
+            let Some(shade) = shade(wallpaper) else {
+                continue;
+            };
+            for step in [64, 128, 256] {
+                let differs = (0..64)
+                    .any(|y| (0..64).any(|x| shade(x, y, &TONES) != shade(x + step, y, &TONES)));
+                assert!(differs, "{} repeats every {step}", wallpaper.name());
+            }
+        }
+    }
+
+    #[test]
+    fn dithering_picks_between_neighbouring_tones() {
+        let tones = [3, 8, 9];
+        assert_eq!(pick(0, 0, 0.0, &tones), 3);
+        assert_eq!(pick(1, 3, 1.0, &tones), 9);
+        let half: Vec<u8> = (0..16).map(|i| pick(i % 4, i / 4, 0.25, &tones)).collect();
+        assert!(half.iter().all(|t| *t == 3 || *t == 8));
+        assert_eq!(half.iter().filter(|t| **t == 8).count(), 8);
+    }
+}
+
+#[cfg(test)]
+mod trig_tests {
+    use super::*;
+
+    #[test]
+    fn the_cheap_sine_and_cosine_are_within_a_thousandth() {
+        for i in -2000..2000 {
+            let turns = i as f32 / 997.0;
+            let (sin, cos) = ((turns * TAU).sin(), (turns * TAU).cos());
+            assert!((sin_turns(turns) - sin).abs() < 0.0011, "sin {turns}");
+            assert!((cos_turns(turns) - cos).abs() < 0.0011, "cos {turns}");
+        }
+    }
+}

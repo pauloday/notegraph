@@ -24,11 +24,30 @@ pub const INFO_FONT: &str = "info_font";
 pub const INFO_SIZE: &str = "info_size";
 pub const INFO_STYLE: &str = "info_style";
 pub const DIM_OTHERS: &str = "dim_others";
+pub const VIM: &str = "vim";
+pub const PANEL_HELP: &str = "panel_help";
+pub const SETTINGS_BG: &str = "settings_bg";
+/// What [`SETTINGS_BG`] was called before, still read from older files.
+const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
+pub const NOTE_WIDTH: &str = "note_width";
+pub const NOTE_HEIGHT: &str = "note_height";
+
+/// Spaces between the columns of settings on one line: room for a color
+/// swatch before a setting's name.
+pub const COLUMN_GAP: usize = 8;
+
+/// Columns a font's value takes at least in the settings view, where it
+/// is drawn as a link, possibly a default's longer label (cut to fit).
+pub const FONT_LINK_COLUMNS: usize = 24;
 
 /// Border widths outside this range are ignored.
 pub const BORDER_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
+
+/// Map note sizes, in percent of the window, outside this range are
+/// ignored.
+pub const NOTE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=100.0;
 
 const HEADER: &str = "\
 notegraph settings, saved in the notes file. Changes apply as you type;
@@ -103,6 +122,20 @@ pub struct Theme {
     pub selection: Color,
     /// Destructive actions, such as deleting a note.
     pub important: Color,
+    /// The colors notes and links can be given, for a canvas file's
+    /// presets `"1"` to `"6"`.
+    pub canvas: [Color; 6],
+}
+
+impl Theme {
+    /// The color a note or link given `color` (a canvas preset `"1"` to
+    /// `"6"`, or `#rrggbb`) is drawn in; `None` for anything else.
+    pub fn canvas_color(&self, color: &str) -> Option<Color> {
+        match color.trim().parse::<usize>() {
+            Ok(n @ 1..=6) => Some(self.canvas[n - 1]),
+            _ => Color::parse(color).filter(|_| color.trim().starts_with('#')),
+        }
+    }
 }
 
 impl Default for Theme {
@@ -116,6 +149,14 @@ impl Default for Theme {
             info: Color::rgb(0x3d, 0x6f, 0xc4),
             selection: Color::rgb(0xd5, 0xe2, 0xf7),
             important: Color::rgb(0xc0, 0x39, 0x2b),
+            canvas: [
+                Color::rgb(0xe0, 0x3e, 0x3e),
+                Color::rgb(0xd9, 0x73, 0x0d),
+                Color::rgb(0xc2, 0x9b, 0x00),
+                Color::rgb(0x2e, 0x9d, 0x4f),
+                Color::rgb(0x0f, 0x9b, 0xa8),
+                Color::rgb(0x82, 0x50, 0xdf),
+            ],
         }
     }
 }
@@ -136,11 +177,25 @@ macro_rules! color_keys {
 pub const COLORS: &[ColorKey] =
     color_keys![background, surface, text, dim, border, info, selection, important,];
 
+/// The settings of the colors notes and links can be given: a canvas
+/// file's preset colors `"1"` to `"6"` (red, orange, yellow, green, cyan
+/// and purple), in order.
+pub const CANVAS_COLORS: [&str; 6] = [
+    "color_1", "color_2", "color_3", "color_4", "color_5", "color_6",
+];
+
+const FONTS_COMMENT: &str = "\
+Fonts for text and for info text (links and hints); click a font or
+the style to change it. Sizes are in pixels (before display scaling), 6
+to 96. Empty: the system's monospace font, the text font, the text size.
+";
+
 const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
 secondary text and comments. border: borders and rules. info: links
 and link marks. Hovered and selected items use selection; destructive
-actions use important.
+actions use important. color_1 to color_6 are the colors notes and links
+can be given (a canvas file's red, orange, yellow, green, cyan, purple).
 ";
 
 /// What a known setting holds, which decides how the editor shows it.
@@ -155,6 +210,8 @@ pub enum Kind {
     Style,
     /// `true` or `false`, switched by clicking the line.
     Bool,
+    /// One of these names, the next chosen by clicking the line.
+    Choice(&'static [&'static str]),
     Color,
 }
 
@@ -162,63 +219,102 @@ impl Kind {
     /// Whether the value is typed. Fonts are picked from a list, styles
     /// in a dialog and booleans switched by a click instead.
     pub fn is_typed(self) -> bool {
-        !matches!(self, Kind::Font | Kind::Style | Kind::Bool)
+        !matches!(
+            self,
+            Kind::Font | Kind::Style | Kind::Bool | Kind::Choice(_)
+        )
+    }
+
+    /// For a setting switched by a click, the value after `value`: the
+    /// other boolean, or the next choice (round to the first).
+    pub fn next(self, value: &str) -> Option<String> {
+        match self {
+            Kind::Bool => Some((value.trim() != "true").to_string()),
+            Kind::Choice(names) => {
+                let at = names.iter().position(|n| *n == value.trim());
+                let next = at.map_or(0, |i| (i + 1) % names.len());
+                names.get(next).map(|n| (*n).to_owned())
+            }
+            _ => None,
+        }
     }
 }
 
-/// Every setting name, its kind, and the comment above it in a new file.
-fn known_keys() -> impl Iterator<Item = (&'static str, Kind, &'static str)> {
+/// Every setting name and its kind.
+fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
     let fixed = [
-        (
-            FONT_SIZE,
-            Kind::Number,
-            "Text size in pixels (before display scaling), 6 to 96.\n",
-        ),
-        (
-            FONT,
-            Kind::Font,
-            "Font family; click the name to pick another. Empty uses the\n\
-             system's monospace font.\n",
-        ),
-        (
-            INFO_FONT,
-            Kind::Font,
-            "Info text (links and hints): its font (empty: the text font), size\n\
-             in pixels (empty: the text size) and style; click the font or\n\
-             style to change it.\n",
-        ),
-        (INFO_SIZE, Kind::OptionalNumber, ""),
-        (INFO_STYLE, Kind::Style, ""),
-        (
-            DIM_OTHERS,
-            Kind::Bool,
-            "Dim the main note's paragraphs except the one being edited; click\n\
-             the line to switch it.\n",
-        ),
-        (
-            BORDER_WIDTH,
-            Kind::Number,
-            "Thickness of borders and of the lines beside linked paragraphs, in\n\
-             pixels, 1 to 8.\n",
-        ),
-        (
-            GPU_RENDERING,
-            Kind::Bool,
-            "Draw with the GPU (OpenGL) instead of the CPU. Uses more memory.\n\
-             Switching it restarts the app; click the line to switch it.\n",
-        ),
+        (FONT_SIZE, Kind::Number),
+        (FONT, Kind::Font),
+        (INFO_FONT, Kind::Font),
+        (INFO_SIZE, Kind::OptionalNumber),
+        (INFO_STYLE, Kind::Style),
+        (DIM_OTHERS, Kind::Bool),
+        (VIM, Kind::Bool),
+        (PANEL_HELP, Kind::Bool),
+        (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
+        (BORDER_WIDTH, Kind::Number),
+        (NOTE_WIDTH, Kind::Number),
+        (NOTE_HEIGHT, Kind::Number),
+        (GPU_RENDERING, Kind::Bool),
     ];
-    let colors = COLORS.iter().enumerate().map(|(i, key)| {
-        let comment = if i == 0 { COLORS_COMMENT } else { "" };
-        (key.name, Kind::Color, comment)
-    });
+    let colors = COLORS.iter().map(|key| key.name);
+    let colors = colors.chain(CANVAS_COLORS).map(|name| (name, Kind::Color));
     fixed.into_iter().chain(colors)
 }
 
+/// A group of the settings view: the comment above it, and its rows of
+/// settings, side by side in columns.
+type Group = (&'static str, Vec<Vec<Option<&'static str>>>);
+
+/// How the settings view lays out the settings.
+fn groups() -> Vec<Group> {
+    let one = |name| vec![vec![Some(name)]];
+    let colors = (0..COLORS.len())
+        .map(|i| vec![Some(COLORS[i].name), CANVAS_COLORS.get(i).copied()])
+        .collect();
+    vec![
+        (
+            FONTS_COMMENT,
+            vec![
+                vec![Some(FONT), Some(INFO_FONT)],
+                vec![Some(FONT_SIZE), Some(INFO_SIZE)],
+                vec![None, Some(INFO_STYLE)],
+            ],
+        ),
+        (
+            "Dim the paragraphs of the panel being typed in except the cursor's, edit with\n\
+             vim keys (right-click, Help lists them), and show the hint and help in\n\
+             the right panel while no notes are linked; click a value to switch it.\n",
+            vec![vec![Some(DIM_OTHERS), Some(VIM), Some(PANEL_HELP)]],
+        ),
+        (
+            "The map's background: stipple, weave, bubbles, arcs, starfield,\n\
+             granite or static, or a plain color: the name of a color below\n\
+             (background, surface, text, ...) or a #rrggbb code. Click the value\n\
+             to pick one or type a color.\n",
+            one(SETTINGS_BG),
+        ),
+        (
+            "Thickness of borders and of the lines beside linked paragraphs, in\n\
+             pixels, 1 to 8.\n",
+            one(BORDER_WIDTH),
+        ),
+        (
+            "The map's notes at full size, in percent of the window, 10 to 100: their\n\
+             width, and the height taller notes stop at and scroll.\n",
+            vec![vec![Some(NOTE_WIDTH), Some(NOTE_HEIGHT)]],
+        ),
+        (
+            "Draw with the GPU (OpenGL) instead of the CPU. Uses more memory.\n\
+             Switching it restarts the app; click the value to switch it.\n",
+            one(GPU_RENDERING),
+        ),
+        (COLORS_COMMENT, colors),
+    ]
+}
+
 pub fn kind_of(name: &str) -> Option<Kind> {
-    known_keys()
-        .find(|(n, ..)| *n == name)
-        .map(|(_, kind, _)| kind)
+    known_keys().find(|(n, _)| *n == name).map(|(_, kind)| kind)
 }
 
 fn default_value(name: &str) -> String {
@@ -233,14 +329,21 @@ fn default_value(name: &str) -> String {
             .unwrap_or_default(),
         INFO_STYLE => defaults.info_style.to_string(),
         DIM_OTHERS => defaults.dim_others.to_string(),
+        VIM => defaults.vim.to_string(),
+        PANEL_HELP => defaults.panel_help.to_string(),
+        SETTINGS_BG => defaults.wallpaper.name(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
+        NOTE_WIDTH => format!("{}", defaults.note_width),
+        NOTE_HEIGHT => format!("{}", defaults.note_height),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         _ => {
             let mut theme = defaults.theme;
+            let canvas = CANVAS_COLORS.iter().position(|n| *n == name);
             COLORS
                 .iter()
                 .find(|key| key.name == name)
                 .map(|key| (key.field)(&mut theme).hex())
+                .or_else(|| canvas.map(|i| defaults.theme.canvas[i].hex()))
                 .unwrap_or_default()
         }
     }
@@ -250,26 +353,37 @@ fn default_value(name: &str) -> String {
 /// `values`, or where it has none from `defaults` (the user's defaults;
 /// for the defaults themselves, empty), or else the built-in default.
 pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
-    let mut text = match scope {
+    let mut lines: Vec<String> = match scope {
         Scope::File => HEADER,
         Scope::Defaults => DEFAULTS_HEADER,
     }
-    .to_owned();
-    let mut first = true;
-    for (name, _, comment) in known_keys() {
+    .lines()
+    .map(str::to_owned)
+    .collect();
+    let value = |name: &str| {
+        let stored = |values: &Values| {
+            let legacy = (name == SETTINGS_BG).then(|| values.get(LEGACY_SETTINGS_BG));
+            values.get(name).or(legacy.flatten()).and_then(value_text)
+        };
+        stored(values)
+            .or_else(|| stored(defaults))
+            .unwrap_or_else(|| default_value(name))
+    };
+    for (comment, rows) in groups() {
         // A blank line before each commented group of settings.
-        if !comment.is_empty() || first {
-            text.push('\n');
+        lines.push(String::new());
+        lines.extend(comment.lines().map(str::to_owned));
+        for row in rows {
+            let cells: Vec<String> = row
+                .iter()
+                .map(|cell| cell.map_or_else(String::new, |n| format!("{n}: {}", value(n))))
+                .collect();
+            lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
         }
-        first = false;
-        text.push_str(comment);
-        let value = values
-            .get(name)
-            .and_then(value_text)
-            .unwrap_or_else(|| fallback(name, defaults));
-        text.push_str(&setting_line(name, &value));
     }
-    text
+    let (mut lines, _) = align(&lines, None);
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 /// What `name` is when it is not set: the user's default from
@@ -298,10 +412,6 @@ pub fn values_to_json(values: &Values) -> String {
 /// default.
 pub fn default_settings(scope: Scope) -> String {
     view_text(scope, &Values::new(), &Values::new())
-}
-
-fn setting_line(name: &str, value: &str) -> String {
-    format!("{name}: {value}\n")
 }
 
 /// A stored value as text; `None` for values no setting can hold.
@@ -338,7 +448,17 @@ fn json_value(kind: Kind, text: &str) -> Value {
 /// so only what differs is kept. Entries that are not settings are kept.
 pub fn store(text: &str, values: &mut Values, defaults: &Values) {
     for line in classify(text.lines()) {
-        let Line::Setting(s) = line else { continue };
+        for s in line.settings() {
+            store_one(s, values, defaults);
+        }
+    }
+}
+
+fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values) {
+    if s.name == SETTINGS_BG {
+        values.remove(LEGACY_SETTINGS_BG);
+    }
+    {
         if s.value == fallback(s.name, defaults) {
             values.remove(s.name);
         } else {
@@ -347,56 +467,439 @@ pub fn store(text: &str, values: &mut Values, defaults: &Values) {
     }
 }
 
-/// A setting line, split into its parts. Positions are `char` columns.
+/// A setting on a line of the settings view, split into its parts.
+/// Positions are `char` columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingLine<'a> {
     pub name: &'static str,
     pub kind: Kind,
-    /// Where the value starts: everything before it is the protected
-    /// `name: ` part.
+    /// Where the name starts.
+    pub start: usize,
+    /// Where the value starts: everything from `start` up to it is the
+    /// protected `name: ` part.
     pub value_start: usize,
+    /// Where the editable value ends: the end of the line for the last
+    /// setting on it, else the end of its text.
+    pub end: usize,
     pub value: &'a str,
+    /// The column of the line it is in, from 0.
+    pub column: usize,
 }
 
 /// How a line of the settings file reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line<'a> {
     /// Anything that is not a setting: text, blank lines, unknown names
     /// and repeats of a setting given above.
     Comment,
-    Setting(SettingLine<'a>),
+    /// One or more settings, side by side.
+    Settings(Vec<SettingLine<'a>>),
 }
 
-/// Parses `line` as `name: value` for a known name.
-fn setting(line: &str) -> Option<SettingLine<'_>> {
-    let (name, rest) = line.split_once(':')?;
-    let (name, kind) = known_keys()
-        .find(|(n, ..)| *n == name)
-        .map(|(n, kind, _)| (n, kind))?;
-    let after = rest.trim_start();
-    let value_byte = line.len() - after.len();
-    Some(SettingLine {
-        name,
-        kind,
-        value_start: line[..value_byte].chars().count(),
-        value: after.trim_end(),
-    })
+impl<'a> Line<'a> {
+    /// The settings on the line, if any.
+    pub fn settings(&self) -> &[SettingLine<'a>] {
+        match self {
+            Line::Comment => &[],
+            Line::Settings(settings) => settings,
+        }
+    }
 }
 
-/// Classifies every line of a settings file. Only the first line for each
-/// setting is a [`Line::Setting`].
+/// The settings of `line`: each `name: value` for a known name, at the
+/// start of the line or after at least two spaces (a column gap), its
+/// value running to the next one.
+fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
+    let chars: Vec<char> = line.chars().collect();
+    let byte: Vec<usize> = line
+        .char_indices()
+        .map(|(b, _)| b)
+        .chain([line.len()])
+        .collect();
+    let starts: Vec<(usize, &'static str, Kind)> = (0..chars.len())
+        .filter(|&p| p == 0 || (p >= 2 && chars[p - 1] == ' ' && chars[p - 2] == ' '))
+        .filter_map(|p| {
+            let rest = &line[byte[p]..];
+            known_keys()
+                .find(|(name, _)| rest.starts_with(name) && rest[name.len()..].starts_with(':'))
+                .map(|(name, kind)| (p, name, kind))
+        })
+        .collect();
+    let first_column = usize::from(starts.first().is_some_and(|(p, ..)| *p > 0));
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &(start, name, kind))| {
+            let colon = start + name.chars().count() + 1;
+            let last = i + 1 == starts.len();
+            let region_end = starts.get(i + 1).map_or(chars.len(), |s| s.0);
+            let spaces = chars[colon..region_end]
+                .iter()
+                .take_while(|c| **c == ' ')
+                .count();
+            let value_start = if last || colon + spaces < region_end {
+                colon + spaces
+            } else {
+                // An empty value before another setting: just past `: `.
+                (colon + 1).min(region_end)
+            };
+            let text_end = value_start
+                + chars[value_start..region_end]
+                    .iter()
+                    .rposition(|c| *c != ' ')
+                    .map_or(0, |at| at + 1);
+            SettingLine {
+                name,
+                kind,
+                start,
+                value_start,
+                end: if last { chars.len() } else { text_end },
+                value: &line[byte[value_start]..byte[text_end]],
+                column: first_column + i,
+            }
+        })
+        .collect()
+}
+
+/// Classifies every line of a settings file. Only the first appearance
+/// of each setting counts; a line with none is a [`Line::Comment`].
 pub fn classify<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<Line<'a>> {
     let mut seen: Vec<&str> = Vec::new();
     lines
         .into_iter()
-        .map(|line| match setting(line) {
-            Some(s) if !seen.contains(&s.name) => {
-                seen.push(s.name);
-                Line::Setting(s)
+        .map(|line| {
+            let settings: Vec<_> = line_settings(line)
+                .into_iter()
+                .filter(|s| {
+                    let first = !seen.contains(&s.name);
+                    seen.push(s.name);
+                    first
+                })
+                .collect();
+            if settings.is_empty() {
+                Line::Comment
+            } else {
+                Line::Settings(settings)
             }
-            _ => Line::Comment,
         })
         .collect()
+}
+
+/// Which of a line's `settings` holds column `col` in its value: the
+/// last starting before it, if `col` is past its `name: `.
+fn holding(settings: &[SettingLine], col: usize) -> Option<usize> {
+    let k = settings.iter().rposition(|s| s.start <= col)?;
+    (col >= settings[k].value_start).then_some(k)
+}
+
+/// `lines` with each run of setting lines that has more than one column
+/// aligned: every column as wide as its widest setting, [`COLUMN_GAP`]
+/// apart, with no padding after a line's last setting. `cursor`, in a
+/// setting's value, keeps its place in it (spaces typed at its end
+/// included); its new position is returned.
+pub fn align(lines: &[String], cursor: Option<Cursor>) -> (Vec<String>, Option<Cursor>) {
+    let parsed: Vec<Vec<SettingLine>> = lines.iter().map(|l| line_settings(l)).collect();
+    let mut out: Vec<String> = lines.to_vec();
+    let mut new_cursor = cursor;
+    let mut i = 0;
+    while i < lines.len() {
+        let run_end = (i..lines.len())
+            .find(|&j| parsed[j].is_empty())
+            .unwrap_or(lines.len());
+        if run_end == i {
+            i += 1;
+            continue;
+        }
+        let run = i..run_end;
+        i = run_end;
+        let columns = parsed[run.clone()]
+            .iter()
+            .filter_map(|row| row.last().map(|s| s.column + 1))
+            .max()
+            .unwrap_or(0);
+        if columns < 2 {
+            continue;
+        }
+        // Each row's cells as text, the cursor's keeping what it typed,
+        // and the room each takes.
+        let mut lengths: Vec<Vec<Option<usize>>> = Vec::new();
+        let cells: Vec<Vec<Option<String>>> = run
+            .clone()
+            .map(|r| {
+                let chars: Vec<char> = lines[r].chars().collect();
+                let mut row = vec![None; columns];
+                let mut room = vec![None; columns];
+                let held = cursor
+                    .filter(|c| c.line == r)
+                    .and_then(|c| holding(&parsed[r], c.col).map(|k| (k, c.col)));
+                for (k, s) in parsed[r].iter().enumerate() {
+                    let text_end = s.value_start + s.value.chars().count();
+                    let end = match held {
+                        Some((at, col)) if at == k => text_end.max(col),
+                        _ => text_end,
+                    };
+                    let value: String = chars[s.value_start..end].iter().collect();
+                    let text = format!("{}: {value}", s.name);
+                    let least = match s.kind {
+                        Kind::Font => s.name.chars().count() + 2 + FONT_LINK_COLUMNS,
+                        _ => 0,
+                    };
+                    room[s.column] = Some(text.chars().count().max(least));
+                    row[s.column] = Some(text);
+                }
+                lengths.push(room);
+                row
+            })
+            .collect();
+        let widths = crate::table::column_widths(&lengths, 0);
+        for (k, r) in run.enumerate() {
+            let row = &cells[k];
+            let last = row.iter().rposition(Option::is_some).unwrap_or(0);
+            let mut line = String::new();
+            let mut starts = vec![0; columns];
+            for (j, cell) in row.iter().enumerate().take(last + 1) {
+                starts[j] = line.chars().count();
+                let text = cell.as_deref().unwrap_or("");
+                line.push_str(text);
+                if j < last {
+                    let pad = widths[j] - text.chars().count() + COLUMN_GAP;
+                    line.extend(std::iter::repeat_n(' ', pad));
+                }
+            }
+            if let Some(c) = cursor.filter(|c| c.line == r) {
+                if let Some(s) = holding(&parsed[r], c.col).map(|k| &parsed[r][k]) {
+                    let into = c.col - s.value_start;
+                    let col = starts[s.column] + s.name.chars().count() + 2 + into;
+                    new_cursor = Some(Cursor { line: r, col });
+                }
+            }
+            out[r] = line;
+        }
+    }
+    (out, new_cursor)
+}
+
+/// The texture the map's empty canvas is drawn with, in the theme's
+/// colors: patterns in the spirit of old tiled desktop wallpapers, each
+/// with enough randomness not to repeat visibly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Wallpaper {
+    /// One plain color.
+    Solid(Fill),
+    /// Scattered dots, lines and rings in five colors.
+    Stipple,
+    /// Woven strands, each square turned its own way.
+    Weave,
+    /// Scattered bubbles with a highlight.
+    Bubbles,
+    /// Quarter-circle tiles, each turned at random, joining into
+    /// meandering lines.
+    Arcs,
+    /// Stars of the background color, of many sizes, on a sky of the
+    /// text color.
+    #[default]
+    Starfield,
+    /// Dense speckled grains with a few flecks of the selection color.
+    Granite,
+    /// Television snow with faint scanlines and a few streaks of the info
+    /// color.
+    Static,
+    /// Dark boards of wood, grain rings and knots.
+    Woodgrain,
+    /// Contour lines of an endless relief map.
+    Topo,
+    /// Printed-circuit traces, vias and chips.
+    Circuit,
+    /// A night city seen from above: roofs, lit streets.
+    Metropolis,
+    /// Drafting grid with circles and frames, tinted info.
+    Blueprint,
+    /// Arcade-carpet squiggles, triangles and zigzags.
+    Arcade,
+    /// Interfering ripples from scattered drops.
+    Ripples,
+    /// Fivefold waves that never repeat.
+    Quasicrystal,
+    /// Reaction-diffusion labyrinths and spots.
+    Turing,
+    /// Streams of rising bubbles.
+    Fizz,
+    /// Double-lined quarter arcs joining into pipes.
+    Truchet,
+    /// Twill weave, worn and faded.
+    Denim,
+    /// Chips of stone set in a pale floor.
+    Terrazzo,
+    /// Chevron parquet planks.
+    Parquet,
+    /// Wind ripples in sand.
+    Dunes,
+    /// The crackle of old glaze.
+    Craquelure,
+    /// Veined marble.
+    Marble,
+    /// Slubby plain-woven linen.
+    Linen,
+    /// Diamond tread plate.
+    Treadplate,
+    /// Quadratic residues of the texel's coordinates.
+    Residue,
+}
+
+impl Wallpaper {
+    pub const ALL: [Wallpaper; 27] = [
+        Wallpaper::Stipple,
+        Wallpaper::Weave,
+        Wallpaper::Bubbles,
+        Wallpaper::Arcs,
+        Wallpaper::Starfield,
+        Wallpaper::Granite,
+        Wallpaper::Static,
+        Wallpaper::Woodgrain,
+        Wallpaper::Topo,
+        Wallpaper::Circuit,
+        Wallpaper::Metropolis,
+        Wallpaper::Blueprint,
+        Wallpaper::Arcade,
+        Wallpaper::Ripples,
+        Wallpaper::Quasicrystal,
+        Wallpaper::Turing,
+        Wallpaper::Fizz,
+        Wallpaper::Truchet,
+        Wallpaper::Denim,
+        Wallpaper::Terrazzo,
+        Wallpaper::Parquet,
+        Wallpaper::Dunes,
+        Wallpaper::Craquelure,
+        Wallpaper::Marble,
+        Wallpaper::Linen,
+        Wallpaper::Treadplate,
+        Wallpaper::Residue,
+    ];
+    /// The textures' names, in [`Wallpaper::ALL`] order.
+    const TEXTURES: [&'static str; 27] = [
+        "stipple",
+        "weave",
+        "bubbles",
+        "arcs",
+        "starfield",
+        "granite",
+        "static",
+        "woodgrain",
+        "topo",
+        "circuit",
+        "metropolis",
+        "blueprint",
+        "arcade",
+        "ripples",
+        "quasicrystal",
+        "turing",
+        "fizz",
+        "truchet",
+        "denim",
+        "terrazzo",
+        "parquet",
+        "dunes",
+        "craquelure",
+        "marble",
+        "linen",
+        "treadplate",
+        "residue",
+    ];
+    /// The values offered in the setting's list: the textures, then the
+    /// plainest colors. Any other color's name, or a hex code, can be
+    /// typed.
+    pub const NAMES: &'static [&'static str] = &[
+        "stipple",
+        "weave",
+        "bubbles",
+        "arcs",
+        "starfield",
+        "granite",
+        "static",
+        "woodgrain",
+        "topo",
+        "circuit",
+        "metropolis",
+        "blueprint",
+        "arcade",
+        "ripples",
+        "quasicrystal",
+        "turing",
+        "fizz",
+        "truchet",
+        "denim",
+        "terrazzo",
+        "parquet",
+        "dunes",
+        "craquelure",
+        "marble",
+        "linen",
+        "treadplate",
+        "residue",
+        "background",
+        "surface",
+        "text",
+    ];
+
+    pub fn name(self) -> String {
+        match self {
+            Wallpaper::Solid(Fill::Named(name)) => name.to_owned(),
+            Wallpaper::Solid(Fill::Hex(color)) => color.hex(),
+            texture => {
+                let i = Self::ALL.iter().position(|w| *w == texture).unwrap_or(0);
+                Self::TEXTURES[i].to_owned()
+            }
+        }
+    }
+
+    /// A texture's name, a color setting's name or a `#rrggbb` (or
+    /// `#rgb`) code; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Some(i) = Self::TEXTURES.iter().position(|n| *n == text) {
+            return Some(Self::ALL[i]);
+        }
+        let named = COLORS
+            .iter()
+            .map(|key| key.name)
+            .chain(CANVAS_COLORS)
+            .find(|name| *name == text);
+        if let Some(name) = named {
+            return Some(Wallpaper::Solid(Fill::Named(name)));
+        }
+        // Without its `#`, only a full six-digit code, so words such as
+        // "bad" are not colors.
+        let hex = text.starts_with('#') || text.len() == 6;
+        Color::parse(text)
+            .filter(|_| hex)
+            .map(|color| Wallpaper::Solid(Fill::Hex(color)))
+    }
+}
+
+/// A plain background's color: a color setting, by name, or a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    Named(&'static str),
+    Hex(Color),
+}
+
+impl Fill {
+    /// The color drawn in `theme`.
+    pub fn color(self, theme: &Theme) -> Color {
+        match self {
+            Fill::Hex(color) => color,
+            Fill::Named(name) => {
+                let mut theme = *theme;
+                let canvas = CANVAS_COLORS.iter().position(|n| *n == name);
+                match (COLORS.iter().find(|key| key.name == name), canvas) {
+                    (Some(key), _) => *(key.field)(&mut theme),
+                    (_, Some(i)) => theme.canvas[i],
+                    _ => theme.background,
+                }
+            }
+        }
+    }
 }
 
 /// How link text is drawn, on top of the link font.
@@ -459,10 +962,22 @@ pub struct Settings {
     /// Link text size; `None` for the text size.
     pub info_size: Option<f32>,
     pub info_style: TextStyle,
-    /// Dim the main note's paragraphs other than the cursor's.
+    /// Dim the focused editor's paragraphs other than the cursor's.
     pub dim_others: bool,
+    /// Edit with vim keys, starting in normal mode.
+    pub vim: bool,
+    /// Show the hint and help in the right panel while it has no
+    /// sections.
+    pub panel_help: bool,
+    /// The texture the map is drawn on.
+    pub wallpaper: Wallpaper,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
+    /// The map's notes' width at full size, in percent of the window's.
+    pub note_width: f32,
+    /// The most a map note is tall at full size, in percent of the
+    /// window's height; taller notes scroll.
+    pub note_height: f32,
     /// Draw with the GPU instead of the CPU. The frontend reads this once
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
@@ -481,7 +996,12 @@ impl Default for Settings {
                 ..TextStyle::default()
             },
             dim_others: true,
+            vim: true,
+            panel_help: false,
+            wallpaper: Wallpaper::default(),
             border_width: 2.0,
+            note_width: 30.0,
+            note_height: 80.0,
             gpu_rendering: false,
             theme: Theme::default(),
         }
@@ -503,8 +1023,8 @@ impl Settings {
     /// resets anything.
     pub fn parse(text: &str, base: &Settings) -> Settings {
         let mut settings = base.clone();
-        for line in classify(text.lines()) {
-            let Line::Setting(s) = line else { continue };
+        let lines = classify(text.lines());
+        for s in lines.iter().flat_map(Line::settings) {
             let value = s.value.trim_matches('"');
             match s.name {
                 FONT_SIZE => {
@@ -535,16 +1055,43 @@ impl Settings {
                         settings.gpu_rendering = on;
                     }
                 }
+                VIM => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.vim = on;
+                    }
+                }
+                PANEL_HELP => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.panel_help = on;
+                    }
+                }
+                SETTINGS_BG => {
+                    if let Some(wallpaper) = Wallpaper::parse(value) {
+                        settings.wallpaper = wallpaper;
+                    }
+                }
                 BORDER_WIDTH => {
                     let width = value.parse::<f32>().ok();
                     if let Some(width) = width.filter(|w| BORDER_WIDTH_RANGE.contains(w)) {
                         settings.border_width = width;
                     }
                 }
+                NOTE_WIDTH | NOTE_HEIGHT => {
+                    let size = value.parse::<f32>().ok();
+                    if let Some(size) = size.filter(|s| NOTE_SIZE_RANGE.contains(s)) {
+                        match s.name {
+                            NOTE_WIDTH => settings.note_width = size,
+                            _ => settings.note_height = size,
+                        }
+                    }
+                }
                 name => {
                     let key = COLORS.iter().find(|key| key.name == name);
-                    if let (Some(key), Some(color)) = (key, Color::parse(value)) {
-                        *(key.field)(&mut settings.theme) = color;
+                    let canvas = CANVAS_COLORS.iter().position(|n| *n == name);
+                    match (key, canvas, Color::parse(value)) {
+                        (Some(key), _, Some(color)) => *(key.field)(&mut settings.theme) = color,
+                        (_, Some(i), Some(color)) => settings.theme.canvas[i] = color,
+                        _ => {}
                     }
                 }
             }
@@ -594,31 +1141,67 @@ impl SettingsText {
         classify(self.buffer.lines().iter().map(String::as_str))
     }
 
-    /// The editable value of every typed setting, as (line, columns).
+    /// The editable value of every typed setting, as (line, columns), in
+    /// reading order.
     pub fn fields(&self) -> Vec<(usize, Range<usize>)> {
         self.lines()
             .iter()
             .enumerate()
-            .filter_map(|(i, line)| match line {
-                Line::Setting(s) if s.kind.is_typed() => {
-                    Some((i, s.value_start..self.buffer.line_len(i)))
-                }
-                _ => None,
+            .flat_map(|(i, line)| {
+                line.settings()
+                    .iter()
+                    .filter(|s| s.kind.is_typed())
+                    .map(move |s| (i, s.value_start..s.end))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
 
-    /// The editable columns of `line`, if it has any.
-    pub fn field(&self, line: usize) -> Option<Range<usize>> {
+    /// The field holding `pos`, if any: its value, or past its end into
+    /// spaces typed after it, short of the next setting's gap.
+    pub fn field_at(&self, pos: Cursor) -> Option<Range<usize>> {
+        self.held(pos).map(|(_, range)| range)
+    }
+
+    /// The field holding `pos` (see [`Self::field_at`]) and its index
+    /// among [`Self::fields`].
+    fn held(&self, pos: Cursor) -> Option<(usize, Range<usize>)> {
+        let lines = self.lines();
+        let settings = lines.get(pos.line)?.settings();
+        let k = holding(settings, pos.col)?;
+        let s = settings[k];
+        let limit = settings
+            .get(k + 1)
+            .map_or(usize::MAX, |next| next.start.saturating_sub(2));
+        if !s.kind.is_typed() || pos.col > limit {
+            return None;
+        }
+        let index = self
+            .fields()
+            .iter()
+            .position(|(l, r)| *l == pos.line && r.start == s.value_start)?;
+        Some((index, s.value_start..s.end.max(pos.col)))
+    }
+
+    /// The field on `pos`'s line nearest to it, if the line has any.
+    fn nearest_field(&self, pos: Cursor) -> Option<Range<usize>> {
+        let distance = |r: &Range<usize>| {
+            if pos.col < r.start {
+                r.start - pos.col
+            } else {
+                pos.col.saturating_sub(r.end)
+            }
+        };
         self.fields()
             .into_iter()
-            .find_map(|(l, range)| (l == line).then_some(range))
+            .filter(|(l, _)| *l == pos.line)
+            .map(|(_, range)| range)
+            .min_by_key(distance)
     }
 
     /// Where the cursor's field is among [`Self::fields`].
     fn field_index(&self) -> Option<usize> {
-        let line = self.buffer.cursor().line;
-        self.fields().iter().position(|(l, _)| *l == line)
+        self.held(self.buffer.cursor()).map(|(index, _)| index)
     }
 
     /// Moves to the end of the field `delta` fields away, if there is one.
@@ -636,9 +1219,30 @@ impl SettingsText {
         }
     }
 
+    /// Moves to the end of the nearest field on the nearest line above
+    /// (`up`) or below with one: the same column where there is one.
+    fn jump_vertical(&mut self, up: bool) {
+        let fields = self.fields();
+        let Some(index) = self.field_index() else {
+            return;
+        };
+        let (line, ref here) = fields[index];
+        let target = fields
+            .iter()
+            .filter(|(l, _)| if up { *l < line } else { *l > line })
+            .min_by_key(|(l, r)| (l.abs_diff(line), r.start.abs_diff(here.start)));
+        if let Some((line, range)) = target {
+            self.buffer.set_cursor(Cursor {
+                line: *line,
+                col: range.end,
+            });
+        }
+    }
+
     pub fn apply(&mut self, command: EditCommand) {
-        let Cursor { line, col } = self.buffer.cursor();
-        let Some(field) = self.field(line) else {
+        let cursor = self.buffer.cursor();
+        let Cursor { line, col } = cursor;
+        let Some(field) = self.field_at(cursor) else {
             return;
         };
         let selected = self.buffer.selection().is_some();
@@ -651,9 +1255,11 @@ impl SettingsText {
             EditCommand::Newline => self.jump(1),
             EditCommand::Backspace if !selected && col <= field.start => {}
             EditCommand::Delete if !selected && col >= field.end => {}
-            EditCommand::Backspace | EditCommand::Delete => self.buffer.apply(command),
-            EditCommand::Move(Motion::Up) => self.jump(-1),
-            EditCommand::Move(Motion::Down) => self.jump(1),
+            EditCommand::Backspace | EditCommand::Delete => {
+                self.buffer.apply_and(command, realign);
+            }
+            EditCommand::Move(Motion::Up) => self.jump_vertical(true),
+            EditCommand::Move(Motion::Down) => self.jump_vertical(false),
             EditCommand::Move(Motion::Start) => self.jump(isize::MIN / 2),
             EditCommand::Move(Motion::End) => self.jump(isize::MAX / 2),
             EditCommand::Move(Motion::Left) if !selected && col <= field.start => self.jump(-1),
@@ -672,25 +1278,39 @@ impl SettingsText {
             }
             command => {
                 self.buffer.apply(command);
-                self.clamp(&field, line);
+                // Undo and redo can land anywhere; moves stay put.
+                let now = self.buffer.cursor();
+                match self.field_at(now).or_else(|| self.nearest_field(now)) {
+                    Some(field)
+                        if now.line != line || !(field.start..=field.end).contains(&col) =>
+                    {
+                        self.clamp(&field, now.line)
+                    }
+                    _ => self.clamp(&field, line),
+                }
             }
         }
     }
 
     /// Inserts the first line of `text` into the cursor's field.
     pub fn insert(&mut self, text: &str) {
-        if self.field(self.buffer.cursor().line).is_some() {
-            self.buffer.insert(text.lines().next().unwrap_or(""));
+        if self.field_at(self.buffer.cursor()).is_some() {
+            let first = text.lines().next().unwrap_or("");
+            self.buffer.insert_and(first, realign);
         }
     }
 
     /// Moves the cursor to `pos` (a click), or extends the selection to it
-    /// (a drag), kept inside a field. Returns false for a position outside
-    /// every field when not extending a selection.
+    /// (a drag), kept inside a field: for a click, the one nearest `pos`
+    /// on its line. Returns false for a click on a line with no field.
     pub fn move_to(&mut self, pos: Cursor, select: bool) -> bool {
-        let anchor_line = self.buffer.cursor().line;
-        let line = if select { anchor_line } else { pos.line };
-        let Some(field) = self.field(line) else {
+        let here = self.buffer.cursor();
+        let (line, field) = if select {
+            (here.line, self.field_at(here))
+        } else {
+            (pos.line, self.nearest_field(pos))
+        };
+        let Some(field) = field else {
             return false;
         };
         let col = if select && pos.line != line {
@@ -709,7 +1329,7 @@ impl SettingsText {
 
     /// Selects the word at `pos` (a double-click), within its field.
     pub fn select_word(&mut self, pos: Cursor) -> bool {
-        let Some(field) = self.field(pos.line) else {
+        let Some(field) = self.nearest_field(pos) else {
             return false;
         };
         self.buffer.select_word(pos);
@@ -745,24 +1365,42 @@ impl SettingsText {
     /// Replaces the value of setting `name`. Returns whether the setting
     /// was found.
     pub fn set_value(&mut self, name: &str, value: &str) -> bool {
-        let found = self
-            .lines()
-            .iter()
-            .enumerate()
-            .find_map(|(i, line)| match line {
-                Line::Setting(s) if s.name == name => Some((i, s.value_start)),
-                _ => None,
-            });
-        let Some((line, value_start)) = found else {
+        let found = self.lines().iter().enumerate().find_map(|(i, line)| {
+            line.settings()
+                .iter()
+                .find(|s| s.name == name)
+                .map(|s| (i, s.value_start..s.end))
+        });
+        let Some((line, range)) = found else {
             return false;
         };
         let cursor = self.buffer.cursor();
         let mut lines = self.buffer.lines().to_vec();
-        let kept: String = lines[line].chars().take(value_start).collect();
-        lines[line] = kept + value;
+        let chars: Vec<char> = lines[line].chars().collect();
+        let before: String = chars[..range.start].iter().collect();
+        let after: String = chars[range.end..].iter().collect();
+        lines[line] = before + value + &after;
+        let (lines, _) = align(&lines, None);
         self.buffer = TextBuffer::from_lines(lines);
         self.buffer.set_cursor(cursor);
+        if let Some(field) = self.nearest_field(cursor) {
+            self.clamp(&field, cursor.line);
+        }
         true
+    }
+}
+
+/// Realigns the settings in `buffer`'s columns after an edit, keeping the
+/// cursor in its value.
+fn realign(buffer: &mut TextBuffer) {
+    let (lines, cursor) = align(buffer.lines(), Some(buffer.cursor()));
+    for (i, line) in lines.into_iter().enumerate() {
+        if buffer.line(i) != line {
+            buffer.set_line(i, line);
+        }
+    }
+    if let Some(cursor) = cursor {
+        buffer.set_cursor(cursor);
     }
 }
 
@@ -788,10 +1426,13 @@ mod tests {
         };
         let text = default_settings(Scope::File);
         assert_eq!(Settings::parse(&text, &base), Settings::default());
-        for (name, ..) in known_keys() {
-            assert!(text.contains(&format!("\n{name}: ")), "{name} missing");
+        for (name, _) in known_keys() {
+            assert!(text.contains(&format!("{name}: ")), "{name} missing");
         }
         assert!(text.contains("info_style: italic\n"));
+        let lines = classify(text.lines());
+        let all: Vec<_> = lines.iter().flat_map(Line::settings).collect();
+        assert_eq!(all.len(), known_keys().count(), "each once");
     }
 
     #[test]
@@ -809,7 +1450,8 @@ mod tests {
         assert_eq!(parse(" font_size: 20").font_size, 16.0);
         let lines = classify(["text", "font_size: 2", "unknown: 1", "", "font_size: 3"]);
         assert_eq!(lines[0], Line::Comment);
-        assert!(matches!(lines[1], Line::Setting(s) if s.value == "2" && s.value_start == 11));
+        let s = lines[1].settings()[0];
+        assert_eq!((s.value, s.value_start), ("2", 11));
         assert_eq!(lines[2], Line::Comment);
         assert_eq!(lines[3], Line::Comment);
         assert_eq!(lines[4], Line::Comment, "repeats are comments");
@@ -883,15 +1525,90 @@ mod tests {
         let text = default_settings(Scope::File);
         let settings = classify(text.lines())
             .iter()
-            .filter(|l| matches!(l, Line::Setting(_)))
-            .count();
+            .map(|l| l.settings().len())
+            .sum::<usize>();
         assert_eq!(settings, known_keys().count());
         assert!(!text.contains('$'));
         // A comment line that read as a setting would hide the real one.
-        for line in text.lines().filter(|l| setting(l).is_none()) {
+        for line in text.lines().filter(|l| line_settings(l).is_empty()) {
             let first = line.split(':').next().unwrap_or_default();
             assert!(kind_of(first).is_none(), "comment line {line:?}");
         }
+    }
+
+    #[test]
+    fn a_choice_setting_cycles_through_its_names_by_click() {
+        let kind = kind_of(SETTINGS_BG).unwrap();
+        assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
+        assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
+        assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
+        assert_eq!(kind.next("residue").as_deref(), Some("background"));
+        assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
+        assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
+        assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
+        assert_eq!(Kind::Number.next("3"), None);
+        for wallpaper in Wallpaper::ALL {
+            assert_eq!(Wallpaper::parse(&wallpaper.name()), Some(wallpaper));
+        }
+        let mut values = Values::new();
+        values.insert(SETTINGS_BG.into(), "weave".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        values.insert(SETTINGS_BG.into(), "plaid".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(
+            settings.wallpaper,
+            Wallpaper::default(),
+            "unknown names are ignored"
+        );
+        assert_eq!(Wallpaper::default(), Wallpaper::Starfield);
+        for dropped in ["sandstone", "stone"] {
+            values.insert(SETTINGS_BG.into(), dropped.into());
+            let settings = Settings::from_values(&values, &Values::new());
+            assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
+        }
+    }
+
+    #[test]
+    fn the_map_background_can_be_a_color_by_name_or_code() {
+        let theme = Theme::default();
+        let solid = |text: &str| match Wallpaper::parse(text) {
+            Some(Wallpaper::Solid(fill)) => Some(fill.color(&theme)),
+            _ => None,
+        };
+        assert_eq!(solid("surface"), Some(theme.surface));
+        assert_eq!(solid(" text "), Some(theme.text));
+        assert_eq!(solid("important"), Some(theme.important), "any color");
+        assert_eq!(solid("color_2"), Some(theme.canvas[1]));
+        assert_eq!(solid("#102030"), Some(Color(0x102030)));
+        assert_eq!(solid("102030"), Some(Color(0x102030)));
+        assert_eq!(solid("#abc"), Some(Color(0xaabbcc)));
+        assert_eq!(Wallpaper::parse("bad"), None, "a word, not a code");
+        for text in ["surface", "#102030"] {
+            assert_eq!(
+                Wallpaper::parse(text).map(Wallpaper::name).as_deref(),
+                Some(text)
+            );
+        }
+        // The list offers only the plainest colors.
+        let colors: Vec<_> = Wallpaper::NAMES
+            .iter()
+            .filter(|n| matches!(Wallpaper::parse(n), Some(Wallpaper::Solid(_))))
+            .collect();
+        assert_eq!(colors, [&"background", &"surface", &"text"]);
+    }
+
+    #[test]
+    fn the_map_background_was_once_called_wallpaper() {
+        let mut values = Values::new();
+        values.insert(LEGACY_SETTINGS_BG.into(), "weave".into());
+        let settings = Settings::from_values(&values, &Values::new());
+        assert_eq!(settings.wallpaper, Wallpaper::Weave);
+        let text = view_text(Scope::File, &values, &Values::new());
+        assert!(text.contains("settings_bg: weave"));
+        store(&text.replace("weave", "arcs"), &mut values, &Values::new());
+        assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
+        assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
     }
 
     #[test]
@@ -905,10 +1622,10 @@ mod tests {
         }))
         .unwrap();
         let text = view_text(Scope::File, &values, &Values::new());
-        assert!(text.contains("\nfont_size: 20\n"));
-        assert!(text.contains("\ndim_others: false\n"));
-        assert!(text.contains("\ninfo_size: 12.5\n"));
-        assert!(text.contains("\nfont: \n"), "a default");
+        assert!(text.contains("\nfont_size: 20 "));
+        assert!(text.contains("\ndim_others: false "), "{text}");
+        assert!(text.contains("info_size: 12.5\n"));
+        assert!(text.contains("\nfont:  "), "a default");
         let settings = Settings::from_values(&values, &Values::new());
         assert_eq!(settings.font_size, 20.0);
         assert!(!settings.dim_others);
@@ -926,11 +1643,12 @@ mod tests {
             "other": "kept",
         }))
         .unwrap();
-        let text = default_settings(Scope::File)
-            .replace("font_size: 16", "font_size: 13.5")
-            .replace("dim_others: true", "dim_others: false")
-            .replace("\nfont: \n", "\nfont: Hack\n")
-            .replace("info_size: \n", "info_size: 1x\n");
+        let mut text = SettingsText::new(&default_settings(Scope::File));
+        text.set_value(FONT_SIZE, "13.5");
+        text.set_value(DIM_OTHERS, "false");
+        text.set_value(FONT, "Hack");
+        text.set_value(INFO_SIZE, "1x");
+        let text = text.text();
         store(&text, &mut values, &Values::new());
         let expected = serde_json::json!({
             "font_size": 13.5,
@@ -981,6 +1699,19 @@ mod tests {
     }
 
     #[test]
+    fn map_note_sizes_are_ten_to_a_hundred_percent() {
+        let base = Settings::default();
+        assert_eq!((base.note_width, base.note_height), (30.0, 80.0));
+        let parse = |text: &str| Settings::parse(text, &base);
+        let set = parse("note_width: 45\nnote_height: 60");
+        assert_eq!((set.note_width, set.note_height), (45.0, 60.0));
+        let wild = parse("note_width: 5\nnote_height: 120");
+        assert_eq!((wild.note_width, wild.note_height), (30.0, 80.0), "kept");
+        let text = default_settings(Scope::File);
+        assert!(text.contains("note_width: 30") && text.contains("note_height: 80"));
+    }
+
+    #[test]
     fn booleans_are_true_or_false() {
         assert!(
             parse(&default_settings(Scope::File)).dim_others,
@@ -991,6 +1722,7 @@ mod tests {
         let junk = default_settings(Scope::File).replace("dim_others: true", "dim_others: yes");
         assert!(parse(&junk).dim_others, "anything else is ignored");
         assert!(!Kind::Bool.is_typed());
+        assert!(!Kind::Choice(Wallpaper::NAMES).is_typed());
     }
 
     #[test]
@@ -1104,5 +1836,101 @@ mod tests {
         assert!(text.set_value(FONT, "Hack"));
         assert_eq!(text.text(), "c\nfont:   Hack\nfont_size: 3");
         assert!(!text.set_value("missing", "x"));
+    }
+
+    #[test]
+    fn settings_side_by_side_are_aligned_in_columns() {
+        let text = default_settings(Scope::File);
+        let row = |name: &str| text.lines().find(|l| l.contains(name)).unwrap().to_owned();
+        let at = |line: &str, name: &str| line.find(name).unwrap();
+        let (fonts, sizes) = (row("info_font:"), row("info_size:"));
+        assert!(fonts.starts_with("font: "));
+        assert_eq!(at(&fonts, "info_font:"), at(&sizes, "info_size:"));
+        assert_eq!(
+            at(&row("info_style:"), "info_style:"),
+            at(&sizes, "info_size:")
+        );
+        assert_eq!(
+            at(&fonts, "info_font:"),
+            "font: ".len() + FONT_LINK_COLUMNS + COLUMN_GAP,
+            "room for a font link"
+        );
+        let colors = row("color_1:");
+        assert!(colors.starts_with("background: #ffffff"));
+        let settings = parse(&text);
+        assert_eq!(settings, Settings::default());
+        let line = classify([colors.as_str()]);
+        let cells = line[0].settings();
+        assert_eq!((cells[0].column, cells[1].column), (0, 1));
+        assert_eq!(cells[0].value, "#ffffff");
+        assert_eq!(cells[0].end, "background: #ffffff".len());
+        assert_eq!(cells[1].end, colors.len());
+        assert_eq!(parse("color_3: #010203").theme.canvas[2], Color(0x010203));
+        let theme = Theme::default();
+        assert_eq!(theme.canvas_color("1"), Some(theme.canvas[0]));
+        assert_eq!(theme.canvas_color("6"), Some(theme.canvas[5]));
+        assert_eq!(theme.canvas_color("#102030"), Some(Color(0x102030)));
+        assert_eq!(theme.canvas_color("7"), None);
+        assert_eq!(theme.canvas_color("123"), None, "not a preset nor #hex");
+    }
+
+    #[test]
+    fn typing_in_a_column_realigns_the_columns_after_it() {
+        let mut text = SettingsText::new(&default_settings(Scope::File));
+        let line = text
+            .buffer()
+            .lines()
+            .iter()
+            .position(|l| l.starts_with("background:"))
+            .unwrap();
+        assert!(text.move_to(Cursor { line, col: 19 }, false));
+        text.insert("abc");
+        let row = text.buffer().line(line).to_owned();
+        assert!(
+            row.starts_with("background: #ffffffabc        color_1:"),
+            "{row:?}"
+        );
+        let below = text.buffer().line(line + 1).to_owned();
+        assert_eq!(below.find("color_2:"), row.find("color_1:"), "{below:?}");
+        assert_eq!(cursor(&text), Cursor { line, col: 22 });
+        // Up and down keep to the column; Enter goes on in reading order.
+        text.apply(EditCommand::Move(Motion::Down));
+        assert_eq!(
+            cursor(&text),
+            Cursor {
+                line: line + 1,
+                col: "surface: #f3f3f1".len()
+            }
+        );
+        text.apply(EditCommand::Newline);
+        let col = text.buffer().line(line + 1).len();
+        assert_eq!(
+            cursor(&text),
+            Cursor {
+                line: line + 1,
+                col
+            },
+            "color_2"
+        );
+        text.apply(EditCommand::Move(Motion::Up));
+        assert_eq!(cursor(&text).line, line);
+        assert_eq!(cursor(&text).col, text.buffer().line(line).len(), "color_1");
+        // A trailing space typed in the first column is kept while typing.
+        assert!(text.move_to(Cursor { line, col: 22 }, false));
+        text.insert(" ");
+        assert_eq!(cursor(&text), Cursor { line, col: 23 });
+        let row = text.buffer().line(line).to_owned();
+        assert!(
+            row.starts_with("background: #ffffffabc         color_1:"),
+            "{row:?}"
+        );
+        // Undo takes the space back, alignment and all.
+        text.apply(EditCommand::Undo);
+        let (row, below) = (text.buffer().line(line), text.buffer().line(line + 1));
+        assert!(
+            row.starts_with("background: #ffffffabc        color_1:"),
+            "{row:?}"
+        );
+        assert_eq!(row.find("color_1:"), below.find("color_2:"));
     }
 }

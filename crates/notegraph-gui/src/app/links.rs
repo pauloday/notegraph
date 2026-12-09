@@ -4,13 +4,18 @@
 
 use std::time::Instant;
 
+use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
+use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
 use super::{App, Mode, Purpose, Target};
+use crate::graph::GraphView;
 use crate::keymap::Shortcut;
-use crate::overlay::{Choice, Confirm, Menu, MenuAction, MenuSpec, PickItem, Picker};
+use crate::overlay::{
+    Choice, ColorChoices, Confirm, MapNote, Menu, MenuAction, MenuSpec, PickItem, Picker,
+};
 
 use crate::view::{Expanded, Focus, Hit, Pane, Side};
 
@@ -20,7 +25,7 @@ const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
 impl App {
     /// The paragraph under the pointer (`hit`), as (page, line): what the
     /// menu acts on. The primary cursor's paragraph if there is none.
-    fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
+    pub(super) fn paragraph_at(&self, hit: &Hit) -> Option<(NodeId, usize)> {
         let scene = self.scene();
         let primary = scene.primary()?.id().clone();
         match hit {
@@ -44,16 +49,155 @@ impl App {
         }
     }
 
-    /// Opens the right-click menu at the pointer.
-    pub(super) fn open_menu(&mut self) {
-        let (x, y) = self.pointer_xy();
-        let hit = self.screen.hit(&self.scene(), x, y);
+    /// The link under the pointer (`hit`): a section's, a label's, or the
+    /// expanded one's while it is open.
+    fn link_at(&self, hit: &Hit) -> Option<LinkId> {
+        let scene = self.scene();
+        match hit {
+            Hit::Section(index) | Hit::Pin(index) | Hit::Edit(index) => {
+                self.screen.section(&scene, *index)?.link
+            }
+            Hit::Label { link, .. } => Some(*link),
+            _ => scene.expanded_link(),
+        }
+    }
+
+    /// The menu rows recoloring `page` and `link`, with their colors now.
+    fn color_choices(
+        &self,
+        page: Option<&NodeId>,
+        link: Option<LinkId>,
+        group: Option<&NodeId>,
+    ) -> ColorChoices {
+        let document = &self.file.document;
+        ColorChoices {
+            group: group
+                .and_then(|id| document.group(id))
+                .map(|g| g.color.clone()),
+            note: page
+                .and_then(|id| document.page(id))
+                .map(|p| p.color().map(str::to_owned)),
+            link: link
+                .and_then(|id| document.link(id))
+                .map(|l| l.color.clone()),
+        }
+    }
+
+    /// Gives `page` (or `link`) canvas preset color `preset`, or none.
+    fn recolor(
+        &mut self,
+        page: Option<NodeId>,
+        link: Option<LinkId>,
+        preset: Option<u8>,
+        now: Instant,
+    ) {
+        let color = preset.map(|n| n.to_string());
+        if let Some(page) = page {
+            if let Some(page) = self.file.document.page_mut(&page) {
+                page.set_color(color);
+            }
+        } else if let Some(link) = link {
+            self.file.document.set_link_color(link, color);
+        } else {
+            return;
+        }
+        self.changed(now);
+    }
+
+    /// The canvas view's menu: at the pointer, for the note, label or
+    /// group under it; or, from the `keyboard`, for the selected note
+    /// (the background, with none).
+    pub(super) fn open_map_menu(&mut self, keyboard: bool) {
+        let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
+            return;
+        };
+        let nodes = view.nodes(&self.scene());
+        let ((x, y), page, link) = if keyboard {
+            let (width, height) = self.window_size();
+            let selected = self
+                .map_note
+                .as_ref()
+                .and_then(|id| nodes.iter().find(|n| n.page == *id));
+            let inset = self.metrics.px(8.0);
+            let at = selected.map_or((width / 3.0, height / 3.0), |n| {
+                (n.rect.x.max(0.0) + inset, n.rect.y.max(0.0) + inset)
+            });
+            (at, selected.map(|n| n.page.clone()), None)
+        } else {
+            let (x, y) = self.pointer_xy();
+            // The topmost note there: pinned ones are drawn last.
+            let page = nodes
+                .iter()
+                .rev()
+                .find(|n| n.rect.contains(x, y))
+                .map(|n| n.page.clone());
+            let link = match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
+                crate::graph::MapHit::Label(link, _) => Some(link),
+                _ => None,
+            };
+            ((x, y), page, link)
+        };
+        // The group there, the note's or label's or the background's.
+        self.grouping = None;
+        self.menu_group = view.group_at(&self.scene(), x, y);
+        let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
+        let (width, height) = self.window_size();
+        let title = page
+            .as_ref()
+            .and_then(|id| self.file.document.page(id))
+            .map(|p| p.title().to_owned());
+        let pinned = page
+            .as_ref()
+            .is_some_and(|id| self.pins.iter().any(|p| p.note == *id));
+        let note = title.as_deref().map(|title| MapNote { title, pinned });
+        // The notes' sizes; the overview has no use for their height.
+        let note_height = (!view.reflowed()).then_some(self.settings.note_height);
+        let sizes = Some((self.settings.note_width, note_height));
+        let menu = Menu::map(
+            &colors,
+            note,
+            sizes,
+            view.reflowed(),
+            x,
+            y,
+            width,
+            height,
+            &self.metrics,
+        )
+        .with_pointer(self.pointer_xy());
+        self.map = Some(view);
+        self.mode = Mode::Menu { menu, page, link };
+        self.set_cursor_icon(CursorIcon::Default);
+        self.request_redraw();
+    }
+
+    /// The editor's menu: at the pointer, for what is under it; or, from
+    /// the `keyboard`, at the focused editor's cursor.
+    pub(super) fn open_menu(&mut self, keyboard: bool) {
+        let typed = keyboard
+            .then(|| {
+                let pane = self.focused_pane().unwrap_or(Pane::Primary);
+                let scene = self.scene();
+                let cursor = scene.page_in(pane)?.cursor();
+                let cell = self.screen.cursor_cell(&scene, pane)?;
+                Some(((cell.x, cell.bottom()), Hit::Text { pane, cursor }))
+            })
+            .flatten();
+        let ((x, y), hit) = match typed {
+            Some(typed) => typed,
+            None => {
+                let (x, y) = self.pointer_xy();
+                ((x, y), self.screen.hit(&self.scene(), x, y))
+            }
+        };
         self.leave_label();
         if let Hit::Text { pane, cursor } = hit {
             self.focus = Focus::Pane(pane);
             self.place_in_table(cursor);
         }
         let page = self.paragraph_at(&hit).map(|(page, _)| page);
+        let link = self.link_at(&hit);
+        let colors = self.color_choices(page.as_ref(), link, None);
         let document = &self.file.document;
         let spec = MenuSpec {
             can_copy: self.selected_text().is_some(),
@@ -66,12 +210,33 @@ impl App {
                 .focused_page()
                 .and_then(|id| document.page(&id))
                 .and_then(|p| p.table_cell()),
+            colors,
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
-        let menu = Menu::new(&spec, x, y, width, height, &self.metrics);
-        self.mode = Mode::Menu { menu, page };
+        let menu =
+            Menu::new(&spec, x, y, width, height, &self.metrics).with_pointer(self.pointer_xy());
+        self.mode = Mode::Menu { menu, page, link };
         self.set_cursor_icon(CursorIcon::Default);
+        self.request_redraw();
+    }
+
+    /// Pins `page` on the map's screen where it is drawn now; the file
+    /// keeps its place on the grid.
+    pub(super) fn pin_note(&mut self, page: NodeId) {
+        let view = match &self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_ref(),
+        };
+        let scene = self.scene();
+        let Some(node) = view.and_then(|v| v.nodes(&scene).into_iter().find(|n| n.page == page))
+        else {
+            return;
+        };
+        let at = pin_fraction((node.rect.x, node.rect.y), (scene.width, scene.height));
+        self.pins.retain(|p| p.note != page);
+        self.pins
+            .push(notegraph_core::session::Pin { note: page, at });
         self.request_redraw();
     }
 
@@ -79,24 +244,131 @@ impl App {
         &mut self,
         action: MenuAction,
         page: Option<NodeId>,
+        link: Option<LinkId>,
         now: Instant,
     ) {
         match action {
+            MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
+            // Expanded by the menu itself.
+            MenuAction::Submenu(_) => {}
+            MenuAction::Palette => {
+                // From the map, the palette is for it.
+                if let Some(view) = self.map.take() {
+                    self.mode = Mode::Graph(view);
+                }
+                self.open_keyboard_menu(true);
+            }
+            MenuAction::NoteColor(preset) => self.recolor(page, None, preset, now),
+            MenuAction::LinkColor(preset) => self.recolor(None, link, preset, now),
+            MenuAction::AddGroup => self.grouping = Some(None),
+            MenuAction::GroupColor(preset) => {
+                if let Some(group) = self.menu_group.take() {
+                    let color = preset.map(|n| n.to_string());
+                    self.file.document.set_group_color(&group, color);
+                    self.changed(now);
+                }
+            }
+            MenuAction::GroupBackground => {
+                let Some(group) = self.menu_group.take() else {
+                    return;
+                };
+                let current = self.file.document.group(&group);
+                let current = current
+                    .and_then(|g| g.background)
+                    .map_or_else(String::new, |w| w.name());
+                let picker = super::settings_mode::group_background_picker(&current);
+                self.open_picker(picker, Purpose::GroupWallpaper(group), now);
+            }
+            MenuAction::GroupLabel => {
+                let Some(group) = self.menu_group.take() else {
+                    return;
+                };
+                // Typed over in place, on the group's border.
+                self.start_group_label(group, usize::MAX, now);
+                if let Some((_, buffer)) = &mut self.group_label {
+                    buffer.select_all();
+                }
+            }
+            MenuAction::Pin => {
+                if let Some(page) = page {
+                    self.pin_note(page);
+                }
+            }
+            MenuAction::Unpin => {
+                self.pins.retain(|p| Some(&p.note) != page.as_ref());
+                self.request_redraw();
+            }
+            MenuAction::DeleteGroup => {
+                if let Some(group) = self.menu_group.take() {
+                    self.file.document.remove_group(&group);
+                    self.changed(now);
+                }
+            }
+            MenuAction::NoteWidth(percent) => self.set_note_size(NOTE_WIDTH, percent),
+            MenuAction::NoteHeight(percent) => self.set_note_size(NOTE_HEIGHT, percent),
             MenuAction::Cut => self.copy_selection(true, now),
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
-            MenuAction::NewNote => {
-                let page = self.file.document.create_page();
+            MenuAction::Background => {
+                let current = self.settings.wallpaper.name();
+                let picker = super::settings_mode::background_picker(&current);
+                self.open_picker(picker, Purpose::Wallpaper, now);
+            }
+            MenuAction::Index if self.map.is_some() => {
+                let picker =
+                    self.note_picker("type a title to find a note on the map", None, false);
+                self.open_picker(picker, Purpose::Centre, now);
+            }
+            MenuAction::Map => {
+                self.mode = Mode::Graph(GraphView::new(&self.scene()));
+                self.set_cursor_icon(CursorIcon::Grab);
+            }
+            MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
+                // Taken first: opening the page goes back to the map.
+                let map = self.map.take();
+                let page = match action {
+                    MenuAction::NewLogNote => self.file.document.create_log_page(),
+                    MenuAction::NewFileNote => self.file.document.create_file_page(),
+                    _ => self.file.document.create_page(),
+                };
                 self.open_page(&page, now);
+                // A new note is for typing into.
+                self.vim.insert();
+                if let Some(mut view) = map {
+                    // In the canvas view: centred and selected.
+                    view.centre_on(&self.scene(), &page);
+                    self.mode = Mode::Graph(view);
+                    self.map_note = Some(page);
+                    self.map_typing = true;
+                    self.blink.restart(now);
+                }
+            }
+            MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
+            MenuAction::LastEdited => {
+                let primary = self.workspace.primary().cloned();
+                let last = self
+                    .workspace
+                    .edited()
+                    .iter()
+                    .find(|id| Some(*id) != primary.as_ref())
+                    .cloned();
+                match last {
+                    Some(id) => {
+                        // In the main panel, leaving the map if open.
+                        self.map = None;
+                        self.map_note = None;
+                        self.mode = Mode::Normal;
+                        self.open_page(&id, now);
+                        self.focus = Focus::Pane(Pane::Primary);
+                    }
+                    None => self.set_status("No other note edited yet"),
+                }
             }
             MenuAction::Index => {
                 let primary = self.workspace.primary().cloned();
-                let picker = self.note_picker("Open:", primary.as_ref(), false);
-                self.mode = Mode::PickNote {
-                    picker: Box::new(picker),
-                    purpose: Purpose::Open,
-                };
-                self.blink.restart(now);
+                let picker =
+                    self.note_picker("type a title to open a note", primary.as_ref(), false);
+                self.open_picker(picker, Purpose::Open, now);
             }
             MenuAction::DeleteNote => {
                 if let Some(page) = page {
@@ -141,7 +413,7 @@ impl App {
 
     /// A picker of every note but `except`, most recently edited first;
     /// with `free_text`, Enter may also take a new title.
-    fn note_picker(&self, label: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
+    fn note_picker(&self, hint: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
         let items = self
             .workspace
             .recent()
@@ -149,15 +421,18 @@ impl App {
             .filter(|id| Some(id) != except)
             .filter_map(|id| {
                 let page = self.file.document.page(&id)?;
-                let title = page.title().trim();
-                let label = if title.is_empty() { "Untitled" } else { title };
+                let title = page.shown_title();
+                let label = match title.trim() {
+                    "" => "Untitled",
+                    title => title,
+                };
                 Some(PickItem {
                     label: label.to_owned(),
                     value: id.as_str().to_owned(),
                 })
             })
             .collect();
-        Picker::new(label, items, free_text, "No matching notes")
+        Picker::new(hint, items, free_text, "No matching notes")
     }
 
     /// A click on the gutter beside main paragraph `line`: asks which note
@@ -167,20 +442,37 @@ impl App {
             return;
         };
         let picker = self
-            .note_picker("", Some(&primary), true)
-            .with_placeholder(ADD_LINK_HINT)
+            .note_picker(ADD_LINK_HINT, Some(&primary), true)
             .with_new_text("Enter makes a new note");
+        self.open_picker(picker, Purpose::Link((primary, line)), now);
+        self.request_redraw();
+    }
+
+    /// Shows `picker` over the window, for `purpose`, its cursor visible.
+    pub(super) fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
         self.mode = Mode::PickNote {
             picker: Box::new(picker),
-            purpose: Purpose::Link((primary, line)),
+            purpose,
         };
         self.blink.restart(now);
-        self.request_redraw();
     }
 
     /// A note was chosen in a note picker: a listed one, or a new title.
     pub(super) fn note_chosen(&mut self, purpose: Purpose, choice: Choice, now: Instant) {
         match (purpose, choice) {
+            (Purpose::Wallpaper, Choice::Item(name) | Choice::New(name)) => {
+                self.set_wallpaper(&name)
+            }
+            (Purpose::GroupWallpaper(group), Choice::Item(name) | Choice::New(name)) => {
+                let wallpaper = Wallpaper::parse(&name);
+                if wallpaper.is_some() || name.is_empty() {
+                    self.file.document.set_group_background(&group, wallpaper);
+                    self.changed(now);
+                }
+            }
+            (Purpose::LogSession(page), Choice::Item(key)) => {
+                self.log_session_chosen(&page, &key, now)
+            }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -189,10 +481,18 @@ impl App {
                 match purpose {
                     Purpose::Open => self.open_page(&page, now),
                     Purpose::Link(from) => self.link_whole(from, &page, now),
+                    Purpose::Centre => {
+                        let scene = self.scene();
+                        if let Some(mut view) = self.map.clone() {
+                            view.centre_on(&scene, &page);
+                            self.map = Some(view);
+                        }
+                    }
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
-            (Purpose::Open, Choice::New(_)) => {}
+            (Purpose::Open | Purpose::Centre | Purpose::LogSession(_), Choice::New(_)) => {}
         }
     }
 
@@ -233,7 +533,7 @@ impl App {
 
     /// Reads the expanded link's ends back from the document: linking can
     /// widen an end to its whole note.
-    fn sync_expanded(&mut self) {
+    pub(super) fn sync_expanded(&mut self) {
         let Some(primary) = self.workspace.primary().cloned() else {
             return;
         };
@@ -256,6 +556,34 @@ impl App {
         }
     }
 
+    /// A new note titled with the focused editor's selected text (its
+    /// lines joined by spaces), opened in the main panel; if `linked`,
+    /// linked as a whole to the paragraph the selection starts in.
+    pub(super) fn note_from_selection(&mut self, linked: bool, now: Instant) {
+        let (Some(id), Some(text)) = (self.focused_page(), self.selected_text()) else {
+            return;
+        };
+        let title = title_from(&text);
+        let Some(page) = self.file.document.page_mut(&id) else {
+            return;
+        };
+        let line = page.buffer().selection().map_or(0, |(start, _)| start.line);
+        // The selection is spent: the text stays as it was, unselected.
+        page.set_cursor(page.cursor());
+        if linked {
+            self.new_linked_note((id, line), &title, now);
+        } else {
+            let document = &mut self.file.document;
+            let target = document.create_page();
+            if let Some(page) = document.page_mut(&target) {
+                page.insert(&title);
+            }
+            self.workspace.touch(&target);
+            self.open_page(&target, now);
+            self.vim.insert();
+        }
+    }
+
     /// A new note titled `title` (possibly empty), linked as a whole to
     /// paragraph `from`, opens in the main panel.
     fn new_linked_note(&mut self, from: (NodeId, usize), title: &str, now: Instant) {
@@ -268,6 +596,8 @@ impl App {
         }
         self.workspace.touch(&target);
         self.open_page(&target, now);
+        // Ready to type under its title.
+        self.vim.insert();
     }
 
     /// A click in the gutter beside paragraph `line` of `side` while a
@@ -421,6 +751,88 @@ impl App {
         self.after_input(now);
     }
 
+    /// Starts typing into `group`'s label on the map, the cursor at
+    /// column `col` (at most its end).
+    pub(super) fn start_group_label(&mut self, group: NodeId, col: usize, now: Instant) {
+        self.leave_label();
+        self.map_typing = false;
+        let editing = matches!(&self.group_label, Some((g, _)) if *g == group);
+        if !editing {
+            let label = self
+                .file
+                .document
+                .group(&group)
+                .and_then(|g| g.label.clone());
+            let text = label.unwrap_or_default().replace(['\r', '\n', '\t'], " ");
+            self.group_label = Some((group, TextBuffer::from_text(text.trim())));
+        }
+        if let Some((_, buffer)) = &mut self.group_label {
+            let end = buffer.lines()[0].chars().count();
+            buffer.move_to(
+                Cursor {
+                    line: 0,
+                    col: col.min(end),
+                },
+                false,
+            );
+        }
+        self.after_input(now);
+    }
+
+    /// A key while typing into a group's label: Enter or Esc finishes;
+    /// emptied, the group has no name.
+    pub(super) fn group_label_key(&mut self, event: &KeyEvent, now: Instant) {
+        let shortcut = self.shortcut(event);
+        let command = self.command(event);
+        let escape = event.logical_key == Key::Named(NamedKey::Escape);
+        let paste = match shortcut {
+            Some(Shortcut::Paste) => self.clipboard_text(),
+            _ => None,
+        };
+        let Some((group, buffer)) = &mut self.group_label else {
+            return;
+        };
+        let group = group.clone();
+        let before = buffer.text();
+        let mut copied = None;
+        match (shortcut, command) {
+            _ if escape => {
+                self.group_label = None;
+                return self.after_input(now);
+            }
+            (None, Some(EditCommand::Newline)) => {
+                self.group_label = None;
+                return self.after_input(now);
+            }
+            (Some(Shortcut::Paste), _) => {
+                if let Some(text) = paste {
+                    buffer.insert(&text.replace(['\r', '\n', '\t'], " "));
+                }
+            }
+            (Some(Shortcut::Copy | Shortcut::Cut), _) => {
+                copied = buffer.selected_text();
+                if shortcut == Some(Shortcut::Cut) {
+                    buffer.delete_selection();
+                }
+            }
+            (Some(Shortcut::SelectAll), _) => buffer.select_all(),
+            (Some(Shortcut::Save), _) => {}
+            (None, Some(command)) => buffer.apply(command),
+            (None, None) => {}
+        }
+        let after = buffer.text();
+        if let Some(text) = copied.filter(|t| !t.is_empty()) {
+            self.copy(&text);
+        }
+        if after != before {
+            let label = (!after.trim().is_empty()).then(|| after.clone());
+            self.file.document.set_group_label(&group, label);
+            self.changed(now);
+        } else {
+            self.after_input(now);
+        }
+    }
+
     /// Stops editing a label; the focus goes back to the editor.
     pub(super) fn leave_label(&mut self) {
         if self.label.take().is_some() {
@@ -494,5 +906,40 @@ impl App {
                 self.request_redraw();
             }
         }
+    }
+}
+
+/// A note title from selected `text`: its words, on one line.
+fn title_from(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A point on screen as a fraction of the window's `size`.
+pub(super) fn pin_fraction((x, y): (f32, f32), (w, h): (f32, f32)) -> (f64, f64) {
+    let part = |at: f32, of: f32| {
+        if of > 0.0 {
+            f64::from(at) / f64::from(of)
+        } else {
+            0.0
+        }
+    };
+    (part(x, w), part(y, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pin_fraction, title_from};
+
+    #[test]
+    fn a_selection_becomes_a_one_line_title() {
+        assert_eq!(title_from("  two\nlines  of\ttext "), "two lines of text");
+        assert_eq!(title_from("word"), "word");
+    }
+
+    #[test]
+    fn a_pin_is_kept_as_a_fraction_of_the_window() {
+        assert_eq!(pin_fraction((250.0, 150.0), (1000.0, 600.0)), (0.25, 0.25));
+        assert_eq!(pin_fraction((-100.0, 0.0), (1000.0, 600.0)), (-0.1, 0.0));
+        assert_eq!(pin_fraction((5.0, 5.0), (0.0, 0.0)), (0.0, 0.0));
     }
 }

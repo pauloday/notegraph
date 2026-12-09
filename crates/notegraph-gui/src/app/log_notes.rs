@@ -1,0 +1,331 @@
+//! Log and file notes in the app: their input files kept in step with
+//! their live sessions, and the links on their header lines.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use notegraph_core::log::{self, Kind};
+use notegraph_core::page::{LogLine, LogLink};
+use notegraph_core::{Cursor, NodeId};
+use winit::event::KeyEvent;
+use winit::keyboard::{Key, NamedKey};
+
+use super::{App, Purpose, UserEvent};
+use crate::dialog;
+use crate::logfiles::{self, Change, OpenError};
+use crate::overlay::{PickItem, Picker};
+
+impl App {
+    /// Creates the input file of every log note that names one, starting
+    /// their sessions: at start and when a notes file is opened.
+    pub(super) fn open_log_files(&mut self) {
+        let ids: Vec<NodeId> = self
+            .file
+            .document
+            .pages()
+            .iter()
+            .filter(|p| p.log().is_some_and(|l| !l.input.trim().is_empty()))
+            .map(|p| p.id().clone())
+            .collect();
+        for id in ids {
+            self.start_log_file(&id);
+        }
+    }
+
+    /// Creates log note `id`'s input file and starts a session, or shows
+    /// that the file already existed; for a file note, opens its file, or
+    /// shows that it does not exist.
+    fn start_log_file(&mut self, id: &NodeId) {
+        let Some((input, kind)) = self
+            .file
+            .document
+            .page(id)
+            .and_then(|p| p.log())
+            .map(|l| (l.input.clone(), l.kind))
+        else {
+            return;
+        };
+        let path = logfiles::resolve(&input, &self.path);
+        if kind == Kind::File {
+            return self.open_text_file(id, path);
+        }
+        let result = self.log_files.create(id, path);
+        let Some(page) = self.file.document.page_mut(id) else {
+            return;
+        };
+        match result {
+            Ok(created) => {
+                page.set_log_conflict(false);
+                page.start_log_session(log::timestamp(created));
+            }
+            Err(OpenError::Exists) => page.set_log_conflict(true),
+            Err(OpenError::Io(err)) => {
+                page.set_log_conflict(false);
+                self.set_status(format!("Could not create {input}: {err}"));
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Opens file note `id`'s file at `path`: its text becomes the
+    /// note's.
+    fn open_text_file(&mut self, id: &NodeId, path: PathBuf) {
+        let result = self.log_files.open(id, path);
+        let Some(page) = self.file.document.page_mut(id) else {
+            return;
+        };
+        match result {
+            Ok(text) => {
+                page.set_log_conflict(false);
+                page.start_log_session(log::FILE_SESSION.to_owned());
+                page.set_live_text(&text);
+            }
+            Err(_) => page.set_log_conflict(true),
+        }
+        self.request_redraw();
+    }
+
+    /// Makes `input` log note `id`'s input file: the old one's session
+    /// ends and its file goes, and the new file starts a session.
+    pub(super) fn use_log_input(&mut self, id: &NodeId, input: String, now: Instant) {
+        let input = input.trim().to_owned();
+        let Some(page) = self.file.document.page_mut(id) else {
+            return;
+        };
+        if page.log().is_none_or(|l| l.input == input && !l.conflict) {
+            return;
+        }
+        self.log_files.close(id);
+        page.end_log_session();
+        page.set_log_conflict(false);
+        page.set_log_input(input.clone());
+        if !input.is_empty() {
+            self.start_log_file(id);
+        }
+        self.changed(now);
+    }
+
+    /// Takes up the path typed on a log note's input line once the cursor
+    /// has left it.
+    pub(super) fn settle_log_input(&mut self, now: Instant) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        let Some(page) = self.file.document.page(&id) else {
+            return;
+        };
+        let cursor = page.cursor().line;
+        let typed = page.typed_input().map(str::to_owned);
+        let (Some(log), Some(typed)) = (page.log(), typed) else {
+            return;
+        };
+        let on_input = matches!(page.log_line(cursor), Some(LogLine::Input | LogLine::Links));
+        if !on_input && typed.trim() != log.input {
+            self.use_log_input(&id, typed, now);
+        }
+    }
+
+    /// Writes each live session's text to its input file, where it
+    /// differs.
+    pub(super) fn write_log_files(&mut self) {
+        if !self.log_files.any() {
+            return;
+        }
+        for page in self.file.document.pages() {
+            if let Some(text) = page.live_text() {
+                self.log_files.write(page.id(), &text);
+            }
+        }
+    }
+
+    /// Takes in what changed in the input files: new text, or a file gone,
+    /// which ends its session and is created again for the next.
+    pub(super) fn poll_log_files(&mut self, now: Instant) {
+        let gone: Vec<NodeId> = self
+            .file
+            .document
+            .pages()
+            .iter()
+            .filter(|p| p.log().is_none() && self.log_files.is_open(p.id()))
+            .map(|p| p.id().clone())
+            .collect();
+        for id in gone {
+            self.log_files.close(&id);
+        }
+        for change in self.log_files.poll() {
+            match change {
+                Change::Written(id, text) => {
+                    let page = self.file.document.page_mut(&id);
+                    if page.is_some_and(|p| p.set_live_text(&text)) {
+                        self.unsaved_since.get_or_insert(now);
+                        self.request_redraw();
+                    }
+                }
+                Change::Gone(id) => {
+                    let Some(page) = self.file.document.page_mut(&id) else {
+                        continue;
+                    };
+                    page.end_log_session();
+                    if page.log().is_some_and(|l| l.kind == Kind::File) {
+                        // The user's file is gone: nothing to make again.
+                        page.set_log_conflict(true);
+                        self.request_redraw();
+                    } else {
+                        self.start_log_file(&id);
+                        self.unsaved_since.get_or_insert(now);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes every input file notegraph created: on closing, or before
+    /// opening another notes file.
+    pub(super) fn close_log_files(&mut self) {
+        self.log_files.close_all();
+    }
+
+    /// Enter on a log note's input or session line: on its label, opens
+    /// its picker; after it, takes what was typed and goes down to the
+    /// session's text. Returns whether `event` was that.
+    pub(super) fn log_enter(&mut self, event: &KeyEvent, now: Instant) -> bool {
+        let mods = self.mods();
+        if event.logical_key != Key::Named(NamedKey::Enter) || mods.ctrl || mods.other {
+            return false;
+        }
+        let Some(id) = self.focused_page() else {
+            return false;
+        };
+        let Some(page) = self.file.document.page(&id) else {
+            return false;
+        };
+        let cursor = page.cursor();
+        if page.log_line(cursor.line).is_none() {
+            return false;
+        }
+        if let Some(link) = page.log_link_at(cursor.line, cursor.col) {
+            self.open_log_link(&id, link, now);
+            return true;
+        }
+        let body = page.body_start();
+        if let Some(page) = self.file.document.page_mut(&id) {
+            page.set_cursor(Cursor { line: body, col: 0 });
+        }
+        self.settle_log_input(now);
+        self.changed(now);
+        true
+    }
+
+    /// A click at `cursor` in log note `id`: on a header label, opens its
+    /// picker. Returns whether it was.
+    pub(super) fn log_click(&mut self, id: &NodeId, cursor: Cursor, now: Instant) -> bool {
+        let Some(page) = self.file.document.page(id) else {
+            return false;
+        };
+        let Some(link) = page.log_link_at(cursor.line, cursor.col) else {
+            return false;
+        };
+        self.open_log_link(id, link, now);
+        true
+    }
+
+    /// What a header line's link does: the input file's opens the file
+    /// dialog, the session's the session picker.
+    fn open_log_link(&mut self, id: &NodeId, link: LogLink, now: Instant) {
+        match link {
+            LogLink::Input => self.choose_log_file(id),
+            LogLink::Session => self.pick_log_session(id, now),
+        }
+    }
+
+    /// Asks for log note `id`'s input file with the desktop's dialog.
+    fn choose_log_file(&mut self, id: &NodeId) {
+        if self.dialog_open {
+            return;
+        }
+        self.dialog_open = true;
+        let dir = self
+            .path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let page = self.file.document.page(id);
+        let existing = page
+            .and_then(|p| p.log())
+            .is_some_and(|l| l.kind == Kind::File);
+        let (proxy, id) = (self.proxy.clone(), id.clone());
+        std::thread::spawn(move || {
+            // A file note's file exists; a log note's is made.
+            let chosen = dialog::choose_input_file(&dir, existing);
+            let _ = proxy.send_event(UserEvent::LogFileChosen(id, chosen));
+        });
+    }
+
+    /// The file dialog for log note `id` closed with `path`.
+    pub(super) fn log_file_chosen(&mut self, id: &NodeId, path: PathBuf, now: Instant) {
+        let input = logfiles::relative(&path, &self.path);
+        self.use_log_input(id, input, now);
+    }
+
+    /// Lists log note `id`'s sessions, newest first, to show one.
+    fn pick_log_session(&mut self, id: &NodeId, now: Instant) {
+        let Some(page) = self.file.document.page(id) else {
+            return;
+        };
+        let Some(log) = page.log() else {
+            return;
+        };
+        let live = log.live.clone();
+        let items: Vec<PickItem> = page
+            .log_sessions()
+            .into_iter()
+            .rev()
+            .map(|(key, session)| {
+                let mut label = log::display_time(&key);
+                if let Some(name) = &session.name {
+                    label = format!("{label}  {name}");
+                }
+                if live.as_ref() == Some(&key) {
+                    label.push_str("  (live)");
+                }
+                PickItem { label, value: key }
+            })
+            .collect();
+        let shown = log.shown.clone().unwrap_or_default();
+        let picker =
+            Picker::new("choose a session", items, false, "No sessions yet").with_value(&shown);
+        self.open_picker(picker, Purpose::LogSession(id.clone()), now);
+    }
+
+    /// Session `key` of log note `id` was picked: shows it.
+    pub(super) fn log_session_chosen(&mut self, id: &NodeId, key: &str, now: Instant) {
+        if let Some(page) = self.file.document.page_mut(id) {
+            page.show_log_session(key);
+            self.workspace.touch(id);
+            self.after_input(now);
+        }
+    }
+
+    /// When the input files should next be looked at, if any are open.
+    pub(super) fn next_log_poll(&self, now: Instant) -> Option<Instant> {
+        self.log_files.any().then(|| {
+            let last = self.log_polled.unwrap_or(now);
+            last + logfiles::POLL_INTERVAL
+        })
+    }
+
+    /// Polls the input files if it is time.
+    pub(super) fn tick_log_files(&mut self, now: Instant) {
+        if !self.log_files.any() {
+            self.log_polled = None;
+            return;
+        }
+        let due = self
+            .log_polled
+            .is_none_or(|at| now >= at + logfiles::POLL_INTERVAL);
+        if due {
+            self.log_polled = Some(now);
+            self.poll_log_files(now);
+        }
+    }
+}

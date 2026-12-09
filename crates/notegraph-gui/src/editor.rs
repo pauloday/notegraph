@@ -37,6 +37,37 @@ pub struct LineSpec {
     /// scrolled sideways so this column is in view, with a `…` where the
     /// line is cut. For table rows.
     pub unwrapped: Option<usize>,
+    /// Take no space and show nothing: a line left out of a summary.
+    pub hidden: bool,
+    /// Show at most this many wrapped rows, with a `…` after the last
+    /// when some are left out. For summaries.
+    pub max_rows: Option<usize>,
+    /// The line's text size against the rest, as a heading's is larger;
+    /// `None` for the usual size. Its columns and rows grow with it.
+    pub size: Option<f32>,
+}
+
+/// The first `max` of a line's wrapped `rows`, the last shortened by a
+/// char if it fills its `width` (less `hang` after the first row), so a
+/// `…` fits after it.
+fn cut_rows(
+    mut rows: Vec<Range<usize>>,
+    max: usize,
+    width: usize,
+    hang: usize,
+) -> Vec<Range<usize>> {
+    rows.truncate(max);
+    let room = if max > 1 {
+        width.saturating_sub(hang)
+    } else {
+        width
+    };
+    if let Some(last) = rows.last_mut() {
+        if last.len() >= room && last.end > last.start {
+            last.end -= 1;
+        }
+    }
+    rows
 }
 
 /// Drawn where an unwrapped line is cut off.
@@ -73,9 +104,16 @@ pub struct LineBox {
     pub cut: (bool, bool),
     pub top: f32,
     pub bottom: f32,
+    /// See [`LineSpec::size`]: 1 for the usual size.
+    pub scale: f32,
 }
 
 impl LineBox {
+    /// The line's own metrics: `m` at its size.
+    pub fn metrics(&self, m: &Metrics) -> Metrics {
+        m.sized(self.scale)
+    }
+
     /// The row holding `col` and the visual column it is drawn at.
     pub fn locate(&self, col: usize) -> (usize, usize) {
         // Columns scrolled out of an unwrapped line clamp to its edges.
@@ -141,8 +179,28 @@ impl TextLayout {
                 hang,
                 gap,
                 unwrapped,
+                hidden,
+                max_rows,
+                size,
             } = spec(line);
-            let width = columns.saturating_sub(inset.columns).max(1);
+            let scale = size.unwrap_or(1.0);
+            let lm = m.sized(scale);
+            if hidden {
+                lines.push(LineBox {
+                    line,
+                    rows: vec![0..0; 1],
+                    inset,
+                    hang,
+                    cut: (false, false),
+                    top: y,
+                    bottom: y,
+                    scale,
+                });
+                continue;
+            }
+            // Larger text fits fewer columns.
+            let fit = (columns as f32 / scale).floor() as usize;
+            let width = fit.saturating_sub(inset.columns).max(1);
             let (rows, cut) = match unwrapped {
                 Some(target) => {
                     let (shown, left, right) = window(buffer.line_len(line), width, target);
@@ -155,9 +213,17 @@ impl TextLayout {
                     }
                     (vec![shown], (left, right))
                 }
-                None => (wrap_hanging(buffer.line(line), width, hang), (false, false)),
+                None => {
+                    let rows = wrap_hanging(buffer.line(line), width, hang);
+                    match max_rows {
+                        Some(max) if rows.len() > max.max(1) => {
+                            (cut_rows(rows, max.max(1), width, hang), (false, true))
+                        }
+                        _ => (rows, (false, false)),
+                    }
+                }
             };
-            let bottom = y + rows.len() as f32 * m.line_height();
+            let bottom = y + rows.len() as f32 * lm.line_height();
             lines.push(LineBox {
                 line,
                 rows,
@@ -166,6 +232,7 @@ impl TextLayout {
                 cut,
                 top: y,
                 bottom,
+                scale,
             });
             y = bottom + gap;
         }
@@ -189,17 +256,18 @@ impl TextLayout {
     pub fn cursor_position(&self, cursor: Cursor, m: &Metrics) -> (f32, usize) {
         let line = &self.lines[cursor.line];
         let (row, vcol) = line.locate(cursor.col);
-        (line.top + row as f32 * m.line_height(), vcol)
+        (line.top + row as f32 * line.metrics(m).line_height(), vcol)
     }
 
     /// `scroll` changed as little as possible so the row holding `cursor`
     /// is inside a view `view` pixels high.
     pub fn follow(&self, scroll: f32, cursor: Cursor, view: f32, m: &Metrics) -> f32 {
         let (top, _) = self.cursor_position(cursor, m);
+        let height = self.lines[cursor.line].metrics(m).line_height();
         if top < scroll {
             top
-        } else if top + m.line_height() > scroll + view {
-            top + m.line_height() - view
+        } else if top + height > scroll + view {
+            top + height - view
         } else {
             scroll
         }
@@ -246,6 +314,9 @@ pub struct Span {
     /// Drawn in place of each of the span's chars: a list's `-` shows as
     /// a bullet.
     pub glyph: Option<char>,
+    /// Drawn as a checkbox across the span's columns (a task's `[ ]`),
+    /// filled when ticked, in place of its chars.
+    pub check: Option<bool>,
 }
 
 impl Span {
@@ -257,6 +328,7 @@ impl Span {
             face,
             underline: false,
             glyph: None,
+            check: None,
         }
     }
 }
@@ -297,10 +369,11 @@ pub struct TextArea<'a> {
 impl TextArea<'_> {
     /// Screen y of the top of `row` of `line`.
     pub fn row_top(&self, line: &LineBox, row: usize, m: &Metrics) -> f32 {
-        self.origin + line.top + row as f32 * m.line_height()
+        self.origin + line.top + row as f32 * line.metrics(m).line_height()
     }
 
-    /// Screen x of visual column `vcol`.
+    /// Screen x of visual column `vcol`, in a line whose metrics are `m`
+    /// ([`LineBox::metrics`]).
     pub fn column_x(&self, vcol: usize, m: &Metrics) -> f32 {
         self.x + vcol as f32 * m.advance()
     }
@@ -309,8 +382,9 @@ impl TextArea<'_> {
     pub fn cursor_at(&self, x: f32, y: f32, m: &Metrics) -> Cursor {
         let content_y = y - self.origin;
         let line = self.layout.line_at(content_y);
-        let row = ((content_y - line.top) / m.line_height()).floor().max(0.0) as usize;
-        let vcol = ((x - self.x) / m.advance()).round().max(0.0) as usize;
+        let lm = line.metrics(m);
+        let row = ((content_y - line.top) / lm.line_height()).floor().max(0.0) as usize;
+        let vcol = ((x - self.x) / lm.advance()).round().max(0.0) as usize;
         Cursor {
             line: line.line,
             col: line.column_at(row, vcol),
@@ -339,16 +413,18 @@ impl TextArea<'_> {
         let c = self.clip;
         canvas.set_clip(c.x as i32, c.y as i32, c.w as i32, c.h as i32);
         let selection = buffer.selection();
-        for line in self.visible() {
+        // Hidden lines take no space and show nothing.
+        for line in self.visible().filter(|l| l.bottom > l.top) {
             let text: Vec<char> = buffer.line(line.line).chars().collect();
             if let Some(range) = selected_columns(selection, line.line, text.len()) {
                 self.draw_selection(canvas, m, line, range, text.len(), selection_color);
             }
             let LineStyle { spans } = style(line.line);
+            let lm = &line.metrics(m);
             for (row, cols) in line.rows.iter().enumerate() {
                 let top = self.row_top(line, row, m);
                 for span in &spans {
-                    let font = fonts.face(span.face);
+                    let font = fonts.face_at(span.face, line.scale);
                     let (color, span_cols) = (span.color, &span.cols);
                     let (from, to) = (cols.start.max(span_cols.start), cols.end.min(span_cols.end));
                     // A span crossing the inset is drawn in two pieces.
@@ -361,16 +437,20 @@ impl TextArea<'_> {
                     for piece in [first, second].into_iter().filter(|p| p.start < p.end) {
                         let vcol = piece.start - cols.start + line.shift(row, piece.start);
                         let n = piece.len();
+                        let x = self.column_x(vcol, lm);
+                        if let Some(checked) = span.check {
+                            draw_checkbox(canvas, lm, m, x, top, n, checked, color);
+                            continue;
+                        }
                         let chars: String = match span.glyph {
                             Some(glyph) => std::iter::repeat_n(glyph, n).collect(),
                             None => text[piece].iter().collect(),
                         };
-                        let x = self.column_x(vcol, m);
-                        draw_chars(canvas, font, m, &chars, x, top, color);
+                        draw_chars(canvas, font, lm, &chars, x, top, color);
                         if span.underline {
-                            let y = (top + m.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
+                            let y = (top + lm.ascent() + m.px(UNDERLINE_OFFSET)) as i32;
                             let h = m.px(UNDERLINE_WIDTH).max(1.0) as i32;
-                            let w = (n as f32 * m.advance()).round() as i32;
+                            let w = (n as f32 * lm.advance()).round() as i32;
                             canvas.fill_rect(x.round() as i32, y, w, h, color);
                         }
                     }
@@ -393,16 +473,19 @@ impl TextArea<'_> {
     ) {
         let shown = &line.rows[0];
         let (left, right) = line.cut;
+        let end = line.rows[line.rows.len() - 1].end;
+        let (last_row, end_vcol) = line.locate(end);
         let ends = [
             (
                 left,
                 shown.start.saturating_sub(1),
                 line.inset.columns.saturating_sub(1),
+                0,
             ),
-            (right, shown.end, line.inset.columns + shown.len()),
+            (right, end, end_vcol, last_row),
         ];
-        let top = self.row_top(line, 0, m);
-        for (_, hidden, vcol) in ends.into_iter().filter(|e| e.0) {
+        for (_, hidden, vcol, row) in ends.into_iter().filter(|e| e.0) {
+            let top = self.row_top(line, row, m);
             // Padding is in no span: it takes the rules' color.
             let span = spans
                 .iter()
@@ -411,9 +494,10 @@ impl TextArea<'_> {
             let Some(span) = span else {
                 continue;
             };
-            let x = self.column_x(vcol, m);
-            let font = fonts.face(Face::Regular);
-            draw_chars(canvas, font, m, &ELLIPSIS.to_string(), x, top, span.color);
+            let lm = &line.metrics(m);
+            let x = self.column_x(vcol, lm);
+            let font = fonts.face_at(Face::Regular, line.scale);
+            draw_chars(canvas, font, lm, &ELLIPSIS.to_string(), x, top, span.color);
         }
     }
 
@@ -436,9 +520,10 @@ impl TextArea<'_> {
                 continue;
             }
             let vcol = |col: usize| col - cols.start + line.shift(row, col);
-            let (x0, x1) = (self.column_x(vcol(from), m), self.column_x(vcol(to), m));
+            let lm = &line.metrics(m);
+            let (x0, x1) = (self.column_x(vcol(from), lm), self.column_x(vcol(to), lm));
             let top = self.row_top(line, row, m);
-            let h = m.line_height() as i32;
+            let h = lm.line_height() as i32;
             canvas.fill_rect(x0 as i32, top as i32, (x1 - x0).ceil() as i32, h, color);
         }
     }
@@ -447,12 +532,24 @@ impl TextArea<'_> {
     pub fn draw_cursor(&self, canvas: &mut Canvas, m: &Metrics, buffer: &TextBuffer, color: Rgb) {
         let c = self.clip;
         canvas.set_clip(c.x as i32, c.y as i32, c.w as i32, c.h as i32);
-        let (top, vcol) = self.layout.cursor_position(buffer.cursor(), m);
-        let x = self.column_x(vcol, m).round() as i32;
+        let cell = self.cursor_cell(m, buffer);
         let width = m.px(CURSOR_WIDTH).max(1.0) as i32;
-        let y = (self.origin + top) as i32;
-        canvas.fill_rect(x, y, width, m.line_height() as i32, color);
+        canvas.fill_rect(cell.x as i32, cell.y as i32, width, cell.h as i32, color);
         canvas.reset_clip();
+    }
+
+    /// The character cell the cursor is on (one past the end of its line
+    /// at the end), on screen.
+    pub fn cursor_cell(&self, m: &Metrics, buffer: &TextBuffer) -> Rect {
+        let (top, vcol) = self.layout.cursor_position(buffer.cursor(), m);
+        let lm = &self.layout.lines[buffer.cursor().line].metrics(m);
+        let x = self.column_x(vcol, lm).round();
+        Rect {
+            x,
+            y: (self.origin + top).round(),
+            w: self.column_x(vcol + 1, lm).round() - x,
+            h: lm.line_height().round(),
+        }
     }
 }
 
@@ -471,6 +568,37 @@ fn selected_columns(
     (to > from).then_some(from..to)
 }
 
+/// A checkbox across `columns` columns from `x`, on the row at `top`: a
+/// square about as tall as the ascent, its inside filled when `checked`.
+#[allow(clippy::too_many_arguments)]
+fn draw_checkbox(
+    canvas: &mut Canvas,
+    lm: &Metrics,
+    m: &Metrics,
+    x: f32,
+    top: f32,
+    columns: usize,
+    checked: bool,
+    color: Rgb,
+) {
+    let width = columns as f32 * lm.advance();
+    let side = (lm.ascent() * 0.95).min(width).round().max(4.0);
+    let left = (x + (width - side) / 2.0).round() as i32;
+    // Centred on the middle of a capital, which is about 0.7 ascents tall.
+    let y = (top + lm.ascent() * 0.65 - side / 2.0).round() as i32;
+    let side = side as i32;
+    let stroke = m.px(1.5).round().max(1.0) as i32;
+    canvas.fill_rect(left, y, side, stroke, color);
+    canvas.fill_rect(left, y + side - stroke, side, stroke, color);
+    canvas.fill_rect(left, y, stroke, side, color);
+    canvas.fill_rect(left + side - stroke, y, stroke, side, color);
+    if checked {
+        let inset = stroke + (side / 6).max(1);
+        let inner = side - 2 * inset;
+        canvas.fill_rect(left + inset, y + inset, inner, inner, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,8 +611,32 @@ mod tests {
             inset: if line == 0 { inset } else { Inset::default() },
             hang: 0,
             gap: 5.0,
-            unwrapped: None,
+            ..LineSpec::default()
         })
+    }
+
+    #[test]
+    fn the_cursor_cell_is_one_character_wide() {
+        let mut buffer = TextBuffer::from_text("abc");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 40, &m, |_| LineSpec::default());
+        let area = TextArea {
+            layout: &layout,
+            x: 10.0,
+            origin: 5.0,
+            clip: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 40.0,
+            },
+        };
+        let cell = area.cursor_cell(&m, &buffer);
+        assert_eq!((cell.x, cell.y, cell.w), (10.0, 5.0, m.advance()));
+        assert_eq!(cell.h, m.line_height());
+        buffer.move_to(Cursor { line: 0, col: 3 }, false);
+        let end = area.cursor_cell(&m, &buffer);
+        assert_eq!(end.x, 10.0 + 3.0 * m.advance(), "past the end");
     }
 
     #[test]
@@ -587,6 +739,19 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_line_takes_no_space() {
+        let buffer = TextBuffer::from_text("one\ntwo\nthree");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 10, &m, |line| LineSpec {
+            hidden: line == 1,
+            ..LineSpec::default()
+        });
+        assert_eq!(layout.lines[1].top, layout.lines[1].bottom);
+        assert_eq!(layout.lines[2].top, m.line_height());
+        assert_eq!(layout.height, 2.0 * m.line_height());
+    }
+
+    #[test]
     fn an_unwrapped_line_scrolls_to_its_target() {
         let buffer = TextBuffer::from_text("0123456789abcdefghij");
         let m = test_metrics();
@@ -604,5 +769,27 @@ mod tests {
         assert_eq!(line.column_at(0, 0), 8, "the ellipsis");
         assert_eq!(line.column_at(0, 3), 10);
         assert_eq!(line.locate(2), (0, 1), "scrolled out: the edge");
+    }
+
+    #[test]
+    fn max_rows_cuts_a_wrapped_line_with_room_for_its_ellipsis() {
+        let buffer = TextBuffer::from_text("aaaa bbbb cccc dddd");
+        let m = test_metrics();
+        let layout = TextLayout::new(&buffer, 5, &m, |_| LineSpec {
+            max_rows: Some(2),
+            ..LineSpec::default()
+        });
+        let line = &layout.lines[0];
+        // "bbbb " fills its row, so it gives up a char for the `…`.
+        assert_eq!(line.rows, vec![0..5, 5..9]);
+        assert_eq!(line.cut, (false, true));
+        assert_eq!(layout.height, 2.0 * m.line_height());
+        // A line that fits is left whole.
+        let layout = TextLayout::new(&buffer, 5, &m, |_| LineSpec {
+            max_rows: Some(4),
+            ..LineSpec::default()
+        });
+        assert_eq!(layout.lines[0].cut, (false, false));
+        assert_eq!(layout.lines[0].rows.len(), 4);
     }
 }

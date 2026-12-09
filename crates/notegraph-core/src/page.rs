@@ -1,15 +1,67 @@
 //! A page: a title followed by paragraphs.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
+use crate::grid::Cell;
 use crate::id::NodeId;
+use crate::log::{self, Kind, Log, Session};
+use crate::markdown;
 use crate::table::{self, Spot};
 use crate::wrap::{column_in_row, locate, wrap};
 
 /// Shown before the title. It is decoration, never part of the text, so it
 /// cannot be edited.
 pub const TITLE_PREFIX: &str = "# ";
+
+/// The label of a log or file note's input file link, before the path.
+pub const INPUT_LABEL: &str = "input file:";
+/// Between a log note's session name and its input file label.
+const LINK_GAP: &str = "  ";
+/// What a log note says above its links when its input file already
+/// existed.
+pub const CONFLICT_TEXT: &str =
+    "That file already exists, so notegraph leaves it alone: choose another.";
+/// What a file note says above its link when its file does not exist.
+pub const MISSING_TEXT: &str = "That file does not exist: choose another.";
+/// A log note's time line before its first session.
+pub const NO_SESSION_TEXT: &str = "no session yet: choose an input file";
+
+/// A line of a log or file note's header, between its title and its
+/// text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLine {
+    /// Only while the input file could not be used: says why.
+    Conflict,
+    /// A log note's `(n) session: ` and the shown session's name, then
+    /// `input file: ` and the path.
+    Links,
+    /// A file note's `input file: ` and the path.
+    Input,
+    /// When a log note's shown session started.
+    Time,
+}
+
+/// What a link on a header line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLink {
+    /// Picks the session to show.
+    Session,
+    /// Picks the input file.
+    Input,
+}
+
+/// The name and path typed on a log note's links line, if its labels
+/// are whole.
+fn parse_links(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix('(')?;
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let rest = rest[digits..].strip_prefix(") session: ")?;
+    let gap = format!("{LINK_GAP}{INPUT_LABEL} ");
+    let at = rest.find(&gap)?;
+    Some((&rest[..at], &rest[at + gap.len()..]))
+}
 
 /// Paragraphs wrap at this many columns when the view is wide enough.
 pub const WRAP_COLUMNS: usize = 90;
@@ -22,6 +74,13 @@ pub struct Page {
     buffer: TextBuffer,
     /// Screen column kept while moving up and down through wrapped rows.
     preferred_column: Option<usize>,
+    /// The note's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    color: Option<String>,
+    /// Where the note was put on the grid by hand, if it was.
+    cell: Option<Cell>,
+    /// The input file and sessions of a log note.
+    log: Option<Log>,
 }
 
 impl Page {
@@ -37,7 +96,45 @@ impl Page {
             id,
             buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
+            color: None,
+            cell: None,
+            log: None,
         }
+    }
+
+    /// A log note with `title` and `log`, showing its shown session.
+    pub fn from_log(id: NodeId, title: String, log: Log) -> Self {
+        let mut page = Self::from_parts(id, title, Vec::new());
+        page.log = Some(log);
+        let header = page.header().len();
+        page.buffer = TextBuffer::from_lines(
+            std::iter::once(page.title().to_owned())
+                .chain(std::iter::repeat_n(String::new(), header))
+                .chain(page.shown_text().split('\n').map(str::to_owned))
+                .collect(),
+        );
+        page.refresh_header();
+        page
+    }
+
+    /// The note's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    pub fn color(&self) -> Option<&str> {
+        self.color.as_deref()
+    }
+
+    pub fn set_color(&mut self, color: Option<String>) {
+        self.color = color;
+    }
+
+    /// Where the note was put on the grid by hand, if it was (see
+    /// [`crate::grid`]).
+    pub fn cell(&self) -> Option<Cell> {
+        self.cell
+    }
+
+    pub fn set_cell(&mut self, cell: Option<Cell>) {
+        self.cell = cell;
     }
 
     pub fn id(&self) -> &NodeId {
@@ -73,9 +170,15 @@ impl Page {
         self.preferred_column = None;
     }
 
-    /// Whether the page has no text: such a page is never saved.
+    /// Whether the page has no text: such a page is never saved. A log
+    /// note is empty without a title, an input file or a session.
     pub fn is_empty(&self) -> bool {
-        self.buffer.lines().iter().all(|l| l.trim().is_empty())
+        match &self.log {
+            Some(log) => {
+                self.title().trim().is_empty() && log.input.is_empty() && log.sessions.is_empty()
+            }
+            None => self.buffer.lines().iter().all(|l| l.trim().is_empty()),
+        }
     }
 
     /// Whether the page is just a title, like a tag: no paragraph has
@@ -84,9 +187,10 @@ impl Page {
         self.paragraphs().all(|p| p.trim().is_empty())
     }
 
-    /// Paragraph texts in order (the title excluded).
+    /// Paragraph texts in order: the title excluded, and a log note's
+    /// header.
     pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
-        (1..self.buffer.line_count()).map(|line| self.buffer.line(line))
+        (self.body_start()..self.buffer.line_count()).map(|line| self.buffer.line(line))
     }
 
     /// The key of `line`, which links use to name it.
@@ -125,16 +229,31 @@ impl Page {
     /// Applies an editing command in a view `width` columns wide: `Up` and
     /// `Down` move by wrapped rows, keeping the screen column.
     pub fn apply(&mut self, command: EditCommand, width: usize) {
+        // Enter on a log note's title goes down to its session's text.
+        if matches!(command, EditCommand::Newline) && self.log.is_some() && self.cursor().line == 0
+        {
+            let line = self.body_start();
+            self.set_cursor(Cursor { line, col: 0 });
+            return;
+        }
+        self.guarded(|page| page.apply_unguarded(command, width));
+    }
+
+    fn apply_unguarded(&mut self, command: EditCommand, width: usize) {
         match command {
             EditCommand::Move(Motion::Up) => self.move_vertical(-1, width, false),
             EditCommand::Move(Motion::Down) => self.move_vertical(1, width, false),
             EditCommand::Select(Motion::Up) => self.move_vertical(-1, width, true),
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             EditCommand::NextCell => self.next_cell(),
+            EditCommand::ToggleCheck => {
+                self.toggle_check_unguarded(self.cursor().line);
+            }
             EditCommand::PreviousCell => self.previous_cell(),
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
                 self.table_newline()
             }
+            EditCommand::Newline if self.list_newline() => {}
             EditCommand::Backspace if self.backspace_in_table() => {}
             EditCommand::Delete if self.delete_in_table() => {}
             other => {
@@ -146,8 +265,10 @@ impl Page {
 
     /// Inserts `text` at the cursor, replacing the selection.
     pub fn insert(&mut self, text: &str) {
-        self.buffer.insert_and(text, realign);
-        self.preferred_column = None;
+        self.guarded(|page| {
+            page.buffer.insert_and(text, realign);
+            page.preferred_column = None;
+        });
     }
 
     fn move_vertical(&mut self, delta: isize, width: usize, select: bool) {
@@ -280,6 +401,83 @@ impl Page {
 
     /// Enter in a table row: adds a row below. On an empty last row, ends
     /// the table instead: the row becomes an empty paragraph.
+    /// Enter in a list item, after its marker: an empty item ends the
+    /// list, leaving an empty paragraph; otherwise the next paragraph
+    /// starts a new item with the same marker (the next number, for a
+    /// numbered item). Returns whether it did either.
+    fn list_newline(&mut self) -> bool {
+        let Cursor { line, col } = self.cursor();
+        if line == 0 || self.buffer.selection().is_some() {
+            return false;
+        }
+        let text = self.buffer.line(line);
+        let Some(marker) = next_list_marker(text) else {
+            return false;
+        };
+        let length = markdown::parse(text).hang;
+        if col < length {
+            return false;
+        }
+        let empty = text.chars().skip(length).all(char::is_whitespace);
+        self.buffer.step(|b| {
+            if empty {
+                b.set_line(line, String::new());
+                b.set_cursor(Cursor { line, col: 0 });
+            } else {
+                b.newline();
+                b.insert(&marker);
+            }
+        });
+        self.preferred_column = None;
+        true
+    }
+
+    /// Ticks or clears the checkbox of paragraph `line`. A list item
+    /// without one gets an open one after its marker, and a plain
+    /// paragraph becomes an open task (`- [ ] `). Returns whether it
+    /// changed anything: the title, headings and table rows have none.
+    pub fn toggle_check(&mut self, line: usize) -> bool {
+        let mut done = false;
+        let kept = self.guarded(|page| done = page.toggle_check_unguarded(line));
+        done && kept
+    }
+
+    fn toggle_check_unguarded(&mut self, line: usize) -> bool {
+        if line < self.body_start() || line >= self.buffer.line_count() || self.is_table_row(line) {
+            return false;
+        }
+        let text = self.buffer.line(line);
+        let paragraph = markdown::parse(text);
+        let mut chars: Vec<char> = text.chars().collect();
+        let added = match (paragraph.check, paragraph.block) {
+            (Some(check), _) => {
+                chars[check.col + 1] = if check.checked { ' ' } else { 'x' };
+                None
+            }
+            (None, markdown::Block::Bullet { .. } | markdown::Block::Numbered) => {
+                Some((paragraph.hang, "[ ] "))
+            }
+            (None, markdown::Block::Plain) => Some((0, "- [ ] ")),
+            (None, markdown::Block::Heading(_)) => return false,
+        };
+        let cursor = self.cursor();
+        if let Some((at, marker)) = added {
+            chars.splice(at..at, marker.chars());
+        }
+        let text: String = chars.into_iter().collect();
+        self.buffer.step(|b| {
+            b.set_line(line, text);
+            if let Some((at, marker)) = added.filter(|_| cursor.line == line) {
+                let shift = if cursor.col >= at { marker.len() } else { 0 };
+                b.set_cursor(Cursor {
+                    line,
+                    col: cursor.col + shift,
+                });
+            }
+        });
+        true
+    }
+
     fn table_newline(&mut self) {
         self.buffer.step(|b| {
             let line = b.cursor().line;
@@ -400,6 +598,10 @@ impl Page {
 
     /// Adds an empty row below the cursor's.
     pub fn add_table_row(&mut self) {
+        self.guarded(|page| page.add_table_row_unguarded());
+    }
+
+    fn add_table_row_unguarded(&mut self) {
         if self.cell_spot().is_some() {
             let line = self.cursor().line;
             self.buffer.step(|b| add_row(b, line));
@@ -408,6 +610,10 @@ impl Page {
 
     /// Removes the cursor's row.
     pub fn delete_table_row(&mut self) {
+        self.guarded(|page| page.delete_table_row_unguarded());
+    }
+
+    fn delete_table_row_unguarded(&mut self) {
         if self.cell_spot().is_some() {
             let Cursor { line, col } = self.cursor();
             self.buffer.step(|b| {
@@ -420,6 +626,10 @@ impl Page {
 
     /// Adds an empty column after the cursor's cell, and moves into it.
     pub fn add_table_column(&mut self) {
+        self.guarded(|page| page.add_table_column_unguarded());
+    }
+
+    fn add_table_column_unguarded(&mut self) {
         if let Some((cell, _)) = self.table_cell() {
             self.edit_columns(cell + 1, |rows| table::insert_column(rows, cell + 1));
         }
@@ -427,6 +637,10 @@ impl Page {
 
     /// Removes the cursor's column, unless it is the only one.
     pub fn delete_table_column(&mut self) {
+        self.guarded(|page| page.delete_table_column_unguarded());
+    }
+
+    fn delete_table_column_unguarded(&mut self) {
         if let Some((cell, count)) = self.table_cell().filter(|(_, n)| *n > 1) {
             let to = cell.min(count - 2);
             self.edit_columns(to, |rows| table::remove_column(rows, cell));
@@ -517,6 +731,459 @@ fn add_row(buffer: &mut TextBuffer, line: usize) {
     buffer.insert_line(at, table::EMPTY_ROW.to_owned());
     buffer.set_cursor(Cursor { line: at, col: 1 });
     realign(buffer);
+}
+
+/// Log and file notes: a header of [`LogLine`]s below the title, then
+/// the shown session's text (a file note's file). The header is the
+/// page's to keep up to date, but for the name and path typed after
+/// their labels; edits that would change the rest are undone before
+/// anyone sees them.
+impl Page {
+    pub fn log(&self) -> Option<&Log> {
+        self.log.as_ref()
+    }
+
+    /// A new log note with `title`, no input file yet.
+    pub fn new_log(id: NodeId, title: String) -> Self {
+        Self::from_log(id, title, Log::default())
+    }
+
+    /// A new file note with `title`, no file yet.
+    pub fn new_file(id: NodeId, title: String) -> Self {
+        Self::from_log(id, title, log::file(String::new()))
+    }
+
+    /// What an untitled log note goes by: `log: ` and its input file's
+    /// name (no folders); a file note, its file's name. `None` for a note
+    /// with a title or without a file.
+    pub fn title_hint(&self) -> Option<String> {
+        let log = self
+            .log
+            .as_ref()
+            .filter(|_| self.title().trim().is_empty())?;
+        let input = log.input.trim().trim_end_matches('/');
+        let name = input.rsplit('/').next().filter(|n| !n.is_empty())?;
+        Some(match log.kind {
+            Kind::Log => format!("log: {name}"),
+            Kind::File => name.to_owned(),
+        })
+    }
+
+    /// The title, or for an untitled log or file note its
+    /// [`Self::title_hint`].
+    pub fn shown_title(&self) -> std::borrow::Cow<'_, str> {
+        match self.title_hint() {
+            Some(hint) => hint.into(),
+            None => self.title().into(),
+        }
+    }
+
+    fn is_file_note(&self) -> bool {
+        self.log.as_ref().is_some_and(|l| l.kind == Kind::File)
+    }
+
+    /// The header's lines, in order from line 1. None on other notes.
+    fn header(&self) -> Vec<LogLine> {
+        let Some(log) = &self.log else {
+            return Vec::new();
+        };
+        let lines: &[LogLine] = match log.kind {
+            Kind::Log => &[LogLine::Conflict, LogLine::Links, LogLine::Time],
+            Kind::File => &[LogLine::Conflict, LogLine::Input],
+        };
+        lines
+            .iter()
+            .copied()
+            .filter(|l| log.conflict || *l != LogLine::Conflict)
+            .collect()
+    }
+
+    /// The header line `line` is, on a log or file note.
+    pub fn log_line(&self, line: usize) -> Option<LogLine> {
+        self.header().get(line.checked_sub(1)?).copied()
+    }
+
+    /// The line of header line `kind`, if the note has one.
+    fn header_line(&self, kind: LogLine) -> Option<usize> {
+        Some(self.header().iter().position(|l| *l == kind)? + 1)
+    }
+
+    /// The first line of the text: 1, or below a log note's header.
+    pub fn body_start(&self) -> usize {
+        1 + self.header().len()
+    }
+
+    /// The paragraph a link end at `line` is saved as: counted from the
+    /// first line of the text; `None` for the title, which stands for the
+    /// whole page, and for a log note's header.
+    pub fn paragraph_index(&self, line: usize) -> Option<usize> {
+        line.checked_sub(self.body_start())
+    }
+
+    /// The line of saved paragraph `index` (see [`Self::paragraph_index`]).
+    pub fn line_of_paragraph(&self, index: usize) -> usize {
+        index + self.body_start()
+    }
+
+    /// The links on header line `line`: the columns of each label, and
+    /// what it does.
+    pub fn log_links(&self, line: usize) -> Vec<(Range<usize>, LogLink)> {
+        let input = INPUT_LABEL.chars().count();
+        match self.log_line(line) {
+            Some(LogLine::Input) => vec![(0..input, LogLink::Input)],
+            Some(LogLine::Links) => {
+                let text = self.buffer.line(line);
+                let Some((name, _)) = parse_links(text) else {
+                    return Vec::new();
+                };
+                let session = self.session_label().chars().count();
+                let at = session + 1 + name.chars().count() + LINK_GAP.len();
+                vec![
+                    (0..session, LogLink::Session),
+                    (at..at + input, LogLink::Input),
+                ]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The link at column `col` of `line`, if one is there.
+    pub fn log_link_at(&self, line: usize, col: usize) -> Option<LogLink> {
+        self.log_links(line)
+            .into_iter()
+            .find(|(cols, _)| cols.contains(&col))
+            .map(|(_, link)| link)
+    }
+
+    /// `(n) session:`, counting the sessions.
+    fn session_label(&self) -> String {
+        let count = self.log.as_ref().map_or(0, |l| l.sessions.len());
+        format!("({count}) session:")
+    }
+
+    /// The session name typed on the links line.
+    fn typed_name(&self) -> Option<&str> {
+        let line = self.header_line(LogLine::Links)?;
+        parse_links(self.buffer.line(line)).map(|(name, _)| name)
+    }
+
+    /// The input file path as typed (maybe not in use yet).
+    pub fn typed_input(&self) -> Option<&str> {
+        if let Some(line) = self.header_line(LogLine::Links) {
+            return parse_links(self.buffer.line(line)).map(|(_, path)| path);
+        }
+        let line = self.header_line(LogLine::Input)?;
+        let text = self.buffer.line(line);
+        text.strip_prefix(INPUT_LABEL)
+            .map(|rest| rest.strip_prefix(' ').unwrap_or(rest))
+    }
+
+    /// The text of header line `kind`, with `name` and `path` typed after
+    /// their labels.
+    fn header_text(&self, kind: LogLine, name: &str, path: &str) -> String {
+        let log = self.log.as_ref();
+        match kind {
+            LogLine::Conflict if self.is_file_note() => MISSING_TEXT.to_owned(),
+            LogLine::Conflict => CONFLICT_TEXT.to_owned(),
+            LogLine::Input => format!("{INPUT_LABEL} {path}"),
+            LogLine::Links => format!(
+                "{} {name}{LINK_GAP}{INPUT_LABEL} {path}",
+                self.session_label()
+            ),
+            LogLine::Time => match log.and_then(|l| l.shown.as_deref()) {
+                Some(key) => log::display_time(key),
+                None => NO_SESSION_TEXT.to_owned(),
+            },
+        }
+    }
+
+    /// Rewrites the header from the log, outside the history, keeping
+    /// what is typed after the labels.
+    fn refresh_header(&mut self) {
+        self.rewrite_header(None, None);
+    }
+
+    /// Rewrites the header from the log, outside the history, with `name`
+    /// and `path` after their labels (else what is typed there, else the
+    /// log's).
+    fn rewrite_header(&mut self, name: Option<String>, path: Option<String>) {
+        let Some(log) = &self.log else {
+            return;
+        };
+        let stored = log
+            .shown
+            .as_ref()
+            .and_then(|k| log.sessions.get(k))
+            .and_then(|s| s.name.clone());
+        let input = log.input.clone();
+        let name = name
+            .or_else(|| self.typed_name().map(str::to_owned))
+            .or(stored)
+            .unwrap_or_default();
+        let path = path
+            .or_else(|| self.typed_input().map(str::to_owned))
+            .unwrap_or(input);
+        for (i, kind) in self.header().into_iter().enumerate() {
+            let text = self.header_text(kind, &name, &path);
+            if text != self.buffer.line(i + 1) {
+                self.buffer.set_line_quietly(i + 1, text);
+            }
+        }
+    }
+
+    /// The shown session's text as the note has it: its lines below the
+    /// header.
+    fn body(&self) -> String {
+        self.paragraphs().collect::<Vec<_>>().join("\n")
+    }
+
+    /// The text of the shown session, as stored.
+    fn shown_text(&self) -> String {
+        let Some(log) = &self.log else {
+            return String::new();
+        };
+        log.shown
+            .as_ref()
+            .and_then(|k| log.sessions.get(k))
+            .map(|s| s.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// Stores the shown session's text and typed name in the log.
+    fn sync_shown(&mut self) {
+        let body = self.body();
+        let name = self.typed_name().map(|n| n.trim().to_owned());
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        if let Some(session) = log.shown.as_ref().and_then(|k| log.sessions.get_mut(k)) {
+            session.text = body;
+            session.name = name.filter(|n| !n.is_empty());
+        }
+    }
+
+    /// Every session of a log note, the shown one as the note has it, to
+    /// save. Sessions with no text and no name are left out, but for the
+    /// live one. A file note keeps none.
+    pub fn log_sessions(&self) -> BTreeMap<String, Session> {
+        let Some(log) = self.log.as_ref().filter(|l| l.kind == Kind::Log) else {
+            return BTreeMap::new();
+        };
+        let name = self.typed_name().map(|n| n.trim().to_owned());
+        log.sessions
+            .iter()
+            .map(|(key, session)| match log.shown.as_ref() == Some(key) {
+                true => {
+                    let name = name.clone().filter(|n| !n.is_empty());
+                    let text = self.body();
+                    (key.clone(), Session { name, text })
+                }
+                false => (key.clone(), session.clone()),
+            })
+            .filter(|(k, s)| log.live.as_ref() == Some(k) || !s.text.is_empty() || s.name.is_some())
+            .collect()
+    }
+
+    /// The live session's text: what its input file should hold.
+    pub fn live_text(&self) -> Option<String> {
+        let log = self.log.as_ref()?;
+        let live = log.live.as_ref()?;
+        if log.shown.as_ref() == Some(live) {
+            Some(self.body())
+        } else {
+            log.sessions.get(live).map(|s| s.text.clone())
+        }
+    }
+
+    /// Puts `text`, read from the input file, in the live session.
+    /// Returns whether that changed it.
+    pub fn set_live_text(&mut self, text: &str) -> bool {
+        if self.live_text().is_none_or(|t| t == text) {
+            return false;
+        }
+        let start = self.body_start();
+        let Some(log) = &mut self.log else {
+            return false;
+        };
+        let live = log.live.clone();
+        if log.shown == live {
+            let lines = text.split('\n').map(str::to_owned).collect();
+            self.buffer.replace_lines_quietly(start, lines);
+        } else if let Some(session) = live.and_then(|k| log.sessions.get_mut(&k)) {
+            session.text = text.to_owned();
+        }
+        true
+    }
+
+    /// Starts a session at `key` (a [`log::timestamp`]; a file note's is
+    /// [`log::FILE_SESSION`]): the input file was just created (or
+    /// opened). The note goes on showing the live session.
+    pub fn start_log_session(&mut self, key: String) {
+        self.sync_shown();
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        let follow = log.shown.is_none()
+            || log.shown == log.live
+            || (log.live.is_none()
+                && log
+                    .ended
+                    .as_ref()
+                    .is_none_or(|e| log.shown.as_ref() == Some(e)));
+        log.ended = None;
+        log.sessions.entry(key.clone()).or_default();
+        log.live = Some(key.clone());
+        if follow {
+            self.show_log_session(&key);
+        } else {
+            self.refresh_header();
+        }
+    }
+
+    /// Ends the live session: its input file is gone. A file note keeps
+    /// its last text, but it can no longer be edited.
+    pub fn end_log_session(&mut self) {
+        if let Some(log) = &mut self.log {
+            log.ended = log.live.take();
+            if log.kind == Kind::File {
+                log.sessions.clear();
+                log.shown = None;
+                log.ended = None;
+            }
+        }
+        self.refresh_header();
+    }
+
+    /// Shows session `key` (in place of the one shown). Undo starts
+    /// afresh: its steps were in another session's text.
+    pub fn show_log_session(&mut self, key: &str) {
+        self.sync_shown();
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        if !log.sessions.contains_key(key) {
+            return;
+        }
+        log.shown = Some(key.to_owned());
+        let name = log.sessions[key].name.clone().unwrap_or_default();
+        let text = self.shown_text();
+        let start = self.body_start();
+        let lines = text.split('\n').map(str::to_owned).collect();
+        self.buffer.replace_lines_quietly(start, lines);
+        self.buffer.clear_history();
+        // The typed name was the old session's.
+        self.rewrite_header(Some(name), None);
+        if self.cursor().line >= start {
+            self.set_cursor(Cursor {
+                line: start,
+                col: 0,
+            });
+        }
+    }
+
+    /// Sets the input file in use, writing it after its label.
+    pub fn set_log_input(&mut self, input: String) {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        log.input = input.clone();
+        self.rewrite_header(None, Some(input));
+    }
+
+    /// Notes whether the input file could not be used, which shows the
+    /// conflict line.
+    pub fn set_log_conflict(&mut self, conflict: bool) {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        if log.conflict == conflict {
+            return;
+        }
+        log.conflict = conflict;
+        if conflict {
+            self.buffer.insert_line_quietly(1, String::new());
+        } else {
+            self.buffer.remove_line_quietly(1);
+        }
+        self.refresh_header();
+    }
+
+    /// Whether `text` keeps the fixed parts of header line `kind`, whose
+    /// text was `old`.
+    fn header_intact(&self, kind: LogLine, old: &str, text: &str) -> bool {
+        match kind {
+            LogLine::Conflict | LogLine::Time => text == old,
+            LogLine::Input => text.starts_with(&format!("{INPUT_LABEL} ")),
+            LogLine::Links => {
+                text.starts_with(&format!("{} ", self.session_label()))
+                    && parse_links(text).is_some()
+            }
+        }
+    }
+
+    /// Runs `edit`, then, on a log or file note, undoes it if it changed
+    /// the header (but for what is typed after its labels), or text there
+    /// is no session (or file) for.
+    /// Returns whether the edit was kept.
+    fn guarded(&mut self, edit: impl FnOnce(&mut Self)) -> bool {
+        let Some(log) = &self.log else {
+            edit(self);
+            return true;
+        };
+        let start = self.body_start();
+        let keys: Vec<ParagraphKey> = (0..start).map(|l| self.key(l)).collect();
+        let header: Vec<String> = (1..start).map(|l| self.buffer.line(l).to_owned()).collect();
+        let body = log
+            .shown
+            .is_none()
+            .then(|| self.buffer.lines()[start..].to_vec());
+        let checkpoint = self.buffer.checkpoint();
+        let preferred = self.preferred_column;
+        edit(self);
+        let b = &self.buffer;
+        let intact = b.line_count() > start
+            && (0..start).all(|l| b.key(l) == keys[l])
+            && self
+                .header()
+                .into_iter()
+                .zip(&header)
+                .enumerate()
+                .all(|(i, (kind, old))| self.header_intact(kind, old, b.line(i + 1)))
+            && body.is_none_or(|lines| b.lines()[start..] == lines[..]);
+        if intact {
+            self.refresh_header();
+        } else {
+            self.buffer.roll_back(checkpoint);
+            self.preferred_column = preferred;
+        }
+        intact
+    }
+}
+
+/// The marker the list item after one in `text` starts with, with its
+/// indent and the space after it: the same bullet, or the next number.
+/// `None` if `text` is not a list item.
+fn next_list_marker(text: &str) -> Option<String> {
+    let paragraph = markdown::parse(text);
+    let marker: String = match paragraph.check {
+        // The next task starts open.
+        Some(check) => text.chars().take(check.col).chain("[ ] ".chars()).collect(),
+        None => text.chars().take(paragraph.hang).collect(),
+    };
+    match paragraph.block {
+        markdown::Block::Bullet { .. } => Some(marker),
+        markdown::Block::Numbered => {
+            let indent = marker.len() - marker.trim_start().len();
+            let digits: String = marker[indent..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            let number: u64 = digits.parse().ok()?;
+            let rest = &marker[indent + digits.len()..];
+            Some(format!("{}{}{rest}", &marker[..indent], number + 1))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -769,5 +1436,272 @@ mod tests {
         p.set_cursor(at(1, 7));
         p.apply(EditCommand::Delete, 90);
         assert_eq!(lines(&p), ["| a   |", "| b   |"]);
+    }
+
+    #[test]
+    fn enter_in_a_list_item_continues_the_list() {
+        let mut p = page("T", &["- milk", "  9. eggs", "* "]);
+        p.set_cursor(at(1, 6));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(2), "- ");
+        assert_eq!(p.cursor(), at(2, 2));
+        p.insert("bread");
+        p.set_cursor(at(3, 9));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(4), "  10. ");
+        assert_eq!(p.cursor(), at(4, 6));
+        // One undo takes the new item away whole.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.buffer().line_count(), 5);
+        assert_eq!(p.buffer().line(3), "  9. eggs");
+    }
+
+    #[test]
+    fn enter_on_an_empty_list_item_ends_the_list() {
+        let mut p = page("T", &["- milk", "- "]);
+        p.set_cursor(at(2, 2));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().lines(), ["T", "- milk", ""]);
+        assert_eq!(p.cursor(), at(2, 0));
+        // Before the marker, and outside lists, Enter splits as usual.
+        p.set_cursor(at(1, 0));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().lines(), ["T", "", "- milk", ""]);
+    }
+
+    #[test]
+    fn enter_in_a_task_starts_an_open_task() {
+        let mut p = page("T", &["- [x] milk", "- [ ] "]);
+        p.set_cursor(at(1, 10));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(2), "- [ ] ");
+        assert_eq!(p.cursor(), at(2, 6));
+        // An empty task ends the list.
+        p.set_cursor(at(3, 6));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.buffer().line(3), "");
+    }
+
+    #[test]
+    fn toggle_check_ticks_clears_and_adds_checkboxes() {
+        let mut p = page(
+            "T",
+            &["- [ ] milk", "  1. [X] eggs", "* bread", "jam", "## Shop"],
+        );
+        assert!(p.toggle_check(1));
+        assert_eq!(p.buffer().line(1), "- [x] milk");
+        assert!(p.toggle_check(1));
+        assert_eq!(p.buffer().line(1), "- [ ] milk");
+        assert!(p.toggle_check(2));
+        assert_eq!(p.buffer().line(2), "  1. [ ] eggs");
+        // A list item gets a box after its marker, the cursor kept on
+        // its text.
+        p.set_cursor(at(3, 4));
+        assert!(p.toggle_check(3));
+        assert_eq!(p.buffer().line(3), "* [ ] bread");
+        assert_eq!(p.cursor(), at(3, 8));
+        assert!(p.toggle_check(4));
+        assert_eq!(p.buffer().line(4), "- [ ] jam");
+        // No box on the title or a heading.
+        assert!(!p.toggle_check(0));
+        assert!(!p.toggle_check(5));
+        assert_eq!(p.buffer().line(5), "## Shop");
+        // Each toggle is one undo step.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.buffer().line(4), "jam");
+    }
+
+    fn log_page() -> Page {
+        let sessions = BTreeMap::from([(
+            "2026-01-01T09:00:00Z".to_owned(),
+            Session {
+                name: Some("first".into()),
+                text: "old\nlines".into(),
+            },
+        )]);
+        Page::from_log(
+            NodeId::from("l"),
+            "Build".into(),
+            Log::new("./build.log".into(), sessions),
+        )
+    }
+
+    #[test]
+    fn a_log_note_shows_its_links_and_time_then_its_session() {
+        let p = log_page();
+        assert_eq!(
+            p.buffer().lines(),
+            [
+                "Build",
+                "(1) session: first  input file: ./build.log",
+                "2026-01-01 09:00:00 UTC",
+                "old",
+                "lines"
+            ]
+        );
+        assert_eq!(p.body_start(), 3);
+        assert_eq!(p.log_line(1), Some(LogLine::Links));
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
+        assert_eq!(
+            (p.paragraph_index(2), p.paragraph_index(4)),
+            (None, Some(1))
+        );
+        assert_eq!(p.line_of_paragraph(1), 4);
+        assert_eq!(
+            p.log_links(1),
+            [(0..12, LogLink::Session), (20..31, LogLink::Input)]
+        );
+        assert_eq!(p.log_link_at(1, 25), Some(LogLink::Input));
+        assert_eq!(p.log_link_at(1, 15), None, "the name");
+        assert_eq!(p.typed_input(), Some("./build.log"));
+    }
+
+    #[test]
+    fn edits_to_a_log_notes_fixed_text_are_undone() {
+        let mut p = log_page();
+        let before = p.buffer().lines().to_vec();
+        // In a label, on the time line, joining the text to the header,
+        // splitting the links line, or into the gap between the links:
+        // all refused.
+        for (cursor, command) in [
+            (at(1, 3), EditCommand::Insert("x".into())),
+            (at(1, 25), EditCommand::Insert("x".into())),
+            (at(2, 2), EditCommand::Insert("x".into())),
+            (at(3, 0), EditCommand::Backspace),
+            (at(2, 23), EditCommand::Delete),
+            (at(1, 15), EditCommand::Newline),
+            (at(1, 13), EditCommand::Backspace),
+            (at(1, 19), EditCommand::Backspace),
+        ] {
+            p.set_cursor(cursor);
+            p.apply(command.clone(), 80);
+            assert_eq!(p.buffer().lines(), before, "{command:?} at {cursor:?}");
+        }
+        // The name, the path and the text can be typed.
+        p.set_cursor(at(1, 43));
+        p.insert("2");
+        p.set_cursor(at(1, 18));
+        p.insert("!");
+        p.set_cursor(at(4, 5));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(
+            p.buffer().line(1),
+            "(1) session: first!  input file: ./build.log2"
+        );
+        assert_eq!(p.typed_input(), Some("./build.log2"));
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines", ""]);
+        // Enter on the title goes to the text.
+        p.set_cursor(at(0, 2));
+        p.apply(EditCommand::Newline, 80);
+        assert_eq!(p.cursor(), at(3, 0));
+        // Undo takes back typing, not the header.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
+        let saved = p.log_sessions();
+        assert_eq!(
+            saved.values().next().unwrap().name.as_deref(),
+            Some("first!")
+        );
+    }
+
+    #[test]
+    fn sessions_start_feed_and_switch() {
+        let mut p = log_page();
+        p.start_log_session("2026-02-01T00:00:00Z".into());
+        // The new, empty session is shown and live.
+        assert_eq!(p.buffer().line(1), "(2) session:   input file: ./build.log");
+        assert_eq!(p.buffer().line(2), "2026-02-01 00:00:00 UTC");
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), [""]);
+        assert!(p.set_live_text("built\nok"));
+        assert!(!p.set_live_text("built\nok"), "no change");
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["built", "ok"]);
+        p.set_cursor(at(4, 2));
+        p.insert("!");
+        assert_eq!(p.live_text().as_deref(), Some("built\nok!"));
+        // Showing the old session keeps the live one fed.
+        p.show_log_session("2026-01-01T09:00:00Z");
+        assert_eq!(
+            p.buffer().line(1),
+            "(2) session: first  input file: ./build.log"
+        );
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
+        assert!(p.set_live_text("rebuilt"));
+        assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
+        assert_eq!(p.live_text().as_deref(), Some("rebuilt"));
+        // The file gone, a new session starts; the note stays on the old
+        // one it was showing.
+        p.end_log_session();
+        assert_eq!(p.live_text(), None);
+        p.start_log_session("2026-03-01T00:00:00Z".into());
+        assert_eq!(p.buffer().line(2), "2026-01-01 09:00:00 UTC");
+        let saved = p.log_sessions();
+        assert_eq!(saved.len(), 3, "the live one is kept while empty");
+        assert_eq!(saved["2026-02-01T00:00:00Z"].text, "rebuilt");
+    }
+
+    #[test]
+    fn a_conflict_adds_a_line_and_a_new_log_note_has_no_text_to_edit() {
+        let mut p = Page::new_log(NodeId::from("n"), "Log".into());
+        assert_eq!(
+            p.buffer().lines(),
+            ["Log", "(0) session:   input file: ", NO_SESSION_TEXT, ""]
+        );
+        p.set_cursor(at(3, 0));
+        p.insert("x");
+        assert_eq!(p.buffer().line(3), "", "no session to type into");
+        p.set_log_input("/tmp/in".into());
+        p.set_log_conflict(true);
+        assert_eq!(p.buffer().line(1), CONFLICT_TEXT);
+        assert_eq!(p.buffer().line(2), "(0) session:   input file: /tmp/in");
+        assert_eq!(p.body_start(), 4);
+        p.set_log_conflict(false);
+        assert_eq!(p.buffer().line(1), "(0) session:   input file: /tmp/in");
+        assert!(!p.is_empty());
+    }
+
+    #[test]
+    fn a_file_note_edits_its_file_text_and_keeps_no_sessions() {
+        let mut p = Page::new_file(NodeId::from("f"), "Todo".into());
+        assert_eq!(p.buffer().lines(), ["Todo", "input file: ", ""]);
+        assert_eq!(p.log_links(1), [(0..11, LogLink::Input)]);
+        p.set_log_input("~/todo.md".into());
+        p.set_log_conflict(true);
+        assert_eq!(p.buffer().line(1), MISSING_TEXT);
+        p.set_log_conflict(false);
+        // Opened: its text is the file's, edited in place.
+        p.start_log_session(log::FILE_SESSION.into());
+        assert!(p.set_live_text("- [ ] milk\n- [ ] eggs"));
+        assert_eq!(
+            p.buffer().lines(),
+            ["Todo", "input file: ~/todo.md", "- [ ] milk", "- [ ] eggs"]
+        );
+        assert!(p.toggle_check(2));
+        assert_eq!(p.live_text().as_deref(), Some("- [x] milk\n- [ ] eggs"));
+        assert!(
+            p.log_sessions().is_empty(),
+            "nothing kept in the notes file"
+        );
+        // The file gone: the text stays but can't be edited.
+        p.end_log_session();
+        assert_eq!(p.live_text(), None);
+        assert!(!p.toggle_check(3));
+        assert_eq!(p.buffer().line(3), "- [ ] eggs");
+    }
+
+    #[test]
+    fn untitled_log_and_file_notes_go_by_their_files_name() {
+        let mut log = Page::new_log(NodeId::from("l"), String::new());
+        assert_eq!(log.title_hint(), None, "no file yet");
+        log.set_log_input("./out/build.txt".into());
+        assert_eq!(log.title_hint().as_deref(), Some("log: build.txt"));
+        assert_eq!(log.shown_title(), "log: build.txt");
+        let mut file = Page::new_file(NodeId::from("f"), String::new());
+        file.set_log_input("/home/me/todo.md".into());
+        assert_eq!(file.shown_title(), "todo.md");
+        let titled = log_page();
+        assert_eq!(
+            (titled.title_hint(), titled.shown_title()),
+            (None, "Build".into())
+        );
     }
 }

@@ -42,13 +42,37 @@ file, created if missing), by default
   select, Ctrl+A/C/X/V, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes,
   Ctrl+S saves immediately.
 - Paragraphs are previewed as markdown while you type: `**bold**`,
-  `*italic*`, headings `#` to `####`, `-`/`*`/`+` bullets and `1.`
+  `*italic*`, headings `#` to `####` (the title, `#`, `##` and `###` drawn
+  larger), `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.
+- Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
+  press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
+  it into a task).
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells
   (Tab past the end adds a row), Enter adds a row and Enter on an empty
   last row leaves the table. Right-click a cell to add or delete rows and
   columns.
+- Experimental: "Map" in the right-click menu shows every note on a 2D
+  canvas, where the file places them, with their links and labels. Drag
+  to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
+  overview (each note's title alone, as large as fits; the selected note
+  framed in dashes) where dragging a note moves it on a grid, shown while
+  you drag (onto another, they swap; the
+  file keeps the arrangement). Right-click there and choose +Group, then
+  drag across the grid to box notes in a group (a JSON Canvas group);
+  right-click inside a group to color, name, give its own background or
+  delete it (its notes stay). A group's name sits across its border at
+  full size, whatever the zoom; click it to type a new one. Right-click a note and choose Pin to keep it
+  where it is on screen while the map moves under it, until you choose
+  Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
+  (settings `note_width` and `note_height`);
+  longer ones scroll (the wheel over the note you're typing in scrolls it,
+  and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
+  centred under the pointer (keep holding to pan); double-click a note to
+  edit it in the main panel. Right-click the background for your recent
+  notes and to size the notes (six widths and six heights). Hovering a
+  color or size in a right-click menu previews it.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
@@ -62,19 +86,69 @@ file, created if missing), by default
   solid blue border beside the gutter. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
-- Right-click for the menu: Cut, Copy, Paste, Delete (with confirmation),
-  New note, Index… (pages by last edit), Open… (another canvas file) and
-  Settings.
+- Log notes (+Log in the menu) take their text from a file notegraph
+  creates: pick the input file with the `input file:` link (or type a
+  path after it; `./` is next to the notes file). Whatever writes the
+  file fills the note's current session, and editing the note writes the
+  file. Deleting or moving the file ends the session and starts a new
+  one; `(n) session:` picks an older session to show. Untitled, a log
+  note goes by `log: ` and its file's name.
+- File notes (+File) show and edit a file that already exists, both
+  ways, without sessions; notegraph never creates or removes the file.
+- Right-click for the menu: Map and Index (pages by last edit) in its
+  top row, then a section of +Note, +Log and +File splitting the menu's
+  width in three, then Cut, Copy, Paste, Create new note and Create new
+  linked note (titled with the selected text, when there is some),
+  Delete (with confirmation), Open…
+  (another canvas file),
+  Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
+  of the six canvas colors: a note's shows as its border, a link's as
+  its dashes beside its section and its line on the map. On the map,
+  a note's, label's or group's menu holds only what is for it, with
+  "Group ›" (when it is in a group) and "Map ›" rows at its end that
+  expand the menus for those beside it. A right-click with a menu open
+  closes it.
+- Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
+  it at the cursor or on the map's selected note, the arrows choose,
+  Enter runs, and typing finds any command, even ones the menu does not
+  show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
+  the command palette: every command there, one a row, to find by
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
+  edited last (again: back), Ctrl+M
+  the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
+  each command's key beside it.
+- Vim keys are on by default (setting `vim`): the editors start in
+  normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
+  mode and a highlighted block in visual mode. Motions,
+  counts, operators, visual mode and `/` search (a small regex) work in
+  the main panel, the expanded section and the note typed into on the
+  map. Ctrl+H/L move between the panels and Ctrl+J/K between sections,
+  vim or not.
+- On the map, keys get about without the mouse: `h j k l` select the
+  note that way (the arrows too, vim or not), `H J K L` pan, `w b` and
+  `gg G` go through notes in grid order, `] [` round the notes linked
+  to the selected one, `/` finds a note by title, `zo` switches to the
+  overview and back, Enter edits the selected note in normal mode (`i`
+  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
+  insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding
   only what differs from your defaults) and apply as you type in the
   Settings view. Lines like `font_size: 16` are settings (only the value
   is editable); everything else is a comment.
   There are `font_size`, `font` (click the name to pick an installed
   font), `info_font`, `info_size`, `info_style` (click it for a dialog),
-  `dim_others` (click the line to switch it), `border_width`,
+  `dim_others`, `vim` and `panel_help` (click a value to switch it),
+  `settings_bg` (the map's background, in the spirit of old tiled
+  desktops: `starfield` (the default, a fresh stretch each time the map
+  opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
+  `stipple`, or a plain color by name or `#rrggbb`; click it to pick
+  one, or use "Background…" in the map's right-click menu), `border_width`,
+  `note_width` and `note_height` (the map's notes, in percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
-  and switching it restarts the app on the same file) and eight
-  colors. The header links edit your default settings (kept in
+  and switching it restarts the app on the same file, as it was), eight
+  theme colors and six canvas colors (`color_1` to `color_6`), related
+  settings side by side in columns. The header links edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
   defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order
@@ -82,11 +156,13 @@ file, created if missing), by default
   resolution, including fractional scales.
 
 The workspace has two crates: `crates/notegraph-core` (UI-free document
-model) and `crates/notegraph-gui` (winit + softbuffer frontend, binary `notegraph`).
+model) and `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`).
 
 ## Docs
 
 - [Original prompt (verbatim)](docs/PROMPT.md)
 - [Design document](docs/DESIGN.md)
 - [Technology options](docs/TECH_OPTIONS.md)
-- [Agent workflow](AGENTS.md)
+- [Performance and memory](docs/PERFORMANCE.md)
+- [Instructions for LLM agents writing notes files](docs/AGENT_NOTES.md)
+- [Working on the code (agents and contributors)](AGENTS.md)

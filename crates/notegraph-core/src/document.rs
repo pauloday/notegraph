@@ -5,8 +5,10 @@
 //! carry a short text label.
 
 use crate::buffer::ParagraphKey;
+use crate::grid::Group;
 use crate::id::NodeId;
 use crate::page::Page;
+use crate::settings::Wallpaper;
 
 /// One end of a link: a paragraph, named by its key so the link follows
 /// it through edits.
@@ -25,6 +27,9 @@ pub struct Link {
     pub id: LinkId,
     pub ends: [End; 2],
     pub label: String,
+    /// The link's color, as a canvas file gives it: a preset `"1"` to
+    /// `"6"` or `#rrggbb`.
+    pub color: Option<String>,
 }
 
 /// A link seen from one paragraph: the paragraph at its other end.
@@ -41,6 +46,8 @@ pub struct Document {
     pages: Vec<Page>,
     links: Vec<Link>,
     next_link: u32,
+    /// Boxes round cells of the grid, drawn behind the notes.
+    groups: Vec<Group>,
 }
 
 impl Default for Document {
@@ -65,6 +72,53 @@ impl Document {
             pages,
             links: Vec::new(),
             next_link: 0,
+            groups: Vec::new(),
+        }
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub(crate) fn groups_mut(&mut self) -> &mut [Group] {
+        &mut self.groups
+    }
+
+    /// Adds `group`, under any it overlaps.
+    pub fn add_group(&mut self, group: Group) {
+        self.groups.push(group);
+    }
+
+    /// Removes group `id`, never the notes in it. Whether it existed.
+    pub fn remove_group(&mut self, id: &NodeId) -> bool {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != *id);
+        self.groups.len() != before
+    }
+
+    /// Group `id`, if there is one.
+    pub fn group(&self, id: &NodeId) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == *id)
+    }
+
+    /// Gives group `id` its own background, or the map's (`None`).
+    pub fn set_group_background(&mut self, id: &NodeId, background: Option<Wallpaper>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.background = background;
+        }
+    }
+
+    /// Names group `id` (`None` or blank: no name).
+    pub fn set_group_label(&mut self, id: &NodeId, label: Option<String>) {
+        let label = label.filter(|l| !l.trim().is_empty());
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.label = label;
+        }
+    }
+
+    pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.color = color;
         }
     }
 
@@ -80,6 +134,20 @@ impl Document {
         self.pages.iter_mut().find(|p| p.id() == id)
     }
 
+    /// Adds an empty log note (see [`crate::log`]) and returns its id.
+    pub fn create_log_page(&mut self) -> NodeId {
+        let id = NodeId::generate();
+        self.pages.push(Page::new_log(id.clone(), String::new()));
+        id
+    }
+
+    /// Adds an empty file note (see [`crate::log`]) and returns its id.
+    pub fn create_file_page(&mut self) -> NodeId {
+        let id = NodeId::generate();
+        self.pages.push(Page::new_file(id.clone(), String::new()));
+        id
+    }
+
     /// Adds an empty page and returns its id.
     pub fn create_page(&mut self) -> NodeId {
         let id = NodeId::generate();
@@ -93,6 +161,13 @@ impl Document {
 
     pub fn link(&self, id: LinkId) -> Option<&Link> {
         self.links.iter().find(|l| l.id == id)
+    }
+
+    /// The links with an end at `line` of `page`, in the order made.
+    pub fn links_at<'a>(&'a self, page: &'a NodeId, line: usize) -> impl Iterator<Item = &'a Link> {
+        self.links
+            .iter()
+            .filter(move |l| l.ends.iter().any(|e| self.resolves_to(e, page, line)))
     }
 
     /// The line `end` names now, if its page still exists.
@@ -183,7 +258,12 @@ impl Document {
         let ends = [self.end_at(a.0, a_line)?, self.end_at(b.0, b_line)?];
         let id = LinkId(self.next_link);
         self.next_link += 1;
-        self.links.push(Link { id, ends, label });
+        self.links.push(Link {
+            id,
+            ends,
+            label,
+            color: None,
+        });
         Some(id)
     }
 
@@ -205,6 +285,13 @@ impl Document {
     pub fn set_label(&mut self, id: LinkId, label: &str) {
         if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
             link.label = label.to_owned();
+        }
+    }
+
+    /// Gives link `id` `color` (see [`Link::color`]), or none.
+    pub fn set_link_color(&mut self, id: LinkId, color: Option<String>) {
+        if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
+            link.color = color;
         }
     }
 
@@ -317,6 +404,19 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_group_label_clears_it() {
+        let mut doc = Document::new();
+        let id = NodeId::from("g");
+        let cell = crate::grid::Cell { col: 0, row: 0 };
+        doc.add_group(Group::new(id.clone(), cell, cell));
+        doc.set_group_label(&id, Some("Plans".into()));
+        assert_eq!(doc.group(&id).unwrap().label.as_deref(), Some("Plans"));
+        assert!(doc.group(&NodeId::from("other")).is_none());
+        doc.set_group_label(&id, Some("  ".into()));
+        assert_eq!(doc.groups()[0].label, None);
+    }
+
+    #[test]
     fn new_document_has_one_empty_page() {
         let doc = Document::new();
         assert_eq!(doc.pages().len(), 1);
@@ -336,6 +436,22 @@ mod tests {
         assert_eq!(doc.link(link).unwrap().label, "why");
         assert_eq!(doc.add_link((&a, 1), (&a, 2), ""), None, "same page");
         assert_eq!(doc.add_link((&a, 9), (&b, 1), ""), None, "no such line");
+    }
+
+    #[test]
+    fn links_at_a_paragraph_are_those_with_an_end_there() {
+        let mut doc = Document::new();
+        let a = titled(&mut doc, "A\none\ntwo");
+        let b = titled(&mut doc, "B\nfour");
+        let c = titled(&mut doc, "C");
+        let d = titled(&mut doc, "D");
+        let first = doc.add_link((&a, 1), (&b, 1), "").unwrap();
+        let second = doc.add_link((&c, 0), (&a, 1), "").unwrap();
+        doc.add_link((&a, 2), (&d, 0), "").unwrap();
+        let at = |page: &NodeId, line| doc.links_at(page, line).map(|l| l.id).collect::<Vec<_>>();
+        assert_eq!(at(&a, 1), [first, second]);
+        assert_eq!(at(&b, 1), [first]);
+        assert_eq!(at(&a, 0), [], "a paragraph's links are not the title's");
     }
 
     #[test]

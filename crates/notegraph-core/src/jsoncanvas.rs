@@ -12,11 +12,37 @@
 //!   first; `notegraph.edited`: most recently edited first;
 //! - top-level `settings` (object): the user settings that differ from
 //!   their defaults (see [`crate::settings`]). Optional.
+//! - top-level `notegraph.grid` (object, `width` and `height`): present
+//!   once notes are arranged by hand (see [`crate::grid`]); each page
+//!   node's `x` and `y` are then its cell's column and row times these.
+//! - top-level `notegraph.state` (object): what the app showed when it
+//!   last closed (see [`crate::session`]); absent for a fresh start's.
+//!
+//! A log note (see [`crate::log`]) is a node of `type` `log`, which
+//! other canvas viewers skip: its `title`, its `inputFile` (string) and
+//! its `sessions` (object): each key the time a session started, as
+//! [`crate::log::timestamp`] writes it, each value an object with the
+//! session's `text` (string) and, once the user names it, its `name`.
+//! A file note is a node of `type` `textfile` with its `title` and
+//! `inputFile`: its text is the file's, so nothing more is kept.
+//! Link ends in a log or file note count paragraphs from the first line of its
+//! session's text.
+//!
+//! Standard `group` nodes are read as [`grid::Group`]s, boxes round
+//! cells, when the file has a `notegraph.grid` (otherwise they are kept
+//! as they are): written round their cells' notes with
+//! [`grid::GROUP_MARGIN`] to spare, before the notes so they lie under
+//! them, with their `color` and `label` (the name shown above the box),
+//! keeping their other fields (`background`, ...). A
+//! group's `notegraphBackground` (string) is its own map background, a
+//! name `settings_bg` takes; the standard `background`, an image, is
+//! left alone.
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
-//! unchanged. Node positions are recomputed on save by
-//! [`layout`], so the file looks sensible in other canvas viewers.
+//! unchanged. Node positions are recomputed on save: by [`layout`], or
+//! from the notes' cells once arranged by hand, so the file looks
+//! sensible in other canvas viewers.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,28 +50,59 @@ use std::fmt;
 use serde_json::{json, Map, Value};
 
 use crate::document::{Document, End, Link, LinkId};
+use crate::grid::{self, Cell, Group};
 use crate::id::NodeId;
+use crate::log::{self, Kind, Log, Session as LogSession};
 use crate::page::Page;
-use crate::settings::Values;
+use crate::session::Session;
+use crate::settings::{Values, Wallpaper};
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
-const NODE_WIDTH: i64 = 400;
-const COLUMN_GAP: i64 = 200;
-const ROW_GAP: i64 = 60;
+/// Width of every node the layout places, in canvas units.
+pub const NODE_WIDTH: i64 = 400;
+/// Space between columns of nodes, in canvas units.
+pub const COLUMN_GAP: i64 = 240;
+/// Space between nodes one above another, in canvas units.
+pub const ROW_GAP: i64 = 120;
 const NODE_BASE_HEIGHT: i64 = 60;
 const ROW_HEIGHT: i64 = 24;
 /// Characters per row assumed when estimating node height.
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 8] = ["id", "type", "x", "y", "width", "height", "text", "title"];
+const PAGE_FIELDS: [&str; 11] = [
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "text",
+    "title",
+    "color",
+    "inputFile",
+    "sessions",
+];
+/// Fields notegraph writes on group nodes; other fields are passed through.
+const GROUP_FIELDS: [&str; 9] = [
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "color",
+    "label",
+    "notegraphBackground",
+];
 /// Fields notegraph writes on link edges; other fields are passed through.
-const LINK_FIELDS: [&str; 5] = [
+const LINK_FIELDS: [&str; 6] = [
     "fromNode",
     "toNode",
     "fromParagraph",
     "toParagraph",
     "label",
+    "color",
 ];
 
 /// A loaded canvas: the document plus everything notegraph does not model.
@@ -58,9 +115,12 @@ pub struct Canvas {
     pub edited: Vec<NodeId>,
     /// The file's `settings` object; missing settings take their defaults.
     pub settings: Values,
+    /// What the app showed when it last closed.
+    pub session: Session,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     extra_page_fields: HashMap<NodeId, Map<String, Value>>,
+    extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
 }
@@ -110,6 +170,16 @@ impl Canvas {
                 .unwrap_or_default()
         };
         let (open, edited) = (ids("open"), ids("edited"));
+        let pitch = |key: &str| -> Option<f64> {
+            let size = top.get("notegraph")?.get("grid")?.get(key)?.as_f64()?;
+            (size > 0.0).then_some(size)
+        };
+        let grid = pitch("width").zip(pitch("height"));
+        let session = top
+            .get("notegraph")
+            .and_then(|n| n.get("state"))
+            .map(Session::from_value)
+            .unwrap_or_default();
         top.remove("notegraph");
         let settings = match top.remove("settings") {
             Some(Value::Object(settings)) => settings,
@@ -121,13 +191,28 @@ impl Canvas {
             open,
             edited,
             settings,
+            session,
             extra_top_level: top,
             ..Self::default()
         };
         let mut pages = Vec::new();
+        let mut groups = Vec::new();
         for node in nodes {
+            if let Some((group, extra)) = grid.and_then(|pitch| parse_group(&node, pitch)) {
+                canvas.extra_group_fields.insert(group.id.clone(), extra);
+                groups.push(group);
+                continue;
+            }
             match parse_page(&node) {
-                Some((page, extra)) => {
+                Some((mut page, extra)) => {
+                    if let Some((width, height)) = grid {
+                        let at = |key: &str| node.get(key).and_then(Value::as_f64);
+                        let cell = at("x").zip(at("y")).map(|(x, y)| Cell {
+                            col: (x / width).round() as i64,
+                            row: (y / height).round() as i64,
+                        });
+                        page.set_cell(cell);
+                    }
                     canvas.extra_page_fields.insert(page.id().clone(), extra);
                     pages.push(page);
                 }
@@ -135,6 +220,9 @@ impl Canvas {
             }
         }
         canvas.document = Document::from_pages(pages);
+        for group in groups {
+            canvas.document.add_group(group);
+        }
         for edge in edges {
             if !canvas.apply_link_edge(&edge) {
                 canvas.extra_edges.push(edge);
@@ -147,12 +235,39 @@ impl Canvas {
     /// Empty pages are left out (see [`Page::is_empty`]).
     pub fn to_json(&self) -> String {
         let document = self.document.without_empty_pages();
-        let positions = layout(&document);
-        let mut nodes: Vec<Value> = document
-            .pages()
-            .iter()
-            .map(|page| self.page_node(page, positions[page.id()]))
-            .collect();
+        let grouped = !document.groups().is_empty();
+        let grid = (grouped || grid::arranged(&document)).then(|| grid_pitch(&document));
+        let positions = match grid {
+            Some((width, height)) => grid::cells(&document)
+                .into_iter()
+                .map(|(id, cell)| {
+                    let page = document.page(&id).expect("cells are of pages");
+                    let rect = Rect {
+                        x: cell.col * width,
+                        y: cell.row * height,
+                        width: NODE_WIDTH,
+                        height: node_height(page),
+                    };
+                    (id, rect)
+                })
+                .collect(),
+            None => layout(&document),
+        };
+        // Groups first, so other viewers draw them under the notes.
+        let mut nodes: Vec<Value> = match grid {
+            Some(pitch) => document
+                .groups()
+                .iter()
+                .map(|group| self.group_node(group, pitch))
+                .collect(),
+            None => Vec::new(),
+        };
+        nodes.extend(
+            document
+                .pages()
+                .iter()
+                .map(|page| self.page_node(page, positions[page.id()])),
+        );
         nodes.extend(self.extra_nodes.iter().cloned());
 
         let mut edges: Vec<Value> = document
@@ -171,14 +286,50 @@ impl Canvas {
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
-        top.insert(
-            "notegraph".into(),
-            json!({ "open": existing(&self.open), "edited": existing(&self.edited) }),
-        );
+        let mut notegraph =
+            json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
+        if let Some((width, height)) = grid {
+            notegraph["grid"] = json!({ "width": width, "height": height });
+        }
+        if !self.session.is_fresh() {
+            notegraph["state"] = self.session.to_value();
+        }
+        top.insert("notegraph".into(), notegraph);
         if !self.settings.is_empty() {
             top.insert("settings".into(), Value::Object(self.settings.clone()));
         }
         serde_json::to_string_pretty(&Value::Object(top)).expect("JSON values always serialize")
+    }
+
+    /// The node for `group` on a grid of `pitch`: round its cells' notes,
+    /// [`grid::GROUP_MARGIN`] to spare.
+    fn group_node(&self, group: &Group, (width, height): (i64, i64)) -> Value {
+        let mut node = self
+            .extra_group_fields
+            .get(&group.id)
+            .cloned()
+            .unwrap_or_default();
+        let (mx, my) = grid::GROUP_MARGIN;
+        let x = group.from.col * width - mx;
+        let y = group.from.row * height - my;
+        let right = group.to.col * width + NODE_WIDTH + mx;
+        let bottom = group.to.row * height + (height - ROW_GAP) + my;
+        node.insert("id".into(), json!(group.id.as_str()));
+        node.insert("type".into(), json!("group"));
+        node.insert("x".into(), json!(x));
+        node.insert("y".into(), json!(y));
+        node.insert("width".into(), json!(right - x));
+        node.insert("height".into(), json!(bottom - y));
+        if let Some(color) = &group.color {
+            node.insert("color".into(), json!(color));
+        }
+        if let Some(label) = &group.label {
+            node.insert("label".into(), json!(label));
+        }
+        if let Some(background) = group.background {
+            node.insert("notegraphBackground".into(), json!(background.name()));
+        }
+        Value::Object(node)
     }
 
     fn page_node(&self, page: &Page, rect: Rect) -> Value {
@@ -187,16 +338,44 @@ impl Canvas {
             .get(page.id())
             .cloned()
             .unwrap_or_default();
-        let text: Vec<&str> = page.paragraphs().collect();
         node.insert("id".into(), json!(page.id().as_str()));
-        node.insert("type".into(), json!("text"));
+        match page.log() {
+            Some(log) if log.kind == Kind::File => {
+                node.insert("type".into(), json!("textfile"));
+                node.insert("inputFile".into(), json!(log.input));
+            }
+            Some(log) => {
+                node.insert("type".into(), json!("log"));
+                node.insert("inputFile".into(), json!(log.input));
+                let sessions: Map<String, Value> = page
+                    .log_sessions()
+                    .into_iter()
+                    .map(|(key, session)| {
+                        let mut fields = Map::new();
+                        if let Some(name) = session.name {
+                            fields.insert("name".into(), json!(name));
+                        }
+                        fields.insert("text".into(), json!(session.text));
+                        (key, Value::Object(fields))
+                    })
+                    .collect();
+                node.insert("sessions".into(), Value::Object(sessions));
+            }
+            None => {
+                let text: Vec<&str> = page.paragraphs().collect();
+                node.insert("type".into(), json!("text"));
+                node.insert("text".into(), json!(text.join("\n")));
+            }
+        }
         node.insert("x".into(), json!(rect.x));
         node.insert("y".into(), json!(rect.y));
         node.insert("width".into(), json!(rect.width));
         node.insert("height".into(), json!(rect.height));
-        node.insert("text".into(), json!(text.join("\n")));
         if !page.title().is_empty() {
             node.insert("title".into(), json!(page.title()));
+        }
+        if let Some(color) = page.color() {
+            node.insert("color".into(), json!(color));
         }
         Value::Object(node)
     }
@@ -205,6 +384,8 @@ impl Canvas {
     fn link_edge(&self, document: &Document, link: &Link) -> Option<Value> {
         let [a, b] = &link.ends;
         let (from, to) = (document.line_of(a)?, document.line_of(b)?);
+        let paragraph = |end: &End, line| document.page(&end.page)?.paragraph_index(line);
+        let (from_paragraph, to_paragraph) = (paragraph(a, from), paragraph(b, to));
         let mut edge = self
             .extra_link_fields
             .get(&link.id)
@@ -220,15 +401,19 @@ impl Canvas {
         edge.entry("toSide").or_insert(json!("left"));
         edge.insert("fromNode".into(), json!(a.page.as_str()));
         edge.insert("toNode".into(), json!(b.page.as_str()));
-        // Paragraph indices count from the first paragraph after the title.
-        if from > 0 {
-            edge.insert("fromParagraph".into(), json!(from - 1));
+        // Paragraph indices count from the first paragraph after the title
+        // (and a log note's header).
+        if let Some(from) = from_paragraph {
+            edge.insert("fromParagraph".into(), json!(from));
         }
-        if to > 0 {
-            edge.insert("toParagraph".into(), json!(to - 1));
+        if let Some(to) = to_paragraph {
+            edge.insert("toParagraph".into(), json!(to));
         }
         if !link.label.is_empty() {
             edge.insert("label".into(), json!(link.label));
+        }
+        if let Some(color) = &link.color {
+            edge.insert("color".into(), json!(color));
         }
         Some(Value::Object(edge))
     }
@@ -241,11 +426,12 @@ impl Canvas {
         };
         let end = |node: &str, paragraph: &str| -> Option<(NodeId, usize)> {
             let page = NodeId::from(fields.get(node)?.as_str()?);
+            let p = self.document.page(&page)?;
             let line = match fields.get(paragraph) {
                 None => 0,
-                Some(index) => index.as_u64()? as usize + 1,
+                Some(index) => p.line_of_paragraph(index.as_u64()? as usize),
             };
-            let lines = self.document.page(&page)?.buffer().line_count();
+            let lines = p.buffer().line_count();
             (line < lines).then_some((page, line))
         };
         let (Some(a), Some(b)) = (
@@ -262,6 +448,11 @@ impl Canvas {
         let Some(id) = self.document.add_link(a, b, label) else {
             return false;
         };
+        let color = fields
+            .get("color")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.document.set_link_color(id, color);
         let extra = fields
             .iter()
             .filter(|(key, _)| !LINK_FIELDS.contains(&key.as_str()))
@@ -280,14 +471,83 @@ fn take_array(top: &mut Map<String, Value>, key: &'static str) -> Result<Vec<Val
     }
 }
 
+/// A group from a `group` node on a grid of `pitch` (see
+/// [`Canvas::group_node`]), plus the node's fields notegraph does not use.
+fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<String, Value>)> {
+    let fields = node.as_object()?;
+    if fields.get("type")?.as_str()? != "group" {
+        return None;
+    }
+    let id = NodeId::from(fields.get("id")?.as_str()?);
+    let at = |key: &str| fields.get(key).and_then(Value::as_f64);
+    let (x, y, w, h) = (at("x")?, at("y")?, at("width")?, at("height")?);
+    let (mx, my) = (grid::GROUP_MARGIN.0 as f64, grid::GROUP_MARGIN.1 as f64);
+    let cell = |x: f64, y: f64| Cell {
+        col: (x / width).round() as i64,
+        row: (y / height).round() as i64,
+    };
+    let from = cell(x + mx, y + my);
+    let note_height = height - ROW_GAP as f64;
+    let to = cell(x + w - mx - NODE_WIDTH as f64, y + h - my - note_height);
+    let to = Cell {
+        col: to.col.max(from.col),
+        row: to.row.max(from.row),
+    };
+    let mut group = Group::new(id, from, to);
+    group.color = fields
+        .get("color")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    group.label = fields
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    group.background = fields
+        .get("notegraphBackground")
+        .and_then(Value::as_str)
+        .and_then(Wallpaper::parse);
+    let extra = fields
+        .iter()
+        .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Some((group, extra))
+}
+
 /// A page from a `text` node, plus the node's fields notegraph does not use.
 fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
     let fields = node.as_object()?;
-    if fields.get("type")?.as_str()? != "text" {
+    let kind = fields.get("type")?.as_str()?;
+    if !matches!(kind, "text" | "log" | "textfile") {
         return None;
     }
     let id = NodeId::from(fields.get("id")?.as_str()?);
     let title = fields.get("title").and_then(Value::as_str).unwrap_or("");
+    let extra = || {
+        fields
+            .iter()
+            .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    if kind != "text" {
+        let input = fields
+            .get("inputFile")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let log = match kind {
+            "log" => parse_log(fields),
+            _ => log::file(input.to_owned()),
+        };
+        let mut page = Page::from_log(id, title.to_owned(), log);
+        page.set_color(
+            fields
+                .get("color")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        );
+        return Some((page, extra()));
+    }
     let text = fields.get("text").and_then(Value::as_str).unwrap_or("");
     let paragraphs = if text.is_empty() {
         Vec::new()
@@ -296,13 +556,40 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
             .map(|p| p.strip_suffix('\r').unwrap_or(p).to_owned())
             .collect()
     };
-    let page = Page::from_parts(id, title.to_owned(), paragraphs);
-    let extra = fields
-        .iter()
-        .filter(|(key, _)| !PAGE_FIELDS.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
+    let mut page = Page::from_parts(id, title.to_owned(), paragraphs);
+    let color = fields
+        .get("color")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    page.set_color(color);
+    Some((page, extra()))
+}
+
+/// The input file and sessions of a `log` node.
+fn parse_log(fields: &Map<String, Value>) -> Log {
+    let input = fields
+        .get("inputFile")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let sessions = fields
+        .get("sessions")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, session)| {
+            let session = session.as_object()?;
+            let text = session.get("text").and_then(Value::as_str).unwrap_or("");
+            let name = session.get("name").and_then(Value::as_str);
+            Some((
+                key.clone(),
+                LogSession {
+                    name: name.filter(|n| !n.is_empty()).map(str::to_owned),
+                    text: text.to_owned(),
+                },
+            ))
+        })
         .collect();
-    Some((page, extra))
+    Log::new(input.to_owned(), sessions)
 }
 
 /// A node's position and size on the canvas.
@@ -319,57 +606,112 @@ pub struct Rect {
 /// it. Each page not reached from an earlier one starts a new tree below
 /// the previous one.
 pub fn layout(document: &Document) -> HashMap<NodeId, Rect> {
-    let mut placed = HashMap::new();
-    let mut next_y = 0;
-    for page in document.pages() {
-        if !placed.contains_key(page.id()) {
-            next_y = place(document, page, 0, next_y, &mut placed);
-        }
-    }
-    placed
+    layout_with(document, NODE_WIDTH, node_height)
 }
 
-/// The pages linked to `page`, in link order.
-fn neighbours<'d>(document: &'d Document, page: &'d NodeId) -> impl Iterator<Item = &'d Page> {
-    document.links().iter().filter_map(move |link| {
-        let [a, b]: &[End; 2] = &link.ends;
-        let other = if a.page == *page {
-            b
-        } else if b.page == *page {
-            a
-        } else {
-            return None;
-        };
-        document.page(&other.page)
-    })
-}
-
-/// Places `page` at `depth`, `y` and its unplaced children to the right.
-/// Returns the y just below everything placed.
-fn place(
+/// [`layout`] with nodes `width` wide and as tall as `height` says, for
+/// views that show notes at a size of their own.
+pub fn layout_with(
     document: &Document,
-    page: &Page,
-    depth: i64,
-    y: i64,
-    placed: &mut HashMap<NodeId, Rect>,
-) -> i64 {
-    let height = node_height(page);
-    placed.insert(
-        page.id().clone(),
-        Rect {
-            x: depth * (NODE_WIDTH + COLUMN_GAP),
-            y,
-            width: NODE_WIDTH,
-            height,
-        },
-    );
-    let mut child_y = y;
-    for child in neighbours(document, page.id()) {
-        if !placed.contains_key(child.id()) {
-            child_y = place(document, child, depth + 1, child_y, placed);
+    width: i64,
+    height: impl Fn(&Page) -> i64,
+) -> HashMap<NodeId, Rect> {
+    let pages = document.pages();
+    let tree = Tree {
+        pages,
+        neighbours: neighbours(document),
+        width,
+        height: &height,
+    };
+    let mut placed = vec![None; pages.len()];
+    let mut next_y = 0;
+    for i in 0..pages.len() {
+        if placed[i].is_none() {
+            next_y = tree.place(i, 0, next_y, &mut placed);
         }
     }
-    (y + height + ROW_GAP).max(child_y)
+    pages
+        .iter()
+        .zip(placed)
+        .filter_map(|(page, rect)| Some((page.id().clone(), rect?)))
+        .collect()
+}
+
+/// For each page, by index, the pages linked to it, in link order. Built
+/// once, so laying out is linear in pages and links.
+fn neighbours(document: &Document) -> Vec<Vec<usize>> {
+    let pages = document.pages();
+    let index: HashMap<&NodeId, usize> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, page)| (page.id(), i))
+        .collect();
+    let mut neighbours = vec![Vec::new(); pages.len()];
+    for link in document.links() {
+        let [a, b]: &[End; 2] = &link.ends;
+        if let (Some(&i), Some(&j)) = (index.get(&a.page), index.get(&b.page)) {
+            neighbours[i].push(j);
+            if i != j {
+                neighbours[j].push(i);
+            }
+        }
+    }
+    neighbours
+}
+
+/// What the tree layout places, and how big.
+struct Tree<'a> {
+    pages: &'a [Page],
+    neighbours: Vec<Vec<usize>>,
+    width: i64,
+    height: &'a dyn Fn(&Page) -> i64,
+}
+
+impl Tree<'_> {
+    /// Places page `i` at `depth`, `y` and its unplaced children to the
+    /// right. Returns the y just below everything placed.
+    fn place(&self, i: usize, depth: i64, y: i64, placed: &mut [Option<Rect>]) -> i64 {
+        let height = (self.height)(&self.pages[i]);
+        placed[i] = Some(Rect {
+            x: depth * (self.width + COLUMN_GAP),
+            y,
+            width: self.width,
+            height,
+        });
+        let mut child_y = y;
+        for &child in &self.neighbours[i] {
+            if placed[child].is_none() {
+                child_y = self.place(child, depth + 1, child_y, placed);
+            }
+        }
+        (y + height + ROW_GAP).max(child_y)
+    }
+}
+
+/// Each page's cell in the tree layout, one row to a page (see
+/// [`crate::grid`]).
+pub fn tree_cells(document: &Document) -> HashMap<NodeId, Cell> {
+    layout_with(document, 0, |_| 0)
+        .into_iter()
+        .map(|(id, rect)| {
+            let cell = Cell {
+                col: rect.x / COLUMN_GAP,
+                row: rect.y / ROW_GAP,
+            };
+            (id, cell)
+        })
+        .collect()
+}
+
+/// The grid's column and row pitch in the file: a column a node and a
+/// gap wide, a row the tallest node and a gap tall, so nodes never
+/// overlap in other viewers.
+fn grid_pitch(document: &Document) -> (i64, i64) {
+    let tallest = document.pages().iter().map(node_height).max();
+    (
+        NODE_WIDTH + COLUMN_GAP,
+        tallest.unwrap_or(NODE_BASE_HEIGHT) + ROW_GAP,
+    )
 }
 
 fn node_height(page: &Page) -> i64 {
@@ -407,6 +749,115 @@ mod tests {
             .iter()
             .map(|c| (doc.page(&c.page).unwrap().title(), c.line))
             .collect()
+    }
+
+    /// The worked example in `docs/AGENT_NOTES.md` reads as the guide
+    /// says: every edge a link between the paragraphs it names, the group
+    /// round the plan and its steps, and the tag a title only.
+    #[test]
+    fn the_agent_guides_example_reads_as_described() {
+        let json = include_str!("../../../docs/examples/agent-reply.canvas");
+        let canvas = Canvas::from_json(json).unwrap();
+        let doc = &canvas.document;
+        assert!(canvas.extra_edges.is_empty(), "every edge is a link");
+        assert_eq!(doc.links().len(), 14, "no link merged into another");
+        let text = |id: &str, line: usize| {
+            let page = doc.page(&NodeId::from(id)).unwrap();
+            page.buffer().line(line).to_owned()
+        };
+        let ends = |link: &Link| {
+            link.ends
+                .clone()
+                .map(|end| (end.page.as_str().to_owned(), doc.line_of(&end).unwrap()))
+        };
+        let joined = |a: (&str, usize), b: (&str, usize)| {
+            doc.links().iter().any(|link| {
+                let [x, y] = ends(link);
+                let (a, b) = ((a.0.to_owned(), a.1), (b.0.to_owned(), b.1));
+                (x == a && y == b) || (x == b && y == a)
+            })
+        };
+        // Paragraph 3 of the user's note, after a blank one, is line 4.
+        assert_eq!(text("kitchen", 4), "Not sure about flooring.");
+        assert!(joined(("floor-q", 0), ("kitchen", 4)));
+        assert_eq!(text("plan", 2), "1. Measure and sketch the layout");
+        assert!(joined(("plan", 2), ("step-1", 0)));
+        assert!(joined(("step-1", 0), ("step-2", 0)), "steps chained");
+        assert!(joined(("step-3", 1), ("floor-q", 0)));
+        assert!(doc.page(&NodeId::from("open-q")).unwrap().is_title_only());
+        let [group] = doc.groups() else {
+            panic!("one group")
+        };
+        let cell = |col, row| Cell { col, row };
+        assert_eq!((group.from, group.to), (cell(1, 2), cell(2, 5)));
+        assert_eq!(group.label.as_deref(), Some("Renovation plan"));
+        let reply = doc.page(&NodeId::from("reply-1")).unwrap();
+        assert_eq!(reply.cell(), Some(cell(0, 1)));
+        assert_eq!(canvas.open[0].as_str(), "reply-1");
+    }
+
+    #[test]
+    fn groups_round_trip_round_their_cells_keeping_unknown_fields() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        doc.create_linked_page(&root, 1).unwrap();
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        doc.set_group_color(&id, Some("4".into()));
+        doc.set_group_background(&id, Some(Wallpaper::Marble));
+        doc.set_group_label(&id, Some("Ideas".into()));
+        let json = Canvas::new(doc).to_json();
+        let mut value: Value = serde_json::from_str(&json).unwrap();
+        let nodes = value["nodes"].as_array_mut().unwrap();
+        assert_eq!(nodes[0]["type"], "group", "groups come first");
+        nodes[0]["label"] = json!("Ideas");
+        let loaded = Canvas::from_json(&value.to_string()).unwrap();
+        let group = &loaded.document.groups()[0];
+        assert_eq!(
+            (group.from, group.to),
+            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 })
+        );
+        assert_eq!(group.color.as_deref(), Some("4"));
+        assert_eq!(group.background, Some(Wallpaper::Marble));
+        assert_eq!(group.label.as_deref(), Some("Ideas"));
+        assert_eq!(value["nodes"][0]["notegraphBackground"], "marble");
+        let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
+        assert_eq!(again["nodes"][0]["label"], "Ideas");
+        assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);
+        assert_eq!(again["nodes"][0]["height"], value["nodes"][0]["height"]);
+    }
+
+    #[test]
+    fn groups_saved_with_the_old_row_gap_keep_their_cells() {
+        // Rows were 80 apart and groups had 20 to spare above and below:
+        // a group round cells (0, 0) to (1, 1) of 60-tall notes.
+        let json = r#"{"nodes":[
+            {"id":"g","type":"group","x":-60,"y":-20,"width":1160,"height":240},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"title":"A","text":""},
+            {"id":"b","type":"text","x":640,"y":140,"width":400,"height":60,"title":"B","text":""}],
+            "edges":[],"notegraph":{"grid":{"width":640,"height":140}}}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let group = &canvas.document.groups()[0];
+        assert_eq!(
+            (group.from, group.to),
+            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 })
+        );
+    }
+
+    #[test]
+    fn groups_without_a_notegraph_grid_are_kept_as_they_are() {
+        let json = r#"{"nodes":[{"id":"g","type":"group","x":5,"y":6,"width":7,"height":8},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"text":"A"}],"edges":[]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        assert!(canvas.document.groups().is_empty());
+        let out: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let group = out["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "g")
+            .unwrap();
+        assert_eq!(group["x"], 5);
     }
 
     #[test]
@@ -483,6 +934,23 @@ mod tests {
     }
 
     #[test]
+    fn the_session_is_kept_under_notegraph_state_only_when_not_fresh() {
+        use crate::session::View;
+        let fresh = sample();
+        let value: Value = serde_json::from_str(&fresh.to_json()).unwrap();
+        assert!(value["notegraph"].get("state").is_none(), "nothing to keep");
+
+        let mut canvas = sample();
+        canvas.session.view = View::Map;
+        canvas.session.cursor = Some(crate::Cursor { line: 1, col: 4 });
+        let json = canvas.to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["notegraph"]["state"]["view"], "map");
+        let back = Canvas::from_json(&json).unwrap();
+        assert_eq!(back.session, canvas.session);
+    }
+
+    #[test]
     fn foreign_content_is_preserved() {
         let json = r#"{
             "nodes": [
@@ -515,6 +983,9 @@ mod tests {
         assert!(link.get("fromParagraph").is_none());
         assert_eq!(saved["edges"][1]["id"], "e");
         assert_eq!(saved["custom"], true);
+        // Colors are read into the notes and links, and written back.
+        assert_eq!(page.color(), Some("4"));
+        assert_eq!(canvas.document.links()[0].color.as_deref(), Some("1"));
     }
 
     #[test]
@@ -531,6 +1002,48 @@ mod tests {
     }
 
     #[test]
+    fn notes_arranged_by_hand_keep_their_cells_through_the_file() {
+        let mut canvas = sample();
+        let unarranged: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        assert!(unarranged["notegraph"].get("grid").is_none());
+        let reread = Canvas::from_json(&canvas.to_json()).unwrap();
+        assert!(!grid::arranged(&reread.document), "laid out, not arranged");
+
+        let child = canvas.document.pages()[1].id().clone();
+        grid::move_note(&mut canvas.document, &child, Cell { col: 3, row: 4 });
+        let json = canvas.to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let grid = &value["notegraph"]["grid"];
+        let (width, height) = (
+            grid["width"].as_i64().unwrap(),
+            grid["height"].as_i64().unwrap(),
+        );
+        assert_eq!(width, NODE_WIDTH + COLUMN_GAP);
+        let node = value["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == json!(child.as_str()))
+            .unwrap();
+        assert_eq!(
+            (node["x"].as_i64(), node["y"].as_i64()),
+            (Some(3 * width), Some(4 * height))
+        );
+        // Rows are taller than any node, so none overlap in other viewers.
+        let tallest = value["nodes"].as_array().unwrap().iter();
+        assert!(tallest
+            .map(|n| n["height"].as_i64().unwrap())
+            .all(|h| h < height));
+
+        let reread = Canvas::from_json(&json).unwrap();
+        assert_eq!(grid::cells(&reread.document), grid::cells(&canvas.document));
+        assert_eq!(
+            reread.document.page(&child).unwrap().cell(),
+            Some(Cell { col: 3, row: 4 })
+        );
+    }
+
+    #[test]
     fn layout_puts_linked_pages_in_the_next_column() {
         let canvas = sample();
         let positions = layout(&canvas.document);
@@ -539,6 +1052,44 @@ mod tests {
         assert_eq!(positions[root].x, 0);
         assert_eq!(positions[child].x, NODE_WIDTH + COLUMN_GAP);
         assert_eq!(positions[child].y, positions[root].y);
+    }
+
+    #[test]
+    fn layout_with_uses_the_given_heights() {
+        let canvas = sample();
+        let positions = layout_with(&canvas.document, 300, |_| 10);
+        let pages = canvas.document.pages();
+        let (root, child, second) = (pages[0].id(), pages[1].id(), pages[2].id());
+        assert_eq!((positions[root].width, positions[root].height), (300, 10));
+        assert_eq!(positions[child].x, 300 + COLUMN_GAP);
+        assert_eq!(positions[child].y, 0);
+        assert_eq!(positions[second].y, 10 + ROW_GAP);
+    }
+
+    #[test]
+    fn layout_stacks_children_in_link_order_whichever_end_they_are() {
+        let mut document = Document::new();
+        let root = document.pages()[0].id().clone();
+        document.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let first = document.create_linked_page(&root, 1).unwrap();
+        let second = document.create_page();
+        document
+            .page_mut(&second)
+            .unwrap()
+            .insert("Second\nto root");
+        // Linked from the child's end, and a link of the root to itself.
+        document.add_link((&second, 1), (&root, 2), "");
+        document.add_link((&root, 1), (&root, 2), "");
+
+        let positions = layout_with(&document, 100, |_| 10);
+        let column = 100 + COLUMN_GAP;
+        assert_eq!((positions[&root].x, positions[&root].y), (0, 0));
+        assert_eq!((positions[&first].x, positions[&first].y), (column, 0));
+        assert_eq!(
+            (positions[&second].x, positions[&second].y),
+            (column, 10 + ROW_GAP),
+            "below the first child"
+        );
     }
 
     #[test]
@@ -576,5 +1127,58 @@ mod tests {
         let loaded = Canvas::from_json(&json).unwrap();
         assert_eq!(loaded.document.pages().len(), 3);
         assert_eq!(loaded.document.links().len(), 3);
+    }
+
+    #[test]
+    fn log_notes_round_trip_with_their_sessions_and_links() {
+        let json = r#"{"nodes":[
+            {"id":"l","type":"log","title":"Build","inputFile":"./b.log","x":0,"y":0,"width":1,"height":1,
+             "sessions":{"2026-01-01T09:00:00Z":{"name":"first","text":"a\nb"},
+                         "2026-01-02T09:00:00Z":{"text":"c"}}},
+            {"id":"n","type":"text","title":"Note","text":"x","x":0,"y":0,"width":1,"height":1}],
+          "edges":[{"id":"e","fromNode":"n","fromParagraph":0,"toNode":"l","toParagraph":0}]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let log = canvas.document.page(&NodeId::from("l")).unwrap();
+        assert_eq!(log.buffer().line(1), "(2) session:   input file: ./b.log");
+        assert_eq!(
+            log.paragraphs().collect::<Vec<_>>(),
+            ["c"],
+            "the newest shown"
+        );
+        assert_eq!(
+            titles(&canvas.document, &NodeId::from("n"), 1),
+            [("Build", 3)]
+        );
+        let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let node = &saved["nodes"][0];
+        assert_eq!(node["type"], "log");
+        assert_eq!(node["inputFile"], "./b.log");
+        assert_eq!(node.get("text"), None);
+        assert_eq!(
+            node["sessions"],
+            json!({"2026-01-01T09:00:00Z": {"name": "first", "text": "a\nb"},
+                   "2026-01-02T09:00:00Z": {"text": "c"}})
+        );
+        let edge = &saved["edges"][0];
+        assert_eq!(
+            (edge["fromParagraph"].clone(), edge["toParagraph"].clone()),
+            (json!(0), json!(0))
+        );
+    }
+
+    #[test]
+    fn file_notes_keep_only_their_title_and_file() {
+        let json = r#"{"nodes":[{"id":"f","type":"textfile","title":"Todo","inputFile":"./todo.md",
+            "x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let page = canvas.document.page(&NodeId::from("f")).unwrap();
+        assert_eq!(page.buffer().line(1), "input file: ./todo.md");
+        let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let node = &saved["nodes"][0];
+        assert_eq!(
+            (node["type"].clone(), node["inputFile"].clone()),
+            (json!("textfile"), json!("./todo.md"))
+        );
+        assert_eq!((node.get("text"), node.get("sessions")), (None, None));
     }
 }

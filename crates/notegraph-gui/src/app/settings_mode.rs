@@ -4,7 +4,8 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{
-    default_settings, store, view_text, Scope, Values, INFO_FONT, INFO_STYLE,
+    default_settings, kind_of, store, view_text, Kind, Scope, Values, Wallpaper, INFO_FONT,
+    INFO_STYLE, SETTINGS_BG,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -29,7 +30,7 @@ impl App {
 
     /// A settings editor on the notes file's settings or on the user's
     /// defaults.
-    fn settings_editor(&self, scope: Scope) -> SettingsEditor {
+    pub(super) fn settings_editor(&self, scope: Scope) -> SettingsEditor {
         let text = match scope {
             Scope::File => view_text(scope, &self.file.settings, &self.defaults),
             Scope::Defaults => view_text(scope, &self.defaults, &Values::new()),
@@ -80,6 +81,32 @@ impl App {
         self.settings_changed(editor.scope, &editor.text());
     }
 
+    /// Makes wallpaper `name` the file's map background, as the
+    /// settings view would.
+    pub(super) fn set_wallpaper(&mut self, name: &str) {
+        if Wallpaper::parse(name).is_none() {
+            return;
+        }
+        let mut editor = self.settings_editor(Scope::File);
+        self.set_setting(&mut editor, SETTINGS_BG, name);
+    }
+
+    /// Makes `percent` the file's note width or height setting
+    /// (`name`), as the settings view would.
+    pub(super) fn set_note_size(&mut self, name: &str, percent: u8) {
+        let mut editor = self.settings_editor(Scope::File);
+        self.set_setting(&mut editor, name, &percent.to_string());
+    }
+
+    /// The list of a choice setting's values, `current` selected.
+    fn choice_picker(name: &str, choices: &[&str], current: &str) -> Picker {
+        if name == SETTINGS_BG {
+            return background_picker(current);
+        }
+        let items = choices.iter().map(|c| PickItem::plain(*c)).collect();
+        Picker::new("choose a value", items, false, "No such value").with_value(current)
+    }
+
     /// Puts every setting back to its default, after confirmation.
     fn reset_settings(&mut self, editor: &mut SettingsEditor) {
         editor.reset(&self.reset_text(editor.scope));
@@ -95,12 +122,12 @@ impl App {
         };
         let families = fonts::monospace_families().into_iter().map(PickItem::plain);
         let items = std::iter::once(default).chain(families).collect();
-        let label = if name == INFO_FONT {
-            "Info font:"
+        let hint = if name == INFO_FONT {
+            "choose the info font"
         } else {
-            "Font:"
+            "choose the font"
         };
-        Picker::new(label, items, false, "No matching fonts").with_value(current)
+        Picker::new(hint, items, false, "No matching fonts").with_value(current)
     }
 
     /// A key press in the settings editor.
@@ -112,8 +139,12 @@ impl App {
             match self.picker_key(&mut picker, event) {
                 PickerKey::Stay => editor.picker = Some((name, picker)),
                 PickerKey::Close => {}
-                PickerKey::Chosen(font) => {
-                    self.set_setting(&mut editor, name, &font.into_text());
+                PickerKey::Chosen(choice) => {
+                    let value = choice.into_text();
+                    // A typed background must be a texture or a color.
+                    if name != SETTINGS_BG || Wallpaper::parse(&value).is_some() {
+                        self.set_setting(&mut editor, name, &value);
+                    }
                 }
             }
             true
@@ -234,10 +265,19 @@ impl App {
                     editor.picker = Some((name, self.font_picker(name, &current)));
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
-                SettingsHit::Toggle(name) => {
-                    let on = editor.value(name).trim() == "true";
-                    self.set_setting(&mut editor, name, if on { "false" } else { "true" });
-                }
+                SettingsHit::Toggle(name) => match kind_of(name) {
+                    // A choice opens the list of its values.
+                    Some(Kind::Choice(choices)) => {
+                        let picker = Self::choice_picker(name, choices, &editor.value(name));
+                        editor.picker = Some((name, picker));
+                    }
+                    kind => {
+                        let next = kind.and_then(|kind| kind.next(&editor.value(name)));
+                        if let Some(next) = next {
+                            self.set_setting(&mut editor, name, &next);
+                        }
+                    }
+                },
                 SettingsHit::Reset => {
                     let lines = vec!["Reset all settings to their defaults?".to_owned()];
                     editor.confirm = Some(Confirm::new(lines, "Reset"));
@@ -333,4 +373,36 @@ impl App {
             _ => CursorIcon::Pointer,
         }
     }
+}
+
+/// The list of map backgrounds, `current` selected: the textures and the
+/// plainest colors, or any color typed by name or code.
+/// The background picker for inside a group, whose `current` one is
+/// its own or, empty, the map's.
+pub(super) fn group_background_picker(current: &str) -> Picker {
+    let same = PickItem {
+        label: GROUP_SAME_AS_MAP.to_owned(),
+        value: String::new(),
+    };
+    let items = std::iter::once(same)
+        .chain(Wallpaper::NAMES.iter().map(|n| PickItem::plain(*n)))
+        .collect();
+    let hint = "choose the group's background, or type a color's name or #rrggbb";
+    Picker::new(hint, items, true, "")
+        .with_new_text("Enter uses")
+        .with_value(current)
+}
+
+/// The group background picker's entry for the map's own background.
+pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
+
+pub(super) fn background_picker(current: &str) -> Picker {
+    let items = Wallpaper::NAMES
+        .iter()
+        .map(|n| PickItem::plain(*n))
+        .collect();
+    let hint = "choose a background, or type a color's name or #rrggbb";
+    Picker::new(hint, items, true, "")
+        .with_new_text("Enter uses")
+        .with_value(current)
 }

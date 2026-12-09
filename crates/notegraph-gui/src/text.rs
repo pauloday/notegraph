@@ -9,8 +9,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use ab_glyph::{point, Font, FontVec, OutlinedGlyph, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontArc, FontRef, OutlinedGlyph, PxScale, ScaleFont};
+use memmap2::Mmap;
 
 use crate::fonts::{FontFile, LcdFilter, RenderOptions, Subpixel};
 
@@ -62,9 +66,33 @@ impl fmt::Display for FontError {
 
 impl std::error::Error for FontError {}
 
+/// The bytes of the font file at `path`, mapped into memory rather than
+/// read: only the parts used (the tables, the outlines of the glyphs
+/// drawn) are paged in, as clean pages shared with every other program
+/// using the font, instead of a private copy of the whole file. Each
+/// file is mapped once and kept for the life of the process, however
+/// many faces and sizes use it.
+fn mapped_font(path: &Path) -> Result<&'static [u8], FontError> {
+    static MAPPED: Mutex<Vec<(PathBuf, &'static [u8])>> = Mutex::new(Vec::new());
+    let mut mapped = MAPPED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, data)) = mapped.iter().find(|(p, _)| p == path) {
+        return Ok(data);
+    }
+    let file = File::open(path).map_err(FontError::Read)?;
+    // SAFETY: the mapping is read-only. Font files are not rewritten in
+    // place while installed (package managers replace them by renaming,
+    // which leaves this mapping on the old file); if one were truncated
+    // underneath us, reading past its end would fault.
+    let map = unsafe { Mmap::map(&file) }.map_err(FontError::Read)?;
+    let data: &'static [u8] = Box::leak(Box::new(map));
+    mapped.push((path.to_owned(), data));
+    Ok(data)
+}
+
 /// One font at one pixel size, with a cache of rasterized glyphs.
 pub struct FontFace {
-    font: FontVec,
+    /// The font's data, shared by its copies at other sizes.
+    font: FontArc,
     px: f32,
     options: RenderOptions,
     /// The scale glyphs are rasterized at: `px`, stretched vertically by
@@ -77,17 +105,10 @@ pub struct FontFace {
 
 impl FontFace {
     pub fn load(file: &FontFile, px: f32, options: RenderOptions) -> Result<Self, FontError> {
-        let data = std::fs::read(&file.path).map_err(FontError::Read)?;
-        Self::from_bytes(data, file.index, px, options)
-    }
-
-    pub fn from_bytes(
-        data: Vec<u8>,
-        index: u32,
-        px: f32,
-        options: RenderOptions,
-    ) -> Result<Self, FontError> {
-        let font = FontVec::try_from_vec_and_index(data, index).map_err(|_| FontError::Parse)?;
+        let data = mapped_font(&file.path)?;
+        let font =
+            FontRef::try_from_slice_and_index(data, file.index).map_err(|_| FontError::Parse)?;
+        let font = FontArc::new(font);
         let raster = raster_scale(&font, px, options);
         Ok(Self {
             font,
@@ -99,6 +120,18 @@ impl FontFace {
         })
     }
 
+    /// This face at `px`, sharing its font data, with no glyphs cached.
+    pub fn at_size(&self, px: f32) -> Self {
+        Self {
+            font: self.font.clone(),
+            px,
+            options: self.options,
+            raster: raster_scale(&self.font, px, self.options),
+            slant: self.slant,
+            glyphs: HashMap::new(),
+        }
+    }
+
     /// This face with its glyphs slanted like italics.
     pub fn slanted(mut self) -> Self {
         self.slant = true;
@@ -107,6 +140,11 @@ impl FontFace {
     }
 
     /// Changes the pixel size, dropping cached glyphs.
+    /// The text size, in pixels.
+    pub fn px(&self) -> f32 {
+        self.px
+    }
+
     pub fn set_size(&mut self, px: f32) {
         if self.px != px {
             self.px = px;
@@ -153,7 +191,7 @@ impl FontFace {
 /// The scale to rasterize at for `px`: with hinting, the height is
 /// stretched slightly so the x-height is a whole number of pixels, and
 /// with subpixel rendering the width is tripled.
-fn raster_scale(font: &FontVec, px: f32, options: RenderOptions) -> PxScale {
+fn raster_scale(font: &FontArc, px: f32, options: RenderOptions) -> PxScale {
     let PxScale { x, mut y } = em_scale(font, px);
     if options.hinting {
         if let Some(x_height) = x_height(font, px).filter(|&h| h >= 1.0) {
@@ -173,24 +211,24 @@ fn raster_scale(font: &FontVec, px: f32, options: RenderOptions) -> PxScale {
 /// The ab_glyph scale for an em size of `px` pixels. Font sizes everywhere
 /// else (FreeType, KDE, CSS) give the em size; ab_glyph's scale is the
 /// height from descent to ascent, which is usually larger.
-fn em_scale(font: &FontVec, px: f32) -> PxScale {
+fn em_scale(font: &FontArc, px: f32) -> PxScale {
     let em = font.units_per_em().unwrap_or(1000.0);
     PxScale::from(px * font.height_unscaled() / em)
 }
 
 /// Height of a lowercase `x` in pixels at em size `px`.
-fn x_height(font: &FontVec, px: f32) -> Option<f32> {
+fn x_height(font: &FontArc, px: f32) -> Option<f32> {
     x_height_at(font, em_scale(font, px))
 }
 
 /// Height of a lowercase `x` in pixels when drawn at `scale`.
-fn x_height_at(font: &FontVec, scale: PxScale) -> Option<f32> {
+fn x_height_at(font: &FontArc, scale: PxScale) -> Option<f32> {
     let outline = font.outline(font.glyph_id('x'))?;
     let units = outline.bounds.max.y.abs().max(outline.bounds.min.y.abs());
     Some(units * font.as_scaled(scale).v_scale_factor())
 }
 
-fn rasterize(font: &FontVec, px: f32, raster: PxScale, options: RenderOptions, ch: char) -> Glyph {
+fn rasterize(font: &FontArc, px: f32, raster: PxScale, options: RenderOptions, ch: char) -> Glyph {
     let id = font.glyph_id(ch);
     let advance = font
         .as_scaled(em_scale(font, px))
@@ -349,6 +387,17 @@ mod tests {
 
     fn plain() -> FontFace {
         face(RenderOptions::default())
+    }
+
+    #[test]
+    fn a_font_file_is_mapped_once_for_every_face_using_it() {
+        let files = locate("").expect("a monospace font must be installed");
+        let first = mapped_font(&files.regular.path).unwrap();
+        let again = mapped_font(&files.regular.path).unwrap();
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(first, std::fs::read(&files.regular.path).unwrap());
+        let missing = Path::new("/nonexistent/font.ttf");
+        assert!(matches!(mapped_font(missing), Err(FontError::Read(_))));
     }
 
     #[test]

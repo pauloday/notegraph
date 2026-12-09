@@ -1,0 +1,273 @@
+//! The help page: what the mouse and keys do, over the window until a
+//! click or a key closes it.
+
+use notegraph_core::Theme;
+
+use crate::canvas::Canvas;
+use crate::keymap::{COMMAND_KEYS, MENU_KEYS};
+use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
+
+/// Space around the text, in pixels before scaling.
+const PAD: f32 = 16.0;
+/// The widest the page gets, in columns.
+const MAX_COLUMNS: usize = 76;
+
+/// The help page's sections: a heading, then lines of keys or gestures
+/// and what they do. The command keys come from `keymap::COMMAND_KEYS`.
+const SECTIONS: &[(&str, &[&str])] = &[
+    (
+        "Mouse:",
+        &[
+            "Right-click: the menu for what is under the pointer; type in it to find any command.",
+            "Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it.",
+            "Double-click a note anywhere to open it in the main panel or map.",
+            "Middle-drag in the editor to pan the map from where the note is.",
+        ],
+    ),
+    (
+        "Menus:",
+        &[
+            "Type to find a command, Up/Down or Ctrl+J/K and Left/Right to choose, Enter to run, Esc to clear or close.",
+        ],
+    ),
+    (
+        "Editor keys:",
+        &[
+            "Ctrl+H / Ctrl+L: the main panel / the right panel's sections.",
+            "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
+            "Ctrl+C X V A S: copy, cut, paste, select all, save.",
+            "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
+            "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task.",
+            "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
+            "File notes (+File): edit a file that already exists; input file: picks it.",
+        ],
+    ),
+    (
+        "Vim keys (vim: true in Settings; the cursor is a block, a bar inserting, a highlight selecting):",
+        &[
+            "h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).",
+            "i a I A o O: insert; Esc back to normal.",
+            "x X, D C s, r, p P, u Ctrl+R: delete, change, replace, put, undo, redo.",
+            "d c y + motion, or dd cc yy: on whole paragraphs (3dd).",
+            "v + motion, then y d c: select, copy, delete or change.",
+            "/text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.",
+        ],
+    ),
+    (
+        "Map:",
+        &[
+            "Drag to pan, wheel to zoom; below 50% the overview, where dragging a note moves it on the grid.",
+            "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
+            "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
+        ],
+    ),
+    (
+        "Map vim keys:",
+        &[
+            "h j k l: select the note that way; H J K L pan; w b, gg G: next / previous, first / last note.",
+            "] [: round the notes linked to the selected one; zz centre; + - zoom; zo overview or full size.",
+            "/text ?text, n N: find a note by title as you type, and again.",
+            "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note beside it.",
+            "m then h j k l: move the note on the grid (Enter when done); gp pin; dd delete; : palette.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
+        ],
+    ),
+];
+
+/// The help page's text: lines not indented are headings.
+pub fn text() -> String {
+    let mut lines = vec!["Keys anywhere:".to_owned()];
+    for command in COMMAND_KEYS {
+        lines.push(format!("  {}: {}.", command.key, command.does));
+    }
+    lines.push(format!(
+        "  {MENU_KEYS}: the menu for the cursor's place or the selected note."
+    ));
+    for (heading, items) in SECTIONS {
+        lines.push((*heading).to_owned());
+        lines.extend(items.iter().map(|item| format!("  {item}")));
+    }
+    lines.join("\n")
+}
+
+/// The help text's rows wrapped at `columns`, each with whether it is a
+/// heading. A wrapped line's further rows hang under its text.
+pub fn wrapped(columns: usize) -> Vec<(bool, String)> {
+    let columns = columns.max(8);
+    let mut rows = Vec::new();
+    for line in text().lines() {
+        let heading = !line.starts_with(' ');
+        if line.chars().count() <= columns {
+            rows.push((heading, line.to_owned()));
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let hang = " ".repeat(indent + 2);
+        let mut row = " ".repeat(indent);
+        let mut empty = true;
+        for word in line.split_whitespace() {
+            let fits = row.chars().count() + 1 + word.chars().count() <= columns;
+            if !empty && !fits {
+                rows.push((heading, std::mem::replace(&mut row, hang.clone())));
+                empty = true;
+            }
+            if !empty {
+                row.push(' ');
+            }
+            row.push_str(word);
+            empty = false;
+        }
+        rows.push((heading, row));
+    }
+    rows
+}
+
+/// The help page, scrolled `scroll` lines down.
+#[derive(Debug, Clone, Default)]
+pub struct Help {
+    scroll: usize,
+}
+
+impl Help {
+    /// The rows shown in a page as wide as the window allows.
+    fn rows(width: f32, m: &Metrics) -> Vec<(bool, String)> {
+        let fit = ((width - 2.0 * m.px(PAD)) / m.advance()).max(1.0) as usize;
+        wrapped(fit.min(MAX_COLUMNS))
+    }
+
+    /// The page's box in a `width`×`height` window: centred, as large as
+    /// the text or the window allows.
+    pub fn frame(&self, width: f32, height: f32, m: &Metrics) -> Rect {
+        let pad = m.px(PAD);
+        let rows = Self::rows(width, m);
+        let columns = rows
+            .iter()
+            .map(|(_, r)| r.chars().count())
+            .max()
+            .unwrap_or(0);
+        let w = (columns as f32 * m.advance() + 2.0 * pad).min(width);
+        let h = (rows.len() as f32 * m.line_height() + 2.0 * pad).min(height);
+        Rect {
+            x: ((width - w) / 2.0).round(),
+            y: ((height - h) / 2.0).round(),
+            w,
+            h,
+        }
+    }
+
+    /// Scrolls by `lines` (negative up), within the page as shown in a
+    /// `width`×`height` window.
+    pub fn scroll(&mut self, lines: isize, (width, height): (f32, f32), m: &Metrics) {
+        let frame = self.frame(width, height, m);
+        let shown = ((frame.h - 2.0 * m.px(PAD)) / m.line_height()).max(1.0) as usize;
+        let most = Self::rows(width, m).len().saturating_sub(shown);
+        self.scroll = self.scroll.saturating_add_signed(lines).min(most);
+    }
+
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        theme: &Theme,
+        (width, height): (f32, f32),
+    ) {
+        let r = self.frame(width, height, m);
+        r.fill(canvas, theme.background.0);
+        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        let pad = m.px(PAD);
+        let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
+        let inner = Rect {
+            x: r.x + pad,
+            y: r.y + pad,
+            w: r.w - 2.0 * pad,
+            h: r.h - 2.0 * pad,
+        };
+        inner.clip(canvas);
+        for (i, (heading, line)) in Self::rows(width, m)
+            .into_iter()
+            .skip(self.scroll)
+            .enumerate()
+        {
+            let top = inner.y + i as f32 * m.line_height();
+            if top > inner.bottom() {
+                break;
+            }
+            let (font, color) = if heading {
+                (fonts.title(), theme.info.0)
+            } else {
+                (&mut fonts.regular, theme.text.0)
+            };
+            draw_chars(canvas, font, m, &truncate(&line, max), inner.x, top, color);
+        }
+        canvas.reset_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_fits_its_text_or_the_window_and_scrolls_within_it() {
+        let m = crate::view::test_metrics();
+        let help = Help::default();
+        let big = help.frame(2000.0, 2000.0, &m);
+        let rows = wrapped(MAX_COLUMNS).len() as f32;
+        assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
+        assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
+        let small = help.frame(300.0, 200.0, &m);
+        assert!(small.w <= 300.0 && small.h <= 200.0);
+        assert!(small.x < m.advance() && small.y == 0.0, "wrapped to fit");
+        let mut help = Help::default();
+        help.scroll(1000, (300.0, 200.0), &m);
+        let shown = ((200.0 - 2.0 * m.px(PAD)) / m.line_height()) as usize;
+        let rows = Help::rows(300.0, &m).len();
+        assert_eq!(help.scroll, rows - shown, "stops at the end");
+        help.scroll(-1000, (300.0, 200.0), &m);
+        assert_eq!(help.scroll, 0);
+    }
+
+    #[test]
+    fn the_text_wraps_to_a_narrow_panel_keeping_its_headings() {
+        let rows = wrapped(30);
+        assert!(
+            rows.iter().all(|(_, r)| r.chars().count() <= 30),
+            "{rows:?}"
+        );
+        assert!(rows.len() > text().lines().count());
+        assert_eq!(rows[0], (true, "Keys anywhere:".to_owned()));
+        assert!(rows[1].1.starts_with("  F1"));
+        let long = rows
+            .iter()
+            .position(|(_, r)| r.starts_with("  Ctrl+Shift+P"))
+            .unwrap();
+        assert!(rows[long + 1].1.starts_with("    "), "hangs under its text");
+        assert!(wrapped(MAX_COLUMNS)
+            .iter()
+            .all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
+        let words = |text: String| {
+            text.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<_> = rows.into_iter().flat_map(|(_, r)| words(r)).collect();
+        assert_eq!(all, words(text()), "no word lost");
+        assert_eq!(wrapped(400).len(), text().lines().count());
+    }
+
+    #[test]
+    fn the_page_lists_every_command_key_and_the_menu_keys() {
+        let page = text();
+        for command in COMMAND_KEYS {
+            assert!(page.contains(&format!("{}: {}", command.key, command.does)));
+        }
+        assert!(page.contains(MENU_KEYS));
+        for (_, key) in crate::keymap::EDIT_KEYS.iter().take(3) {
+            let letter = key.trim_start_matches("Ctrl+");
+            assert!(page.contains(letter), "{key}");
+        }
+    }
+}

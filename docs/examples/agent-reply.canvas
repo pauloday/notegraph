@@ -1,0 +1,44 @@
+{
+  "nodes": [
+    {"id": "g-plan", "type": "group", "x": 580, "y": 760, "width": 1160, "height": 1560,
+     "label": "Renovation plan", "color": "5"},
+    {"id": "kitchen", "type": "text", "x": 0, "y": 0, "title": "Kitchen renovation",
+     "text": "Budget is about $15k.\nWant more counter space.\n\nNot sure about flooring."},
+    {"id": "reply-1", "type": "text", "x": 0, "y": 400, "title": "Reply: a plan for the kitchen",
+     "text": "A four-step plan from your notes. Step 3 waits on one choice from you.\nThe plan\nTile or vinyl for the floor?"},
+    {"id": "floor-q", "type": "text", "x": 640, "y": 0, "title": "Flooring: tile or vinyl?", "color": "3",
+     "text": "Tile lasts longer and suits a wet kitchen, but costs about twice as much fitted.\nVinyl is cheaper and warmer underfoot; good sheet vinyl lasts 15-20 years."},
+    {"id": "open-q", "type": "text", "x": 640, "y": 400, "title": "Open questions", "text": ""},
+    {"id": "plan", "type": "text", "x": 640, "y": 800, "title": "Renovation plan",
+     "text": "Four steps, in order. Each links to its own note, and each step links to the next.\n1. Measure and sketch the layout\n2. Get three quotes\n3. Choose the flooring\n4. Book the work"},
+    {"id": "step-1", "type": "text", "x": 1280, "y": 800, "title": "Measure and sketch the layout",
+     "text": "Mark where a longer counter or an island could go: the counter space you asked for decides the layout."},
+    {"id": "step-2", "type": "text", "x": 1280, "y": 1200, "title": "Get three quotes",
+     "text": "Send each contractor the sketch and ask for an itemised quote within the budget."},
+    {"id": "step-3", "type": "text", "x": 1280, "y": 1600, "title": "Choose the flooring",
+     "text": "Waits on the flooring question."},
+    {"id": "step-4", "type": "text", "x": 1280, "y": 2000, "title": "Book the work",
+     "text": "Book the contractor whose quote fits, flooring included."}
+  ],
+  "edges": [
+    {"id": "e1", "fromNode": "reply-1", "fromParagraph": 1, "toNode": "plan"},
+    {"id": "e2", "fromNode": "reply-1", "fromParagraph": 2, "toNode": "floor-q"},
+    {"id": "e3", "fromNode": "floor-q", "toNode": "kitchen", "toParagraph": 3, "label": "expands"},
+    {"id": "e4", "fromNode": "floor-q", "toNode": "open-q"},
+    {"id": "e5", "fromNode": "plan", "fromParagraph": 1, "toNode": "step-1"},
+    {"id": "e6", "fromNode": "plan", "fromParagraph": 2, "toNode": "step-2"},
+    {"id": "e7", "fromNode": "plan", "fromParagraph": 3, "toNode": "step-3"},
+    {"id": "e8", "fromNode": "plan", "fromParagraph": 4, "toNode": "step-4"},
+    {"id": "e9", "fromNode": "step-1", "toNode": "step-2", "label": "then"},
+    {"id": "e10", "fromNode": "step-2", "toNode": "step-3", "label": "then"},
+    {"id": "e11", "fromNode": "step-3", "toNode": "step-4", "label": "then"},
+    {"id": "e12", "fromNode": "step-1", "fromParagraph": 0, "toNode": "kitchen", "toParagraph": 1, "label": "for"},
+    {"id": "e13", "fromNode": "step-2", "fromParagraph": 0, "toNode": "kitchen", "toParagraph": 0, "label": "within"},
+    {"id": "e14", "fromNode": "step-3", "fromParagraph": 0, "toNode": "floor-q", "label": "blocked by"}
+  ],
+  "notegraph": {
+    "open": ["reply-1", "kitchen"],
+    "edited": ["reply-1", "kitchen"],
+    "grid": {"width": 640, "height": 400}
+  }
+}

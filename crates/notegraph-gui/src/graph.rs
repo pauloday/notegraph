@@ -1,0 +1,2302 @@
+//! The canvas view (experimental, "Map" in the menu): every note drawn
+//! at its place on the 2D canvas, with its links as curves between them.
+//!
+//! Notes are placed by the core's tree layout, the same arrangement the
+//! file is saved with, one canvas unit to a logical pixel at full size.
+//! Zooming out shrinks notes and their text with the canvas, every note
+//! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
+//! is an overview, the one change of size: every note alike, showing its
+//! title alone as large as fits, the text shrinking with the canvas down
+//! to [`MIN_FONT_SIZE`]. In the overview
+//! notes are moved by dragging them, on the grid shown while they are.
+//! The view zooms with the wheel and pans by dragging; Esc leaves it.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use notegraph_core::grid::{self, table_layout, Cell};
+use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::map_keys::Dir;
+use notegraph_core::session;
+use notegraph_core::settings::Wallpaper;
+use notegraph_core::wrap::wrap;
+use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
+
+use crate::backdrop::Backdrop;
+use crate::canvas::{Canvas, Rgb};
+use crate::editor::{Face, TextArea, TextLayout};
+use crate::view::{
+    border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
+    overview_title_layout, page_layout, paragraph_link_color, Fonts, Metrics, Rect, Scene,
+    Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
+};
+use crate::wallpaper::{self, hash};
+
+/// Space between a label's frame and its text, in logical pixels.
+const MAP_LABEL_PAD: f32 = 8.0;
+
+/// The least room kept between a label and any note, in logical pixels.
+const LABEL_CLEARANCE: f32 = 16.0;
+
+/// The fewest columns a label wraps to, however little room its link
+/// leaves.
+const LABEL_MIN_COLUMNS: usize = 8;
+
+/// Width of a tall note's scrollbar track, inside its frame, in logical
+/// pixels.
+const NOTE_SCROLLBAR: f32 = 14.0;
+/// How near the window's edges, in logical pixels, the cursor of a note
+/// typed into on the map may come before the canvas pans.
+const AUTOPAN_MARGIN: f32 = 48.0;
+
+/// How many half-label steps up and down a label is tried at to find a
+/// place clear of notes.
+const LABEL_TRIES: usize = 24;
+
+/// The narrowest a note is at full size, in canvas units, whatever its
+/// width setting and the window's.
+const MIN_NODE_WIDTH: i64 = 120;
+
+/// Space between a note's frame and its text, in logical pixels.
+const NODE_PAD: f32 = 12.0;
+
+/// How much of a note, across and down, panning keeps in the window...
+const MIN_VISIBLE: f32 = 0.1;
+
+/// ...and at least this much of it, in logical pixels.
+const MIN_VISIBLE_PX: f32 = 60.0;
+
+/// The zoom below which the map is the overview: notes keep all their
+/// text, shrinking with the canvas, down to here, where it is too small
+/// to read well.
+pub const OVERVIEW_ZOOM: f32 = 0.5;
+
+/// How much larger than with the canvas the overview draws its text.
+const OVERVIEW_EMPHASIS: f32 = 1.25;
+
+/// Rows of a note's body the overview shows, under its title.
+const OVERVIEW_ROWS: usize = 3;
+
+/// The smallest text the canvas view zooms out to, in logical pixels.
+const MIN_FONT_SIZE: f32 = 4.0;
+
+/// Side of the square cell each stipple dot sits in, in logical pixels.
+const STIPPLE_CELL: f32 = 4.0;
+
+/// The share of cells a line layer marks, against a dot layer as dense:
+/// a line is about two and a half dots' worth of pixels.
+const LINE_INK: f32 = 0.4;
+
+/// The same for a circle layer: a ring is about seven dots' worth.
+const CIRCLE_INK: f32 = 0.15;
+
+/// The longest stipple line and widest stipple circle, in logical pixels.
+const STIPPLE_MARK_MAX: f32 = 20.0;
+
+/// The share of grid cells a middling stipple layer puts a dot in.
+const STIPPLE_BASE_DENSITY: f32 = 0.5;
+
+/// Side of a stipple dot's pixels, in logical pixels.
+const STIPPLE_DOT: f32 = 1.0;
+
+/// How far an edge leaves its note straight out, at least, in logical
+/// pixels.
+const EDGE_REACH: f32 = 40.0;
+
+/// How much of themselves notes show, from full size outward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// All their text, shrinking with the canvas.
+    Full,
+    /// Titles alone, as large as fit, in notes all alike, on the grid
+    /// notes are moved on.
+    Overview,
+}
+
+/// A note as the canvas view draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub page: NodeId,
+    /// The note's frame on screen.
+    pub rect: Rect,
+    /// The text shown in it, laid out from the frame's top left corner
+    /// plus the padding, and `top` lower.
+    pub text: TextLayout,
+    /// How far below the padding the text starts: in the overview, half
+    /// the room it leaves, so it is centred; above it, as far up as the
+    /// note is scrolled (negative).
+    pub top: f32,
+    /// How far the note can scroll, on screen: how much taller its text
+    /// is than its frame shows. 0 for a note shown whole.
+    pub range: f32,
+}
+
+impl Node {
+    /// The screen height of the text's top.
+    pub fn text_top(&self, m: &Metrics) -> f32 {
+        self.rect.y + m.px(NODE_PAD) + self.top
+    }
+}
+
+/// A link drawn between two notes: a curve leaving each end sideways.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    pub link: LinkId,
+    /// The curve's control points, from one end to the other.
+    pub points: [(f32, f32); 4],
+    pub label: String,
+    /// Whether it touches the main note.
+    pub primary: bool,
+    /// The notes at its two ends.
+    pub pages: [NodeId; 2],
+}
+
+impl Edge {
+    /// Whether one of its ends is note `page`.
+    pub fn touches(&self, page: &NodeId) -> bool {
+        self.pages.contains(page)
+    }
+
+    /// The point `t` (0 to 1) along the curve.
+    pub fn at(&self, t: f32) -> (f32, f32) {
+        let [p0, p1, p2, p3] = self.points;
+        let u = 1.0 - t;
+        let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+        (
+            a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+            a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+        )
+    }
+}
+
+/// What is being edited in the canvas view, to draw with a cursor.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Editing<'a> {
+    /// The note selected.
+    pub note: Option<&'a NodeId>,
+    /// Whether it is typed into, with a cursor (at full size).
+    pub typing: bool,
+    /// The label typed into, drawn from its buffer.
+    pub label: Option<(LinkId, &'a TextBuffer)>,
+    /// The group whose label is typed into, and its text.
+    pub group_label: Option<(&'a NodeId, &'a TextBuffer)>,
+    /// Whether the cursor is in its blink's visible phase.
+    pub cursor: bool,
+    /// The background drawn so far, kept between frames; without it the
+    /// background is drawn afresh.
+    pub backdrop: Option<&'a RefCell<MapBackdrop>>,
+    /// How far the note being moved has been dragged, on screen: it is
+    /// drawn there, over the others.
+    pub moving: Option<(f32, f32)>,
+    /// While a group is being drawn in the overview: the snap grid is
+    /// shown, the cells the rectangle dragged so far (on screen) touches
+    /// highlighted.
+    pub grouping: Option<Option<Rect>>,
+}
+
+/// What decides how the map's background looks, apart from where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackdropKey {
+    wallpaper: Wallpaper,
+    theme: Theme,
+    /// Physical pixels per logical pixel.
+    scale: f32,
+    shift: (i64, i64),
+}
+
+/// The map's background tiles, kept between frames, and those of the
+/// backgrounds groups have of their own.
+#[derive(Debug, Default)]
+pub struct MapBackdrop {
+    map: Backdrop<BackdropKey>,
+    /// One per background shown inside a group, dropped when none is.
+    groups: Vec<Backdrop<BackdropKey>>,
+}
+
+/// What a click in the canvas view lands on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MapHit {
+    /// A link's label box, at this column of its text.
+    Label(LinkId, usize),
+    /// A note, at this place in its text.
+    Note(NodeId, Cursor),
+    Nothing,
+}
+
+/// Where the canvas view is looking.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphView {
+    /// Screen position of the canvas origin, in physical pixels.
+    pub origin: (f32, f32),
+    /// Canvas scale: 1 is full size, showing whole notes.
+    pub zoom: f32,
+    /// Picks the background's pattern, new each time the map opens.
+    pub seed: u64,
+    /// How far each scrolled note is scrolled, in canvas units.
+    pub scroll: HashMap<NodeId, f32>,
+}
+
+impl GraphView {
+    /// A full-size view centred on the main note (or the first one).
+    pub fn new(scene: &Scene) -> Self {
+        let mut view = Self {
+            origin: (0.0, 0.0),
+            zoom: 1.0,
+            seed: fresh_seed(),
+            scroll: HashMap::new(),
+        };
+        match scene.primary().map(|p| p.id().clone()) {
+            Some(primary) => view.centre_on(scene, &primary),
+            None => {
+                if let Some(first) = scene.document.pages().first() {
+                    view.centre_on(scene, &first.id().clone());
+                }
+            }
+        }
+        view
+    }
+
+    /// The background's pattern is offset by this many cells, so each
+    /// seed shows another stretch of it.
+    fn pattern_shift(&self) -> (i64, i64) {
+        let spread = |bits: u64| (bits & 0xff_ffff) as i64 - 0x80_0000;
+        (spread(self.seed), spread(self.seed >> 32))
+    }
+
+    /// Pans so `page`'s note is in the middle of the window; its top stays
+    /// in view when it is taller than the window.
+    pub fn centre_on(&mut self, scene: &Scene, page: &NodeId) {
+        let Some(rect) = self
+            .nodes(scene)
+            .into_iter()
+            .find(|n| n.page == *page)
+            .map(|n| n.rect)
+        else {
+            return;
+        };
+        let dx = (scene.width - rect.w) / 2.0 - rect.x;
+        let top = (scene.height - rect.h) / 2.0;
+        let dy = top.max(scene.metrics.px(PADDING)) - rect.y;
+        self.pan(scene, dx, dy);
+    }
+
+    /// Moves the canvas by (`dx`, `dy`) physical pixels, as far as the
+    /// notes stay in frame.
+    pub fn pan(&mut self, scene: &Scene, dx: f32, dy: f32) {
+        self.origin = (self.origin.0 + dx, self.origin.1 + dy);
+        self.keep_in_frame(scene);
+    }
+
+    /// Moves the canvas the least needed to keep a note in frame: at
+    /// least [`MIN_VISIBLE`] of some note's width and of its height, and
+    /// no less than [`MIN_VISIBLE_PX`] of either, stays inside the window.
+    pub fn keep_in_frame(&mut self, scene: &Scene) {
+        let nodes = self.nodes(scene);
+        // For each note, the moves that would show enough of it; the
+        // nearest such move to staying put wins.
+        let least = scene.metrics.px(MIN_VISIBLE_PX);
+        let range = |start: f32, size: f32, window: f32| {
+            let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
+            (min - start - size, window - min - start)
+        };
+        // Pinned notes stay put whatever the canvas does.
+        let best = nodes
+            .iter()
+            .filter(|n| scene.pinned_at(&n.page).is_none())
+            .map(|n| {
+                let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
+                let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
+                (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
+            })
+            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+        if let Some((dx, dy)) = best {
+            self.origin.0 += dx;
+            self.origin.1 += dy;
+        }
+        // Whole pixels, so notes land exactly where they were kept.
+        self.origin = (self.origin.0.round(), self.origin.1.round());
+    }
+
+    /// Keeps `note`'s cursor in sight while it is typed into: scrolls
+    /// the note, if it is taller than it shows, the least needed to keep
+    /// the cursor's row in it; then pans the canvas the least needed to
+    /// keep that row [`AUTOPAN_MARGIN`] clear of the window's edges.
+    pub fn follow_cursor(&mut self, scene: &Scene, note: &NodeId) {
+        if self.reflowed() {
+            return;
+        }
+        let m = self.text_metrics(scene);
+        let Some(page) = scene.document.page(note) else {
+            return;
+        };
+        let cursor = page.cursor();
+        let row = |view: &Self| {
+            let node = view.nodes(scene).into_iter().find(|n| &n.page == note)?;
+            let (top, column) = node.text.cursor_position(cursor, &m);
+            let line = node.text.lines[cursor.line].metrics(&m);
+            Some((node, top, column, line.line_height(), line.advance()))
+        };
+        let Some((node, top, _, height, _)) = row(self) else {
+            return;
+        };
+        if node.range > 0.0 {
+            let pad = m.px(NODE_PAD);
+            let scroll = -node.top;
+            let view = node.rect.h - 2.0 * pad;
+            if top < scroll {
+                self.scroll_note_to(scene, &node, top);
+            } else if top + height > scroll + view {
+                self.scroll_note_to(scene, &node, top + height - view);
+            }
+        }
+        let Some((node, top, column, height, advance)) = row(self) else {
+            return;
+        };
+        if scene.pinned_at(note).is_some() {
+            // Panning would not move it.
+            return;
+        }
+        let y = node.text_top(&m) + top;
+        let x = node.rect.x + m.px(NODE_PAD) + column as f32 * advance;
+        let margin = scene.metrics.px(AUTOPAN_MARGIN);
+        let pan = |at: f32, size: f32, window: f32| {
+            let (low, high) = (margin, window - margin);
+            if high - low < size {
+                0.0
+            } else if at < low {
+                low - at
+            } else if at + size > high {
+                high - at - size
+            } else {
+                0.0
+            }
+        };
+        self.origin.0 += pan(x, advance, scene.width);
+        self.origin.1 += pan(y, height, scene.height);
+    }
+
+    /// Pans the least needed to bring `page`'s note into the window,
+    /// [`AUTOPAN_MARGIN`] clear of its edges where it fits; a note taller
+    /// or wider than that keeps its top or left side in view.
+    pub fn reveal(&mut self, scene: &Scene, page: &NodeId) {
+        let Some(rect) = self
+            .nodes(scene)
+            .into_iter()
+            .find(|n| n.page == *page)
+            .map(|n| n.rect)
+        else {
+            return;
+        };
+        let margin = scene.metrics.px(AUTOPAN_MARGIN);
+        let pan = |at: f32, size: f32, window: f32| {
+            let (low, high) = (margin, window - margin);
+            if at < low || high - low < size {
+                low - at
+            } else if at + size > high {
+                high - at - size
+            } else {
+                0.0
+            }
+        };
+        let dx = pan(rect.x, rect.w, scene.width);
+        let dy = pan(rect.y, rect.h, scene.height);
+        self.pan(scene, dx, dy);
+    }
+
+    /// The labels of groups that have one, and of `editing` (a group and
+    /// its label as typed so far, shown even empty), placed in the order
+    /// the groups are drawn, each clear of the notes and of those before
+    /// it where it can be.
+    pub fn group_tags(&self, scene: &Scene, editing: Option<(&NodeId, &str)>) -> Vec<GroupTag> {
+        let (nodes, groups) = self.layout(scene);
+        let m = scene.metrics;
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let mut taken: Vec<Rect> = nodes.iter().map(|n| n.rect).collect();
+        let mut tags = Vec::new();
+        for (id, rect) in groups {
+            let typed = editing.filter(|(g, _)| **g == id).map(|(_, t)| t);
+            let label = scene.document.group(&id).and_then(|g| g.label.as_deref());
+            let text = match (typed, label) {
+                (Some(text), _) => one_line(text),
+                (None, Some(label)) if !label.trim().is_empty() => one_line(label.trim()),
+                _ => continue,
+            };
+            // Room for the cursor after the last character.
+            let chars = text.chars().count() + usize::from(typed.is_some());
+            let size = (
+                chars as f32 * grid.advance() + 2.0 * pad,
+                grid.line_height() + 2.0 * pad,
+            );
+            let (r, edge) = place_tag(&rect, size, 2.0 * pad, &taken);
+            taken.push(r);
+            tags.push(GroupTag {
+                group: id,
+                rect: r,
+                edge,
+                text,
+            });
+        }
+        tags
+    }
+
+    /// The group whose label is at (`x`, `y`), and the column of its
+    /// text there; `editing` as for [`Self::group_tags`].
+    pub fn group_tag_at(
+        &self,
+        scene: &Scene,
+        editing: Option<(&NodeId, &str)>,
+        x: f32,
+        y: f32,
+    ) -> Option<(NodeId, usize)> {
+        let tag = self
+            .group_tags(scene, editing)
+            .into_iter()
+            .rev()
+            .find(|t| t.rect.contains(x, y))?;
+        let m = scene.metrics;
+        let from = x - tag.rect.x - m.px(MAP_LABEL_PAD);
+        let col = (from / m.info_grid().advance()).round().max(0.0) as usize;
+        Some((tag.group, col.min(tag.text.chars().count())))
+    }
+
+    /// Scrolls `note` by `dy` screen pixels, if it is taller than shown.
+    /// Whether it is.
+    pub fn scroll_note(&mut self, scene: &Scene, note: &NodeId, dy: f32) -> bool {
+        if self.reflowed() {
+            return false;
+        }
+        let Some(node) = self.nodes(scene).into_iter().find(|n| &n.page == note) else {
+            return false;
+        };
+        if node.range <= 0.0 {
+            return false;
+        }
+        self.scroll_note_to(scene, &node, -node.top + dy);
+        true
+    }
+
+    /// The scrollbar of `note`, if it is taller than it shows: a thumb
+    /// jutting from its right edge, travelling the empty strip beside it
+    /// (the track, never drawn) as the note scrolls.
+    pub fn note_scrollbar(&self, scene: &Scene, note: &NodeId) -> Option<Scrollbar> {
+        let node = self.nodes(scene).into_iter().find(|n| &n.page == note)?;
+        self.bar_of(scene, &node)
+    }
+
+    fn bar_of(&self, scene: &Scene, node: &Node) -> Option<Scrollbar> {
+        if self.reflowed() || node.range <= 0.0 {
+            return None;
+        }
+        let m = self.text_metrics(scene);
+        let width = m.px(NOTE_SCROLLBAR).max(4.0).round();
+        let track = Rect {
+            x: node.rect.right(),
+            w: width,
+            ..node.rect
+        };
+        Some(Scrollbar::new(
+            track,
+            -node.top,
+            node.range,
+            node.rect.h,
+            &m,
+        ))
+    }
+
+    /// The thumb jutting from `selected`'s right edge, if it has one.
+    fn jut(
+        &self,
+        scene: &Scene,
+        nodes: &[Node],
+        selected: Option<&NodeId>,
+    ) -> Option<(NodeId, Rect)> {
+        let node = nodes.iter().find(|n| Some(&n.page) == selected)?;
+        let bar = self.bar_of(scene, node)?;
+        Some((node.page.clone(), bar.thumb))
+    }
+
+    /// Scrolls `note` so its scrollbar's thumb has its top at screen `y`.
+    pub fn drag_note_thumb(&mut self, scene: &Scene, note: &NodeId, top: f32) {
+        let Some(node) = self.nodes(scene).into_iter().find(|n| &n.page == note) else {
+            return;
+        };
+        if let Some(bar) = self.bar_of(scene, &node) {
+            self.scroll_note_to(scene, &node, bar.scroll_for(top));
+        }
+    }
+
+    /// Sets how far `node` is scrolled to `to` screen pixels, within its
+    /// range.
+    fn scroll_note_to(&mut self, scene: &Scene, node: &Node, to: f32) {
+        let scale = unit(scene.metrics) * self.zoom;
+        let to = to.clamp(0.0, node.range);
+        self.scroll.insert(node.page.clone(), to / scale);
+    }
+
+    /// Where the view looks, to keep in the notes file: the canvas point
+    /// at the window's centre, the zoom, how far notes are scrolled, and
+    /// the selected `note`.
+    pub fn session(&self, scene: &Scene, note: Option<NodeId>) -> session::MapView {
+        let scale = unit(scene.metrics) * self.zoom;
+        // To a tenth of a unit, and the zoom to four places: what the
+        // view can show, without float noise in the file.
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let centre = |window: f32, origin: f32| tenth(((window / 2.0 - origin) / scale) as f64);
+        let mut scroll: Vec<_> = self
+            .scroll
+            .iter()
+            .map(|(id, by)| (id.clone(), *by as f64))
+            .collect();
+        scroll.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        session::MapView {
+            centre: (
+                centre(scene.width, self.origin.0),
+                centre(scene.height, self.origin.1),
+            ),
+            zoom: (self.zoom as f64 * 1e4).round() / 1e4,
+            note,
+            scroll,
+        }
+    }
+
+    /// A view looking where `saved` says, within the zoom limits, keeping
+    /// some note in frame.
+    pub fn restored(scene: &Scene, saved: &session::MapView) -> Self {
+        let mut view = Self::new(scene);
+        view.zoom = (saved.zoom as f32).clamp(min_zoom(scene), 1.0);
+        let scale = unit(scene.metrics) * view.zoom;
+        view.origin = (
+            (scene.width / 2.0 - saved.centre.0 as f32 * scale).round(),
+            (scene.height / 2.0 - saved.centre.1 as f32 * scale).round(),
+        );
+        view.scroll = saved
+            .scroll
+            .iter()
+            .filter(|(id, _)| scene.document.page(id).is_some())
+            .map(|(id, by)| (id.clone(), *by as f32))
+            .collect();
+        view.keep_in_frame(scene);
+        view
+    }
+
+    /// Scales the canvas by `factor` about the screen point `at`, within
+    /// the zoom limits.
+    pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
+        let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
+        let crossing = (zoom >= OVERVIEW_ZOOM) != (self.zoom >= OVERVIEW_ZOOM);
+        // The overview places notes differently: crossing into or out of
+        // it keeps the note nearest `at` where it was against `at`, as a
+        // share of its frame, so zooming back returns to the same place.
+        let anchor = crossing.then(|| self.anchor(scene, at)).flatten();
+        let ratio = zoom / self.zoom;
+        self.origin = (
+            at.0 - (at.0 - self.origin.0) * ratio,
+            at.1 - (at.1 - self.origin.1) * ratio,
+        );
+        self.zoom = zoom;
+        if let Some((page, fx, fy)) = anchor {
+            if let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == page) {
+                let r = node.rect;
+                self.origin.0 += at.0 - (r.x + fx * r.w);
+                self.origin.1 += at.1 - (r.y + fy * r.h);
+            }
+        }
+        self.keep_in_frame(scene);
+    }
+
+    /// The note nearest the screen point `at`.
+    pub fn nearest_to(&self, scene: &Scene, at: (f32, f32)) -> Option<NodeId> {
+        self.anchor(scene, at).map(|(page, ..)| page)
+    }
+
+    /// The note nearest the screen point `at`, and where `at` is against
+    /// its frame, as shares of its width and height.
+    fn anchor(&self, scene: &Scene, at: (f32, f32)) -> Option<(NodeId, f32, f32)> {
+        let gap = |r: &Rect| {
+            let dx = (r.x - at.0).max(at.0 - r.right()).max(0.0);
+            let dy = (r.y - at.1).max(at.1 - (r.y + r.h)).max(0.0);
+            dx.hypot(dy)
+        };
+        let node = self
+            .nodes(scene)
+            .into_iter()
+            .min_by(|a, b| gap(&a.rect).total_cmp(&gap(&b.rect)))?;
+        let r = node.rect;
+        let fx = (at.0 - r.x) / r.w.max(1.0);
+        let fy = (at.1 - r.y) / r.h.max(1.0);
+        Some((node.page, fx, fy))
+    }
+
+    /// Every note's frame on screen, as tall as the text it shows.
+    pub fn nodes(&self, scene: &Scene) -> Vec<Node> {
+        self.layout(scene).0
+    }
+
+    /// The groups' boxes on screen, in the order drawn (the last on
+    /// top), once notes keep to the grid.
+    #[cfg(test)]
+    pub fn groups(&self, scene: &Scene) -> Vec<(NodeId, Rect)> {
+        self.layout(scene).1
+    }
+
+    /// The group whose box holds (`x`, `y`), the topmost, a note in it
+    /// included; none over a pinned note, which keeps to no cell.
+    pub fn group_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
+        let (nodes, groups) = self.layout(scene);
+        let top = nodes.iter().rev().find(|n| n.rect.contains(x, y));
+        if top.is_some_and(|n| scene.pinned_at(&n.page).is_some()) {
+            return None;
+        }
+        groups
+            .into_iter()
+            .rev()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(id, _)| id)
+    }
+
+    /// The notes and the groups' boxes on screen.
+    fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
+        let scale = unit(scene.metrics) * self.zoom;
+        let m = &self.text_metrics(scene);
+        let pad = m.px(NODE_PAD);
+        let w = self.node_width(scene);
+        let columns = text_columns(w, pad, m);
+        let stage = self.stage();
+        let pages = scene.document.pages().iter();
+        // Notes are placed by their height at full size, so zooming only
+        // scales where they are; in the overview, all alike, by the
+        // overview's box, which scales with the canvas too.
+        let (mut texts, slots, tall) = if stage == Stage::Full {
+            let texts: HashMap<&NodeId, TextLayout> = pages
+                .map(|page| (page.id(), page_layout(page, columns, m)))
+                .collect();
+            let heights = texts
+                .iter()
+                .map(|(id, text)| (*id, text.height + 2.0 * pad))
+                .collect();
+            let (slots, tall) = full_heights(scene, &heights, self.zoom);
+            (texts, slots, tall)
+        } else {
+            // All alike in size, each showing its title alone, as large
+            // as fits.
+            let slots = overview_heights(scene);
+            let texts = pages
+                .map(|page| {
+                    let inner = slots[page.id()] as f32 * scale - 2.0 * pad;
+                    (page.id(), overview_title_layout(page, columns, inner, m))
+                })
+                .collect();
+            (texts, slots, HashSet::new())
+        };
+        // The overview, where notes are moved, is a grid of equal cells;
+        // once notes are arranged by hand, every zoom keeps to the grid.
+        let (places, groups) = if stage == Stage::Overview || grid::arranged(scene.document) {
+            let cells = grid::cells(scene.document);
+            let units = node_units(scene);
+            let places = table_layout(&cells, units, |id| slots[id]);
+            let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
+            (places, groups)
+        } else {
+            let places = layout_with(scene.document, node_units(scene), |page| slots[page.id()]);
+            (places, Vec::new())
+        };
+        let groups = groups
+            .into_iter()
+            .map(|(id, r)| {
+                let x = (self.origin.0 + r.x as f32 * scale).round();
+                let y = (self.origin.1 + r.y as f32 * scale).round();
+                let right = (self.origin.0 + (r.x + r.width) as f32 * scale).round();
+                let bottom = (self.origin.1 + (r.y + r.height) as f32 * scale).round();
+                let rect = Rect {
+                    x,
+                    y,
+                    w: right - x,
+                    h: bottom - y,
+                };
+                (id, rect)
+            })
+            .collect();
+        let nodes = scene
+            .document
+            .pages()
+            .iter()
+            .filter_map(|page| {
+                let place = places.get(page.id())?;
+                let text = texts.remove(page.id())?;
+                let h = text.height + 2.0 * pad;
+                let slot = (slots[page.id()] as f32 * scale).floor();
+                let (h, top, range) = match stage {
+                    // At most its slot, which is at most most of the
+                    // window; the rest scrolls.
+                    // Only a note too tall for the cap scrolls: the
+                    // canvas pans for the rest.
+                    Stage::Full if !tall.contains(page.id()) => (h, 0.0, 0.0),
+                    Stage::Full => {
+                        let shown = h.min(slot.max(1.0));
+                        let range = (h - shown).max(0.0);
+                        let scrolled = self.scroll.get(page.id()).copied().unwrap_or(0.0);
+                        let scrolled = (scrolled * scale).clamp(0.0, range).round();
+                        (shown, -scrolled, range)
+                    }
+                    // Every note alike, its text centred.
+                    Stage::Overview => (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0),
+                };
+                Some(Node {
+                    page: page.id().clone(),
+                    rect: Rect {
+                        x: (self.origin.0 + place.x as f32 * scale).round(),
+                        y: (self.origin.1 + place.y as f32 * scale).round(),
+                        w,
+                        h,
+                    },
+                    text,
+                    top,
+                    range,
+                })
+            })
+            .collect();
+        (pin_nodes(scene, nodes), groups)
+    }
+
+    /// How big text is drawn at this zoom, against its usual size, in
+    /// steps of half a pixel: with the canvas, and in the overview
+    /// [`OVERVIEW_EMPHASIS`] times that.
+    pub fn text_scale(&self, scene: &Scene) -> f32 {
+        let t = match self.stage() {
+            Stage::Full => self.zoom,
+            Stage::Overview => self.zoom * OVERVIEW_EMPHASIS,
+        };
+        if t >= 1.0 {
+            return 1.0;
+        }
+        let px = scene.metrics.font_px();
+        ((px * t * 2.0).round() / 2.0).max(0.5) / px
+    }
+
+    /// Whether the map is the overview, where notes show only some of
+    /// their text: zoomed out past [`OVERVIEW_ZOOM`].
+    pub fn reflowed(&self) -> bool {
+        self.stage() == Stage::Overview
+    }
+
+    /// How much of themselves notes show at this zoom.
+    pub fn stage(&self) -> Stage {
+        if self.zoom >= OVERVIEW_ZOOM {
+            Stage::Full
+        } else {
+            Stage::Overview
+        }
+    }
+
+    /// The width of a note frame on screen. Until the overview, a note is
+    /// as wide as its text scaled, so the text wraps as at full size.
+    fn node_width(&self, scene: &Scene) -> f32 {
+        let scale = match self.stage() {
+            Stage::Overview => self.zoom,
+            Stage::Full => self.text_scale(scene),
+        };
+        (node_units(scene) as f32 * unit(scene.metrics) * scale).ceil()
+    }
+
+    /// Metrics for the text as drawn at this zoom.
+    pub fn text_metrics(&self, scene: &Scene) -> Metrics {
+        match self.text_scale(scene) {
+            1.0 => *scene.metrics,
+            t => scene.metrics.scaled(t),
+        }
+    }
+
+    /// Covers the window in the background: a plain color, or the
+    /// stipple or texture, fixed to the canvas, from `kept`'s tiles.
+    fn draw_backdrop(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        if let Wallpaper::Solid(fill) = scene.wallpaper {
+            return canvas.clear(fill.color(scene.theme).0);
+        }
+        let mut fresh = Backdrop::default();
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let backdrop = kept.as_deref_mut().map_or(&mut fresh, |k| &mut k.map);
+        let (w, h) = canvas.size();
+        self.draw_wallpaper(
+            canvas,
+            scene,
+            scene.wallpaper,
+            backdrop,
+            (0, 0, w as i32, h as i32),
+        );
+    }
+
+    /// Fills each group's box in `rects` that has a background of its
+    /// own with it, inside its frame (`bw` thick), from `kept`'s tiles.
+    fn draw_group_backdrops(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        (rects, bw): (&[(NodeId, Rect)], f32),
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let mut spare = kept
+            .as_deref_mut()
+            .map(|k| std::mem::take(&mut k.groups))
+            .unwrap_or_default();
+        let mut used: Vec<Backdrop<BackdropKey>> = Vec::new();
+        let (width, height) = canvas.size();
+        for (id, rect) in rects {
+            let Some(group) = scene.document.group(id) else {
+                continue;
+            };
+            let Some(wallpaper) = scene.group_background(group) else {
+                continue;
+            };
+            let x0 = (rect.x + bw).round().max(0.0) as i32;
+            let y0 = (rect.y + bw).round().max(0.0) as i32;
+            let x1 = ((rect.x + rect.w - bw).round() as i32).min(width as i32);
+            let y1 = ((rect.y + rect.h - bw).round() as i32).min(height as i32);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let area = (x0, y0, x1 - x0, y1 - y0);
+            if let Wallpaper::Solid(fill) = wallpaper {
+                canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
+                continue;
+            }
+            let key = self.backdrop_key(scene, wallpaper);
+            let same = |b: &Backdrop<BackdropKey>| b.key() == Some(&key);
+            let at = match used.iter().position(same) {
+                Some(at) => at,
+                None => {
+                    let reused = spare.iter().position(same).map(|at| spare.swap_remove(at));
+                    used.push(reused.unwrap_or_default());
+                    used.len() - 1
+                }
+            };
+            canvas.set_clip(area.0, area.1, area.2, area.3);
+            self.draw_wallpaper(canvas, scene, wallpaper, &mut used[at], area);
+            canvas.reset_clip();
+        }
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.groups = used;
+        }
+    }
+
+    /// What decides how `wallpaper` looks on the map as it is now.
+    fn backdrop_key(&self, scene: &Scene, wallpaper: Wallpaper) -> BackdropKey {
+        BackdropKey {
+            wallpaper,
+            theme: *scene.theme,
+            scale: scene.metrics.px(1.0),
+            shift: self.pattern_shift(),
+        }
+    }
+
+    /// Draws the stipple or texture `wallpaper`, fixed to the canvas,
+    /// over `area` (on screen) from `backdrop`'s tiles.
+    fn draw_wallpaper(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        wallpaper: Wallpaper,
+        backdrop: &mut Backdrop<BackdropKey>,
+        area: (i32, i32, i32, i32),
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let key = self.backdrop_key(scene, wallpaper);
+        let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
+        // Painted on several threads at once: only plain data is shared.
+        let shift = key.shift;
+        let paint = |tile: &mut Canvas, origin: (i32, i32)| {
+            tile.clear(theme.surface.0);
+            match wallpaper {
+                Wallpaper::Stipple => draw_stipple(tile, (m, theme), origin, shift),
+                wallpaper => {
+                    let texel = m.px(1.0).max(1.0) as i32;
+                    let mut cache = wallpaper::Cache::default();
+                    let at = (origin.0 as f32, origin.1 as f32);
+                    wallpaper::draw(tile, &mut cache, wallpaper, theme, texel, (at, shift));
+                }
+            }
+        };
+        backdrop.draw_within(canvas, key, origin, area, paint);
+    }
+
+    /// The overview's grid while `moving` (a note and how far it has been
+    /// dragged): every cell in `window` outlined in dashes inverting the
+    /// background, the one the
+    /// note would drop into in the selection.
+    fn draw_grid(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        nodes: &[Node],
+        (marked, fill): (&dyn Fn(Cell) -> bool, bool),
+        window: &Rect,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let Some(((pitch_x, pitch_y), size)) = self.snap_grid(scene, nodes) else {
+            return;
+        };
+        let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
+        let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
+        // As thick as the notes' frames, inverting the background, so
+        // they show on any.
+        let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
+        for row in first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h) {
+            for col in first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w) {
+                let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
+                let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
+                let (w, h) = (size.0 as i32, size.1 as i32);
+                if marked(Cell { col, row }) {
+                    if fill {
+                        canvas.fill_rect(x, y, w, h, theme.selection.0);
+                    }
+                    canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
+                    continue;
+                }
+                canvas.inverted_dashed_hline(x, x + w, y, bw, dash);
+                canvas.inverted_dashed_hline(x, x + w, y + h - bw, bw, dash);
+                canvas.inverted_dashed_vline(x, y + bw, y + h - bw, bw, dash);
+                canvas.inverted_dashed_vline(x + w - bw, y + bw, y + h - bw, bw, dash);
+            }
+        }
+    }
+
+    /// Outlines the overview's cells from `span.0` to `span.1` in the
+    /// selection, just outside each, so it shows round a note there.
+    fn outline_cells(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        nodes: &[Node],
+        span: (Cell, Cell),
+    ) {
+        let Some(((px, py), (w, h))) = self.snap_grid(scene, nodes) else {
+            return;
+        };
+        let bw = frame_width(scene.metrics).max(1.0);
+        for row in span.0.row..=span.1.row {
+            for col in span.0.col..=span.1.col {
+                let x = (self.origin.0 + col as f32 * px - bw).round() as i32;
+                let y = (self.origin.1 + row as f32 * py - bw).round() as i32;
+                let (cw, ch) = ((w + 2.0 * bw) as i32, (h + 2.0 * bw) as i32);
+                canvas.stroke_rect(x, y, cw, ch, bw as i32, scene.theme.selection.0);
+            }
+        }
+    }
+
+    /// The overview's snap grid: how far apart its cells are across and
+    /// down, and their size, on screen.
+    fn snap_grid(&self, scene: &Scene, nodes: &[Node]) -> Option<((f32, f32), (f32, f32))> {
+        let size = nodes.first().map(|n| (n.rect.w, n.rect.h))?;
+        let scale = unit(scene.metrics) * self.zoom;
+        let pitch_x = (node_units(scene) + COLUMN_GAP) as f32 * scale;
+        let pitch_y = size.1 + ROW_GAP as f32 * scale;
+        Some(((pitch_x, pitch_y), size))
+    }
+
+    /// The first and last of the overview's cells that `rect` (on screen)
+    /// touches, if any.
+    fn cells_within(&self, scene: &Scene, nodes: &[Node], rect: &Rect) -> Option<(Cell, Cell)> {
+        let ((px, py), (w, h)) = self.snap_grid(scene, nodes)?;
+        // Cell i spans origin + i * pitch to that plus its size.
+        let span = |origin: f32, pitch: f32, size: f32, from: f32, to: f32| {
+            let first = ((from - origin - size) / pitch).floor() as i64 + 1;
+            let last = ((to - origin) / pitch).ceil() as i64 - 1;
+            (first <= last).then_some((first, last))
+        };
+        let (c0, c1) = span(self.origin.0, px, w, rect.x, rect.right())?;
+        let (r0, r1) = span(self.origin.1, py, h, rect.y, rect.bottom())?;
+        Some((Cell { col: c0, row: r0 }, Cell { col: c1, row: r1 }))
+    }
+
+    /// The cells a group dragged over `rect` (on screen) in the overview
+    /// would span.
+    pub fn group_cells(&self, scene: &Scene, rect: &Rect) -> Option<(Cell, Cell)> {
+        if self.stage() != Stage::Overview {
+            return None;
+        }
+        self.cells_within(scene, &self.nodes(scene), rect)
+    }
+
+    /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
+    /// is empty) or a note. Nothing once notes have reflowed, when their
+    /// text is not all shown.
+    /// `selected` is the note selected, whose scrollbar thumb moves
+    /// its links' ends.
+    pub fn hit(
+        &self,
+        scene: &Scene,
+        x: f32,
+        y: f32,
+        editing: Option<LinkId>,
+        selected: Option<&NodeId>,
+    ) -> MapHit {
+        if self.reflowed() {
+            return MapHit::Nothing;
+        }
+        let m = &self.text_metrics(scene);
+        let nodes = self.nodes(scene);
+        let edges = self.edges(scene, &nodes, selected);
+        let labelled = edges
+            .iter()
+            .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
+        for edge in labelled {
+            let label = label_box(edge, &nodes, m);
+            if label.rect.contains(x, y) {
+                let col = label.column_at(x, y, m);
+                return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
+            }
+        }
+        let pad = m.px(NODE_PAD);
+        for node in nodes.iter().rev() {
+            if node.rect.contains(x, y) {
+                let area = TextArea {
+                    layout: &node.text,
+                    x: node.rect.x + pad,
+                    origin: node.text_top(m),
+                    clip: node.rect,
+                };
+                return MapHit::Note(node.page.clone(), area.cursor_at(x, y, m));
+            }
+        }
+        MapHit::Nothing
+    }
+
+    /// The cell `page`'s note would drop into, moved by `offset` on
+    /// screen: the nearest to its top left corner. Notes are moved only
+    /// in the overview, and pinned notes not at all.
+    pub fn drop_cell(&self, scene: &Scene, page: &NodeId, offset: (f32, f32)) -> Option<Cell> {
+        if self.stage() != Stage::Overview || scene.pinned_at(page).is_some() {
+            return None;
+        }
+        let node = self.nodes(scene).into_iter().find(|n| n.page == *page)?;
+        let scale = unit(scene.metrics) * self.zoom;
+        let row = *overview_heights(scene).get(page)? + ROW_GAP;
+        let x = (node.rect.x + offset.0 - self.origin.0) / scale;
+        let y = (node.rect.y + offset.1 - self.origin.1) / scale;
+        Some(Cell {
+            col: (x / (node_units(scene) + COLUMN_GAP) as f32).round() as i64,
+            row: (y / row as f32).round() as i64,
+        })
+    }
+
+    /// Pans by what moving every note `shift` cells looks like in the
+    /// overview, so after [`grid::move_note`] shifts the grid nothing
+    /// moves on screen.
+    pub fn follow_shift(&mut self, scene: &Scene, shift: Cell) {
+        let scale = unit(scene.metrics) * self.zoom;
+        let row = overview_heights(scene)
+            .values()
+            .next()
+            .copied()
+            .unwrap_or(0)
+            + ROW_GAP;
+        self.origin.0 -= shift.col as f32 * (node_units(scene) + COLUMN_GAP) as f32 * scale;
+        self.origin.1 -= shift.row as f32 * row as f32 * scale;
+    }
+
+    /// The note at (`x`, `y`), at any zoom.
+    pub fn note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
+        let nodes = self.nodes(scene);
+        let node = nodes.into_iter().rev().find(|n| n.rect.contains(x, y))?;
+        Some(node.page)
+    }
+
+    /// Pans so paragraph `line` of `page` is centred on `at`: the note's
+    /// middle across, the paragraph's middle down.
+    pub fn align(&mut self, scene: &Scene, page: &NodeId, line: usize, at: (f32, f32)) {
+        let m = &self.text_metrics(scene);
+        let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == *page) else {
+            return;
+        };
+        let paragraph = node.text.lines.iter().find(|l| l.line == line);
+        let y = paragraph.map_or(node.rect.y + node.rect.h / 2.0, |l| {
+            node.text_top(m) + (l.top + l.bottom) / 2.0
+        });
+        let x = node.rect.x + node.rect.w / 2.0;
+        self.pan(scene, at.0 - x, at.1 - y);
+    }
+
+    /// The columns a note's text wraps at, for editing it.
+    pub fn columns(&self, scene: &Scene) -> usize {
+        let m = &self.text_metrics(scene);
+        text_columns(self.node_width(scene), m.px(NODE_PAD), m)
+    }
+
+    /// The links between `nodes`, each running from the row its paragraph
+    /// is shown on (the title's, if it is not shown) at one end to the
+    /// other's. An end leaves the side of its note facing the other note;
+    /// notes in one column are joined on their right. The `selected`
+    /// note's scrollbar thumb is part of its edge: an end beside it
+    /// leaves from the thumb's side.
+    pub fn edges(&self, scene: &Scene, nodes: &[Node], selected: Option<&NodeId>) -> Vec<Edge> {
+        let m = &self.text_metrics(scene);
+        let jut = self.jut(scene, nodes, selected);
+        let by_page: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.page, n)).collect();
+        let primary = scene.primary().map(|p| p.id());
+        let reach = m.px(EDGE_REACH);
+        scene
+            .document
+            .links()
+            .iter()
+            .filter_map(|link| {
+                let [a, b] = &link.ends;
+                let (na, nb) = (by_page.get(&a.page)?, by_page.get(&b.page)?);
+                let ya = row_middle(na, scene.document.line_of(a)?, m);
+                let yb = row_middle(nb, scene.document.line_of(b)?, m);
+                let (ca, cb) = (na.rect.x + na.rect.w / 2.0, nb.rect.x + nb.rect.w / 2.0);
+                let (da, db) = if (ca - cb).abs() < 1.0 {
+                    (1.0, 1.0)
+                } else if cb > ca {
+                    (1.0, -1.0)
+                } else {
+                    (-1.0, 1.0)
+                };
+                let side = |n: &Node, dir: f32, y: f32| {
+                    // The pixel just outside the frame, at its centre.
+                    if dir < 0.0 {
+                        return n.rect.x - 0.5;
+                    }
+                    match &jut {
+                        Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => {
+                            t.right() + 0.5
+                        }
+                        _ => n.rect.right() + 0.5,
+                    }
+                };
+                let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
+                let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
+                Some(Edge {
+                    link: link.id,
+                    points: [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3],
+                    label: link.label.trim().to_owned(),
+                    primary: primary.is_some_and(|p| *p == a.page || *p == b.page),
+                    pages: [a.page.clone(), b.page.clone()],
+                })
+            })
+            .collect()
+    }
+
+    /// Paints the canvas over the whole window: the stippled surface, the
+    /// links, the notes over them, then the links' labels. The note being
+    /// edited has a frame dashed in the selection color and its links are in
+    /// it; the main note's links are info, and others dim. A note's frame
+    /// is its color, else the border's. A label's text takes its link's
+    /// color. A paragraph with a link has dashed lines in the link's color
+    /// (else info) above and below it, and the frame beside it is dashed
+    /// in that color between the note's. Frames and links are twice the
+    /// border's thickness. Zoomed out, a note's
+    /// paragraphs are striped, every other one
+    /// in the selection color.
+    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
+        let theme = scene.theme;
+        let tm = self.text_metrics(scene);
+        fonts.zoom(self.text_scale(scene));
+        // The notes' text, and only that, is drawn at the zoom's size.
+        // The note typed into shows vim's cursor, as the editor.
+        let text_scene = Scene {
+            metrics: &tm,
+            ..*scene
+        };
+        let m = scene.metrics;
+        self.draw_backdrop(canvas, scene, editing.backdrop);
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let (mut nodes, groups) = self.layout(scene);
+        // The note being moved follows the pointer, over the others, its
+        // links with it.
+        if let (Some((dx, dy)), Some(note)) = (editing.moving, editing.note) {
+            if let Some(at) = nodes.iter().position(|n| n.page == *note) {
+                let mut node = nodes.remove(at);
+                node.rect.x += dx;
+                node.rect.y += dy;
+                nodes.push(node);
+            }
+        }
+        let mut edges = self.edges(scene, &nodes, editing.note);
+        let edited_label = editing.label.map(|(link, _)| link);
+        for edge in &mut edges {
+            if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+                debug_assert_eq!(link, edge.link);
+                edge.label = buffer.text();
+            }
+        }
+        let link_color = |e: &Edge| {
+            let color = scene.link_color(e.link)?;
+            theme.canvas_color(color)
+        };
+        let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
+        let edge_color = |e: &Edge| {
+            if let Some(color) = link_color(e) {
+                color.0
+            } else if e.primary {
+                theme.info.0
+            } else {
+                theme.dim.0
+            }
+        };
+        let overview = self.stage() == Stage::Overview;
+        // The cells a group being drawn would take.
+        let grouped = editing
+            .grouping
+            .flatten()
+            .filter(|_| overview)
+            .and_then(|r| self.cells_within(scene, &nodes, &r));
+        let bw = frame_width(m);
+        let pad = tm.px(NODE_PAD);
+        // Groups under everything else, filled with their own backgrounds
+        // and framed in their color.
+        self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
+        for (id, rect) in &groups {
+            let shown = rect.intersect(&window);
+            if shown.w <= 0.0 || shown.h <= 0.0 {
+                continue;
+            }
+            let group = scene.document.group(id);
+            let color = group
+                .and_then(|g| scene.group_color(g))
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            canvas.stroke_rect(x, y, w, h, bw as i32, color);
+        }
+        if overview {
+            // A pinned note moves its pin, not into a cell.
+            let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
+            if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
+                let target = self.drop_cell(scene, note, offset);
+                let at_target = |cell: Cell| Some(cell) == target;
+                self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
+            } else if editing.grouping.is_some() {
+                let inside = |cell: Cell| within(grouped, cell);
+                self.draw_grid(canvas, scene, &nodes, (&inside, true), &window);
+            }
+        }
+        let dash = m.px(DASH).max(1.0);
+        // A selected note's links are dashed in the selection between
+        // their own color, like its frame.
+        let stroke = |e: &Edge| Stroke {
+            color: edge_color(e),
+            dashes: selected(e).then_some((theme.selection.0, dash)),
+        };
+        for edge in &edges {
+            draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
+        }
+        for node in &nodes {
+            let rect = node.rect;
+            let visible = rect.intersect(&window);
+            if visible.w <= 0.0 || visible.h <= 0.0 {
+                continue;
+            }
+            let Some(page) = scene.document.page(&node.page) else {
+                continue;
+            };
+            let edited = editing.note == Some(&node.page);
+            let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
+            let frame = colored.map_or(theme.border.0, |c| c.0);
+            rect.fill(canvas, frame);
+            let inner = Rect {
+                x: rect.x + bw,
+                y: rect.y + bw,
+                w: rect.w - 2.0 * bw,
+                h: rect.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let area = TextArea {
+                layout: &node.text,
+                x: rect.x + pad,
+                origin: node.text_top(&tm),
+                clip: inner.intersect(&window),
+            };
+            let typed = edited && editing.typing && !self.reflowed();
+            let cursor = typed && editing.cursor;
+            // The note typed into dims its other paragraphs, as the editor.
+            let current = (typed && scene.dim_others).then(|| page.cursor().line);
+            match hint_page(page).filter(|_| self.stage() != Stage::Full) {
+                Some(stand_in) => draw_hint_page(canvas, fonts, &text_scene, &stand_in, &area),
+                None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
+            }
+            let marks = (&rect, &inner);
+            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
+            if edited && self.reflowed() {
+                // Selected in the overview: its whole frame dashed in the
+                // selection between its own color, like its links; a
+                // note with no color, pale itself, between info's.
+                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let off = colored.map_or(theme.info.0, |c| c.0);
+                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+            } else if edited {
+                let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
+                if let Some(thumb) = &thumb {
+                    draw_jut(canvas, &rect, thumb, bw, frame);
+                }
+                let line = page.cursor().line;
+                if let Some(band) = paragraph_band(&area, line, &rect) {
+                    let marks = (bw, dash, theme.selection.0);
+                    let band = (band, one_row(&area, line));
+                    draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
+                }
+            }
+        }
+        // Over the notes too, outlined just outside them.
+        if let Some(span) = grouped {
+            self.outline_cells(canvas, scene, &nodes, span);
+        }
+        let labelled = edges
+            .iter()
+            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
+        for edge in labelled {
+            let label = label_box(edge, &nodes, &tm);
+            let r = label.rect;
+            if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
+                continue;
+            }
+            let Stroke { color, dashes } = stroke(edge);
+            r.fill(canvas, color);
+            if let Some((on, dash)) = dashes {
+                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+                canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
+            }
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let grid = tm.info_grid();
+            let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
+            for (i, row) in label.rows.iter().enumerate() {
+                let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
+                let top = y + i as f32 * grid.line_height();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
+            }
+            if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+                if editing.cursor {
+                    let (row, col) = label.locate(buffer.cursor().col);
+                    let bar = Rect {
+                        x: (x + col as f32 * grid.advance()).round(),
+                        y: y + row as f32 * grid.line_height(),
+                        w: bw,
+                        h: grid.line_height(),
+                    };
+                    bar.fill(canvas, theme.text.0);
+                }
+            }
+        }
+        self.draw_group_tags(canvas, fonts, scene, editing);
+    }
+
+    /// Groups' labels, last, at full size whatever the zoom, over all.
+    fn draw_group_tags(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        editing: &Editing,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let bw = frame_width(m);
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        fonts.zoom(1.0);
+        let typed = editing.group_label.map(|(g, b)| (g, b.text()));
+        let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
+        for tag in self.group_tags(scene, typed) {
+            let r = tag.rect;
+            let shown = r.intersect(&window);
+            if shown.w <= 0.0 || shown.h <= 0.0 {
+                continue;
+            }
+            let color = scene
+                .document
+                .group(&tag.group)
+                .and_then(|g| scene.group_color(g))
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            r.fill(canvas, color);
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let grid = m.info_grid();
+            let (x, y) = (r.x + m.px(MAP_LABEL_PAD), r.y + m.px(MAP_LABEL_PAD));
+            draw_chars(
+                canvas,
+                fonts.face(Face::Info),
+                &grid,
+                &tag.text,
+                x,
+                y,
+                theme.text.0,
+            );
+            let buffer = editing.group_label.filter(|(g, _)| **g == tag.group);
+            if let (Some((_, buffer)), true) = (buffer, editing.cursor) {
+                let bar = Rect {
+                    x: (x + buffer.cursor().col as f32 * grid.advance()).round(),
+                    y,
+                    w: bw,
+                    h: grid.line_height(),
+                };
+                bar.fill(canvas, theme.text.0);
+            }
+        }
+    }
+}
+
+/// Of `nodes`, the nearest to `from` the way `dir` points: its centre
+/// past `from`'s that way, distance across counting double, so the note
+/// straight ahead wins over a nearer one off to the side.
+pub fn nearest(nodes: &[Node], from: &Rect, dir: Dir) -> Option<NodeId> {
+    let centre = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (fx, fy) = centre(from);
+    let (sx, sy) = dir.step();
+    nodes
+        .iter()
+        .filter_map(|n| {
+            let (x, y) = centre(&n.rect);
+            let (dx, dy) = (x - fx, y - fy);
+            let ahead = dx * sx as f32 + dy * sy as f32;
+            let aside = (dx * sy as f32).abs() + (dy * sx as f32).abs();
+            (ahead > 1.0).then_some((ahead + 2.0 * aside, &n.page))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, page)| page.clone())
+}
+
+/// Which edge of its group's box a label sits across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// A group's label as shown: its box on screen, at full size, and text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupTag {
+    pub group: NodeId,
+    pub rect: Rect,
+    pub edge: BoxEdge,
+    pub text: String,
+}
+
+/// Where a label `size` (width, height) goes across an edge of `rect`,
+/// `inset` from its corners: the top edge, else the bottom, the left or
+/// the right, the first it fits along that covers none of `taken`; else
+/// the first it fits along; else the top.
+pub fn place_tag(rect: &Rect, size: (f32, f32), inset: f32, taken: &[Rect]) -> (Rect, BoxEdge) {
+    let (w, h) = size;
+    let across = w + 2.0 * inset <= rect.w;
+    let down = h + 2.0 * inset <= rect.h;
+    let at = |edge| {
+        let (x, y) = match edge {
+            BoxEdge::Top => (rect.x + inset, rect.y - h / 2.0),
+            BoxEdge::Bottom => (rect.x + inset, rect.bottom() - h / 2.0),
+            BoxEdge::Left => (rect.x - w / 2.0, rect.y + inset),
+            BoxEdge::Right => (rect.right() - w / 2.0, rect.y + inset),
+        };
+        (Rect { x, y, w, h }, edge)
+    };
+    let edges = [BoxEdge::Top, BoxEdge::Bottom, BoxEdge::Left, BoxEdge::Right];
+    let fitting: Vec<_> = edges
+        .into_iter()
+        .filter(|e| match e {
+            BoxEdge::Top | BoxEdge::Bottom => across,
+            BoxEdge::Left | BoxEdge::Right => down,
+        })
+        .map(at)
+        .collect();
+    let clear = |r: &Rect| {
+        taken.iter().all(|t| {
+            let i = r.intersect(t);
+            i.w <= 0.0 || i.h <= 0.0
+        })
+    };
+    fitting
+        .iter()
+        .find(|(r, _)| clear(r))
+        .or(fitting.first())
+        .copied()
+        .unwrap_or_else(|| at(BoxEdge::Top))
+}
+
+/// A label as one line: one from another app may have line breaks or
+/// tabs.
+fn one_line(label: &str) -> String {
+    label
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// `nodes` with the pinned ones moved to where they are pinned on
+/// screen (at least [`MIN_VISIBLE_PX`] of them kept in the window) and
+/// last, so they are drawn over the others.
+fn pin_nodes(scene: &Scene, mut nodes: Vec<Node>) -> Vec<Node> {
+    let least = scene.metrics.px(MIN_VISIBLE_PX);
+    let keep = |at: f32, size: f32, window: f32| at.min(window - least).max(least - size);
+    for node in &mut nodes {
+        if let Some((x, y)) = scene.pinned_at(&node.page) {
+            node.rect.x = keep(x, node.rect.w, scene.width);
+            node.rect.y = keep(y, node.rect.h, scene.height);
+        }
+    }
+    // Stable: the others keep their order.
+    nodes.sort_by_key(|n| scene.pinned_at(&n.page).is_some());
+    nodes
+}
+
+/// Each note's height at full size, in canvas units: from `heights` (on
+/// screen) when `zoom` is full size, else laid out again at full size.
+/// Also the notes whose text is taller than that cap, which scroll.
+fn full_heights<'a>(
+    scene: &Scene<'a>,
+    heights: &HashMap<&'a NodeId, f32>,
+    zoom: f32,
+) -> (HashMap<&'a NodeId, i64>, HashSet<&'a NodeId>) {
+    let m = scene.metrics;
+    let unit = unit(m);
+    let pad = m.px(NODE_PAD);
+    let columns = text_columns((node_units(scene) as f32 * unit).ceil(), pad, m);
+    let cap = max_note_height(scene);
+    let mut tall = HashSet::new();
+    let slots = scene
+        .document
+        .pages()
+        .iter()
+        .map(|page| {
+            let h = match heights.get(page.id()) {
+                Some(&h) if zoom == 1.0 => h,
+                _ => page_layout(page, columns, m).height + 2.0 * pad,
+            };
+            let h = (h / unit).ceil() as i64;
+            if h > cap {
+                tall.insert(page.id());
+            }
+            (page.id(), h.min(cap))
+        })
+        .collect();
+    (slots, tall)
+}
+
+/// The tallest a note is at full size, in canvas units: the
+/// `note_height` setting's share of the window, at least a row's worth.
+fn max_note_height(scene: &Scene) -> i64 {
+    let m = scene.metrics;
+    let least = m.line_height() + 2.0 * m.px(NODE_PAD);
+    ((scene.height * scene.note_size.1 / 100.0).max(least) / unit(m)).floor() as i64
+}
+
+/// Each note's height in the overview, in canvas units, all alike: a
+/// row of title and [`OVERVIEW_ROWS`] of paragraphs, as laid out where
+/// the overview starts. Text scales with the canvas below that, so this holds at any
+/// overview zoom.
+fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+    let zoom = OVERVIEW_ZOOM;
+    let m = &scene.metrics.scaled(OVERVIEW_ZOOM * OVERVIEW_EMPHASIS);
+    let unit = unit(scene.metrics);
+    let pad = m.px(NODE_PAD);
+    let columns = text_columns((node_units(scene) as f32 * unit * zoom).ceil(), pad, m);
+    // The tallest a note shows: its title, then a row of each of as many
+    // paragraphs.
+    let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
+    let tallest = Page::from_parts(NodeId::from("overview"), "x".into(), rows);
+    let h = overview_layout(&tallest, columns, OVERVIEW_ROWS, m).height + 2.0 * pad;
+    let h = (h / (unit * zoom)).ceil() as i64;
+    scene.document.pages().iter().map(|p| (p.id(), h)).collect()
+}
+
+/// Physical pixels to one canvas unit at full size.
+fn unit(m: &Metrics) -> f32 {
+    m.px(1000.0) / 1000.0
+}
+
+/// A note's width at full size, in canvas units: the `note_width`
+/// setting's share of the window.
+fn node_units(scene: &Scene) -> i64 {
+    let width = scene.width * scene.note_size.0 / 100.0;
+    ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
+}
+
+/// The smallest zoom: the overview's start, scaled down until text is
+/// [`MIN_FONT_SIZE`].
+pub fn min_zoom(scene: &Scene) -> f32 {
+    let m = scene.metrics;
+    let largest = m.font_px() * OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
+    OVERVIEW_ZOOM * (m.px(MIN_FONT_SIZE) / largest).min(1.0)
+}
+
+/// Each shown paragraph of a note laid out in `area` (its title left
+/// out): its line and the screen heights of the middles of the gaps above
+/// and below it (the text's end, for the last).
+fn paragraph_bands(area: &TextArea) -> Vec<(usize, f32, f32)> {
+    let shown: Vec<_> = area
+        .layout
+        .lines
+        .iter()
+        .filter(|l| l.bottom > l.top)
+        .collect();
+    (1..shown.len())
+        .map(|i| {
+            let line = shown[i];
+            let top = (shown[i - 1].bottom + line.top) / 2.0;
+            let bottom = match shown.get(i + 1) {
+                Some(below) => (line.bottom + below.top) / 2.0,
+                None => area.layout.height,
+            };
+            let screen = |y: f32| (area.origin + y).round();
+            (line.line, screen(top), screen(bottom))
+        })
+        .collect()
+}
+
+/// Marks each paragraph of `page` with a link, as laid out in `area`, in
+/// its link's color (info if it has none): dashed lines across `inside`
+/// above and below it, and the note's `frame` (its edges `thickness`
+/// wide) beside it in dashes of that color between the note's own,
+/// `note`.
+fn draw_link_marks(
+    canvas: &mut Canvas,
+    scene: &Scene,
+    page: &Page,
+    area: &TextArea,
+    (frame, inside): (&Rect, &Rect),
+    (thickness, dash): (f32, f32),
+    note: Rgb,
+) {
+    let linked = scene.document.linked_lines(page.id());
+    let (x0, x1) = (inside.x as i32, inside.right() as i32);
+    let (t, dash) = (thickness as i32, dash as i32);
+    for (line, top, bottom) in paragraph_bands(area)
+        .into_iter()
+        .filter(|(line, _, _)| linked.contains(line))
+    {
+        let color = paragraph_link_color(scene, page.id(), line).unwrap_or(scene.theme.info.0);
+        area.clip.clip(canvas);
+        canvas.dashed_hline(x0, x1, top as i32 - t / 2, t, dash, color);
+        canvas.dashed_hline(x0, x1, bottom as i32 - t / 2, t, dash, color);
+        canvas.reset_clip();
+        let (y0, y1) = (top as i32, bottom as i32);
+        let solid = one_row(area, line);
+        for x in [frame.x as i32, (frame.right() - thickness) as i32] {
+            canvas.fill_rect(x, y0, t, y1 - y0, note);
+            side_mark(canvas, (x, y0, y1), (t, dash), color, solid);
+        }
+    }
+}
+
+/// Whether paragraph `line` takes a single row as laid out in `area`:
+/// the frame beside it is marked solid, too short to dash well.
+fn one_row(area: &TextArea, line: usize) -> bool {
+    area.layout
+        .lines
+        .get(line)
+        .is_some_and(|l| l.rows.len() <= 1)
+}
+
+/// A mark down the frame at `x` from `y0` to `y1`, `t` wide, in `color`:
+/// `solid`, or in dashes `dash` long.
+fn side_mark(
+    canvas: &mut Canvas,
+    (x, y0, y1): (i32, i32, i32),
+    (t, dash): (i32, i32),
+    color: Rgb,
+    solid: bool,
+) {
+    if solid {
+        canvas.fill_rect(x, y0, t, y1 - y0, color);
+    } else {
+        canvas.dashed_vline(x, y0, y1, t, dash, color);
+    }
+}
+
+/// Whether `cell` is in the rectangle of cells `span`, if any.
+fn within(span: Option<(Cell, Cell)>, cell: Cell) -> bool {
+    span.is_some_and(|(a, b)| {
+        (a.col..=b.col).contains(&cell.col) && (a.row..=b.row).contains(&cell.row)
+    })
+}
+
+/// Thickness of the graph's frames and links: twice the borders'.
+pub(crate) fn frame_width(m: &Metrics) -> f32 {
+    2.0 * border_width(m)
+}
+
+/// Columns of text in a note frame `w` pixels wide.
+fn text_columns(w: f32, pad: f32, m: &Metrics) -> usize {
+    ((w - 2.0 * pad) / m.advance()).floor().max(1.0) as usize
+}
+
+/// The screen height of the middle of the first row of `line` in `node`,
+/// or of its title if that line is not shown.
+fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
+    let lines = &node.text.lines;
+    let shown = lines
+        .get(line)
+        .filter(|l| l.bottom > l.top)
+        .unwrap_or(&lines[0]);
+    let half = shown.metrics(m).line_height() / 2.0;
+    let y = node.text_top(m) + shown.top + half;
+    // Within the note, should its text be cut off or scrolled past.
+    let y = y
+        .min(node.rect.y + node.rect.h - half)
+        .max(node.rect.y + half);
+    // On a pixel centre; see draw_curve.
+    y.floor() + 0.5
+}
+
+/// A link's label as the map draws it: its box, and the rows its text
+/// wraps into, as char ranges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub rect: Rect,
+    pub rows: Vec<Range<usize>>,
+}
+
+impl Label {
+    /// The column of the label's text at screen point (`x`, `y`) in it.
+    fn column_at(&self, x: f32, y: f32, m: &Metrics) -> usize {
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let row = ((y - self.rect.y - pad) / grid.line_height())
+            .floor()
+            .max(0.0) as usize;
+        let row = &self.rows[row.min(self.rows.len() - 1)];
+        let col = ((x - self.rect.x - pad) / grid.advance()).round().max(0.0) as usize;
+        (row.start + col).min(row.end)
+    }
+
+    /// The row holding char `col` of the text, and where in it.
+    fn locate(&self, col: usize) -> (usize, usize) {
+        let row = self.rows.iter().rposition(|r| r.start <= col).unwrap_or(0);
+        (row, col - self.rows[row].start)
+    }
+}
+
+/// `edge`'s label laid out between the notes it joins, clear of every
+/// one of `nodes` by [`LABEL_CLEARANCE`]: wrapped to the room between
+/// its ends, centred on the curve, then moved up or down as little as
+/// needed should it still touch a note.
+/// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
+/// color: the two are one shape, the note's edge beside the thumb filled
+/// in so no border runs between them.
+fn draw_jut(canvas: &mut Canvas, note: &Rect, thumb: &Rect, bw: f32, frame: Rgb) {
+    thumb.fill(canvas, frame);
+    let x = (note.right() - bw) as i32;
+    canvas.fill_rect(x, thumb.y as i32, bw as i32, thumb.h as i32, frame);
+}
+
+/// Screen rows from `top` to `bottom` taken by paragraph `line` as laid
+/// out in `area`, within the note's `frame`: the title's from the top of
+/// the frame. `None` if it is not shown.
+fn paragraph_band(area: &TextArea, line: usize, frame: &Rect) -> Option<(f32, f32)> {
+    let bands = paragraph_bands(area);
+    let (top, bottom) = match bands.iter().find(|(l, _, _)| *l == line) {
+        Some(&(_, top, bottom)) => (top, bottom),
+        None => {
+            let first = area.layout.lines.iter().find(|l| l.bottom > l.top)?;
+            if first.line != line {
+                return None;
+            }
+            let bottom = bands
+                .first()
+                .map_or(area.origin + area.layout.height, |b| b.1);
+            (frame.y, bottom)
+        }
+    };
+    let (top, bottom) = (top.max(frame.y), bottom.min(frame.bottom()));
+    (bottom > top).then_some((top, bottom))
+}
+
+/// Dashes the selected note's edges, in `on`, beside the paragraph from
+/// `top` to `bottom` (solid if it is `solid`, a single row): its left
+/// edge, and its right edge, or the side of the scrollbar `thumb` where
+/// that juts from it.
+fn draw_focus_marks(
+    canvas: &mut Canvas,
+    note: &Rect,
+    thumb: Option<&Rect>,
+    ((top, bottom), solid): ((f32, f32), bool),
+    (bw, dash, on): (f32, f32, Rgb),
+) {
+    let (t, dash) = (bw as i32, dash as i32);
+    let vline = |canvas: &mut Canvas, x: f32, y0: f32, y1: f32| {
+        if y1 > y0 {
+            side_mark(
+                canvas,
+                (x as i32, y0 as i32, y1 as i32),
+                (t, dash),
+                on,
+                solid,
+            );
+        }
+    };
+    vline(canvas, note.x, top, bottom);
+    let right = note.right() - bw;
+    match thumb {
+        Some(thumb) => {
+            // The thumb's side beside it, the note's edge above and below.
+            vline(canvas, right, top, bottom.min(thumb.y));
+            vline(
+                canvas,
+                thumb.right() - bw,
+                top.max(thumb.y),
+                bottom.min(thumb.bottom()),
+            );
+            vline(canvas, right, top.max(thumb.bottom()), bottom);
+        }
+        None => vline(canvas, right, top, bottom),
+    }
+}
+
+pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
+    let grid = m.info_grid();
+    let pad = m.px(MAP_LABEL_PAD);
+    let clear = m.px(LABEL_CLEARANCE);
+    let (a, b) = (edge.points[0].0, edge.points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    let room = ((right - left - 2.0 * pad) / grid.advance())
+        .floor()
+        .max(0.0) as usize;
+    let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
+    let rows = wrap(&edge.label, columns);
+    let widest = rows
+        .iter()
+        .map(|r| {
+            edge.label
+                .chars()
+                .skip(r.start)
+                .take(r.len())
+                .collect::<String>()
+        })
+        .map(|row| row.trim_end().chars().count())
+        .max()
+        .unwrap_or(0);
+    // One column more than the text, so the cursor fits after it.
+    let chars = (widest + 1).min(columns.max(1));
+    let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
+    let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
+    let (cx, cy) = edge.at(0.5);
+    let mut x = cx - w / 2.0;
+    if w <= right - left {
+        x = x.clamp(left, right - w);
+    }
+    let at = |y: f32| Rect {
+        x: x.round(),
+        y: y.round(),
+        w,
+        h,
+    };
+    let touches = |r: &Rect| {
+        let around = Rect {
+            x: r.x - clear,
+            y: r.y - clear,
+            w: r.w + 2.0 * clear,
+            h: r.h + 2.0 * clear,
+        };
+        nodes.iter().any(|n| {
+            let o = n.rect.intersect(&around);
+            o.w > 0.0 && o.h > 0.0
+        })
+    };
+    let top = cy - h / 2.0;
+    let step = (h / 2.0).max(1.0);
+    let rect = (0..=LABEL_TRIES)
+        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
+        .map(at)
+        .find(|r| !touches(r))
+        .unwrap_or_else(|| at(top));
+    Label { rect, rows }
+}
+
+/// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes
+/// of their color (each the given length along the curve) between it.
+#[derive(Debug, Clone, Copy)]
+struct Stroke {
+    color: Rgb,
+    dashes: Option<(Rgb, f32)>,
+}
+
+/// Draws `edge` as a line `width` thick, if any of it is in `window`.
+fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, window: &Rect) {
+    let xs = edge.points.map(|p| p.0);
+    let ys = edge.points.map(|p| p.1);
+    let (x0, x1) = (
+        xs.iter().copied().fold(f32::MAX, f32::min),
+        xs.iter().copied().fold(f32::MIN, f32::max),
+    );
+    let (y0, y1) = (
+        ys.iter().copied().fold(f32::MAX, f32::min),
+        ys.iter().copied().fold(f32::MIN, f32::max),
+    );
+    let bounds = Rect {
+        x: x0 - width,
+        y: y0 - width,
+        w: x1 - x0 + 2.0 * width,
+        h: y1 - y0 + 2.0 * width,
+    };
+    if bounds.intersect(window).w <= 0.0 || bounds.intersect(window).h <= 0.0 {
+        return;
+    }
+    // The control polygon is at least as long as the curve: a step of
+    // half a pixel along it leaves no gaps.
+    let length: f32 = edge
+        .points
+        .windows(2)
+        .map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1))
+        .sum();
+    let steps = ((length * 2.0).ceil() as usize).clamp(1, 20_000);
+    // The pixel a point falls in, then the square around it: points on
+    // pixel centres keep a straight run from jittering a pixel either way.
+    let size = width as i32;
+    let back = (size - 1) / 2;
+    let mut along = 0.0;
+    let mut last = edge.at(0.0);
+    for i in 0..=steps {
+        let (x, y) = edge.at(i as f32 / steps as f32);
+        along += (x - last.0).hypot(y - last.1);
+        last = (x, y);
+        let color = match stroke.dashes {
+            Some((on, dash)) if ((along / dash) as u32).is_multiple_of(2) => on,
+            _ => stroke.color,
+        };
+        let (x, y) = (x.floor() as i32 - back, y.floor() as i32 - back);
+        canvas.fill_rect(x, y, size, size, color);
+    }
+}
+
+/// Dots of the background, border, selection, info and important colors
+/// scattered over the window, a layer per color on a grid fixed to the
+/// canvas, the same each time. Layers go from the color that stands out
+/// most from the surface to the one that stands out least, each drawn
+/// over the last, and sparsest to densest: the boldest dots are few and
+/// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
+/// an L or four in a square.
+/// Stipples the canvas, the canvas origin at `origin` on it.
+fn draw_stipple(
+    canvas: &mut Canvas,
+    (m, t): (&Metrics, &Theme),
+    origin: (i32, i32),
+    shift: (i64, i64),
+) {
+    let cell = m.px(STIPPLE_CELL).max(3.0);
+    let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
+    let mut colors = [t.background, t.border, t.selection, t.info, t.important];
+    let surface = luminance(t.surface.0);
+    colors.sort_by(|a, b| {
+        let contrast = |c: &Color| (luminance(c.0) - surface).abs();
+        contrast(b).total_cmp(&contrast(a))
+    });
+    // Marks reach this far past their cell, so cells just outside the
+    // window are drawn too.
+    let reach = (m.px(STIPPLE_MARK_MAX) / cell).ceil() as i64;
+    let (width, height) = canvas.size();
+    let first = |o: i32| (-o as f32 / cell).floor() as i64 - reach;
+    let last = |o: i32, size: usize| ((size as f32 - o as f32) / cell).ceil() as i64 + reach;
+    let spread = cell - 2.0 * dot as f32;
+    let layers = colors.len();
+    for (layer, color) in colors.iter().enumerate() {
+        // Lines and circles use more pixels than a dot: fewer of them
+        // cover about as much.
+        let ink = match stipple_mark(layer, layers, 0) {
+            Mark::Dot => 1.0,
+            Mark::Line if layer + 1 < layers => LINE_INK,
+            Mark::Line | Mark::Circle if layer + 1 == layers => (LINE_INK + CIRCLE_INK) / 2.0,
+            _ => CIRCLE_INK,
+        };
+        let density = stipple_density(layer, layers) * ink;
+        let threshold = (density * 65536.0) as u64;
+        let seed = layer as i64 * 0x1_0000_0000;
+        for j in first(origin.1)..=last(origin.1, height) {
+            for i in first(origin.0)..=last(origin.0, width) {
+                let h = hash(i + shift.0 + seed, j + shift.1);
+                if h & 0xffff >= threshold {
+                    continue;
+                }
+                let fx = ((h >> 16) & 0xff) as f32 / 255.0 * spread;
+                let fy = ((h >> 24) & 0xff) as f32 / 255.0 * spread;
+                // Rounded apart from the origin, so a mark lands on the
+                // same canvas pixel whatever canvas it is drawn on.
+                let x = origin.0 + (i as f32 * cell + fx).round() as i32;
+                let y = origin.1 + (j as f32 * cell + fy).round() as i32;
+                let rest = h >> 32;
+                let size = || mark_size(rest >> 4, m);
+                match stipple_mark(layer, layers, rest) {
+                    Mark::Dot => {
+                        for (px, py) in dot_shape(rest) {
+                            canvas.fill_rect(x + px * dot, y + py * dot, dot, dot, color.0);
+                        }
+                    }
+                    Mark::Line => {
+                        let angle = ((rest >> 12) & 0xff) as f32 / 256.0 * std::f32::consts::PI;
+                        let (dx, dy) = (angle.cos(), angle.sin());
+                        let length = size();
+                        for step in 0..length.max(1) {
+                            let (sx, sy) = (dx * step as f32, dy * step as f32);
+                            canvas.fill_rect(
+                                x + sx.round() as i32,
+                                y + sy.round() as i32,
+                                dot,
+                                dot,
+                                color.0,
+                            );
+                        }
+                    }
+                    Mark::Circle => {
+                        let r = size() as f32 / 2.0;
+                        // About one point per pixel of circumference.
+                        let points = ((r * std::f32::consts::TAU).ceil() as i32).max(1);
+                        for k in 0..points {
+                            let a = k as f32 / points as f32 * std::f32::consts::TAU;
+                            let (px, py) = (x as f32 + r * a.cos(), y as f32 + r * a.sin());
+                            canvas.fill_rect(
+                                px.round() as i32,
+                                py.round() as i32,
+                                dot,
+                                dot,
+                                color.0,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A seed that differs from one call to the next: the clock's
+/// nanoseconds and a counter, mixed.
+fn fresh_seed() -> u64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static COUNT: AtomicI64 = AtomicI64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i64);
+    hash(nanos, COUNT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// What a stipple layer draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// A dot of one to four pixels.
+    Dot,
+    /// A straight line, 1 to [`STIPPLE_MARK_MAX`] long, at any angle.
+    Line,
+    /// A ring 1 to [`STIPPLE_MARK_MAX`] across.
+    Circle,
+}
+
+/// The mark layer `layer` of `layers` draws, chosen by `bits` where it
+/// has a choice: the boldest layers dots, the middle one lines, the next
+/// circles, and the faintest lines and circles.
+fn stipple_mark(layer: usize, layers: usize, bits: u64) -> Mark {
+    match layers - 1 - layer {
+        0 if bits & 1 == 0 => Mark::Line,
+        0 => Mark::Circle,
+        1 => Mark::Circle,
+        2 => Mark::Line,
+        _ => Mark::Dot,
+    }
+}
+
+/// The length or width of a line or circle, chosen by `bits`: 1 to
+/// [`STIPPLE_MARK_MAX`] pixels, mostly small.
+fn mark_size(bits: u64, m: &Metrics) -> i32 {
+    let u = (bits & 0xff) as f32 / 255.0;
+    let max = m.px(STIPPLE_MARK_MAX);
+    (1.0 + (max - 1.0) * u * u * u).round() as i32
+}
+
+/// The share of grid cells layer `layer` of `layers` puts a dot in: a
+/// quarter of [`STIPPLE_BASE_DENSITY`] for the first, boldest layer, up
+/// to one and a half times it for the last.
+fn stipple_density(layer: usize, layers: usize) -> f32 {
+    let t = layer as f32 / (layers.max(2) - 1) as f32;
+    let density = STIPPLE_BASE_DENSITY * (0.25 + 1.25 * t);
+    // The two boldest layers are a quarter sparser again.
+    if layer < 2 {
+        density * 0.75
+    } else {
+        density
+    }
+}
+
+/// The pixels of a stipple dot, chosen by `bits`: one, two side by side
+/// or stacked, three in an L, or four in a square.
+fn dot_shape(bits: u64) -> &'static [(i32, i32)] {
+    const SHAPES: [&[(i32, i32)]; 10] = [
+        &[(0, 0)],
+        &[(0, 0), (1, 0)],
+        &[(0, 0), (0, 1)],
+        &[(0, 0), (1, 0), (0, 1)],
+        &[(0, 0), (1, 0), (1, 1)],
+        &[(0, 0), (0, 1), (1, 1)],
+        &[(1, 0), (0, 1), (1, 1)],
+        &[(0, 0), (1, 0), (0, 1), (1, 1)],
+        &[(0, 0)],
+        &[(0, 0), (1, 0)],
+    ];
+    SHAPES[(bits % SHAPES.len() as u64) as usize]
+}
+
+/// The relative luminance of an `0xRRGGBB` color, 0 to 1.
+fn luminance(rgb: Rgb) -> f32 {
+    let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_opening_of_the_map_shows_another_stretch_of_background() {
+        let view = |seed| GraphView {
+            origin: (0.0, 0.0),
+            zoom: 1.0,
+            seed,
+            scroll: HashMap::new(),
+        };
+        assert_ne!(fresh_seed(), fresh_seed());
+        assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
+        assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
+    }
+
+    #[test]
+    fn a_group_label_goes_on_the_top_edge_unless_it_covers_something() {
+        let rect = Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 400.0,
+            h: 300.0,
+        };
+        let size = (100.0, 20.0);
+        let (r, edge) = place_tag(&rect, size, 10.0, &[]);
+        assert_eq!(edge, BoxEdge::Top);
+        assert_eq!((r.x, r.y), (10.0, 90.0), "across the top edge");
+        // A note under the top: the bottom edge.
+        let note = Rect {
+            x: 0.0,
+            y: 80.0,
+            w: 200.0,
+            h: 40.0,
+        };
+        assert_eq!(place_tag(&rect, size, 10.0, &[note]).1, BoxEdge::Bottom);
+        // Notes under the top and the bottom: the left edge.
+        let high = Rect {
+            x: 60.0,
+            y: 80.0,
+            w: 200.0,
+            h: 40.0,
+        };
+        let low = Rect { y: 380.0, ..high };
+        assert_eq!(place_tag(&rect, size, 10.0, &[high, low]).1, BoxEdge::Left);
+        // And one at the left's corner: the right edge.
+        let left = Rect {
+            x: -20.0,
+            y: 100.0,
+            w: 30.0,
+            h: 30.0,
+        };
+        let all = [high, low, left];
+        assert_eq!(place_tag(&rect, size, 10.0, &all).1, BoxEdge::Right);
+        // Too narrow a box for it across: down a side.
+        let narrow = Rect { w: 90.0, ..rect };
+        assert_eq!(place_tag(&narrow, size, 10.0, &[]).1, BoxEdge::Left);
+        // Everything covered: still the first edge it fits along.
+        let all = Rect {
+            x: -100.0,
+            y: 0.0,
+            w: 600.0,
+            h: 600.0,
+        };
+        assert_eq!(place_tag(&rect, size, 10.0, &[all]).1, BoxEdge::Top);
+    }
+
+    #[test]
+    fn nearest_picks_the_note_straight_ahead_over_one_off_to_the_side() {
+        let node = |id: &str, x: f32, y: f32| Node {
+            page: NodeId::from(id),
+            rect: Rect {
+                x,
+                y,
+                w: 100.0,
+                h: 50.0,
+            },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
+        };
+        let nodes = [
+            node("here", 0.0, 0.0),
+            node("right", 300.0, 0.0),
+            node("near_diagonal", 160.0, 150.0),
+            node("below", 0.0, 200.0),
+            node("left", -300.0, 20.0),
+        ];
+        let from = nodes[0].rect;
+        let pick = |dir| nearest(&nodes, &from, dir).map(|id| id.to_string());
+        assert_eq!(pick(Dir::Right).as_deref(), Some("right"));
+        assert_eq!(pick(Dir::Down).as_deref(), Some("below"));
+        assert_eq!(pick(Dir::Left).as_deref(), Some("left"));
+        assert_eq!(pick(Dir::Up), None);
+    }
+
+    #[test]
+    fn the_boldest_stipple_layer_is_sparsest_and_the_faintest_densest() {
+        let base = STIPPLE_BASE_DENSITY;
+        assert_eq!(stipple_density(0, 5), base * 0.25 * 0.75);
+        assert_eq!(stipple_density(4, 5), base * 1.5);
+        assert!(stipple_density(1, 5) < stipple_density(2, 5));
+    }
+
+    #[test]
+    fn stipple_layers_draw_dots_then_lines_then_circles_then_both() {
+        let marks: Vec<_> = (0..5).map(|l| stipple_mark(l, 5, 0)).collect();
+        assert_eq!(
+            marks,
+            [Mark::Dot, Mark::Dot, Mark::Line, Mark::Circle, Mark::Line]
+        );
+        assert_eq!(stipple_mark(4, 5, 1), Mark::Circle);
+        let m = crate::view::test_metrics();
+        let sizes: Vec<_> = [0, 0x80, 0xff].iter().map(|&b| mark_size(b, &m)).collect();
+        assert_eq!((sizes[0], sizes[2]), (1, 20));
+        assert!(sizes[1] < 10, "mostly small");
+    }
+
+    #[test]
+    fn stipple_dots_are_one_to_four_pixels() {
+        let sizes: std::collections::BTreeSet<_> = (0..10).map(|b| dot_shape(b).len()).collect();
+        assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn luminance_runs_from_black_to_white() {
+        assert_eq!(luminance(0x000000), 0.0);
+        assert!((luminance(0xffffff) - 1.0).abs() < 1e-6);
+        assert!(luminance(0xc0392b) < luminance(0xd9d6cc), "red stands out");
+    }
+}
