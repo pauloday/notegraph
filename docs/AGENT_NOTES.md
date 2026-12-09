@@ -96,7 +96,11 @@ Positions only matter if the file has a top-level `notegraph.grid`
   existing notes' cells, put each new note in a free cell near what it is
   about (usually to the right of the note it grows from, related notes in
   the same column), and keep everyone else's cell. If two notes share a
-  cell, the app moves one down.
+  cell, the app moves one down. **Never place a new note inside an
+  existing group**: read the groups' cells too and pick a cell outside
+  all of them, even if that means placing the note unusually far away —
+  a note in a weird spot the user moves is better than one hidden inside
+  a group they never notice.
 
 A **group** is a labelled box round a rectangle of grid cells, for a set
 of notes that belong together on the map (a workstream, a plan and its
@@ -105,8 +109,8 @@ to column `c1`, row `r1` (inclusive):
 
 ```json
 {"id": "...", "type": "group", "label": "Renovation plan", "color": "5",
- "x": c0*W - 60, "y": r0*H - 40,
- "width": (c1-c0)*W + 520, "height": (r1-r0)*H + H - 40}
+ "x": c0*W - 120, "y": r0*H - 60,
+ "width": (c1-c0)*W + 640, "height": (r1-r0)*H + H}
 ```
 
 Groups go **before** the notes in `nodes`. To add the first group to a
@@ -280,7 +284,8 @@ Each time you return the file, add **one reply note** for that turn:
   notes you added, the user's paragraphs you used or changed, and
   anything that needs their attention.
 - Link it to the previous reply note, if there is one, with `then`, so
-  the conversation reads as a chain.
+  the conversation reads as a chain; if there is no previous reply,
+  link it to the note the user most recently linked to instead.
 
 **Questions** for the user each get their own paragraph (in the reply
 note, or a question note if it needs options or context), linked to the
@@ -303,8 +308,12 @@ reply conventions; follow them where the file asks. The worklog canvas
 in this repo asks that every agent reply note use color `"3"`
 (retroactively, on earlier replies too), that each reply be numbered
 ("Reply 4: …") and placed to the right of the note it answers, that
-each reply link to the user's most recent note, that a note the user
-has marked red (color `"1"`) gets a reply and is then unmarked, and
+each reply link to the user's most recent note, that each reply also
+chain off the last reply note with a `then` link (always, by default,
+so the replies read as one chain), that every note the user has marked
+red (color `"1"`) gets either a link from a paragraph of the reply to
+it, or its own note if it is big enough — never just a link from the
+reply's title to the red note — and is then unmarked, and
 that a colored edge means respond to both of its notes and the edge's
 label, linking the reply to both.
 
@@ -326,7 +335,8 @@ label, linking the reply to both.
   title and no `text`, is linked only as a whole, and (a log note) names
   a file that doesn't exist yet and starts with `"sessions": {}`.
 - If there is a grid: every note, new ones included, has `x = col * W`,
-  `y = row * H` in a cell of its own, and each group's box matches the
+  `y = row * H` in a cell of its own and outside every group's box, and
+  each group's box matches the
   formula. If there is no grid and you added no group, you didn't add
   one.
 - The reply note is first in `notegraph.open`.

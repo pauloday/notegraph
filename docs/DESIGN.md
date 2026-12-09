@@ -89,7 +89,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
-    most-recently-opened and most-recently-edited order.
+    most-recently-opened and most-recently-edited order. The saved lists
+    keep at most the 10 most recent ids and are written on a single line
+    each, so the volatile recency lists diff as one line.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
@@ -313,7 +315,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   The right panel keeps following the link's main paragraph rather than
   the main cursor. The expanded section moves to the top of the right
   panel and the other sections' headers to the bottom, without their pin
-  links.
+  links. Expanding a section also puts it at the top of a stack: while
+  more sections are shown than `max_visible_sections`, only that many
+  show in full — the rest are titlebars only — ordered most recently
+  expanded first, like a stack.
   - Both ends of the link are marked on the outline in dashes
     (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
@@ -518,6 +523,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
     the whole help in the right panel while it has no sections; off,
     only its hint and "F1: help".
+  - `max_visible_sections` (a number, 1 to 10, default `3`, beside
+    `panel_help`): how many sections the right panel shows in full; when
+    more are shown, the rest are titlebars only, and the sections are
+    ordered like a stack by how recently each was expanded from a
+    titlebar to one of the visible ones (most recent first).
   - `settings_bg` (called `wallpaper` before, which is still read and
     renamed when the settings are next saved): the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
@@ -749,7 +759,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     out; full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
-    return to full size when the view closes.
+    return to full size when the view closes. Below the *group overview
+    zoom*, 15%, the map is a *group overview*: groups become blocks,
+    filled in their color with their name on the upper left edge of the
+    block, outside it, and
+    only notes outside every group are shown, as in the overview.
+    Dragging a block rearranges it: on release the group and every note
+    seated in its rectangle move by the same cells
+    (`grid::move_group`); dragging an ungrouped note moves it as in the
+    overview.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
@@ -758,11 +776,21 @@ prompt, verbatim). This document summarizes the design derived from it.
     column and row holding a note are 0 (a note dropped left of or
     above all the others moves them instead, and one leaving the first
     row or column empty moves them back), and the view pans by as much,
-    so nothing jumps on screen. While a note is dragged the grid shows,
-    left and above the notes too: every cell in view outlined in dashes
-    as thick as the map's frames that invert the pixels under them, so
-    they show on any background, the one it would drop into in
-    `selection`. Every note has a cell
+    so nothing jumps on screen. While a note or group is dragged the
+    grid shows, but no dashed lines are drawn at all: the groups'
+    borders are the grid. A group's box leaves half a gap round its
+    cells, and its border is always drawn the same way, whether or not
+    anything is dragged: solid segments in the group's own color exactly
+    on its box's edges (over the drag highlight while dragging); where
+    two groups' borders lie on the same line, the overlap is a dashed
+    line in their two colors; the group being dragged has no border —
+    the highlight shows where it would land. The cells the drag
+    would land on are one box inverting the pixels under it,
+    extending half a gap past the outer cells plus half a frame width;
+    the box
+    is drawn first, under the groups and notes, so the
+    dragged note or group sits on top of it. A dragged group
+    takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

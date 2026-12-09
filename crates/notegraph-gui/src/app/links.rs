@@ -688,6 +688,11 @@ impl App {
                 col,
             });
         }
+        // The expanded section goes to the top of the stack: in overflow
+        // the panel orders the sections by this.
+        let key = (shown.page.clone(), shown.line);
+        self.section_stack.retain(|k| *k != key);
+        self.section_stack.insert(0, key);
         // Switching sections keeps a pin.
         let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
         self.expanded = Some(Expanded {
