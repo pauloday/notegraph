@@ -287,6 +287,13 @@
       "id": "e40",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2c",
+      "fromSide": "right",
+      "id": "e41",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -728,15 +735,24 @@
       "type": "text",
       "x": 1920,
       "y": 6624
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd2c",
+      "text": "Done on vibe/group-overview-8d5be6: the drag highlight is now drawn after the notes and groups, so it sits on top of the dragged note instead of underneath it, and it no longer extends a border-width past the right and bottom grid lines, so the box is slightly narrower \u2014 those lines stay visible (dashed, inverted) at the box's right and bottom edges, while the top and left lines still show solid under it.",
+      "title": "Reply 23: drag highlight on top, slightly narrower",
+      "type": "text",
+      "x": 1920,
+      "y": 7452
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23", "aa01bb02cc03dd22"],
+    "edited": ["aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23", "aa01bb02cc03dd22"],
+    "open": ["aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23"],
     "state": {
       "cursor": [
         2,

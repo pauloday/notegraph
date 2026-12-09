@@ -3488,10 +3488,11 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // The target's highlight is one box extending over the bisecting
-        // grid lines; the lines themselves bisect the gaps between cells
-        // (half a gap left of each cell's left edge) and invert the
-        // background. Neither is drawn when not dragging.
+        // The target's highlight is one box drawn on top of the dragged
+        // note (which sits on the target cell); the grid lines themselves
+        // bisect the gaps between cells (half a gap left of each cell's
+        // left edge) and invert the background. Neither is drawn when
+        // not dragging.
         let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
@@ -3503,7 +3504,8 @@ mod tests {
             x: a.x + col * pitch - gap,
             ..edge(col, row)
         };
-        // Inside the target's filled, inset box.
+        // Inside the target's filled, inset box — on top of the dragged
+        // note that sits on that cell, so solid selection there.
         let target = Rect {
             x: edge(2.0, 0.0).x + 6.0,
             ..edge(2.0, 0.0)
@@ -3515,19 +3517,21 @@ mod tests {
         let empty = line(3.0, 1.0);
         assert!(any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
-        // The highlight extends over the bisecting lines at its right and
-        // bottom edges: solid selection there, not inverted.
+        // The highlight ends at the bisecting lines at its right and
+        // bottom edges: they stay inverted there, not solid selection.
         let row_pitch = nodes[2].rect.y - a.y;
         let gap_y = (row_pitch - a.h) / 2.0;
         let right = line(3.0, 0.0);
-        assert!(any_in(&dragging, scene.width, right, theme.selection.0));
+        assert!(any_in(&dragging, scene.width, right, inverted));
+        assert!(!any_in(&dragging, scene.width, right, theme.selection.0));
         let bottom = Rect {
             x: a.x + 2.0 * pitch,
             y: a.y + row_pitch - gap_y,
             w: a.w,
             h: 1.0,
         };
-        assert!(any_in(&dragging, scene.width, bottom, theme.selection.0));
+        assert!(any_in(&dragging, scene.width, bottom, inverted));
+        assert!(!any_in(&dragging, scene.width, bottom, theme.selection.0));
     }
 
     #[test]
