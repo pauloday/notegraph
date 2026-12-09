@@ -95,8 +95,9 @@ file, created if missing), by default
   note goes by `log: ` and its file's name.
 - File notes (+File) show and edit a file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
-- Right-click for the menu: +Note, +Log, +File, Map and Index (pages by last edit)
-  in its top row, Cut, Copy, Paste, Create new note and Create new
+- Right-click for the menu: Map and Index (pages by last edit) in its
+  top row, then a section of +Note, +Log and +File splitting the menu's
+  width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
   Delete (with confirmation), Open…
   (another canvas file),

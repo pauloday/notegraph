@@ -367,8 +367,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
 - **Right-click menu** holds the editor's commands: a top row
-  "+Note | Map | Index" (+Note makes an empty page, opened in the main
-  panel), Cut, Copy (the selection), Paste, then, with text selected, a
+  "Map | Index", then a section of its own whose row the new-note
+  commands "+Note", "+Log" and "+File" split evenly, each label centred
+  in its third of the menu's width, with no key hints (+Note makes an
+  empty page, opened in the main panel), Cut, Copy (the selection), Paste, then, with text selected, a
   row "Create new note | Create new linked note" (a note titled with
   the selection's words on one line, opened in the main panel ready to
   type; the second also links it as a whole to the paragraph the
@@ -784,8 +786,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     own rows folds it, and Left at the start of a row or Esc goes back
     out of it. Typing finds every level's commands (see *Typing in a
     menu*). A right-click while any menu is open only closes it. On
-    the background: a top row "+Note | Index" ("+Note |
-    +Group | Index" in the overview): +Note makes a
+    the background: Index, then a section whose row "+Note", "+Log",
+    "+File" (and "+Group" in the overview) split evenly: +Note makes a
     note, centred, selected and ready to type into; Index is a picker
     whose choice is centred in the view; +Group draws a group (below).
     On a note or label, the

@@ -280,6 +280,13 @@ fn row_bar(items: &[Item]) -> &'static str {
     }
 }
 
+/// Whether row `items` is spread: the new-note commands (`+Note`,
+/// `+Log`, ...), each given an equal share of the menu's width, its label
+/// centred in it.
+fn spread(items: &[Item]) -> bool {
+    items.len() > 1 && items.iter().all(|i| i.label.starts_with('+'))
+}
+
 /// One row of the menu: commands side by side (most rows hold one), or a
 /// separator line.
 #[derive(Debug, Clone, PartialEq)]
@@ -365,6 +372,8 @@ pub struct Menu {
     open: Option<usize>,
     /// Whether the keys move through the expanded submenu.
     in_sub: bool,
+    /// Columns of text the menu is wide, as laid out.
+    columns: usize,
 }
 
 impl Menu {
@@ -376,11 +385,14 @@ impl Menu {
             |label: &str, action, enabled| Entry::Items(vec![command(label, action, enabled)]);
         let mut entries = vec![
             Entry::Items(vec![
+                command("Map", MenuAction::Map, true),
+                command("Index", MenuAction::Index, true),
+            ]),
+            Entry::Separator,
+            Entry::Items(vec![
                 command("+Note", MenuAction::NewNote, true),
                 command("+Log", MenuAction::NewLogNote, true),
                 command("+File", MenuAction::NewFileNote, true),
-                command("Map", MenuAction::Map, true),
-                command("Index", MenuAction::Index, true),
             ]),
             Entry::Separator,
             item("Cut", MenuAction::Cut, spec.can_copy),
@@ -454,6 +466,7 @@ impl Menu {
             subs: Vec::new(),
             open: None,
             in_sub: false,
+            columns: 0,
         };
         menu.lay_out(m);
         menu
@@ -518,6 +531,7 @@ impl Menu {
         };
         let w = (columns as f32 * m.advance() + 2.0 * m.px(MENU_PAD_X)).max(least);
         let w = w.min(width);
+        self.columns = ((w - 2.0 * m.px(MENU_PAD_X)) / m.advance()).max(1.0) as usize;
         let h: f32 =
             self.entries.iter().map(|e| entry_height(e, m)).sum::<f32>() + 2.0 * m.px(MENU_PAD_Y);
         self.rect = Rect {
@@ -925,16 +939,20 @@ impl Menu {
         let command = |label: &str, action| command(label, action, true);
         let item = |label: &str, action| Entry::Items(vec![command(label, action)]);
         // What the background offers; elsewhere, found by typing.
-        let mut top = vec![
+        let mut new = vec![
             command("+Note", MenuAction::NewNote),
             command("+Log", MenuAction::NewLogNote),
             command("+File", MenuAction::NewFileNote),
         ];
         if grouping {
-            top.push(command("+Group", MenuAction::AddGroup));
+            new.push(command("+Group", MenuAction::AddGroup));
         }
-        top.push(command("Index", MenuAction::Index));
-        let mut background = vec![Entry::Items(top), Entry::Separator];
+        let mut background = vec![
+            item("Index", MenuAction::Index),
+            Entry::Separator,
+            Entry::Items(new),
+            Entry::Separator,
+        ];
         if let Some((width, height)) = sizes {
             background.push(size_row(
                 "Width: ",
@@ -1014,16 +1032,34 @@ impl Menu {
                 Entry::Items(items) => Some((row, items)),
                 Entry::Separator => None,
             })
-            .flat_map(|(row, items)| {
+            .flat_map(move |(row, items)| {
                 let mut start = 0;
                 let bar = row_bar(items).len();
-                items.iter().map(move |item| {
-                    let end = start + item.label.chars().count();
+                let share = spread(items).then(|| self.share(items));
+                items.iter().enumerate().map(move |(k, item)| {
+                    let len = item.label.chars().count();
+                    if let Some(share) = share {
+                        let start = (k as f32 * share + (share - len as f32) / 2.0).round();
+                        let start = start.max(0.0) as usize;
+                        return (row, item, start..start + len);
+                    }
+                    let end = start + len;
                     let cols = start..end;
                     start = end + bar;
                     (row, item, cols)
                 })
             })
+    }
+
+    /// Columns each command of spread row `items` is given: an equal
+    /// part of the menu's width.
+    fn share(&self, items: &[Item]) -> f32 {
+        let least = items
+            .iter()
+            .map(|i| i.label.chars().count())
+            .max()
+            .unwrap_or(1);
+        (self.columns as f32 / items.len() as f32).max(least as f32)
     }
 
     /// The command (by menu order) whose part of a row is at (`x`, `y`),
@@ -1045,6 +1081,13 @@ impl Menu {
         }
         let row = row?;
         let col = (x - self.rect.x - m.px(MENU_PAD_X)) / m.advance();
+        if let Entry::Items(items) = &self.entries[row] {
+            if spread(items) {
+                let k = ((col.max(0.0) / self.share(items)) as usize).min(items.len() - 1);
+                let first = self.commands().position(|(r, _, _)| r == row)?;
+                return items[k].enabled.then_some(first + k);
+            }
+        }
         let half_bar = match &self.entries[row] {
             Entry::Items(items) => row_bar(items).len() as f32 / 2.0,
             Entry::Separator => 0.0,
@@ -1109,6 +1152,11 @@ impl Menu {
                 Entry::Items(items) => row_bar(items),
                 Entry::Separator => ROW_BAR,
             };
+            // A spread row's commands each own their share of it.
+            let share = match &self.entries[row] {
+                Entry::Items(items) if spread(items) => Some(self.share(items)),
+                _ => None,
+            };
             let half_bar = bar.len() as f32 / 2.0;
             let (top, height) = (tops[row], entry_height(&self.entries[row], m));
             let text_top = top + pad_y;
@@ -1122,13 +1170,22 @@ impl Menu {
             let expanded = matches!(item.action, MenuAction::Submenu(n) if self.open == Some(n));
             if self.hover == Some(i) || expanded {
                 let col_x = |c: f32| r.x + pad_x + c * m.advance();
+                // The edges of the share the command is in.
+                let k = |end: bool| {
+                    let share = share.unwrap_or(1.0);
+                    ((cols.start as f32 / share).floor() + f32::from(u8::from(end))) * share
+                };
                 let left = if first {
                     r.x + 1.0
+                } else if share.is_some() {
+                    col_x(k(false))
                 } else {
                     col_x(cols.start as f32 - half_bar)
                 };
                 let right = if last {
                     r.right() - 1.0
+                } else if share.is_some() {
+                    col_x(k(true))
                 } else {
                     col_x(cols.end as f32 + half_bar)
                 };
@@ -1172,7 +1229,20 @@ impl Menu {
                 let ch = m.line_height() as i32;
                 canvas.fill_rect(cx.round() as i32, text_top as i32, cw, ch, theme.text.0);
             }
-            if !last {
+            if let (Some(share), false) = (share, last) {
+                // A bar on the boundary with the next share.
+                let boundary = ((cols.start as f32 / share).floor() + 1.0) * share;
+                let bar_x = r.x + pad_x + (boundary - 0.5) * m.advance();
+                draw_chars(
+                    canvas,
+                    &mut fonts.regular,
+                    m,
+                    "|",
+                    bar_x,
+                    text_top,
+                    theme.dim.0,
+                );
+            } else if !last {
                 let bar_x = r.x + pad_x + cols.end as f32 * m.advance();
                 draw_chars(
                     canvas,
@@ -1184,7 +1254,9 @@ impl Menu {
                     theme.dim.0,
                 );
             }
-            if !item.hint.is_empty() && ((first && last) || self.hover == Some(i)) {
+            // A spread row has no room for keys: the help lists them.
+            let hint_room = share.is_none();
+            if hint_room && !item.hint.is_empty() && ((first && last) || self.hover == Some(i)) {
                 let hint_x = r.x + r.w - pad_x - item.hint.chars().count() as f32 * m.advance();
                 let color = theme.dim.0;
                 draw_chars(
@@ -1208,6 +1280,10 @@ impl Menu {
 /// Columns a row of commands takes: their labels with bars between, and
 /// room for the longest key.
 fn row_columns(items: &[Item]) -> usize {
+    if spread(items) {
+        let longest = items.iter().map(|i| i.label.chars().count()).max();
+        return items.len() * (longest.unwrap_or(0) + 2);
+    }
     let labels: usize = items.iter().map(|i| i.label.chars().count()).sum();
     let bars = row_bar(items).len() * items.len().saturating_sub(1);
     // A row of several shows the chosen one's key.
@@ -1822,11 +1898,11 @@ mod tests {
         assert_eq!(
             actions,
             [
+                MenuAction::Map,
+                MenuAction::Index,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
-                MenuAction::Map,
-                MenuAction::Index,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
@@ -1875,13 +1951,13 @@ mod tests {
         let menu = Menu::new(&spec, 0.0, 0.0, 800.0, 600.0, &m);
         let x = menu.rect.x + 20.0;
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 3, &m), &m),
+            menu.item_at(x, entry_y(&menu, 5, &m), &m),
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(7));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 6, &m), &m), Some(7));
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 5, &m), &m),
+            menu.item_at(x, entry_y(&menu, 7, &m), &m),
             None,
             "separator"
         );
@@ -1919,27 +1995,42 @@ mod tests {
     }
 
     #[test]
-    fn new_notes_map_and_index_share_the_top_row() {
+    fn map_and_index_share_the_top_row_and_new_notes_split_the_next() {
         let m = metrics();
         let menu = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
-        let y = entry_y(&menu, 0, &m);
         let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
-        let action = |col| {
-            menu.item_at(at_col(col), y, &m)
+        let action = |row, col| {
+            menu.item_at(at_col(col), entry_y(&menu, row, &m), &m)
                 .and_then(|i| menu.action(i))
         };
-        // "+Note | +Log | +File | Map | Index": +Log starts at column 8,
-        // +File at 15, Map at 23, Index at 29.
-        assert_eq!(action(1.0), Some(MenuAction::NewNote));
-        assert_eq!(action(9.0), Some(MenuAction::NewLogNote));
-        assert_eq!(action(16.0), Some(MenuAction::NewFileNote));
-        assert_eq!(action(24.0), Some(MenuAction::Map));
-        assert_eq!(action(30.0), Some(MenuAction::Index));
-        assert_eq!(
-            action(27.0),
-            Some(MenuAction::Map),
-            "the bar's left half is Map's"
-        );
+        // "Map | Index": Index starts at column 6.
+        assert_eq!(action(0, 1.0), Some(MenuAction::Map));
+        assert_eq!(action(0, 7.0), Some(MenuAction::Index));
+        assert!(matches!(menu.entries[1], Entry::Separator));
+        // Below, a section of its own: each new note command owns a third
+        // of the menu's width, its label centred in it.
+        let third = menu.columns as f32 / 3.0;
+        let new = [
+            MenuAction::NewNote,
+            MenuAction::NewLogNote,
+            MenuAction::NewFileNote,
+        ];
+        for (k, expected) in new.iter().enumerate() {
+            let k = k as f32;
+            assert_eq!(action(2, k * third + 0.5).as_ref(), Some(expected));
+            assert_eq!(action(2, (k + 1.0) * third - 0.5).as_ref(), Some(expected));
+        }
+        assert!(matches!(menu.entries[3], Entry::Separator));
+        let cols: Vec<_> = menu
+            .commands()
+            .filter(|(row, ..)| *row == 2)
+            .map(|(_, _, cols)| cols)
+            .collect();
+        let middle = |c: &std::ops::Range<usize>| (c.start + c.end) as f32 / 2.0;
+        for (k, cols) in cols.iter().enumerate() {
+            let centre = (k as f32 + 0.5) * third;
+            assert!((middle(cols) - centre).abs() <= 1.0, "centred in its third");
+        }
         let map = Menu::map(
             &ColorChoices::default(),
             None,
@@ -1951,12 +2042,16 @@ mod tests {
             600.0,
             &m,
         );
-        let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
-        assert_eq!(
-            first_row.len(),
-            4,
-            "+Note | +Log | +File | Index on the map"
-        );
+        let rows: Vec<Vec<_>> = (0..3)
+            .map(|r| {
+                map.commands()
+                    .filter(|(row, ..)| *row == r)
+                    .map(|(_, item, _)| item.action.clone())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(rows[0], [MenuAction::Index], "Index first on the map");
+        assert_eq!(rows[2], new, "then the new notes, split");
     }
 
     #[test]
@@ -2025,10 +2120,10 @@ mod tests {
         assert_eq!(
             actions(&menu),
             [
+                MenuAction::Index,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
-                MenuAction::Index,
                 MenuAction::Background,
                 MenuAction::Open,
                 MenuAction::Help,
@@ -2428,11 +2523,11 @@ mod tests {
         assert_eq!(
             actions(&overview)[..5],
             [
+                MenuAction::Index,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
                 MenuAction::AddGroup,
-                MenuAction::Index
             ]
         );
         let full = Menu::map(
