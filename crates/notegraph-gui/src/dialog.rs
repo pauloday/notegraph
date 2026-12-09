@@ -39,23 +39,29 @@ pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Asks the user where a log note's input file should be, starting in
-/// `dir`: a save dialog, as notegraph creates the file. `Ok(None)` means
-/// the user cancelled. Blocks until the dialog closes.
-pub fn choose_log_file(dir: &Path) -> Result<Option<PathBuf>, String> {
+/// Asks the user for a note's input file, starting in `dir`: a file
+/// that exists (`existing`, a file note's), else where to save one (a log
+/// note's, which notegraph creates). `Ok(None)` means the user
+/// cancelled. Blocks until the dialog closes.
+pub fn choose_input_file(dir: &Path, existing: bool) -> Result<Option<PathBuf>, String> {
     let dir = dir.display().to_string();
+    let kind = if existing {
+        "--getopenfilename"
+    } else {
+        "--getsavefilename"
+    };
     let kdialog = Command::new("kdialog")
-        .args(["--title", "Input file", "--getsavefilename", &dir])
+        .args(["--title", "Input file", kind, &dir])
         .output();
     let output = match kdialog {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
-            .args([
-                "--file-selection",
-                "--save",
-                "--title=Input file",
-                &format!("--filename={dir}/"),
-            ])
-            .output(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut zenity = Command::new("zenity");
+            zenity.args(["--file-selection", "--title=Input file"]);
+            if !existing {
+                zenity.arg("--save");
+            }
+            zenity.arg(format!("--filename={dir}/")).output()
+        }
         other => other,
     };
     match output {

@@ -141,6 +141,13 @@ impl Document {
         id
     }
 
+    /// Adds an empty file note (see [`crate::log`]) and returns its id.
+    pub fn create_file_page(&mut self) -> NodeId {
+        let id = NodeId::generate();
+        self.pages.push(Page::new_file(id.clone(), String::new()));
+        id
+    }
+
     /// Adds an empty page and returns its id.
     pub fn create_page(&mut self) -> NodeId {
         let id = NodeId::generate();

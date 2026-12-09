@@ -120,6 +120,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     a name are not written (but for the live one). Link ends in a log
     note count paragraphs from the first line of the shown session's
     text; its header is the whole note.
+  - nodes of `type` `textfile` are file notes (below): only `title` and
+    `inputFile`; the text stays in the file.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **log note** (`notegraph_core::log`) is fed from outside, a session
@@ -136,24 +138,35 @@ prompt, verbatim). This document summarizes the design derived from it.
   two log notes cannot share a file. The files are polled every half
   second (their inode, size and modification time; no watcher thread or
   library). In the editor a log note is its title, then a header, then
-  the shown session's text, which is edited like any paragraphs:
+  the shown session's text, which is edited like any paragraphs. An
+  untitled log note goes by `log: ` and its input file's name (no
+  folders), drawn as a dim italic hint in the empty title and used in
+  headers and the index. The header:
   - only while the input file already existed: `That file already
     exists…` in the info face and `info`;
-  - `input file: ` and the path, typed after the label (`./` is
-    relative to the notes file's folder, `~/` the home folder). The
-    label is a link: a click (or Enter on it) opens the desktop's save
-    dialog (`kdialog`, else `zenity`). A typed path is taken when Enter
-    is pressed after the label or the cursor leaves the line; the path
-    is drawn in `important` while its file already existed;
-  - `(n) session: ` and the shown session's name, typed after the
-    label: `n` counts the sessions, and the label opens a picker of
-    them, newest first, the live one marked;
+  - one line of two links, two spaces apart: `(n) session: ` and the
+    shown session's name, then `input file: ` and the path, each typed
+    after its label. `n` counts the sessions, and the session label
+    opens a picker of them, newest first, the live one marked. The
+    input label (a click, or Enter on it) opens the desktop's save
+    dialog (`kdialog`, else `zenity`); `./` is relative to the notes
+    file's folder, `~/` the home folder. A typed path is taken when
+    Enter is pressed on the line or the cursor leaves it; the path is
+    drawn in `important` while its file already existed;
   - the time the shown session started, in the info face and the text's
     color.
   The labels and the time are locked: an edit that would change them,
   or join or split the header's lines, is rolled back before it shows.
   A log note with no session yet has
   no text to type into. Enter on the title goes to the text.
+- A **file note** (+File) is a log note that keeps no sessions and only
+  opens a file that already exists: its text is the file's text, edited
+  both ways like a live session, and its header is just the
+  `input file: ` link, which opens the desktop's open dialog. notegraph
+  never creates or removes its file. While the file is missing (never
+  there, deleted or moved) the note shows `That file does not exist:
+  choose another.` and its text is locked until another path is chosen.
+  An untitled file note goes by its file's name.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
 - A **paragraph** is a block of text separated by Enter. A **link**

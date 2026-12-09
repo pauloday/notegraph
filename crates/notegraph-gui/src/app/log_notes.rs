@@ -1,11 +1,11 @@
-//! Log notes in the app: their input files kept in step with their live
-//! sessions, and the links on their header lines.
+//! Log and file notes in the app: their input files kept in step with
+//! their live sessions, and the links on their header lines.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use notegraph_core::log;
-use notegraph_core::page::LogLine;
+use notegraph_core::log::{self, Kind};
+use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::{Cursor, NodeId};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -33,18 +33,22 @@ impl App {
     }
 
     /// Creates log note `id`'s input file and starts a session, or shows
-    /// that the file already existed.
+    /// that the file already existed; for a file note, opens its file, or
+    /// shows that it does not exist.
     fn start_log_file(&mut self, id: &NodeId) {
-        let Some(input) = self
+        let Some((input, kind)) = self
             .file
             .document
             .page(id)
             .and_then(|p| p.log())
-            .map(|l| l.input.clone())
+            .map(|l| (l.input.clone(), l.kind))
         else {
             return;
         };
         let path = logfiles::resolve(&input, &self.path);
+        if kind == Kind::File {
+            return self.open_text_file(id, path);
+        }
         let result = self.log_files.create(id, path);
         let Some(page) = self.file.document.page_mut(id) else {
             return;
@@ -59,6 +63,24 @@ impl App {
                 page.set_log_conflict(false);
                 self.set_status(format!("Could not create {input}: {err}"));
             }
+        }
+        self.request_redraw();
+    }
+
+    /// Opens file note `id`'s file at `path`: its text becomes the
+    /// note's.
+    fn open_text_file(&mut self, id: &NodeId, path: PathBuf) {
+        let result = self.log_files.open(id, path);
+        let Some(page) = self.file.document.page_mut(id) else {
+            return;
+        };
+        match result {
+            Ok(text) => {
+                page.set_log_conflict(false);
+                page.start_log_session(log::FILE_SESSION.to_owned());
+                page.set_live_text(&text);
+            }
+            Err(_) => page.set_log_conflict(true),
         }
         self.request_redraw();
     }
@@ -97,7 +119,7 @@ impl App {
         let (Some(log), Some(typed)) = (page.log(), typed) else {
             return;
         };
-        let on_input = page.log_line(cursor) == Some(LogLine::Input);
+        let on_input = matches!(page.log_line(cursor), Some(LogLine::Input | LogLine::Links));
         if !on_input && typed.trim() != log.input {
             self.use_log_input(&id, typed, now);
         }
@@ -140,8 +162,15 @@ impl App {
                     }
                 }
                 Change::Gone(id) => {
-                    if let Some(page) = self.file.document.page_mut(&id) {
-                        page.end_log_session();
+                    let Some(page) = self.file.document.page_mut(&id) else {
+                        continue;
+                    };
+                    page.end_log_session();
+                    if page.log().is_some_and(|l| l.kind == Kind::File) {
+                        // The user's file is gone: nothing to make again.
+                        page.set_log_conflict(true);
+                        self.request_redraw();
+                    } else {
                         self.start_log_file(&id);
                         self.unsaved_since.get_or_insert(now);
                     }
@@ -171,12 +200,11 @@ impl App {
             return false;
         };
         let cursor = page.cursor();
-        let Some(kind) = page.log_line(cursor.line) else {
+        if page.log_line(cursor.line).is_none() {
             return false;
-        };
-        let label = page.log_label(cursor.line).map_or(0, |l| l.chars().count());
-        if cursor.col < label {
-            self.open_log_link(&id, kind, now);
+        }
+        if let Some(link) = page.log_link_at(cursor.line, cursor.col) {
+            self.open_log_link(&id, link, now);
             return true;
         }
         let body = page.body_start();
@@ -194,24 +222,19 @@ impl App {
         let Some(page) = self.file.document.page(id) else {
             return false;
         };
-        let Some(kind) = page.log_line(cursor.line) else {
+        let Some(link) = page.log_link_at(cursor.line, cursor.col) else {
             return false;
         };
-        let label = page.log_label(cursor.line).map_or(0, |l| l.chars().count());
-        if cursor.col >= label {
-            return false;
-        }
-        self.open_log_link(id, kind, now);
+        self.open_log_link(id, link, now);
         true
     }
 
     /// What a header line's link does: the input file's opens the file
     /// dialog, the session's the session picker.
-    fn open_log_link(&mut self, id: &NodeId, kind: LogLine, now: Instant) {
-        match kind {
-            LogLine::Input => self.choose_log_file(id),
-            LogLine::Session => self.pick_log_session(id, now),
-            _ => {}
+    fn open_log_link(&mut self, id: &NodeId, link: LogLink, now: Instant) {
+        match link {
+            LogLink::Input => self.choose_log_file(id),
+            LogLink::Session => self.pick_log_session(id, now),
         }
     }
 
@@ -226,9 +249,14 @@ impl App {
             .parent()
             .filter(|d| !d.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let page = self.file.document.page(id);
+        let existing = page
+            .and_then(|p| p.log())
+            .is_some_and(|l| l.kind == Kind::File);
         let (proxy, id) = (self.proxy.clone(), id.clone());
         std::thread::spawn(move || {
-            let chosen = dialog::choose_log_file(&dir);
+            // A file note's file exists; a log note's is made.
+            let chosen = dialog::choose_input_file(&dir, existing);
             let _ = proxy.send_event(UserEvent::LogFileChosen(id, chosen));
         });
     }

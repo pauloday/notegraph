@@ -34,6 +34,8 @@ pub enum MenuAction {
     NewNote,
     /// Make an empty log note and open it.
     NewLogNote,
+    /// Make an empty file note and open it.
+    NewFileNote,
     /// Make a note titled with the selected text and open it; `linked`,
     /// linked as a whole to the selection's paragraph.
     NoteFromSelection {
@@ -376,6 +378,7 @@ impl Menu {
             Entry::Items(vec![
                 command("+Note", MenuAction::NewNote, true),
                 command("+Log", MenuAction::NewLogNote, true),
+                command("+File", MenuAction::NewFileNote, true),
                 command("Map", MenuAction::Map, true),
                 command("Index", MenuAction::Index, true),
             ]),
@@ -925,6 +928,7 @@ impl Menu {
         let mut top = vec![
             command("+Note", MenuAction::NewNote),
             command("+Log", MenuAction::NewLogNote),
+            command("+File", MenuAction::NewFileNote),
         ];
         if grouping {
             top.push(command("+Group", MenuAction::AddGroup));
@@ -1820,6 +1824,7 @@ mod tests {
             [
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
+                MenuAction::NewFileNote,
                 MenuAction::Map,
                 MenuAction::Index,
                 MenuAction::Cut,
@@ -1847,7 +1852,7 @@ mod tests {
         };
         let table = actions(Some((0, 2)));
         assert_eq!(
-            table[9..13],
+            table[10..14],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -1874,7 +1879,7 @@ mod tests {
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(6));
+        assert_eq!(menu.item_at(x, entry_y(&menu, 4, &m), &m), Some(7));
         assert_eq!(
             menu.item_at(x, entry_y(&menu, 5, &m), &m),
             None,
@@ -1923,14 +1928,15 @@ mod tests {
             menu.item_at(at_col(col), y, &m)
                 .and_then(|i| menu.action(i))
         };
-        // "+Note | +Log | Map | Index": +Log starts at column 8, Map at
-        // 15, Index at 21.
+        // "+Note | +Log | +File | Map | Index": +Log starts at column 8,
+        // +File at 15, Map at 23, Index at 29.
         assert_eq!(action(1.0), Some(MenuAction::NewNote));
         assert_eq!(action(9.0), Some(MenuAction::NewLogNote));
-        assert_eq!(action(16.0), Some(MenuAction::Map));
-        assert_eq!(action(22.0), Some(MenuAction::Index));
+        assert_eq!(action(16.0), Some(MenuAction::NewFileNote));
+        assert_eq!(action(24.0), Some(MenuAction::Map));
+        assert_eq!(action(30.0), Some(MenuAction::Index));
         assert_eq!(
-            action(19.0),
+            action(27.0),
             Some(MenuAction::Map),
             "the bar's left half is Map's"
         );
@@ -1946,7 +1952,11 @@ mod tests {
             &m,
         );
         let first_row: Vec<_> = map.commands().filter(|(row, ..)| *row == 0).collect();
-        assert_eq!(first_row.len(), 3, "+Note | +Log | Index on the map");
+        assert_eq!(
+            first_row.len(),
+            4,
+            "+Note | +Log | +File | Index on the map"
+        );
     }
 
     #[test]
@@ -2017,6 +2027,7 @@ mod tests {
             [
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
+                MenuAction::NewFileNote,
                 MenuAction::Index,
                 MenuAction::Background,
                 MenuAction::Open,
@@ -2415,10 +2426,11 @@ mod tests {
             &m,
         );
         assert_eq!(
-            actions(&overview)[..4],
+            actions(&overview)[..5],
             [
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
+                MenuAction::NewFileNote,
                 MenuAction::AddGroup,
                 MenuAction::Index
             ]

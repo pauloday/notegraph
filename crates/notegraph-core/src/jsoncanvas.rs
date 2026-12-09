@@ -23,7 +23,9 @@
 //! its `sessions` (object): each key the time a session started, as
 //! [`crate::log::timestamp`] writes it, each value an object with the
 //! session's `text` (string) and, once the user names it, its `name`.
-//! Link ends in a log note count paragraphs from the first line of its
+//! A file note is a node of `type` `textfile` with its `title` and
+//! `inputFile`: its text is the file's, so nothing more is kept.
+//! Link ends in a log or file note count paragraphs from the first line of its
 //! session's text.
 //!
 //! Standard `group` nodes are read as [`grid::Group`]s, boxes round
@@ -50,7 +52,7 @@ use serde_json::{json, Map, Value};
 use crate::document::{Document, End, Link, LinkId};
 use crate::grid::{self, Cell, Group};
 use crate::id::NodeId;
-use crate::log::{Log, Session as LogSession};
+use crate::log::{self, Kind, Log, Session as LogSession};
 use crate::page::Page;
 use crate::session::Session;
 use crate::settings::{Values, Wallpaper};
@@ -338,6 +340,10 @@ impl Canvas {
             .unwrap_or_default();
         node.insert("id".into(), json!(page.id().as_str()));
         match page.log() {
+            Some(log) if log.kind == Kind::File => {
+                node.insert("type".into(), json!("textfile"));
+                node.insert("inputFile".into(), json!(log.input));
+            }
             Some(log) => {
                 node.insert("type".into(), json!("log"));
                 node.insert("inputFile".into(), json!(log.input));
@@ -512,7 +518,7 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
 fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
     let fields = node.as_object()?;
     let kind = fields.get("type")?.as_str()?;
-    if kind != "text" && kind != "log" {
+    if !matches!(kind, "text" | "log" | "textfile") {
         return None;
     }
     let id = NodeId::from(fields.get("id")?.as_str()?);
@@ -524,8 +530,16 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect()
     };
-    if kind == "log" {
-        let mut page = Page::from_log(id, title.to_owned(), parse_log(fields));
+    if kind != "text" {
+        let input = fields
+            .get("inputFile")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let log = match kind {
+            "log" => parse_log(fields),
+            _ => log::file(input.to_owned()),
+        };
+        let mut page = Page::from_log(id, title.to_owned(), log);
         page.set_color(
             fields
                 .get("color")
@@ -1080,7 +1094,7 @@ mod tests {
           "edges":[{"id":"e","fromNode":"n","fromParagraph":0,"toNode":"l","toParagraph":0}]}"#;
         let canvas = Canvas::from_json(json).unwrap();
         let log = canvas.document.page(&NodeId::from("l")).unwrap();
-        assert_eq!(log.buffer().line(1), "input file: ./b.log");
+        assert_eq!(log.buffer().line(1), "(2) session:   input file: ./b.log");
         assert_eq!(
             log.paragraphs().collect::<Vec<_>>(),
             ["c"],
@@ -1088,7 +1102,7 @@ mod tests {
         );
         assert_eq!(
             titles(&canvas.document, &NodeId::from("n"), 1),
-            [("Build", 4)]
+            [("Build", 3)]
         );
         let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
         let node = &saved["nodes"][0];
@@ -1105,5 +1119,21 @@ mod tests {
             (edge["fromParagraph"].clone(), edge["toParagraph"].clone()),
             (json!(0), json!(0))
         );
+    }
+
+    #[test]
+    fn file_notes_keep_only_their_title_and_file() {
+        let json = r#"{"nodes":[{"id":"f","type":"textfile","title":"Todo","inputFile":"./todo.md",
+            "x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let page = canvas.document.page(&NodeId::from("f")).unwrap();
+        assert_eq!(page.buffer().line(1), "input file: ./todo.md");
+        let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        let node = &saved["nodes"][0];
+        assert_eq!(
+            (node["type"].clone(), node["inputFile"].clone()),
+            (json!("textfile"), json!("./todo.md"))
+        );
+        assert_eq!((node.get("text"), node.get("sessions")), (None, None));
     }
 }

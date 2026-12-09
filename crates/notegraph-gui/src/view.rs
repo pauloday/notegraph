@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
-use notegraph_core::page::LogLine;
+use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
@@ -2645,20 +2645,29 @@ pub(crate) fn draw_page(
     let (m, theme) = (scene.metrics, scene.theme);
     // The "# " appears once the page has content, so a fresh notepad shows
     // nothing but the cursor.
-    let show_prefix = !page.title().is_empty() || page.buffer().line_count() > 1;
+    // An untitled log or file note shows what it goes by as a dim italic
+    // hint in its empty title.
+    let hint = page.title_hint();
+    let show_prefix = !page.title().is_empty() || page.buffer().line_count() > 1 || hint.is_some();
     if show_prefix {
         let title = &area.layout.lines[0];
         area.clip.clip(canvas);
         let top = area.row_top(title, 0, m);
+        let metrics = title.metrics(m);
         draw_chars(
             canvas,
             fonts.face_at(Face::Regular, title.scale),
-            &title.metrics(m),
+            &metrics,
             TITLE_PREFIX,
             area.x,
             top,
             theme.dim.0,
         );
+        if let Some(hint) = &hint {
+            let x = area.x + Page::indent(0) as f32 * metrics.advance;
+            let face = fonts.face_at(Face::Italic, title.scale);
+            draw_chars(canvas, face, &metrics, hint, x, top, theme.dim.0);
+        }
         canvas.reset_clip();
     }
     let buffer = page.buffer();
@@ -2712,6 +2721,9 @@ fn header_title(page: &Page, header: Rect, label_w: f32, m: &Metrics) -> (String
     let pin = PIN_COLUMNS as f32 * m.advance;
     let room = header.w - header_inset(m) - pad - label_w - gap - pin;
     let max = (room / m.advance).max(1.0) as usize;
+    if let Some(hint) = page.title_hint() {
+        return (truncate(&hint, max), true);
+    }
     let title = page.title().trim();
     if title.is_empty() {
         (truncate("Untitled", max), true)
@@ -2787,36 +2799,38 @@ fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb, theme: &Theme
     table_style(text, header, color, dim)
 }
 
-/// How header line `line` of log note `page` is drawn: the conflict in
-/// `info`, the time in the info face but `color`; the labels as links,
-/// the path after its label in `important` while its file already
-/// existed.
+/// How header line `line` of log or file note `page` is drawn: the
+/// conflict in `info`, the time in the info face but `color`; the labels
+/// as links, the name and path after them in `color`, the path in
+/// `important` while its file could not be used.
 fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme) -> LineStyle {
     let length = page.buffer().line_len(line);
     let whole = |color| LineStyle {
         spans: vec![Span::new(0..length, color, Face::Info)],
     };
     match kind {
-        LogLine::Conflict => whole(theme.info.0),
-        LogLine::Time => whole(color),
-        LogLine::Input | LogLine::Session => {
-            let label = page.log_label(line).map_or(0, |l| l.chars().count());
-            let conflict = page.log().is_some_and(|l| l.conflict);
-            let typed = match kind {
-                LogLine::Input if conflict => theme.important.0,
-                _ => color,
-            };
-            LineStyle {
-                spans: vec![
-                    Span {
-                        underline: true,
-                        ..Span::new(0..label, theme.info.0, Face::Info)
-                    },
-                    Span::new(label..length, typed, Face::Regular),
-                ],
-            }
+        LogLine::Conflict => return whole(theme.info.0),
+        LogLine::Time => return whole(color),
+        LogLine::Links | LogLine::Input => {}
+    }
+    let conflict = page.log().is_some_and(|l| l.conflict);
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (cols, link) in page.log_links(line) {
+        spans.push(Span::new(from..cols.start, color, Face::Regular));
+        spans.push(Span {
+            underline: true,
+            ..Span::new(cols.clone(), theme.info.0, Face::Info)
+        });
+        from = cols.end;
+        if link == LogLink::Input && conflict {
+            spans.push(Span::new(from..length, theme.important.0, Face::Regular));
+            from = length;
         }
     }
+    spans.push(Span::new(from..length, color, Face::Regular));
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
 }
 
 /// How table row `text` is drawn: pipes as dim rules, a separator row as

@@ -323,11 +323,12 @@ impl App {
                 self.mode = Mode::Graph(GraphView::new(&self.scene()));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
-            MenuAction::NewNote | MenuAction::NewLogNote => {
+            MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
                 let page = match action {
                     MenuAction::NewLogNote => self.file.document.create_log_page(),
+                    MenuAction::NewFileNote => self.file.document.create_file_page(),
                     _ => self.file.document.create_page(),
                 };
                 self.open_page(&page, now);
@@ -420,8 +421,11 @@ impl App {
             .filter(|id| Some(id) != except)
             .filter_map(|id| {
                 let page = self.file.document.page(&id)?;
-                let title = page.title().trim();
-                let label = if title.is_empty() { "Untitled" } else { title };
+                let title = page.shown_title();
+                let label = match title.trim() {
+                    "" => "Untitled",
+                    title => title,
+                };
                 Some(PickItem {
                     label: label.to_owned(),
                     value: id.as_str().to_owned(),

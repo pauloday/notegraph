@@ -1,4 +1,4 @@
-//! The input files of log notes: created by notegraph, watched for
+//! The input files of log and file notes: a log note's created by notegraph, watched for
 //! writes by polling (no watcher thread or library), written when the
 //! note is edited, and removed when notegraph closes.
 
@@ -39,6 +39,9 @@ struct Watched {
     stamp: Stamp,
     /// The text the file was last known to hold.
     text: String,
+    /// Whether notegraph created it (a log note's), so removes it when
+    /// done; a file note's file is the user's.
+    owned: bool,
 }
 
 /// What happened to a log note's input file since the last poll.
@@ -82,9 +85,30 @@ impl LogFiles {
             path,
             stamp: Stamp::of(&meta),
             text: String::new(),
+            owned: true,
         };
         self.files.insert(id.clone(), watched);
         Ok(created)
+    }
+
+    /// Opens `path`, which must exist, for file note `id`: watched and
+    /// written like a created file, but never removed. Returns its text.
+    pub fn open(&mut self, id: &NodeId, path: PathBuf) -> io::Result<String> {
+        self.close(id);
+        let meta = fs::metadata(&path)?;
+        if !meta.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
+        }
+        let bytes = fs::read(&path)?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let watched = Watched {
+            path,
+            stamp: Stamp::of(&meta),
+            text: text.clone(),
+            owned: false,
+        };
+        self.files.insert(id.clone(), watched);
+        Ok(text)
     }
 
     /// Whether note `id` has a file being watched.
@@ -168,9 +192,11 @@ impl LogFiles {
     }
 }
 
-/// Removes `watched`'s file if it is still the one notegraph created.
+/// Removes `watched`'s file if notegraph created it and it is still that
+/// one.
 fn remove_if_ours(watched: &Watched) {
-    let ours = fs::metadata(&watched.path).is_ok_and(|m| m.ino() == watched.stamp.inode);
+    let ours =
+        watched.owned && fs::metadata(&watched.path).is_ok_and(|m| m.ino() == watched.stamp.inode);
     if ours {
         let _ = fs::remove_file(&watched.path);
     }
@@ -250,6 +276,22 @@ mod tests {
         files.close_all();
         assert!(!path.exists());
         assert!(moved.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_notes_file_is_opened_watched_and_never_removed() {
+        let dir = temp_dir("filenote");
+        let (id, path) = (NodeId::from("f"), dir.join("todo.md"));
+        let mut files = LogFiles::default();
+        assert!(files.open(&id, path.clone()).is_err(), "it must exist");
+        fs::write(&path, "milk").unwrap();
+        assert_eq!(files.open(&id, path.clone()).unwrap(), "milk");
+        files.write(&id, "milk\neggs");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "milk\neggs");
+        assert_eq!(files.poll(), []);
+        files.close_all();
+        assert!(path.exists(), "the user's file stays");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

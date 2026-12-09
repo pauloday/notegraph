@@ -6,6 +6,9 @@
 //! moved the session ends, and the app creates the file again, starting
 //! a new session. Every session is kept, under the time it started.
 //!
+//! A file note is the same without sessions: the text of a file that
+//! already exists, kept in step with it both ways while it is open.
+//!
 //! This module is the model only: [`crate::Page`] shows a log note's
 //! sessions, and the frontend does the file work.
 
@@ -21,9 +24,25 @@ pub struct Session {
     pub text: String,
 }
 
-/// A log note's input file and sessions.
+/// What feeds a note from a file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kind {
+    /// A log note: notegraph creates its input file and keeps a session
+    /// per file.
+    #[default]
+    Log,
+    /// A file note: the text of a file that already exists, edited in
+    /// place; nothing of it is kept in the notes file.
+    File,
+}
+
+/// The key of a file note's one session: the file while it is open.
+pub const FILE_SESSION: &str = "file";
+
+/// A log or file note's input file and sessions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Log {
+    pub kind: Kind,
     /// The input file as typed: absolute, or starting `./` for one
     /// relative to the canvas file's folder. Empty until one is chosen.
     pub input: String,
@@ -36,8 +55,8 @@ pub struct Log {
     pub ended: Option<String>,
     /// The session the note shows.
     pub shown: Option<String>,
-    /// Whether the input file already existed, so notegraph does not use
-    /// it.
+    /// Whether the input file could not be used: a log note's already
+    /// existed, a file note's does not exist.
     pub conflict: bool,
 }
 
@@ -46,6 +65,7 @@ impl Log {
     pub fn new(input: String, sessions: BTreeMap<String, Session>) -> Self {
         let shown = sessions.keys().next_back().cloned();
         Self {
+            kind: Kind::Log,
             input,
             sessions,
             live: None,
@@ -53,6 +73,15 @@ impl Log {
             shown,
             conflict: false,
         }
+    }
+}
+
+/// A file note reading `input`.
+pub fn file(input: String) -> Log {
+    Log {
+        kind: Kind::File,
+        input,
+        ..Log::default()
     }
 }
 

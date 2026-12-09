@@ -91,8 +91,11 @@ file, created if missing), by default
   path after it; `./` is next to the notes file). Whatever writes the
   file fills the note's current session, and editing the note writes the
   file. Deleting or moving the file ends the session and starts a new
-  one; `(n) session:` picks an older session to show.
-- Right-click for the menu: +Note, +Log, Map and Index (pages by last edit)
+  one; `(n) session:` picks an older session to show. Untitled, a log
+  note goes by `log: ` and its file's name.
+- File notes (+File) show and edit a file that already exists, both
+  ways, without sessions; notegraph never creates or removes the file.
+- Right-click for the menu: +Note, +Log, +File, Map and Index (pages by last edit)
   in its top row, Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
   Delete (with confirmation), Open…

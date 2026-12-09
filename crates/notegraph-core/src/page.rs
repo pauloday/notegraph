@@ -6,7 +6,7 @@ use std::ops::Range;
 use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
 use crate::grid::Cell;
 use crate::id::NodeId;
-use crate::log::{self, Log, Session};
+use crate::log::{self, Kind, Log, Session};
 use crate::markdown;
 use crate::table::{self, Spot};
 use crate::wrap::{column_in_row, locate, wrap};
@@ -15,27 +15,52 @@ use crate::wrap::{column_in_row, locate, wrap};
 /// cannot be edited.
 pub const TITLE_PREFIX: &str = "# ";
 
-/// The label of a log note's input file line, before the path.
+/// The label of a log or file note's input file link, before the path.
 pub const INPUT_LABEL: &str = "input file:";
-/// What a log note says above its input file when that file already
+/// Between a log note's session name and its input file label.
+const LINK_GAP: &str = "  ";
+/// What a log note says above its links when its input file already
 /// existed.
 pub const CONFLICT_TEXT: &str =
     "That file already exists, so notegraph leaves it alone: choose another.";
+/// What a file note says above its link when its file does not exist.
+pub const MISSING_TEXT: &str = "That file does not exist: choose another.";
 /// A log note's time line before its first session.
 pub const NO_SESSION_TEXT: &str = "no session yet: choose an input file";
 
-/// A line of a log note's header, between its title and its session's
+/// A line of a log or file note's header, between its title and its
 /// text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLine {
-    /// Only while the input file already existed: says so.
+    /// Only while the input file could not be used: says why.
     Conflict,
+    /// A log note's `(n) session: ` and the shown session's name, then
     /// `input file: ` and the path.
+    Links,
+    /// A file note's `input file: ` and the path.
     Input,
-    /// `(n) session: ` and the shown session's name.
-    Session,
-    /// When the shown session started.
+    /// When a log note's shown session started.
     Time,
+}
+
+/// What a link on a header line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLink {
+    /// Picks the session to show.
+    Session,
+    /// Picks the input file.
+    Input,
+}
+
+/// The name and path typed on a log note's links line, if its labels
+/// are whole.
+fn parse_links(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix('(')?;
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let rest = rest[digits..].strip_prefix(") session: ")?;
+    let gap = format!("{LINK_GAP}{INPUT_LABEL} ");
+    let at = rest.find(&gap)?;
+    Some((&rest[..at], &rest[at + gap.len()..]))
 }
 
 /// Paragraphs wrap at this many columns when the view is wide enough.
@@ -413,8 +438,8 @@ impl Page {
     /// changed anything: the title, headings and table rows have none.
     pub fn toggle_check(&mut self, line: usize) -> bool {
         let mut done = false;
-        self.guarded(|page| done = page.toggle_check_unguarded(line));
-        done
+        let kept = self.guarded(|page| done = page.toggle_check_unguarded(line));
+        done && kept
     }
 
     fn toggle_check_unguarded(&mut self, line: usize) -> bool {
@@ -708,10 +733,11 @@ fn add_row(buffer: &mut TextBuffer, line: usize) {
     realign(buffer);
 }
 
-/// Log notes: a header of [`LogLine`]s below the title, then the shown
-/// session's text. The header is the page's to keep up to date, but for
-/// the path and the session's name typed after their labels; edits that
-/// would change the rest are undone before anyone sees them.
+/// Log and file notes: a header of [`LogLine`]s below the title, then
+/// the shown session's text (a file note's file). The header is the
+/// page's to keep up to date, but for the name and path typed after
+/// their labels; edits that would change the rest are undone before
+/// anyone sees them.
 impl Page {
     pub fn log(&self) -> Option<&Log> {
         self.log.as_ref()
@@ -722,25 +748,64 @@ impl Page {
         Self::from_log(id, title, Log::default())
     }
 
-    /// The header's lines, in order from line 1. None on other notes.
-    fn header(&self) -> Vec<LogLine> {
-        match &self.log {
-            Some(log) => [
-                LogLine::Conflict,
-                LogLine::Input,
-                LogLine::Session,
-                LogLine::Time,
-            ]
-            .into_iter()
-            .filter(|l| log.conflict || *l != LogLine::Conflict)
-            .collect(),
-            None => Vec::new(),
+    /// A new file note with `title`, no file yet.
+    pub fn new_file(id: NodeId, title: String) -> Self {
+        Self::from_log(id, title, log::file(String::new()))
+    }
+
+    /// What an untitled log note goes by: `log: ` and its input file's
+    /// name (no folders); a file note, its file's name. `None` for a note
+    /// with a title or without a file.
+    pub fn title_hint(&self) -> Option<String> {
+        let log = self
+            .log
+            .as_ref()
+            .filter(|_| self.title().trim().is_empty())?;
+        let input = log.input.trim().trim_end_matches('/');
+        let name = input.rsplit('/').next().filter(|n| !n.is_empty())?;
+        Some(match log.kind {
+            Kind::Log => format!("log: {name}"),
+            Kind::File => name.to_owned(),
+        })
+    }
+
+    /// The title, or for an untitled log or file note its
+    /// [`Self::title_hint`].
+    pub fn shown_title(&self) -> std::borrow::Cow<'_, str> {
+        match self.title_hint() {
+            Some(hint) => hint.into(),
+            None => self.title().into(),
         }
     }
 
-    /// The header line `line` is, on a log note.
+    fn is_file_note(&self) -> bool {
+        self.log.as_ref().is_some_and(|l| l.kind == Kind::File)
+    }
+
+    /// The header's lines, in order from line 1. None on other notes.
+    fn header(&self) -> Vec<LogLine> {
+        let Some(log) = &self.log else {
+            return Vec::new();
+        };
+        let lines: &[LogLine] = match log.kind {
+            Kind::Log => &[LogLine::Conflict, LogLine::Links, LogLine::Time],
+            Kind::File => &[LogLine::Conflict, LogLine::Input],
+        };
+        lines
+            .iter()
+            .copied()
+            .filter(|l| log.conflict || *l != LogLine::Conflict)
+            .collect()
+    }
+
+    /// The header line `line` is, on a log or file note.
     pub fn log_line(&self, line: usize) -> Option<LogLine> {
         self.header().get(line.checked_sub(1)?).copied()
+    }
+
+    /// The line of header line `kind`, if the note has one.
+    fn header_line(&self, kind: LogLine) -> Option<usize> {
+        Some(self.header().iter().position(|l| *l == kind)? + 1)
     }
 
     /// The first line of the text: 1, or below a log note's header.
@@ -760,59 +825,71 @@ impl Page {
         index + self.body_start()
     }
 
-    /// The label at the start of a header line: the part of it that is a
-    /// link.
-    pub fn log_label(&self, line: usize) -> Option<String> {
-        match self.log_line(line)? {
-            LogLine::Input => Some(INPUT_LABEL.to_owned()),
-            LogLine::Session => {
-                let count = self.log.as_ref().map_or(0, |l| l.sessions.len());
-                Some(format!("({count}) session:"))
-            }
-            _ => None,
-        }
-    }
-
-    /// How many columns at the start of `line` cannot be typed into:
-    /// all of the conflict and time lines, the label and its space on the
-    /// others, none below the header (or anywhere before a session, on a
-    /// log note without one).
-    pub fn locked_columns(&self, line: usize) -> usize {
+    /// The links on header line `line`: the columns of each label, and
+    /// what it does.
+    pub fn log_links(&self, line: usize) -> Vec<(Range<usize>, LogLink)> {
+        let input = INPUT_LABEL.chars().count();
         match self.log_line(line) {
-            Some(LogLine::Conflict | LogLine::Time) => usize::MAX,
-            Some(_) => self.log_label(line).map_or(0, |l| l.chars().count() + 1),
-            None if line >= self.body_start()
-                && self.log.as_ref().is_some_and(|l| l.shown.is_none()) =>
-            {
-                usize::MAX
+            Some(LogLine::Input) => vec![(0..input, LogLink::Input)],
+            Some(LogLine::Links) => {
+                let text = self.buffer.line(line);
+                let Some((name, _)) = parse_links(text) else {
+                    return Vec::new();
+                };
+                let session = self.session_label().chars().count();
+                let at = session + 1 + name.chars().count() + LINK_GAP.len();
+                vec![
+                    (0..session, LogLink::Session),
+                    (at..at + input, LogLink::Input),
+                ]
             }
-            None => 0,
+            _ => Vec::new(),
         }
     }
 
-    /// The text typed after the label of header line `kind`.
-    fn typed(&self, kind: LogLine) -> Option<&str> {
-        let line = self.header().iter().position(|l| *l == kind)? + 1;
-        // After the label's colon, whatever count the label had.
-        let (_, rest) = self.buffer.line(line).split_once(':')?;
-        Some(rest.strip_prefix(' ').unwrap_or(rest))
+    /// The link at column `col` of `line`, if one is there.
+    pub fn log_link_at(&self, line: usize, col: usize) -> Option<LogLink> {
+        self.log_links(line)
+            .into_iter()
+            .find(|(cols, _)| cols.contains(&col))
+            .map(|(_, link)| link)
     }
 
-    /// The input file path as typed on its line (maybe not in use yet).
+    /// `(n) session:`, counting the sessions.
+    fn session_label(&self) -> String {
+        let count = self.log.as_ref().map_or(0, |l| l.sessions.len());
+        format!("({count}) session:")
+    }
+
+    /// The session name typed on the links line.
+    fn typed_name(&self) -> Option<&str> {
+        let line = self.header_line(LogLine::Links)?;
+        parse_links(self.buffer.line(line)).map(|(name, _)| name)
+    }
+
+    /// The input file path as typed (maybe not in use yet).
     pub fn typed_input(&self) -> Option<&str> {
-        self.typed(LogLine::Input)
+        if let Some(line) = self.header_line(LogLine::Links) {
+            return parse_links(self.buffer.line(line)).map(|(_, path)| path);
+        }
+        let line = self.header_line(LogLine::Input)?;
+        let text = self.buffer.line(line);
+        text.strip_prefix(INPUT_LABEL)
+            .map(|rest| rest.strip_prefix(' ').unwrap_or(rest))
     }
 
-    /// The text of header line `kind`, with `typed` after its label.
-    fn header_text(&self, kind: LogLine, typed: &str) -> String {
+    /// The text of header line `kind`, with `name` and `path` typed after
+    /// their labels.
+    fn header_text(&self, kind: LogLine, name: &str, path: &str) -> String {
         let log = self.log.as_ref();
         match kind {
+            LogLine::Conflict if self.is_file_note() => MISSING_TEXT.to_owned(),
             LogLine::Conflict => CONFLICT_TEXT.to_owned(),
-            LogLine::Input => format!("{INPUT_LABEL} {typed}"),
-            LogLine::Session => {
-                let count = log.map_or(0, |l| l.sessions.len());
-                format!("({count}) session: {typed}")
-            }
+            LogLine::Input => format!("{INPUT_LABEL} {path}"),
+            LogLine::Links => format!(
+                "{} {name}{LINK_GAP}{INPUT_LABEL} {path}",
+                self.session_label()
+            ),
             LogLine::Time => match log.and_then(|l| l.shown.as_deref()) {
                 Some(key) => log::display_time(key),
                 None => NO_SESSION_TEXT.to_owned(),
@@ -823,32 +900,33 @@ impl Page {
     /// Rewrites the header from the log, outside the history, keeping
     /// what is typed after the labels.
     fn refresh_header(&mut self) {
+        self.rewrite_header(None, None);
+    }
+
+    /// Rewrites the header from the log, outside the history, with `name`
+    /// and `path` after their labels (else what is typed there, else the
+    /// log's).
+    fn rewrite_header(&mut self, name: Option<String>, path: Option<String>) {
         let Some(log) = &self.log else {
             return;
         };
-        let name = log
+        let stored = log
             .shown
             .as_ref()
             .and_then(|k| log.sessions.get(k))
             .and_then(|s| s.name.clone());
         let input = log.input.clone();
+        let name = name
+            .or_else(|| self.typed_name().map(str::to_owned))
+            .or(stored)
+            .unwrap_or_default();
+        let path = path
+            .or_else(|| self.typed_input().map(str::to_owned))
+            .unwrap_or(input);
         for (i, kind) in self.header().into_iter().enumerate() {
-            let line = i + 1;
-            let old = self.buffer.line(line);
-            let typed = match kind {
-                LogLine::Input | LogLine::Session => {
-                    let typed = self.typed(kind).map(str::to_owned);
-                    let fallback = match kind {
-                        LogLine::Input => input.clone(),
-                        _ => name.clone().unwrap_or_default(),
-                    };
-                    typed.unwrap_or(fallback)
-                }
-                _ => String::new(),
-            };
-            let text = self.header_text(kind, &typed);
-            if text != old {
-                self.buffer.set_line_quietly(line, text);
+            let text = self.header_text(kind, &name, &path);
+            if text != self.buffer.line(i + 1) {
+                self.buffer.set_line_quietly(i + 1, text);
             }
         }
     }
@@ -874,7 +952,7 @@ impl Page {
     /// Stores the shown session's text and typed name in the log.
     fn sync_shown(&mut self) {
         let body = self.body();
-        let name = self.typed(LogLine::Session).map(|n| n.trim().to_owned());
+        let name = self.typed_name().map(|n| n.trim().to_owned());
         let Some(log) = &mut self.log else {
             return;
         };
@@ -884,13 +962,14 @@ impl Page {
         }
     }
 
-    /// Every session, the shown one as the note has it, to save. Sessions
-    /// with no text and no name are left out, but for the live one.
+    /// Every session of a log note, the shown one as the note has it, to
+    /// save. Sessions with no text and no name are left out, but for the
+    /// live one. A file note keeps none.
     pub fn log_sessions(&self) -> BTreeMap<String, Session> {
-        let Some(log) = &self.log else {
+        let Some(log) = self.log.as_ref().filter(|l| l.kind == Kind::Log) else {
             return BTreeMap::new();
         };
-        let name = self.typed(LogLine::Session).map(|n| n.trim().to_owned());
+        let name = self.typed_name().map(|n| n.trim().to_owned());
         log.sessions
             .iter()
             .map(|(key, session)| match log.shown.as_ref() == Some(key) {
@@ -936,8 +1015,9 @@ impl Page {
         true
     }
 
-    /// Starts a session at `key` (a [`log::timestamp`]): the input file
-    /// was just created. The note goes on showing the live session.
+    /// Starts a session at `key` (a [`log::timestamp`]; a file note's is
+    /// [`log::FILE_SESSION`]): the input file was just created (or
+    /// opened). The note goes on showing the live session.
     pub fn start_log_session(&mut self, key: String) {
         self.sync_shown();
         let Some(log) = &mut self.log else {
@@ -960,11 +1040,18 @@ impl Page {
         }
     }
 
-    /// Ends the live session: its input file is gone.
+    /// Ends the live session: its input file is gone. A file note keeps
+    /// its last text, but it can no longer be edited.
     pub fn end_log_session(&mut self) {
         if let Some(log) = &mut self.log {
             log.ended = log.live.take();
+            if log.kind == Kind::File {
+                log.sessions.clear();
+                log.shown = None;
+                log.ended = None;
+            }
         }
+        self.refresh_header();
     }
 
     /// Shows session `key` (in place of the one shown). Undo starts
@@ -978,17 +1065,14 @@ impl Page {
             return;
         }
         log.shown = Some(key.to_owned());
+        let name = log.sessions[key].name.clone().unwrap_or_default();
         let text = self.shown_text();
         let start = self.body_start();
-        // The typed name was the old session's.
-        let session = self.header().iter().position(|l| *l == LogLine::Session);
-        if let Some(i) = session {
-            self.buffer.set_line_quietly(i + 1, String::new());
-        }
         let lines = text.split('\n').map(str::to_owned).collect();
         self.buffer.replace_lines_quietly(start, lines);
         self.buffer.clear_history();
-        self.refresh_header();
+        // The typed name was the old session's.
+        self.rewrite_header(Some(name), None);
         if self.cursor().line >= start {
             self.set_cursor(Cursor {
                 line: start,
@@ -997,19 +1081,16 @@ impl Page {
         }
     }
 
-    /// Sets the input file in use, writing it on its line.
+    /// Sets the input file in use, writing it after its label.
     pub fn set_log_input(&mut self, input: String) {
         let Some(log) = &mut self.log else {
             return;
         };
-        log.input = input;
-        if let Some(i) = self.header().iter().position(|l| *l == LogLine::Input) {
-            self.buffer.set_line_quietly(i + 1, String::new());
-        }
-        self.refresh_header();
+        log.input = input.clone();
+        self.rewrite_header(None, Some(input));
     }
 
-    /// Notes whether the input file already existed, which shows the
+    /// Notes whether the input file could not be used, which shows the
     /// conflict line.
     pub fn set_log_conflict(&mut self, conflict: bool) {
         let Some(log) = &mut self.log else {
@@ -1020,44 +1101,54 @@ impl Page {
         }
         log.conflict = conflict;
         if conflict {
-            self.buffer.insert_line_quietly(1, CONFLICT_TEXT.to_owned());
+            self.buffer.insert_line_quietly(1, String::new());
         } else {
             self.buffer.remove_line_quietly(1);
         }
         self.refresh_header();
     }
 
-    /// Runs `edit`, then, on a log note, undoes it if it changed the
-    /// header (but for what is typed after its labels) or text there is
-    /// no session for.
-    fn guarded(&mut self, edit: impl FnOnce(&mut Self)) {
-        if self.log.is_none() {
-            edit(self);
-            return;
+    /// Whether `text` keeps the fixed parts of header line `kind`, whose
+    /// text was `old`.
+    fn header_intact(&self, kind: LogLine, old: &str, text: &str) -> bool {
+        match kind {
+            LogLine::Conflict | LogLine::Time => text == old,
+            LogLine::Input => text.starts_with(&format!("{INPUT_LABEL} ")),
+            LogLine::Links => {
+                text.starts_with(&format!("{} ", self.session_label()))
+                    && parse_links(text).is_some()
+            }
         }
+    }
+
+    /// Runs `edit`, then, on a log or file note, undoes it if it changed
+    /// the header (but for what is typed after its labels), or text there
+    /// is no session (or file) for.
+    /// Returns whether the edit was kept.
+    fn guarded(&mut self, edit: impl FnOnce(&mut Self)) -> bool {
+        let Some(log) = &self.log else {
+            edit(self);
+            return true;
+        };
         let start = self.body_start();
         let keys: Vec<ParagraphKey> = (0..start).map(|l| self.key(l)).collect();
-        let fixed: Vec<String> = (1..start)
-            .map(|l| {
-                let text = self.buffer.line(l);
-                text.chars().take(self.locked_columns(l)).collect()
-            })
-            .collect();
-        let locked_body = self.locked_columns(start) > 0;
-        let body = locked_body.then(|| self.buffer.lines()[start..].to_vec());
+        let header: Vec<String> = (1..start).map(|l| self.buffer.line(l).to_owned()).collect();
+        let body = log
+            .shown
+            .is_none()
+            .then(|| self.buffer.lines()[start..].to_vec());
         let checkpoint = self.buffer.checkpoint();
         let preferred = self.preferred_column;
         edit(self);
         let b = &self.buffer;
         let intact = b.line_count() > start
             && (0..start).all(|l| b.key(l) == keys[l])
-            && fixed.iter().enumerate().all(|(i, f)| {
-                let text = b.line(i + 1);
-                match self.locked_columns(i + 1) {
-                    usize::MAX => text == f,
-                    _ => text.starts_with(f.as_str()),
-                }
-            })
+            && self
+                .header()
+                .into_iter()
+                .zip(&header)
+                .enumerate()
+                .all(|(i, (kind, old))| self.header_intact(kind, old, b.line(i + 1)))
             && body.is_none_or(|lines| b.lines()[start..] == lines[..]);
         if intact {
             self.refresh_header();
@@ -1065,6 +1156,7 @@ impl Page {
             self.buffer.roll_back(checkpoint);
             self.preferred_column = preferred;
         }
+        intact
     }
 }
 
@@ -1435,31 +1527,33 @@ mod tests {
     }
 
     #[test]
-    fn a_log_note_shows_a_header_then_its_session() {
+    fn a_log_note_shows_its_links_and_time_then_its_session() {
         let p = log_page();
         assert_eq!(
             p.buffer().lines(),
             [
                 "Build",
-                "input file: ./build.log",
-                "(1) session: first",
+                "(1) session: first  input file: ./build.log",
                 "2026-01-01 09:00:00 UTC",
                 "old",
                 "lines"
             ]
         );
-        assert_eq!(p.body_start(), 4);
-        assert_eq!(p.log_line(2), Some(LogLine::Session));
+        assert_eq!(p.body_start(), 3);
+        assert_eq!(p.log_line(1), Some(LogLine::Links));
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
         assert_eq!(
-            (p.paragraph_index(3), p.paragraph_index(5)),
+            (p.paragraph_index(2), p.paragraph_index(4)),
             (None, Some(1))
         );
-        assert_eq!(p.line_of_paragraph(1), 5);
-        assert_eq!(p.log_label(1).as_deref(), Some("input file:"));
-        assert_eq!(p.locked_columns(1), 12);
-        assert_eq!(p.locked_columns(3), usize::MAX);
-        assert_eq!(p.locked_columns(4), 0);
+        assert_eq!(p.line_of_paragraph(1), 4);
+        assert_eq!(
+            p.log_links(1),
+            [(0..12, LogLink::Session), (20..31, LogLink::Input)]
+        );
+        assert_eq!(p.log_link_at(1, 25), Some(LogLink::Input));
+        assert_eq!(p.log_link_at(1, 15), None, "the name");
+        assert_eq!(p.typed_input(), Some("./build.log"));
     }
 
     #[test]
@@ -1467,34 +1561,39 @@ mod tests {
         let mut p = log_page();
         let before = p.buffer().lines().to_vec();
         // In a label, on the time line, joining the text to the header,
-        // or splitting a header line: all refused.
+        // splitting the links line, or into the gap between the links:
+        // all refused.
         for (cursor, command) in [
             (at(1, 3), EditCommand::Insert("x".into())),
-            (at(3, 2), EditCommand::Insert("x".into())),
-            (at(4, 0), EditCommand::Backspace),
-            (at(3, 23), EditCommand::Delete),
-            (at(1, 20), EditCommand::Newline),
-            (at(1, 12), EditCommand::Backspace),
+            (at(1, 25), EditCommand::Insert("x".into())),
+            (at(2, 2), EditCommand::Insert("x".into())),
+            (at(3, 0), EditCommand::Backspace),
+            (at(2, 23), EditCommand::Delete),
+            (at(1, 15), EditCommand::Newline),
+            (at(1, 13), EditCommand::Backspace),
+            (at(1, 19), EditCommand::Backspace),
         ] {
             p.set_cursor(cursor);
             p.apply(command.clone(), 80);
             assert_eq!(p.buffer().lines(), before, "{command:?} at {cursor:?}");
         }
-        // After the labels and in the text, typing works.
-        p.set_cursor(at(1, 23));
+        // The name, the path and the text can be typed.
+        p.set_cursor(at(1, 43));
         p.insert("2");
-        p.set_cursor(at(2, 18));
+        p.set_cursor(at(1, 18));
         p.insert("!");
-        p.set_cursor(at(5, 5));
+        p.set_cursor(at(4, 5));
         p.apply(EditCommand::Newline, 80);
-        assert_eq!(p.buffer().line(1), "input file: ./build.log2");
+        assert_eq!(
+            p.buffer().line(1),
+            "(1) session: first!  input file: ./build.log2"
+        );
         assert_eq!(p.typed_input(), Some("./build.log2"));
-        assert_eq!(p.buffer().line(2), "(1) session: first!");
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines", ""]);
         // Enter on the title goes to the text.
         p.set_cursor(at(0, 2));
         p.apply(EditCommand::Newline, 80);
-        assert_eq!(p.cursor(), at(4, 0));
+        assert_eq!(p.cursor(), at(3, 0));
         // Undo takes back typing, not the header.
         p.apply(EditCommand::Undo, 80);
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
@@ -1510,18 +1609,21 @@ mod tests {
         let mut p = log_page();
         p.start_log_session("2026-02-01T00:00:00Z".into());
         // The new, empty session is shown and live.
-        assert_eq!(p.buffer().line(2), "(2) session: ");
-        assert_eq!(p.buffer().line(3), "2026-02-01 00:00:00 UTC");
+        assert_eq!(p.buffer().line(1), "(2) session:   input file: ./build.log");
+        assert_eq!(p.buffer().line(2), "2026-02-01 00:00:00 UTC");
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), [""]);
         assert!(p.set_live_text("built\nok"));
         assert!(!p.set_live_text("built\nok"), "no change");
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["built", "ok"]);
-        p.set_cursor(at(5, 2));
+        p.set_cursor(at(4, 2));
         p.insert("!");
         assert_eq!(p.live_text().as_deref(), Some("built\nok!"));
         // Showing the old session keeps the live one fed.
         p.show_log_session("2026-01-01T09:00:00Z");
-        assert_eq!(p.buffer().line(2), "(2) session: first");
+        assert_eq!(
+            p.buffer().line(1),
+            "(2) session: first  input file: ./build.log"
+        );
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
         assert!(p.set_live_text("rebuilt"));
         assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
@@ -1531,7 +1633,7 @@ mod tests {
         p.end_log_session();
         assert_eq!(p.live_text(), None);
         p.start_log_session("2026-03-01T00:00:00Z".into());
-        assert_eq!(p.buffer().line(3), "2026-01-01 09:00:00 UTC");
+        assert_eq!(p.buffer().line(2), "2026-01-01 09:00:00 UTC");
         let saved = p.log_sessions();
         assert_eq!(saved.len(), 3, "the live one is kept while empty");
         assert_eq!(saved["2026-02-01T00:00:00Z"].text, "rebuilt");
@@ -1542,18 +1644,64 @@ mod tests {
         let mut p = Page::new_log(NodeId::from("n"), "Log".into());
         assert_eq!(
             p.buffer().lines(),
-            ["Log", "input file: ", "(0) session: ", NO_SESSION_TEXT, ""]
+            ["Log", "(0) session:   input file: ", NO_SESSION_TEXT, ""]
         );
-        p.set_cursor(at(4, 0));
+        p.set_cursor(at(3, 0));
         p.insert("x");
-        assert_eq!(p.buffer().line(4), "", "no session to type into");
+        assert_eq!(p.buffer().line(3), "", "no session to type into");
         p.set_log_input("/tmp/in".into());
         p.set_log_conflict(true);
         assert_eq!(p.buffer().line(1), CONFLICT_TEXT);
-        assert_eq!(p.buffer().line(2), "input file: /tmp/in");
-        assert_eq!(p.body_start(), 5);
+        assert_eq!(p.buffer().line(2), "(0) session:   input file: /tmp/in");
+        assert_eq!(p.body_start(), 4);
         p.set_log_conflict(false);
-        assert_eq!(p.buffer().line(1), "input file: /tmp/in");
+        assert_eq!(p.buffer().line(1), "(0) session:   input file: /tmp/in");
         assert!(!p.is_empty());
+    }
+
+    #[test]
+    fn a_file_note_edits_its_file_text_and_keeps_no_sessions() {
+        let mut p = Page::new_file(NodeId::from("f"), "Todo".into());
+        assert_eq!(p.buffer().lines(), ["Todo", "input file: ", ""]);
+        assert_eq!(p.log_links(1), [(0..11, LogLink::Input)]);
+        p.set_log_input("~/todo.md".into());
+        p.set_log_conflict(true);
+        assert_eq!(p.buffer().line(1), MISSING_TEXT);
+        p.set_log_conflict(false);
+        // Opened: its text is the file's, edited in place.
+        p.start_log_session(log::FILE_SESSION.into());
+        assert!(p.set_live_text("- [ ] milk\n- [ ] eggs"));
+        assert_eq!(
+            p.buffer().lines(),
+            ["Todo", "input file: ~/todo.md", "- [ ] milk", "- [ ] eggs"]
+        );
+        assert!(p.toggle_check(2));
+        assert_eq!(p.live_text().as_deref(), Some("- [x] milk\n- [ ] eggs"));
+        assert!(
+            p.log_sessions().is_empty(),
+            "nothing kept in the notes file"
+        );
+        // The file gone: the text stays but can't be edited.
+        p.end_log_session();
+        assert_eq!(p.live_text(), None);
+        assert!(!p.toggle_check(3));
+        assert_eq!(p.buffer().line(3), "- [ ] eggs");
+    }
+
+    #[test]
+    fn untitled_log_and_file_notes_go_by_their_files_name() {
+        let mut log = Page::new_log(NodeId::from("l"), String::new());
+        assert_eq!(log.title_hint(), None, "no file yet");
+        log.set_log_input("./out/build.txt".into());
+        assert_eq!(log.title_hint().as_deref(), Some("log: build.txt"));
+        assert_eq!(log.shown_title(), "log: build.txt");
+        let mut file = Page::new_file(NodeId::from("f"), String::new());
+        file.set_log_input("/home/me/todo.md".into());
+        assert_eq!(file.shown_title(), "todo.md");
+        let titled = log_page();
+        assert_eq!(
+            (titled.title_hint(), titled.shown_title()),
+            (None, "Build".into())
+        );
     }
 }
