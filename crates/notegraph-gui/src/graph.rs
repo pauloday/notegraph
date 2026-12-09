@@ -966,15 +966,16 @@ impl GraphView {
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
-    /// The overview's grid while `moving` (a note and how far it has been
-    /// dragged): every cell in `window` outlined in solid lines inverting
-    /// the background, the one the note would drop into in the selection.
+    /// The overview's grid while `moving` (a note or group and how far it
+    /// has been dragged): every cell in `window` outlined in solid lines
+    /// inverting the background, the ones it would drop into filled in
+    /// the selection.
     fn draw_grid(
         &self,
         canvas: &mut Canvas,
         scene: &Scene,
         nodes: &[Node],
-        (marked, fill): (&dyn Fn(Cell) -> bool, bool),
+        marked: &dyn Fn(Cell) -> bool,
         window: &Rect,
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
@@ -992,9 +993,7 @@ impl GraphView {
                 let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
                 let (w, h) = (size.0 as i32, size.1 as i32);
                 if marked(Cell { col, row }) {
-                    if fill {
-                        canvas.fill_rect(x, y, w, h, theme.selection.0);
-                    }
+                    canvas.fill_rect(x, y, w, h, theme.selection.0);
                     canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
                     continue;
                 }
@@ -1349,7 +1348,7 @@ impl GraphView {
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
                 let target = self.drop_cell(scene, note, offset);
                 let at_target = |cell: Cell| Some(cell) == target;
-                self.draw_grid(canvas, scene, &nodes, (&at_target, false), &window);
+                self.draw_grid(canvas, scene, &nodes, &at_target, &window);
             } else if let Some((group, offset)) = editing.moving_group {
                 // Every cell the group's block would cover at its drop.
                 let target = self.drop_group_cell(scene, group, offset);
@@ -1367,10 +1366,10 @@ impl GraphView {
                             && cell.row <= t.row + h
                     })
                 };
-                self.draw_grid(canvas, scene, &nodes, (&inside, false), &window);
+                self.draw_grid(canvas, scene, &nodes, &inside, &window);
             } else if editing.grouping.is_some() {
                 let inside = |cell: Cell| within(grouped, cell);
-                self.draw_grid(canvas, scene, &nodes, (&inside, true), &window);
+                self.draw_grid(canvas, scene, &nodes, &inside, &window);
             }
         }
         let dash = m.px(DASH).max(1.0);

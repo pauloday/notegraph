@@ -210,6 +210,13 @@
       "id": "e29",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd21",
+      "fromSide": "right",
+      "id": "e30",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -552,10 +559,20 @@
       "type": "text",
       "x": 0,
       "y": 6624
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd21",
+      "text": "Done on vibe/group-overview-8d5be6: cells marked in the snap grid (the note's drop cell, a dragged group's whole landing span, a group being drawn) are now fully filled in the selection color, with the solid outline on top, instead of only outlined.",
+      "title": "Reply 12: highlighted snap grid cells are filled",
+      "type": "text",
+      "x": 0,
+      "y": 7452
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",
       "82451345904a87ce",
@@ -581,6 +598,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",
       "82451345904a87ce",
