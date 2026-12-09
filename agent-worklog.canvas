@@ -259,6 +259,13 @@
       "id": "e36",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd28",
+      "fromSide": "right",
+      "id": "e37",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -664,10 +671,20 @@
       "type": "text",
       "x": 1280,
       "y": 5796
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd28",
+      "text": "Fixed on vibe/group-overview-8d5be6: the solid border segments were drawn with the grid, before the group blocks, so the group's own fill covered them and the border vanished while dragging. They are now drawn after the fills (still only while the snap grid shows), so the border line is visible on top.",
+      "title": "Reply 19: border segments now drawn over the group fills",
+      "type": "text",
+      "x": 1920,
+      "y": 5796
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",
@@ -700,6 +717,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
       "aa01bb02cc03dd25",

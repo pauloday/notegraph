@@ -1015,16 +1015,6 @@ impl GraphView {
                 dash,
             );
         }
-        // Where a group's border lies on a grid line, the line is solid
-        // there (the border is not drawn separately while the grid shows).
-        for (_, gr) in self.layout(scene).1 {
-            let (x0, y0) = (gr.x.round() as i32, gr.y.round() as i32);
-            let (x1, y1) = (gr.right().round() as i32, gr.bottom().round() as i32);
-            canvas.invert_rect(x0, y0, x1 - x0, bw);
-            canvas.invert_rect(x0, y1 - bw, x1 - x0, bw);
-            canvas.invert_rect(x0, y0, bw, y1 - y0);
-            canvas.invert_rect(x1 - bw, y0, bw, y1 - y0);
-        }
         // One box over every marked cell, extending over the dashed
         // lines at its edges, so they show solid where the highlight ends.
         let mut span: Option<(i64, i64, i64, i64)> = None;
@@ -1426,9 +1416,22 @@ impl GraphView {
                 canvas.fill_rect(x, y, w, h, color);
             }
             // While the snap grid shows, a group's border is the solid
-            // line segment drawn with it, not a separate outline.
+            // line segment drawn after it, not a separate outline.
             if !grid_shown {
                 canvas.stroke_rect(x, y, w, h, bw as i32, color);
+            }
+        }
+        if grid_shown {
+            // Where a group's border lies on a grid line, the line is
+            // solid there — drawn after the fills so it stays visible.
+            for (_, gr) in &groups {
+                let (x0, y0) = (gr.x.round() as i32, gr.y.round() as i32);
+                let (x1, y1) = (gr.right().round() as i32, gr.bottom().round() as i32);
+                let t = bw as i32;
+                canvas.invert_rect(x0, y0, x1 - x0, t);
+                canvas.invert_rect(x0, y1 - t, x1 - x0, t);
+                canvas.invert_rect(x0, y0, t, y1 - y0);
+                canvas.invert_rect(x1 - t, y0, t, y1 - y0);
             }
         }
         let dash = m.px(DASH).max(1.0);
