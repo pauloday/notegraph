@@ -967,48 +967,67 @@ impl GraphView {
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
-    /// The overview's grid while dragging (a note or group and how far it
-    /// has been dragged, or a group being drawn), like grid paper: long
-    /// straight dashed lines, inverting the background so they show on
-    /// any, bisecting the gaps between the cells across `window`. The
-    /// lines are drawn before the notes and groups, so they sit
-    /// underneath them; the highlighted cells are drawn on top, by
-    /// [`GraphView::draw_grid_highlight`].
-    fn draw_grid(&self, canvas: &mut Canvas, scene: &Scene, nodes: &[Node], window: &Rect) {
-        let m = scene.metrics;
-        let Some(((pitch_x, pitch_y), _size)) = self.snap_grid(scene, nodes) else {
-            return;
-        };
-        let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
-        let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
-        // As thick as the notes' frames.
-        let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
-        let scale = unit(scene.metrics) * self.zoom;
-        // The lines bisect the gaps between cells: half a gap out from
-        // each cell's top left corner.
-        let gap_x = (COLUMN_GAP as f32 * scale / 2.0).round() as i32;
-        let gap_y = (ROW_GAP as f32 * scale / 2.0).round() as i32;
-        let cols = first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w);
-        let rows = first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h);
-        for col in cols.clone() {
-            let x = (self.origin.0 + col as f32 * pitch_x).round() as i32 - gap_x;
-            canvas.inverted_dashed_vline(
-                x,
-                window.y as i32,
-                (window.y + window.h) as i32,
-                bw,
-                dash,
-            );
+    /// The groups' borders while the snap grid shows, drawn over the
+    /// drag highlight: each group's box edges as solid segments in its
+    /// own color (`bw` thick, on the edges), and where two groups'
+    /// borders lie on the same line, the overlap drawn dashed in their
+    /// two colors. No other grid lines are drawn.
+    pub(crate) fn draw_group_borders(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        groups: &[(NodeId, Rect)],
+        bw: f32,
+    ) {
+        let theme = scene.theme;
+        let t = bw.max(1.0) as i32;
+        let dash = scene.metrics.px(DASH).max(1.0) as i32;
+        // (vertical, line coordinate, from, to, color)
+        let mut segs: Vec<(bool, i32, i32, i32, u32)> = Vec::new();
+        for (id, rect) in groups {
+            let Some(g) = scene.document.group(id) else {
+                continue;
+            };
+            let color = scene
+                .group_color(g)
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            segs.push((false, y, x, x + w + t, color));
+            segs.push((false, y + h, x, x + w + t, color));
+            segs.push((true, x, y, y + h + t, color));
+            segs.push((true, x + w, y, y + h + t, color));
         }
-        for row in rows.clone() {
-            let y = (self.origin.1 + row as f32 * pitch_y).round() as i32 - gap_y;
-            canvas.inverted_dashed_hline(
-                window.x as i32,
-                (window.x + window.w) as i32,
-                y,
-                bw,
-                dash,
-            );
+        let mut seg = |vertical: bool, at: i32, from: i32, to: i32, color: u32| {
+            if vertical {
+                canvas.fill_rect(at, from, t, to - from, color);
+            } else {
+                canvas.fill_rect(from, at, to - from, t, color);
+            }
+        };
+        for &(vertical, at, from, to, color) in &segs {
+            seg(vertical, at, from, to, color);
+        }
+        // Overlapping borders of two groups on one line: dashed in both
+        // colors over the overlap.
+        for (i, &(v1, at1, from1, to1, c1)) in segs.iter().enumerate() {
+            for &(v2, at2, from2, to2, c2) in &segs[i + 1..] {
+                if v1 != v2 || at1 != at2 || c1 == c2 {
+                    continue;
+                }
+                let (lo, hi) = (from1.max(from2), to1.min(to2));
+                if lo >= hi {
+                    continue;
+                }
+                let mut at = lo;
+                let mut alt = false;
+                while at < hi {
+                    let len = dash.min(hi - at);
+                    seg(v1, at1, at, at + len, if alt { c1 } else { c2 });
+                    at += len;
+                    alt = !alt;
+                }
+            }
         }
     }
 
@@ -1373,15 +1392,14 @@ impl GraphView {
             && (editing.moving.is_some()
                 || editing.moving_group.is_some()
                 || editing.grouping.is_some());
-        // The cells the drag would land on, highlighted on top once the
-        // notes and groups are drawn.
+        // The cells the drag would land on, highlighted once the notes
+        // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
         if grid_shown {
             // A pinned note moves its pin, not into a cell.
             let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
                 let target = self.drop_cell(scene, note, offset);
-                self.draw_grid(canvas, scene, &nodes, &window);
                 highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
             } else if let Some((group, offset)) = editing.moving_group {
                 // Every cell the group's block would cover at its drop.
@@ -1392,7 +1410,6 @@ impl GraphView {
                         .group(group)
                         .map(|g| (t, g.to.col - g.from.col, g.to.row - g.from.row))
                 });
-                self.draw_grid(canvas, scene, &nodes, &window);
                 highlight = Some(Box::new(move |cell: Cell| {
                     span.is_some_and(|(t, w, h)| {
                         cell.col >= t.col
@@ -1402,7 +1419,6 @@ impl GraphView {
                     })
                 }));
             } else if editing.grouping.is_some() {
-                self.draw_grid(canvas, scene, &nodes, &window);
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
             }
         }
@@ -1443,28 +1459,6 @@ impl GraphView {
                 canvas.stroke_rect(x, y, w, h, bw as i32, color);
             }
         }
-        if grid_shown {
-            // Where a group's border lies on a grid line, the line is a
-            // solid segment in the group's color, drawn exactly on the
-            // group's drawn box edges (a line `bw` thick sits at its
-            // column, not inside it) — after the fills so it stays
-            // visible over them.
-            for (id, rect) in &groups {
-                let Some(g) = scene.document.group(id) else {
-                    continue;
-                };
-                let color = scene
-                    .group_color(g)
-                    .and_then(|c| theme.canvas_color(c))
-                    .map_or(theme.border.0, |c| c.0);
-                let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-                let t = bw as i32;
-                canvas.fill_rect(x, y, w + t, t, color);
-                canvas.fill_rect(x, y + h, w + t, t, color);
-                canvas.fill_rect(x, y, t, h + t, color);
-                canvas.fill_rect(x + w, y, t, h + t, color);
-            }
-        }
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
         // their own color, like its frame.
@@ -1479,6 +1473,13 @@ impl GraphView {
         // notes, so the dragged note sits on top of it.
         if let Some(marked) = &highlight {
             self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
+        }
+        // While the grid shows, the groups' borders are the grid, drawn
+        // over the highlight: solid segments in each group's color on its
+        // box's edges, and where two groups' borders overlap, a dashed
+        // line in their two colors.
+        if grid_shown {
+            self.draw_group_borders(canvas, scene, &groups, bw);
         }
         for node in &nodes {
             let rect = node.rect;

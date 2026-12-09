@@ -3557,10 +3557,11 @@ mod tests {
         };
         assert!(any_in(&dragging, scene.width, ring, theme.selection.0));
         assert!(!any_in(&still, scene.width, ring, theme.selection.0));
-        // The plain background, inverted, on an empty cell's bisecting line.
+        // No dashed grid lines are drawn at all: an empty cell's
+        // bisecting line shows the plain background, inverted nowhere.
         let inverted = theme.surface.0 ^ 0x00ff_ffff;
         let empty = line(3.0, 1.0);
-        assert!(any_in(&dragging, scene.width, empty, inverted));
+        assert!(!any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
         // The highlight extends half a border width over the bisecting
         // lines at its right and bottom edges: solid selection on their
@@ -3578,8 +3579,8 @@ mod tests {
             ..right
         };
         assert!(
-            any_in(&dragging, scene.width, right_outer, inverted),
-            "outer half not covered"
+            !any_in(&dragging, scene.width, right_outer, inverted),
+            "no grid line drawn there"
         );
         let bottom = Rect {
             x: a.x + 2.0 * pitch,
@@ -3596,8 +3597,8 @@ mod tests {
             ..bottom
         };
         assert!(
-            any_in(&dragging, scene.width, bottom_outer, inverted),
-            "outer half not covered"
+            !any_in(&dragging, scene.width, bottom_outer, inverted),
+            "no grid line drawn there"
         );
     }
 
@@ -5451,6 +5452,47 @@ mod tests {
         for y in ends {
             assert!(!colored(y), "row {y}: no color by the corners");
         }
+    }
+
+    #[test]
+    fn overlapping_group_borders_dash_in_both_colors_while_the_grid_shows() {
+        use notegraph_core::grid;
+        let (mut doc, root, child, _) = grid_document();
+        let cells = grid::cells(&doc);
+        // Two single-cell groups side by side: they share a border line.
+        let (a, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let (b, _) = grid::add_group(&mut doc, cells[&child], cells[&child]);
+        doc.set_group_color(&a, Some("4".into()));
+        doc.set_group_color(&b, Some("5".into()));
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let groups = view.groups(&scene);
+        assert_eq!(groups.len(), 2);
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        view.draw_group_borders(&mut canvas, &scene, &groups, crate::graph::frame_width(&m));
+        // The shared edge: the first box's right edge, the second's left.
+        let shared_x = groups[0].1.right().round() as usize;
+        let y0 = groups[0].1.y.round() as usize;
+        let y1 = groups[0].1.bottom().round() as usize;
+        let c4 = theme.canvas[3].0;
+        let c5 = theme.canvas[4].0;
+        let mut seen = (false, false);
+        for y in y0..y1 {
+            for x in shared_x..shared_x + 2 {
+                match pixels[y * w + x] {
+                    p if p == c4 => seen.0 = true,
+                    p if p == c5 => seen.1 = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(seen.0 && seen.1, "the shared border dashes in both colors");
     }
 
     #[test]

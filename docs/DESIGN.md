@@ -777,17 +777,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     above all the others moves them instead, and one leaving the first
     row or column empty moves them back), and the view pans by as much,
     so nothing jumps on screen. While a note or group is dragged the
-    grid shows like grid paper, across the whole window: long straight
-    dashed lines as thick as the map's frames, inverting the pixels under
-    them so they show on any background, bisecting the gaps between the
-    cells. A group's box leaves half a gap round its cells, so its edges
-    lie exactly on those lines: while the grid shows, the border is the
-    line drawn as a solid segment in the group's color there, not a
-    separate outline. The cells it would
-    land on are one box filled in `selection`,
-    extending half a gap past the outer cells so its top and left edges
-    cover the bisecting lines there and they show solid, plus half a
-    frame width so the right and bottom lines are half covered; the box
+    grid shows, but no dashed lines are drawn at all: the groups'
+    borders are the grid. A group's box leaves half a gap round its
+    cells, so while the grid shows its border is drawn as solid
+    segments in the group's own color exactly on its box's edges, over
+    the drag highlight; where two groups' borders lie on the same line,
+    the overlap is a dashed line in their two colors. The cells the drag
+    would land on are one box filled in `selection`,
+    extending half a gap past the outer cells plus half a frame width;
+    the box
     is drawn after the groups and links but before the notes, so the
     dragged note or group sits on top of it. A dragged group
     takes its label with it. Every note has a cell

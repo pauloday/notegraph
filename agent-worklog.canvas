@@ -368,6 +368,21 @@
       "label": "then",
       "toNode": "aa01bb02cc03dd31",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd33",
+      "fromSide": "right",
+      "id": "e52",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd33",
+      "fromSide": "right",
+      "id": "e53",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd32",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -872,15 +887,24 @@
       "type": "text",
       "x": 2560,
       "y": 10764
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd33",
+      "text": "Done on vibe/group-overview-8d5be6: while dragging on the map, the dashed snap grid lines are no longer drawn at all \u2014 the groups' borders are the grid now, drawn as one codepath (solid segments in each group's color exactly on its box edges), on top of the drag highlight so no border peeks out from beneath it; where two groups share a border line, the overlap is dashed in their two colors. The highlight box still sits under the dragged note. DESIGN.md updated; a test covers the two-color dashed overlap.",
+      "title": "Reply 30: no dashed grid lines; group borders are the grid",
+      "type": "text",
+      "x": 2560,
+      "y": 11592
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29"],
+    "edited": ["aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29"],
+    "open": ["aa01bb02cc03dd33", "aa01bb02cc03dd32", "aa01bb02cc03dd31", "aa01bb02cc03dd30", "aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a"],
     "state": {
       "cursor": [
         2,
