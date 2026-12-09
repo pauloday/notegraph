@@ -294,6 +294,13 @@
       "id": "e41",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2d",
+      "fromSide": "right",
+      "id": "e42",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -744,15 +751,24 @@
       "type": "text",
       "x": 1920,
       "y": 7452
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd2d",
+      "text": "Done on vibe/group-overview-8d5be6: in the group overview the group label is no longer centred in the block \u2014 it is drawn on the upper left edge of the box, outside it (left-aligned with the box's left edge, sitting above the top edge), still editable in place and taken along when the block is dragged. DESIGN.md updated.",
+      "title": "Reply 24: group label on the upper left edge, outside the box",
+      "type": "text",
+      "x": 2560,
+      "y": 6624
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23"],
+    "edited": ["aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24", "aa01bb02cc03dd23"],
+    "open": ["aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24"],
     "state": {
       "cursor": [
         2,

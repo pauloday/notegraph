@@ -753,7 +753,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (`Fonts::zoom`), so only their glyph caches start over, and they
     return to full size when the view closes. Below the *group overview
     zoom*, 15%, the map is a *group overview*: groups become blocks,
-    filled in their color with their name centred in the middle, and
+    filled in their color with their name on the upper left edge of the
+    block, outside it, and
     only notes outside every group are shown, as in the overview.
     Dragging a block rearranges it: on release the group and every note
     seated in its rectangle move by the same cells
@@ -776,9 +777,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     line drawn as a solid segment in the group's color there, not a
     separate outline. The cells it would
     land on are one box filled in `selection`,
-    extending half a gap past the outer cells so its edges cover the
-    bisecting lines and they show solid where the highlight ends; the box
-    is drawn under the notes and groups. A dragged group takes its label with it. Every note has a cell
+    extending half a gap past the outer cells so its top and left edges
+    cover the bisecting lines there and they show solid (the right and
+    bottom lines stay visible past the box); the box is drawn after the
+    notes and groups, on top of them. A dragged group takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

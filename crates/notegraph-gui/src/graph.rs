@@ -441,13 +441,14 @@ impl GraphView {
                 chars as f32 * grid.advance() + 2.0 * pad,
                 grid.line_height() + 2.0 * pad,
             );
-            // In the group overview the label is an editable area centred
-            // in the block, not a tag on an edge.
+            // In the group overview the label is an editable area on the
+            // upper left edge of the block, outside it, not a tag on an
+            // edge or centred in it.
             let (r, edge) = if self.stage() == Stage::GroupOverview {
                 (
                     Rect {
-                        x: rect.x + (rect.w - size.0) / 2.0,
-                        y: rect.y + (rect.h - size.1) / 2.0,
+                        x: rect.x,
+                        y: rect.y - size.1,
                         w: size.0,
                         h: size.1,
                     },
@@ -1430,8 +1431,9 @@ impl GraphView {
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             if group_overview {
                 // The group overview shows groups as filled blocks; their
-                // name is the editable label centred in the block (drawn
-                // with the other group tags, at full size).
+                // name is the editable label on the block's upper left
+                // edge, outside it (drawn with the other group tags, at
+                // full size).
                 canvas.fill_rect(x, y, w, h, color);
             }
             // While the snap grid shows, a group's border is the solid
@@ -1591,7 +1593,8 @@ impl GraphView {
     }
 
     /// Groups' labels, last, at full size whatever the zoom, over all.
-    /// In the group overview the label is centred in the block instead.
+    /// In the group overview the label sits on the block's upper left
+    /// edge, outside it, instead.
     fn draw_group_tags(
         &self,
         canvas: &mut Canvas,

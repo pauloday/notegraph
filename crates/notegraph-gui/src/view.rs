@@ -4476,14 +4476,17 @@ mod tests {
                 row: group.from.row,
             })
         );
-        // The group's label is an editable tag centred in its block, not
-        // on an edge.
+        // The group's label is an editable tag on the block's upper left
+        // edge, outside the box.
         let tags = view.group_tags(&scene, None);
         assert_eq!(tags.len(), 1);
         let (_, grect) = view.groups(&scene)[0];
         let tag = &tags[0];
-        assert!((tag.rect.x + tag.rect.w / 2.0 - (grect.x + grect.w / 2.0)).abs() < 1.0);
-        assert!((tag.rect.y + tag.rect.h / 2.0 - (grect.y + grect.h / 2.0)).abs() < 1.0);
+        assert!((tag.rect.x - grect.x).abs() < 1.0, "left aligned");
+        assert!(
+            (tag.rect.bottom() - grect.y).abs() < 1.0,
+            "outside, above the top edge"
+        );
         assert_eq!(tag.text, "Plan");
         // Clicking it starts editing the label.
         assert_eq!(
