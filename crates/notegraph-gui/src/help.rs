@@ -56,7 +56,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Map:",
         &[
-            "Drag to pan, wheel to zoom; below 50% the overview, where dragging a note moves it on the grid.",
+            "Drag to pan, wheel to zoom; below 50% the overview (dragging a note moves it on the grid), below 15% the group overview, below 5% the canvas overview.",
             "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
             "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
         ],

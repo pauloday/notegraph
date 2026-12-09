@@ -7,7 +7,7 @@
 //! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
 //! is an overview, the one change of size: every note alike, showing its
 //! title alone as large as fits, the text shrinking with the canvas down
-//! to [`MIN_FONT_SIZE`]. In the overview
+//! to 4 logical pixels. In the overview
 //! notes are moved by dragging them, on the grid shown while they are.
 //! The view zooms with the wheel and pans by dragging; Esc leaves it.
 
@@ -87,9 +87,6 @@ const OVERVIEW_EMPHASIS: f32 = 1.25;
 
 /// Rows of a note's body the overview shows, under its title.
 const OVERVIEW_ROWS: usize = 3;
-
-/// The smallest text the canvas view zooms out to, in logical pixels.
-const MIN_FONT_SIZE: f32 = 4.0;
 
 /// Side of the square cell each stipple dot sits in, in logical pixels.
 const STIPPLE_CELL: f32 = 4.0;
@@ -2087,13 +2084,11 @@ fn node_units(scene: &Scene) -> i64 {
     ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
-/// The smallest zoom. The group overview hides most notes' text, so it
-/// may go half again below its threshold even where the overview's text
-/// would be under [`MIN_FONT_SIZE`].
-pub fn min_zoom(scene: &Scene) -> f32 {
-    let m = scene.metrics;
-    let at_group_overview = m.font_px() * GROUP_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
-    GROUP_OVERVIEW_ZOOM * 0.5 * (m.px(MIN_FONT_SIZE) / at_group_overview).min(1.0)
+/// The smallest zoom. The canvas overview draws only file names, at full
+/// size, and plain boxes for notes, so it may go half again below its
+/// threshold.
+pub fn min_zoom(_scene: &Scene) -> f32 {
+    CANVAS_OVERVIEW_ZOOM * 0.5
 }
 
 /// Each shown paragraph of a note laid out in `area` (its title left
@@ -2634,6 +2629,11 @@ mod tests {
         assert_eq!(
             view(GROUP_OVERVIEW_ZOOM * 0.8).stage(),
             Stage::GroupOverview
+        );
+        assert_eq!(view(CANVAS_OVERVIEW_ZOOM).stage(), Stage::GroupOverview);
+        assert_eq!(
+            view(CANVAS_OVERVIEW_ZOOM * 0.8).stage(),
+            Stage::CanvasOverview
         );
     }
 

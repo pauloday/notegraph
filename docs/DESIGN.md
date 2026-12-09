@@ -767,8 +767,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     into it. Crossing either way keeps the note nearest the pointer
     where it was against the pointer, as a share of its frame, so
     zooming out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
-    while zooming within it, down to 4 logical pixels, which caps the zoom
-    out; full size caps the zoom in. Smaller
+    while zooming within it, down to 4 logical pixels; in the canvas
+    overview no note text is drawn, so zooming out stops at half the
+    canvas overview zoom. Full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
     return to full size when the view closes. Below the *group overview
