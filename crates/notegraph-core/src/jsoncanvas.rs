@@ -117,9 +117,15 @@ pub struct Canvas {
     pub settings: Values,
     /// What the app showed when it last closed.
     pub session: Session,
+    /// The file's own `color`, shown as its border in the canvas overview.
+    pub color: Option<String>,
+    /// The canvas files linked to this one.
+    pub canvases: Vec<crate::multicanvas::CanvasLink>,
+    /// Links that bridge this canvas and another, in `link_edges`.
+    pub link_edges: Vec<crate::multicanvas::LinkEdge>,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
-    extra_page_fields: HashMap<NodeId, Map<String, Value>>,
+    pub(crate) extra_page_fields: HashMap<NodeId, Map<String, Value>>,
     extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
@@ -186,12 +192,16 @@ impl Canvas {
             Some(_) => return Err(CanvasError::Format("settings is not an object")),
             None => Values::new(),
         };
+        let (color, canvases, link_edges) = crate::multicanvas::take_multicanvas(&mut top);
 
         let mut canvas = Self {
             open,
             edited,
             settings,
             session,
+            color,
+            canvases,
+            link_edges,
             extra_top_level: top,
             ..Self::default()
         };
@@ -280,6 +290,12 @@ impl Canvas {
         let mut top = self.extra_top_level.clone();
         top.insert("nodes".into(), Value::Array(nodes));
         top.insert("edges".into(), Value::Array(edges));
+        crate::multicanvas::put_multicanvas(
+            &mut top,
+            &self.color,
+            &self.canvases,
+            &self.link_edges,
+        );
         let existing = |ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .filter(|id| document.page(id).is_some())

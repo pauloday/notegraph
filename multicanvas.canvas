@@ -1,5 +1,13 @@
 {
-  "edges": [],
+  "edges": [
+    {
+      "fromNode": "aa01bb02cc03dd40",
+      "fromSide": "right",
+      "id": "e1",
+      "toNode": "7eb81c3cddfc65b0",
+      "toSide": "left"
+    }
+  ],
   "nodes": [
     {
       "height": 876,
@@ -10,10 +18,19 @@
       "width": 400,
       "x": 0,
       "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd40",
+      "text": "Implemented on vibe/multicanvas-8d5be6. File format: top-level `color`, `canvases` ([{id, file}]) and `link_edges` (inter-canvas links, so other programs just see the bridged link disappear). The map's background menu has \"Add canvas\u2026\", which makes and links a new canvas file and zooms out to the new canvas overview (below the group overview zoom): each canvas is a box seamless next to the next, filled with its own background pattern, triple-thick border in its own color, file name centred like a group label, notes inside. Right-clicking a canvas box offers the color rows (border only). Dragging a note into another canvas's box moves it between the files, removing bridged links into `link_edges` in both; a group dropped across two canvases is put back. Core tests cover the format round-trip and the move; a GUI test covers the boxes.",
+      "title": "Reply 1: multicanvas implemented",
+      "type": "text",
+      "x": 0,
+      "y": 0
     }
   ],
   "notegraph": {
-    "edited": [ "7eb81c3cddfc65b0"],
-    "open": [ "7eb81c3cddfc65b0"]
+    "edited": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"],
+    "open": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"]
   }
 }

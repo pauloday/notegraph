@@ -1127,6 +1127,11 @@ pub struct Scene<'a> {
     pub group_background: Option<(&'a NodeId, Option<notegraph_core::settings::Wallpaper>)>,
     /// Notes pinned on the map's screen, wherever it pans or zooms.
     pub pins: &'a [notegraph_core::session::Pin],
+    /// The open file's own name, for its box in the canvas overview.
+    pub current_file: &'a str,
+    /// The canvas files linked to the open one, loaded for the canvas
+    /// overview.
+    pub canvases: &'a [crate::graph::LoadedCanvas],
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -3208,6 +3213,8 @@ mod tests {
             panel_help: true,
             max_visible_sections: 3,
             section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -5445,6 +5452,45 @@ mod tests {
         for y in ends {
             assert!(!colored(y), "row {y}: no color by the corners");
         }
+    }
+
+    #[test]
+    fn the_canvas_overview_shows_each_linked_canvas_as_a_box_seamless_next_to_this_one() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let other = notegraph_core::jsoncanvas::Canvas::default();
+        let others = [crate::graph::LoadedCanvas {
+            id: NodeId::from("c1"),
+            file: "other.canvas".into(),
+            canvas: other,
+        }];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::CanvasOverview);
+        let boxes = view.canvas_boxes(&scene);
+        assert_eq!(boxes.len(), 2, "this file and the linked one");
+        assert_eq!(boxes[0].0.as_str(), "", "the current file first");
+        assert_eq!(boxes[1].0.as_str(), "c1");
+        assert!(
+            (boxes[1].1.x - boxes[0].1.right()).abs() < 1.0,
+            "seamless: the boxes touch"
+        );
+        assert_eq!(
+            view.canvas_at(&scene, boxes[1].1.x + 1.0, boxes[1].1.y + 1.0)
+                .map(|id| id.as_str().to_owned()),
+            Some("c1".to_owned())
+        );
+        assert_eq!(
+            view.canvas_at(&scene, boxes[0].1.x + 1.0, boxes[0].1.y + 1.0)
+                .map(|id| id.as_str().to_owned()),
+            Some(String::new())
+        );
     }
 
     #[test]

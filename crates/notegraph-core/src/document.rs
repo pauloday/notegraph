@@ -64,6 +64,12 @@ impl Document {
 
     /// A document holding `pages` and no links; an empty list gets one
     /// empty page.
+    /// Adds an existing page, keeping its id: for moving a note from
+    /// another canvas file.
+    pub fn add_page(&mut self, page: Page) {
+        self.pages.push(page);
+    }
+
     pub fn from_pages(mut pages: Vec<Page>) -> Self {
         if pages.is_empty() {
             pages.push(Page::new(NodeId::generate()));

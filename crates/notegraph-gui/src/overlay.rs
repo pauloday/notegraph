@@ -49,6 +49,11 @@ pub enum MenuAction {
     Open,
     /// Make a new canvas file at a chosen path and open it.
     NewCanvas,
+    /// Make a new canvas file at a chosen path and link it to this one.
+    AddCanvas,
+    /// Give the canvas the menu was opened on a canvas preset color, `1`
+    /// to `6`, or none; only in the canvas overview, for its border.
+    CanvasColor(Option<u8>),
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -322,6 +327,8 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
+    /// A canvas box the menu was opened on, in the canvas overview.
+    pub canvas: Option<Option<String>>,
 }
 
 impl ColorChoices {
@@ -336,6 +343,9 @@ impl ColorChoices {
         }
         if let Some(color) = &self.group {
             rows.push(color_row(color.as_deref(), MenuAction::GroupColor));
+        }
+        if let Some(color) = &self.canvas {
+            rows.push(color_row(color.as_deref(), MenuAction::CanvasColor));
         }
         rows
     }
@@ -970,6 +980,7 @@ impl Menu {
         background.extend([
             item("Background…", MenuAction::Background),
             item("New canvas…", MenuAction::NewCanvas),
+            item("Add canvas…", MenuAction::AddCanvas),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -983,6 +994,9 @@ impl Menu {
         }
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
+        }
+        if let Some(color) = &colors.canvas {
+            first.push(color_row(color.as_deref(), MenuAction::CanvasColor));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
@@ -2585,6 +2599,7 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
+            canvas: None,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);

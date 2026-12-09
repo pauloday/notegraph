@@ -60,7 +60,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
-  (pages and undirected, labelled paragraph links), `workspace`
+  (pages and undirected, labelled paragraph links), `multicanvas` (linked
+  canvas files, their colors and inter-canvas links, moving notes between
+  files), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
@@ -92,6 +94,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     most-recently-opened and most-recently-edited order. The saved lists
     keep at most the 10 most recent ids and are written on a single line
     each, so the volatile recency lists diff as one line.
+  - top-level `color`: this canvas file's own color, a canvas preset; it
+    is the canvas's border in the canvas overview, never its background.
+  - top-level `canvases`: `{"id", "file"}` entries linking other canvas
+    files (paths relative to this file's), shown as boxes in the canvas
+    overview.
+  - top-level `link_edges`: links that bridge two canvases, as
+    `{"id", "from": {"canvas", "note", "line"}, "to": {…}, "label"}`,
+    `canvas` being a linked canvas's id or `""` for this file. Kept in
+    their own array so other programs never see them as ordinary edges:
+    to them a bridged link simply disappeared with the moved note.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
@@ -764,6 +776,21 @@ prompt, verbatim). This document summarizes the design derived from it.
     filled in their color with their name on the upper left edge of the
     block, outside it, and
     only notes outside every group are shown, as in the overview.
+    Below the *canvas overview zoom*, 5%, the map is the *canvas
+    overview*: this file and every canvas linked in its `canvases`
+    array as boxes seamless in a row — each filled with its own
+    background pattern, framed in a triple-thick border in its own
+    `color` (the border between two boxes is both theirs, up to six
+    times the frame width, separating the files), its file name in a
+    centred text box like a group's label, its notes as plain boxes
+    inside. The map's "Add canvas…" menu makes a new canvas file, links
+    it, and zooms out to here; right-clicking a canvas's box offers its
+    color rows (only there — the color is the border, not the
+    background). Dragging a note into another canvas's box moves it:
+    the note is deleted from one file and added to the other, every link
+    that bridged the two is removed and recorded in both files'
+    `link_edges`. Groups cannot bridge canvases: a group dropped across
+    two is put back where it was.
     Dragging a block rearranges it: on release the group and every note
     seated in its rectangle move by the same cells
     (`grid::move_group`); dragging an ungrouped note moves it as in the

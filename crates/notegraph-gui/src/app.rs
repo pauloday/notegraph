@@ -83,6 +83,8 @@ pub enum UserEvent {
     FileChosen(Result<Option<PathBuf>, String>),
     /// The file dialog for a new canvas file closed, as above.
     NewCanvasPath(Result<Option<PathBuf>, String>),
+    /// The file dialog for a new canvas file to link to this one closed.
+    AddCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
@@ -270,6 +272,16 @@ pub struct App {
     hover: Hit,
     status: Option<(String, Instant)>,
     dialog_open: bool,
+    /// The open file's own name, for its box in the canvas overview.
+    file_name: String,
+    /// The canvas files linked to the open one, loaded for the canvas
+    /// overview.
+    others: Vec<crate::graph::LoadedCanvas>,
+    /// The canvas the note being dragged in the canvas overview is in
+    /// (`""` for the open file).
+    drag_canvas: Option<NodeId>,
+    /// The canvas box the map menu was opened on, in the canvas overview.
+    menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
     /// The input files of log notes, created and watched.
@@ -363,6 +375,13 @@ impl App {
             grouping: None,
             menu_group: None,
             pins: Vec::new(),
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            others: Vec::new(),
+            drag_canvas: None,
+            menu_canvas: None,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -392,6 +411,7 @@ impl App {
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
         app.open_log_files();
+        app.others = load_linked_canvases(&app.path, &app.file);
         Ok(app)
     }
 
@@ -467,6 +487,8 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            current_file: &self.file_name,
+            canvases: &self.others,
         })
     }
 
@@ -548,6 +570,8 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            current_file: &self.file_name,
+            canvases: &self.others,
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -1019,6 +1043,14 @@ impl App {
         else {
             return;
         };
+        if view.stage() == Stage::CanvasOverview {
+            // Groups cannot bridge canvases: a group dropped across two
+            // is put back where it was.
+            self.drag = None;
+            self.map_group = None;
+            self.request_redraw();
+            return;
+        }
         let cell = view.drop_group_cell(&self.scene(), &id, offset);
         self.drag = None;
         let shift = cell.and_then(|cell| grid::move_group(&mut self.file.document, &id, cell));
@@ -1043,6 +1075,24 @@ impl App {
             return;
         };
         let mut view = view.clone();
+        if view.stage() == Stage::CanvasOverview {
+            // Drop into the canvas box under the pointer: another canvas
+            // and the note moves files; the same one and it stays.
+            let (x, y) = self.pointer_xy();
+            let scene = self.scene();
+            let target = view.canvas_at(&scene, x, y);
+            let from = self.drag_canvas.clone().unwrap_or_else(|| NodeId::from(""));
+            self.drag = None;
+            self.drag_canvas = None;
+            if let Some(to) = target {
+                if to != from {
+                    self.move_note_between_canvases(&from, &to, &id, now);
+                    return;
+                }
+            }
+            self.request_redraw();
+            return;
+        }
         if self.pins.iter().any(|p| p.note == id) {
             let scene = self.scene();
             let at = view
@@ -1403,6 +1453,114 @@ impl App {
         });
     }
 
+    /// Shows the desktop's save dialog, for where to put a new canvas
+    /// file to link to this one, on a background thread.
+    fn choose_add_canvas(&mut self) {
+        if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
+            return;
+        }
+        self.dialog_open = true;
+        let dir = self.dialog_dir();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let chosen = dialog::choose_new_canvas_file(&dir);
+            let _ = proxy.send_event(UserEvent::AddCanvasPath(chosen));
+        });
+    }
+
+    /// Makes a fresh canvas file at `path` unless one is there already,
+    /// links it to this file, and zooms out to the canvas overview.
+    fn add_canvas_link(&mut self, path: PathBuf, now: Instant) {
+        if let Err(err) = storage::create(&path) {
+            self.set_status(format!("Could not create {}: {err}", path.display()));
+            return;
+        }
+        let dir = self.dialog_dir();
+        let file = path
+            .strip_prefix(&dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        self.file
+            .canvases
+            .push(notegraph_core::multicanvas::CanvasLink {
+                id: NodeId::generate(),
+                file,
+            });
+        self.changed(now);
+        self.others = load_linked_canvases(&self.path, &self.file);
+        if let Mode::Graph(view) = &mut self.mode {
+            view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        } else if let Some(view) = self.map.clone() {
+            let mut view = view;
+            view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+            self.mode = Mode::Graph(view);
+        }
+        self.request_redraw();
+    }
+
+    /// Moves note `page` from canvas `from` into canvas `to` (`""` for
+    /// the open file), recording bridged links in both files, and saves
+    /// both.
+    fn move_note_between_canvases(
+        &mut self,
+        from: &NodeId,
+        to: &NodeId,
+        page: &NodeId,
+        now: Instant,
+    ) {
+        let dir = self.dialog_dir();
+        let at = |id: &NodeId| self.others.iter().position(|c| c.id == *id);
+        let (src, dst) = (at(from), at(to));
+        let (src_name, dst_name) = (from.as_str().to_owned(), to.as_str().to_owned());
+        match (src, dst) {
+            (None, Some(j)) => {
+                notegraph_core::multicanvas::move_note_between(
+                    &mut self.file,
+                    &src_name,
+                    &mut self.others[j].canvas,
+                    &dst_name,
+                    page,
+                );
+            }
+            (Some(i), None) => {
+                notegraph_core::multicanvas::move_note_between(
+                    &mut self.others[i].canvas,
+                    &src_name,
+                    &mut self.file,
+                    &dst_name,
+                    page,
+                );
+            }
+            (Some(i), Some(j)) if i != j => {
+                let (lo, hi) = (i.min(j), i.max(j));
+                let (before, after) = self.others.split_at_mut(hi);
+                let (a, b) = if i < j {
+                    (&mut before[lo], &mut after[0])
+                } else {
+                    (&mut after[0], &mut before[lo])
+                };
+                notegraph_core::multicanvas::move_note_between(
+                    &mut a.canvas,
+                    &src_name,
+                    &mut b.canvas,
+                    &dst_name,
+                    page,
+                );
+            }
+            _ => return,
+        }
+        self.save();
+        for loaded in &self.others {
+            if loaded.id.as_str() == src_name || loaded.id.as_str() == dst_name {
+                let _ = storage::save(&dir.join(&loaded.file), &loaded.canvas);
+            }
+        }
+        self.others = load_linked_canvases(&self.path, &self.file);
+        self.changed(now);
+    }
+
     /// Makes a fresh canvas file at `path`, unless one is there already,
     /// and opens it.
     fn new_canvas_file(&mut self, path: PathBuf) {
@@ -1446,6 +1604,12 @@ impl App {
         self.file = file;
         self.apply_settings(settings);
         self.path = path;
+        self.file_name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.others = load_linked_canvases(&self.path, &self.file);
         self.watch = storage::Watch::new(&self.path);
         self.screen = Screen::default();
         self.mode = Mode::Normal;
@@ -1575,6 +1739,15 @@ impl App {
                     if let Some(id) = view.group_at(&self.scene(), x, y) {
                         self.map_group = Some(id);
                         self.drag = Some(Target::MoveGroup(x, y));
+                    }
+                }
+                if view.stage() == Stage::CanvasOverview {
+                    // In the canvas overview, dragging any canvas's note
+                    // moves it, ready to drop into another canvas.
+                    if let Some((canvas, page)) = view.canvas_note_at(&self.scene(), x, y) {
+                        self.drag_canvas = Some(canvas);
+                        self.map_note = Some(page);
+                        self.drag = Some(Target::MoveNote(x, y));
                     }
                 }
                 if let Some(id) = clicked.filter(|_| view.reflowed()) {
@@ -2096,6 +2269,31 @@ struct SceneParts<'a> {
     pins: &'a [Pin],
     /// The sections expanded so far, most recent first.
     section_stack: &'a [(NodeId, usize)],
+    /// The open file's own name, for its box in the canvas overview.
+    current_file: &'a str,
+    /// The canvas files linked to the open one.
+    canvases: &'a [crate::graph::LoadedCanvas],
+}
+
+/// Loads the canvas files `file` links, their paths relative to `path`'s
+/// directory. A file that fails to load stands in empty.
+fn load_linked_canvases(
+    path: &Path,
+    file: &notegraph_core::jsoncanvas::Canvas,
+) -> Vec<crate::graph::LoadedCanvas> {
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    file.canvases
+        .iter()
+        .map(|link| {
+            let canvas = storage::load(&dir.join(&link.file))
+                .unwrap_or_else(|_| notegraph_core::jsoncanvas::Canvas::default());
+            crate::graph::LoadedCanvas {
+                id: link.id.clone(),
+                file: link.file.clone(),
+                canvas,
+            }
+        })
+        .collect()
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2146,6 +2344,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,
+        current_file: parts.current_file,
+        canvases: parts.canvases,
     }
 }
 
@@ -2338,6 +2538,17 @@ impl ApplicationHandler<UserEvent> for App {
                         self.new_canvas_file(path);
                     }
                     Ok(None) => eprintln!("notegraph: new-canvas dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
+                }
+            }
+            UserEvent::AddCanvasPath(result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: add-canvas dialog chose {}", path.display());
+                        self.add_canvas_link(path, Instant::now());
+                    }
+                    Ok(None) => eprintln!("notegraph: add-canvas dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }
