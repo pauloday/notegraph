@@ -162,5 +162,6 @@ model) and `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers,
 - [Original prompt (verbatim)](docs/PROMPT.md)
 - [Design document](docs/DESIGN.md)
 - [Technology options](docs/TECH_OPTIONS.md)
+- [Performance and memory](docs/PERFORMANCE.md)
 - [Instructions for LLM agents writing notes files](docs/AGENT_NOTES.md)
-- [Agent workflow](AGENTS.md)
+- [Working on the code (agents and contributors)](AGENTS.md)

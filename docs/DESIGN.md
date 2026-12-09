@@ -10,7 +10,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 
 1. **Minimal resource usage above all.** Target well under 10 MB RAM at
    runtime; under 3 MB is the stretch goal. Disk footprint should be a
-   single small binary. No GPU rendering, no web engine.
+   single small binary. No web engine, and no GPU rendering unless the
+   user turns on the `gpu_rendering` setting (see *GPU rendering*).
+   Measurements are in `docs/PERFORMANCE.md`.
 2. **Notepad-like entry experience.** Launch straight into a blinking cursor
    with nothing else on screen. Complexity appears progressively as the user
    creates content, never up front.
@@ -24,8 +26,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 ```
 ┌─────────────┐     ┌──────────────────────┐     ┌─────────┐
 │ GUI frontend│     │                      │     │  TUI    │
-│(winit+soft- │────▶│   core (notegraph)   │◀────│frontend │
-│  buffer)    │     │  document model      │     │(ratatui)│
+│(winit +     │────▶│   core (notegraph)   │◀────│frontend │
+│ wl_shm)     │     │  document model      │     │(planned)│
 └─────────────┘     │  markdown rendering  │     └─────────┘
                     │  layout/index logic  │
                     │  JSON Canvas I/O     │
@@ -49,17 +51,25 @@ prompt, verbatim). This document summarizes the design derived from it.
   `help`, `settings_view`, `present` (frames to the compositor), `graph`
   (the map), `backdrop` (the map's
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
-  OpenGL replay), `keymap` (winit keys → commands), `blink`, `dialog` (the
-  desktop's file chooser), `storage` (file location, atomic saves) and
+  OpenGL replay), `keymap` (winit keys → commands, and the table of
+  command keys the help and menus are made from), `blink`, `dialog` (the
+  desktop's file chooser), `logfiles` (log and file notes' input files,
+  polled), `storage` (file location, atomic saves) and
   `app` (event loop, input routing, menus, autosave; split into
-  `app/*` by area).
+  `app/*` by area: links and menus, log notes, map keys, vim keys, the
+  settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
-  and styled runs), `jsoncanvas` (file format and node layout), `vim`
-  (modal keys to editing actions, and the search patterns).
+  and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
+  format and node layout), `grid` (the hand-arranged grid of cells and
+  groups), `session` (the view state kept in the file), `settings` (user
+  settings and their text view), `log` (log and file notes), `vim`
+  (modal keys to editing actions, and the search patterns), `map_keys`
+  (vim keys on the map), `fuzzy` (pick-list matching), `viewport`
+  (scrolling math) and `id` (node ids).
 - **Frontends**: thin shells that render core state and forward input.
   Initial target is a Linux GUI (KDE); a TUI (ratatui) and additional GUI
   frontends should be trivial to add because they only consume the core API.

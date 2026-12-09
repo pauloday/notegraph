@@ -20,6 +20,11 @@
 //! - [`table`]: markdown pipe tables, kept aligned as they are edited.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
 //! - [`vim`]: vim-style modal editing and search.
+//! - [`map_keys`]: vim-style keys for getting about the map.
+//! - [`session`]: what the app showed when it closed, kept in the file.
+//! - [`viewport`]: scrolling and hit-testing math.
+//! - [`buffer`], [`page`], [`document`], [`workspace`] and [`id`]: the
+//!   modules behind the types above.
 
 pub mod buffer;
 pub mod document;
