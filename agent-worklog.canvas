@@ -112,9 +112,91 @@
       "id": "e14",
       "toNode": "626d425225d8010c",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e15",
+      "toNode": "aa01bb02cc03dd12",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e16",
+      "toNode": "aa01bb02cc03dd13",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "e17",
+      "toNode": "aa01bb02cc03dd14",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd11",
+      "fromSide": "right",
+      "id": "e18",
+      "label": "spec for",
+      "toNode": "aa01bb02cc03dd10",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromSide": "right",
+      "id": "e19",
+      "toNode": "626d425225d8010c",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e20",
+      "toNode": "aa01bb02cc03dd17",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd16",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e21",
+      "toNode": "aa01bb02cc03dd18",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd19",
+      "fromSide": "right",
+      "id": "e22",
+      "toNode": "60525609f3aec2a5",
+      "toSide": "left"
     }
   ],
   "nodes": [
+    {
+      "color": "5",
+      "height": 4928,
+      "id": "aa01bb02cc03dd0f",
+      "label": "New canvas\u2026 menu feature",
+      "type": "group",
+      "width": 3080,
+      "x": -60,
+      "y": 788
+    },
+    {
+      "color": "5",
+      "height": 1616,
+      "id": "73917d6069b55253",
+      "label": "Open file change watch",
+      "type": "group",
+      "width": 1160,
+      "x": 3140,
+      "y": 788
+    },
     {
       "color": "3",
       "height": 372,
@@ -124,7 +206,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 2484
+      "y": 3312
     },
     {
       "color": "3",
@@ -135,7 +217,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 2484
+      "y": 3312
     },
     {
       "color": "3",
@@ -146,7 +228,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 3312
+      "y": 4140
     },
     {
       "color": "3",
@@ -157,7 +239,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 4140
+      "y": 4968
     },
     {
       "color": "3",
@@ -167,8 +249,8 @@
       "title": "Decisions and open points",
       "type": "text",
       "width": 400,
-      "x": 640,
-      "y": 4968
+      "x": 1280,
+      "y": 3312
     },
     {
       "height": 252,
@@ -178,7 +260,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 3312
+      "y": 4140
     },
     {
       "height": 276,
@@ -188,7 +270,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 1656
+      "y": 2484
     },
     {
       "color": "3",
@@ -199,7 +281,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 1656
+      "y": 2484
     },
     {
       "color": "3",
@@ -210,7 +292,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 1656
+      "y": 2484
     },
     {
       "color": "3",
@@ -221,7 +303,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 828
+      "y": 1656
     },
     {
       "height": 708,
@@ -231,7 +313,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 0
+      "y": 828
     },
     {
       "color": "3",
@@ -242,7 +324,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 828
+      "y": 1656
     },
     {
       "color": "3",
@@ -253,7 +335,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 828
+      "y": 1656
     },
     {
       "color": "3",
@@ -264,7 +346,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 3312
+      "y": 4140
     },
     {
       "height": 588,
@@ -274,20 +356,132 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 0
+      "y": 828
     },
     {
       "color": "3",
+      "height": 324,
       "id": "aa01bb02cc03dd10",
       "text": "Root cause in your log: \"kdialog: Unknown option 'confirm-overwrite'\" \u2014 the save dialog died before showing and exited as \"cancelled\". The flag is dropped from the kdialog call (zenity keeps it; storage::create never overwrites an existing file regardless). Open\u2026 always worked because it never passed the flag.\nThe external-file-change dialog is specced on its own branch: vibe/file-change-dialog-8d5be6.",
       "title": "Reply 4: kdialog rejected --confirm-overwrite",
       "type": "text",
+      "width": 400,
       "x": 2560,
+      "y": 828
+    },
+    {
+      "color": "3",
+      "height": 348,
+      "id": "aa01bb02cc03dd11",
+      "text": "If the notes file changes on disk while it is open (another editor, a sync tool, git checkout), ask before touching it: a centred dialog with Reload (discard local edits, load the file), Keep mine (the next save overwrites the file) and Ignore (snooze until the next external change).\nWhen to check\nHow to implement\nEdge cases",
+      "title": "Spec: dialog when the open file changes on disk",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 828
+    },
+    {
+      "color": "3",
+      "height": 252,
+      "id": "aa01bb02cc03dd12",
+      "text": "Cheaply, with no new dependency: stat the file (mtime + size) on window focus, on a roughly 1s timer while the window is focused, and right before every save. A change we did not cause ourselves \u2014 we record the mtime our own atomic save wrote \u2014 means the file changed externally.",
+      "title": "When to check",
+      "type": "text",
+      "width": 400,
+      "x": 3840,
+      "y": 828
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "aa01bb02cc03dd13",
+      "text": "storage: remember the mtime written by the last save; a check() compares it with the file's current stat and reports changed or not. GUI: a Confirm-style dialog with Reload / Keep mine / Ignore; Reload runs the existing open_file(path), Keep mine just marks the document unsaved so the next autosave overwrites, Ignore snoozes until the next external change. One stat call per second fits the memory budget; no watcher library.",
+      "title": "How to implement",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 1656
+    },
+    {
+      "color": "3",
+      "height": 252,
+      "id": "aa01bb02cc03dd14",
+      "text": "Our own saves must not trigger it (record the mtime after write_atomic's rename). The file deleted externally: say so and offer Keep mine (recreated on the next save). Log and file notes' input files are separate and out of scope. A change while a file dialog is open still just queues the prompt.",
+      "title": "Edge cases",
+      "type": "text",
+      "width": 400,
+      "x": 3840,
+      "y": 1656
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "aa01bb02cc03dd16",
+      "text": "Implemented per the spec: the open file is stat-ed (mtime+size) on focus, about once a second, and before autosaves; an external change opens a Reload / Keep mine / Cancel dialog. storage::Watch reports each change once, and our own saves record their mtime so they never trigger it.\nImplementation\nChecked",
+      "title": "Reply 5: external-change dialog implemented on this branch",
+      "type": "text",
+      "width": 400,
+      "x": 1920,
+      "y": 1656
+    },
+    {
+      "color": "3",
+      "height": 300,
+      "id": "aa01bb02cc03dd17",
+      "text": "storage::Watch (new) + Confirm::with_middle + Mode::ConfirmFileChanged. Poll points: about_to_wait's 1s wakeup, WindowEvent::Focused(true), and before the autosave. Reload runs reload_file (loads without saving first); Keep mine marks the document unsaved so the next autosave overwrites the file; Cancel ignores until the next external change. DESIGN.md and README.md updated.",
+      "title": "Implementation",
+      "type": "text",
+      "width": 400,
+      "x": 2560,
+      "y": 2484
+    },
+    {
+      "color": "3",
+      "height": 252,
+      "id": "aa01bb02cc03dd18",
+      "text": "New unit test watch_reports_an_external_change_once passes (change reported once; own save and delete handled); a three-button Confirm test added. cargo test: core 196/196, gui 161 pass with the same 76 font-environment failures as clean main. cargo fmt and clippy clean on the gui crate.",
+      "title": "Checked",
+      "type": "text",
+      "width": 400,
+      "x": 2560,
+      "y": 1656
+    },
+    {
+      "height": 468,
+      "id": "60525609f3aec2a5",
+      "text": "Each turn, check this note for things to do. Tasks have checkboxes, do them then check them off. Don't link a note to enhancements when a task is completed successfully. Only if there's warnings or some reason it wasn't completed can you link a note to the paragraph with the task.\n- [ ] Add the above information about how to handle the TODO note to the agent notes.md\n- [ ] New notes should be added as physically close to the origin as possible. don't put them in groups.\n- [ ] add a new note option to the group right click menu which adds the note in the group\n- [ ] add a new linked note option on the right click menu for a note",
+      "title": "TODO",
+      "type": "text",
+      "width": 400,
+      "x": 0,
       "y": 0
+    },
+    {
+      "height": 300,
+      "id": "f7c9e7609a6789f1",
+      "text": "a new zoom level above the overview level which shows groups as blocks you can move.\nOnce the user zooms out enough groups become blocks just like notes with the title in the middle.\nthe groups can be dragged to be rearranged\nnotes without a group are displayed normally as they are in overview mode and can also be moved.",
+      "title": "Spec: group overview",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 5796
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd19",
+      "text": "PR #14 merged into main; the external-file-change dialog branch was rebased onto main and PR #15 is now open and ready for review (base main): https://github.com/pauloday/notegraph/pull/15.\nYour TODO note is registered; its items stay queued for their own turns/branches.",
+      "title": "Reply 6: PR #15 created, ready on main",
+      "type": "text",
+      "x": 0,
+      "y": 828
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd19",
+      "f7c9e7609a6789f1",
+      "60525609f3aec2a5",
+      "aa01bb02cc03dd16",
       "aa01bb02cc03dd10",
       "626d425225d8010c",
       "aa01bb02cc03dd0c",
@@ -306,7 +500,15 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd19",
+      "60525609f3aec2a5",
+      "f7c9e7609a6789f1",
+      "aa01bb02cc03dd05",
+      "aa01bb02cc03dd17",
+      "aa01bb02cc03dd18",
+      "aa01bb02cc03dd16",
       "aa01bb02cc03dd10",
+      "aa01bb02cc03dd11",
       "aa01bb02cc03dd09",
       "626d425225d8010c",
       "1e785e27d84c63ef",
@@ -320,8 +522,10 @@
       "aa01bb02cc03dd04",
       "aa01bb02cc03dd03",
       "aa01bb02cc03dd02",
-      "aa01bb02cc03dd05",
-      "aa01bb02cc03dd0e"
+      "aa01bb02cc03dd0e",
+      "aa01bb02cc03dd12",
+      "aa01bb02cc03dd13",
+      "aa01bb02cc03dd14"
     ],
     "state": {
       "cursor": [
