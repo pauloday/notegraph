@@ -1422,16 +1422,23 @@ impl GraphView {
             }
         }
         if grid_shown {
-            // Where a group's border lies on a grid line, the line is
-            // solid there — drawn after the fills so it stays visible.
-            for (_, gr) in &groups {
+            // Where a group's border lies on a grid line, the line is a
+            // solid segment in the group's color — drawn after the fills
+            // so it stays visible over them.
+            for (id, gr) in &groups {
+                let color = scene
+                    .document
+                    .group(id)
+                    .and_then(|g| scene.group_color(g))
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
                 let (x0, y0) = (gr.x.round() as i32, gr.y.round() as i32);
                 let (x1, y1) = (gr.right().round() as i32, gr.bottom().round() as i32);
                 let t = bw as i32;
-                canvas.invert_rect(x0, y0, x1 - x0, t);
-                canvas.invert_rect(x0, y1 - t, x1 - x0, t);
-                canvas.invert_rect(x0, y0, t, y1 - y0);
-                canvas.invert_rect(x1 - t, y0, t, y1 - y0);
+                canvas.fill_rect(x0, y0, x1 - x0, t, color);
+                canvas.fill_rect(x0, y1 - t, x1 - x0, t, color);
+                canvas.fill_rect(x0, y0, t, y1 - y0, color);
+                canvas.fill_rect(x1 - t, y0, t, y1 - y0, color);
             }
         }
         let dash = m.px(DASH).max(1.0);

@@ -771,7 +771,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     them so they show on any background, bisecting the gaps between the
     cells. A group's box leaves half a gap round its cells, so its edges
     lie exactly on those lines: while the grid shows, the border is the
-    line drawn solid there, not a separate outline. The cells it would
+    line drawn as a solid segment in the group's color there, not a
+    separate outline. The cells it would
     land on are one box filled in `selection`,
     extending half a gap past the outer cells so its edges cover the
     bisecting lines and they show solid where the highlight ends; the box

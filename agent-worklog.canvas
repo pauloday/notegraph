@@ -266,6 +266,13 @@
       "id": "e37",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd29",
+      "fromSide": "right",
+      "id": "e38",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -680,10 +687,20 @@
       "type": "text",
       "x": 1920,
       "y": 5796
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd29",
+      "text": "Fixed on vibe/group-overview-8d5be6: where a group's border lies on a snap grid line, the line is now a solid segment in the group's own color (e.g. turquoise), drawn after the group fills \u2014 no longer a dashed inverted line. DESIGN.md updated.",
+      "title": "Reply 20: group border segments are solid in the group's color",
+      "type": "text",
+      "x": 1920,
+      "y": 4968
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd29",
       "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
@@ -717,6 +734,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd29",
       "aa01bb02cc03dd28",
       "aa01bb02cc03dd27",
       "aa01bb02cc03dd26",
