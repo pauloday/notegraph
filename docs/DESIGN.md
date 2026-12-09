@@ -89,7 +89,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
-    most-recently-opened and most-recently-edited order.
+    most-recently-opened and most-recently-edited order. The saved lists
+    keep at most the 10 most recent ids and are written on a single line
+    each, so the volatile recency lists diff as one line.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240

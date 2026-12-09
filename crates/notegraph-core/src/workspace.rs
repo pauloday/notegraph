@@ -12,6 +12,12 @@ pub struct Workspace {
     edited: Vec<NodeId>,
 }
 
+/// How many pages the saved open and edited recency lists keep: they
+/// feed the index and Ctrl+E, and a cap keeps the file's volatile lists
+/// short. (`open` in memory still lists every page; only the saved list
+/// is capped.)
+pub const MAX_RECENT: usize = 10;
+
 impl Workspace {
     /// A workspace listing every page of `document`, opened in `order`
     /// first (unknown ids are skipped), then in document order, and
@@ -37,6 +43,7 @@ impl Workspace {
         if self.edited.first() != Some(page) {
             self.edited.retain(|id| id != page);
             self.edited.insert(0, page.clone());
+            self.edited.truncate(MAX_RECENT);
         }
     }
 
@@ -56,6 +63,7 @@ impl Workspace {
     pub fn sync(&mut self, document: &Document) {
         self.edited.retain(|id| document.page(id).is_some());
         self.order.retain(|id| document.page(id).is_some());
+        self.edited.truncate(MAX_RECENT);
         let mut seen: Vec<NodeId> = Vec::with_capacity(self.order.len());
         self.order.retain(|id| {
             let fresh = !seen.contains(id);
@@ -99,6 +107,17 @@ mod tests {
         let ws = Workspace::new(&doc, &[], &[]);
         assert_eq!(ws.primary(), Some(&ids[0]));
         assert_eq!(ws.recent(), ids);
+    }
+
+    #[test]
+    fn the_edited_list_is_capped() {
+        let (doc, ids) = document_with(15);
+        let mut ws = Workspace::new(&doc, &[], &[]);
+        for id in &ids {
+            ws.touch(id);
+        }
+        assert_eq!(ws.edited().len(), MAX_RECENT);
+        assert_eq!(ws.edited()[0], ids[14], "most recent first");
     }
 
     #[test]
