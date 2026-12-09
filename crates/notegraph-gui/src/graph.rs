@@ -27,8 +27,9 @@ use crate::backdrop::Backdrop;
 use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
-    border_width, draw_chars, draw_page, overview_layout, overview_title_layout, page_layout,
-    paragraph_link_color, Fonts, Metrics, Rect, Scene, Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
+    border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
+    overview_title_layout, page_layout, paragraph_link_color, Fonts, Metrics, Rect, Scene,
+    Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
 
@@ -1321,7 +1322,10 @@ impl GraphView {
             let cursor = typed && editing.cursor;
             // The note typed into dims its other paragraphs, as the editor.
             let current = (typed && scene.dim_others).then(|| page.cursor().line);
-            draw_page(canvas, fonts, &text_scene, page, &area, cursor, current);
+            match hint_page(page).filter(|_| self.stage() != Stage::Full) {
+                Some(stand_in) => draw_hint_page(canvas, fonts, &text_scene, &stand_in, &area),
+                None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
+            }
             let marks = (&rect, &inner);
             draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
             if edited && self.reflowed() {

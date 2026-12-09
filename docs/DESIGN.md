@@ -709,9 +709,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     one-row paragraphs, and shows its title alone, centred, as large as
     fits: the largest of a few sizes (4, 3.2, 2.5, 2, 1.6, 1.25 and 1
     times a first-level heading, so few sizes of font are kept) at which
-    each of its words fits on a row and its rows fit the box; at the
-    smallest, as many rows as fit, cut with a `…`
-    (`view::overview_title_layout`). The selected note's whole frame is
+    each of its words fits on a row after the title's `# ` (so no word
+    is broken while a smaller size keeps it whole) and its rows fit the
+    box; at the smallest, as many rows as fit, cut with a `…`
+    (`view::overview_title_layout`). An untitled log or file note shows
+    its title hint the same way, in dim italic, and none of its text. The selected note's whole frame is
     dashed in `selection`, between its own color or, for a note with
     none, `info`, as its links are. Notes sit on a
     uniform

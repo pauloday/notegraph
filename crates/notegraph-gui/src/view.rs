@@ -840,12 +840,18 @@ pub const OVERVIEW_TITLE_SIZES: [f32; 7] = [4.0, 3.2, 2.5, 2.0, 1.6, 1.25, 1.0];
 /// `columns` and whose rows all fit in `height`; at the smallest, as many
 /// rows as fit, cut with a `…`.
 pub fn overview_title_layout(page: &Page, columns: usize, height: f32, m: &Metrics) -> TextLayout {
+    if let Some(stand_in) = hint_page(page) {
+        return overview_title_layout(&stand_in, columns, height, m);
+    }
+    // Words, after the title's `# `, are never broken while a smaller
+    // size would keep them whole.
     let longest_word = page
         .title()
         .split_whitespace()
         .map(|w| w.chars().count())
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        + Page::indent(0);
     let layout = |title: f32, title_rows: Option<usize>| {
         let summary = Summary {
             rows: usize::MAX,
@@ -2706,6 +2712,44 @@ pub(crate) fn draw_page(
     canvas.reset_clip();
 }
 
+/// For an untitled log or file note, a page titled with its
+/// [`Page::title_hint`] alone, which the overview lays out and draws (see
+/// [`draw_hint_page`]) in its place.
+pub(crate) fn hint_page(page: &Page) -> Option<Page> {
+    let hint = page.title_hint()?;
+    Some(Page::from_parts(page.id().clone(), hint, Vec::new()))
+}
+
+/// A [`hint_page`]: its `# ` and its title, wrapped like any title, in
+/// the hint's dim italic.
+pub(crate) fn draw_hint_page(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    scene: &Scene,
+    page: &Page,
+    area: &TextArea,
+) {
+    let (m, theme) = (scene.metrics, scene.theme);
+    let title = &area.layout.lines[0];
+    area.clip.clip(canvas);
+    let top = area.row_top(title, 0, m);
+    let face = fonts.face_at(Face::Regular, title.scale);
+    draw_chars(
+        canvas,
+        face,
+        &title.metrics(m),
+        TITLE_PREFIX,
+        area.x,
+        top,
+        theme.dim.0,
+    );
+    canvas.reset_clip();
+    let dim = theme.dim.0;
+    area.draw_text(canvas, fonts, m, page.buffer(), theme.selection.0, |_| {
+        LineStyle::whole(dim, Face::Italic)
+    });
+}
+
 /// Where a header's title starts, from the header's left edge: past the
 /// scrollbar column the header runs over, lined up with the section's
 /// text.
@@ -3383,6 +3427,26 @@ mod tests {
         assert_eq!(nodes[1].rect.y, nodes[0].rect.y);
         assert!(nodes[1].rect.x > nodes[0].rect.right());
         assert_eq!(nodes[2].rect.x, nodes[0].rect.x);
+    }
+
+    #[test]
+    fn overview_titles_keep_words_whole_and_untitled_log_notes_show_their_hint() {
+        let m = test_metrics();
+        // At 2.4 times the text, wide enough for the word alone but not
+        // with the title's `# `.
+        let word = "enhancements";
+        let page = Page::from_parts(NodeId::from("a"), word.into(), Vec::new());
+        let columns = 30;
+        let text = overview_title_layout(&page, columns, 1000.0, &m);
+        assert_eq!(text.lines[0].rows.len(), 1, "never broken mid-word");
+        let mut log = Page::new_log(NodeId::from("l"), String::new());
+        log.set_log_input("./Cargo.toml".into());
+        let stand_in = hint_page(&log).unwrap();
+        assert_eq!(stand_in.title(), "log: Cargo.toml");
+        assert_eq!(stand_in.buffer().line_count(), 1, "the title alone");
+        let text = overview_title_layout(&log, columns, 1000.0, &m);
+        assert_eq!(text.lines.len(), 1);
+        assert!(text.lines[0].rows.len() > 1, "wrapped like a title");
     }
 
     #[test]
