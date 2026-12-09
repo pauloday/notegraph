@@ -31,7 +31,10 @@ pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
         other => other,
     };
     match output {
-        Ok(output) => Ok(chosen_path(&output)),
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             Err("no file dialog found: install kdialog or zenity".into())
         }
@@ -69,7 +72,10 @@ pub fn choose_new_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
         other => other,
     };
     match output {
-        Ok(output) => Ok(chosen_path(&output)),
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             Err("no file dialog found: install kdialog or zenity".into())
         }
@@ -103,11 +109,26 @@ pub fn choose_input_file(dir: &Path, existing: bool) -> Result<Option<PathBuf>, 
         other => other,
     };
     match output {
-        Ok(output) => Ok(chosen_path(&output)),
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             Err("no file dialog found: install kdialog or zenity".into())
         }
         Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
+/// Logs what a dialog printed to stderr when it exited non-success, so a
+/// process failure is told apart from the user cancelling.
+fn log_dialog_stderr(output: &Output) {
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if !stderr.is_empty() {
+            eprintln!("notegraph: file dialog stderr: {stderr}");
+        }
     }
 }
 

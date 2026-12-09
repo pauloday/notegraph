@@ -298,6 +298,13 @@ Say what you did not do or could not decide, plainly and in one
 paragraph each. A short reply that links to the work beats a long one
 that repeats it.
 
+**Conventions a file may set.** A note in the file can ask for its own
+reply conventions; follow them where the file asks. The
+`new-canvas-menu.canvas` file in this repo asks that every agent reply
+note use color `"3"` (retroactively, on earlier replies too), that each
+reply link to the user's most recent note, and that a note the user has
+marked red (color `"1"`) gets a reply and is then unmarked.
+
 ## 6. Before you return the file
 
 - It is valid JSON, and it is the whole file: everything you were given
