@@ -768,9 +768,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     so nothing jumps on screen. While a note or group is dragged the
     grid shows like grid paper, across the whole window: long straight
     dashed lines as thick as the map's frames, inverting the pixels under
-    them so they show on any background, along every cell boundary; the
-    cells it would drop into are filled in `selection`. A dragged group
-    takes its label with it. Every note has a cell
+    them so they show on any background, bisecting the gaps between the
+    cells. The cells it would land on are one box filled in `selection`,
+    inset from the cell edges so there is space around it, drawn under
+    the notes and groups. A dragged group takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

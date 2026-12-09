@@ -224,6 +224,13 @@
       "id": "e31",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd23",
+      "fromSide": "right",
+      "id": "e32",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -584,10 +591,20 @@
       "type": "text",
       "x": 0,
       "y": 8280
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd23",
+      "text": "Fixed on vibe/group-overview-8d5be6: the snap grid's dashed inverted lines now bisect the gaps between cells (half a gap out from each cell edge), and the highlight is a single filled box spanning all cells the note/group will land on, inset from the cell edges so there is space around it; it is drawn before the notes and group blocks, so it sits underneath them.",
+      "title": "Reply 14: grid lines bisect the gaps; highlight is one inset box underneath",
+      "type": "text",
+      "x": 640,
+      "y": 8280
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",
@@ -615,6 +632,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",

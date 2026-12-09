@@ -3488,20 +3488,31 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // Each cell's left edge: the target's in the selection, another
-        // empty one's on a dashed line inverting the background, neither drawn when not dragging.
+        // The target cell's highlight is one box inset from the cell
+        // edges; the grid lines bisect the gaps between cells (half a
+        // gap left of each cell's left edge) and invert the background.
+        // Neither is drawn when not dragging.
+        let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
             y: a.y + row * (nodes[2].rect.y - a.y) + 4.0,
             w: 1.0,
             h: a.h - 8.0,
         };
-        let target = edge(2.0, 0.0);
+        let line = |col: f32, row: f32| Rect {
+            x: a.x + col * pitch - gap,
+            ..edge(col, row)
+        };
+        // Inside the target's filled, inset box.
+        let target = Rect {
+            x: edge(2.0, 0.0).x + 6.0,
+            ..edge(2.0, 0.0)
+        };
         assert!(any_in(&dragging, scene.width, target, theme.selection.0));
         assert!(!any_in(&still, scene.width, target, theme.selection.0));
-        // The plain background, inverted.
+        // The plain background, inverted, on an empty cell's bisecting line.
         let inverted = theme.surface.0 ^ 0x00ff_ffff;
-        let empty = edge(3.0, 1.0);
+        let empty = line(3.0, 1.0);
         assert!(any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
     }

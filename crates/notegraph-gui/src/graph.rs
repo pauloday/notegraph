@@ -968,9 +968,10 @@ impl GraphView {
 
     /// The overview's grid while `moving` (a note or group and how far it
     /// has been dragged), like grid paper: long straight dashed lines,
-    /// inverting the background so they show on any, along every cell
-    /// boundary across `window`; the cells it would drop into are filled
-    /// in the selection, over the lines.
+    /// inverting the background so they show on any, bisecting the gaps
+    /// between the cells across `window`. The cells it would land on are
+    /// one filled box in the selection, inset from the lines; it is drawn
+    /// before the notes and groups, so it sits underneath them.
     fn draw_grid(
         &self,
         canvas: &mut Canvas,
@@ -987,11 +988,15 @@ impl GraphView {
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
         // As thick as the notes' frames.
         let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
+        let scale = unit(scene.metrics) * self.zoom;
+        // The lines bisect the gaps between cells: half a gap out from
+        // each cell's top left corner.
+        let gap_x = (COLUMN_GAP as f32 * scale / 2.0).round() as i32;
+        let gap_y = (ROW_GAP as f32 * scale / 2.0).round() as i32;
         let cols = first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w);
         let rows = first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h);
-        // The grid lines, across the whole window.
         for col in cols.clone() {
-            let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
+            let x = (self.origin.0 + col as f32 * pitch_x).round() as i32 - gap_x;
             canvas.inverted_dashed_vline(
                 x,
                 window.y as i32,
@@ -1001,7 +1006,7 @@ impl GraphView {
             );
         }
         for row in rows.clone() {
-            let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
+            let y = (self.origin.1 + row as f32 * pitch_y).round() as i32 - gap_y;
             canvas.inverted_dashed_hline(
                 window.x as i32,
                 (window.x + window.w) as i32,
@@ -1010,16 +1015,31 @@ impl GraphView {
                 dash,
             );
         }
-        // The marked cells, filled over the lines.
+        // One box over every marked cell, inset so there is space
+        // between its edges and the lines.
+        let mut span: Option<(i64, i64, i64, i64)> = None;
         for row in rows {
             for col in cols.clone() {
-                let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
-                let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
-                let (w, h) = (size.0 as i32, size.1 as i32);
                 if marked(Cell { col, row }) {
-                    canvas.fill_rect(x, y, w, h, theme.selection.0);
-                    canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
+                    span = Some(match span {
+                        None => (col, row, col, row),
+                        Some((c0, r0, c1, r1)) => {
+                            (c0.min(col), r0.min(row), c1.max(col), r1.max(row))
+                        }
+                    });
                 }
+            }
+        }
+        if let Some((c0, r0, c1, r1)) = span {
+            let x = (self.origin.0 + c0 as f32 * pitch_x).round() as i32;
+            let y = (self.origin.1 + r0 as f32 * pitch_y).round() as i32;
+            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32;
+            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32;
+            let inset = bw + 1;
+            let (hx, hy, hw, hh) = (x + inset, y + inset, w - 2 * inset, h - 2 * inset);
+            if hw > 0 && hh > 0 {
+                canvas.fill_rect(hx, hy, hw, hh, theme.selection.0);
+                canvas.stroke_rect(hx, hy, hw, hh, bw, theme.selection.0);
             }
         }
     }
@@ -1329,6 +1349,36 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
+        if overview {
+            // A pinned note moves its pin, not into a cell.
+            let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
+            if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
+                let target = self.drop_cell(scene, note, offset);
+                let at_target = |cell: Cell| Some(cell) == target;
+                self.draw_grid(canvas, scene, &nodes, &at_target, &window);
+            } else if let Some((group, offset)) = editing.moving_group {
+                // Every cell the group's block would cover at its drop.
+                let target = self.drop_group_cell(scene, group, offset);
+                let span = target.and_then(|t| {
+                    scene
+                        .document
+                        .group(group)
+                        .map(|g| (t, g.to.col - g.from.col, g.to.row - g.from.row))
+                });
+                let inside = |cell: Cell| {
+                    span.is_some_and(|(t, w, h)| {
+                        cell.col >= t.col
+                            && cell.col <= t.col + w
+                            && cell.row >= t.row
+                            && cell.row <= t.row + h
+                    })
+                };
+                self.draw_grid(canvas, scene, &nodes, &inside, &window);
+            } else if editing.grouping.is_some() {
+                let inside = |cell: Cell| within(grouped, cell);
+                self.draw_grid(canvas, scene, &nodes, &inside, &window);
+            }
+        }
         // Groups under everything else, filled with their own backgrounds
         // and framed in their color.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
@@ -1360,36 +1410,6 @@ impl GraphView {
                 canvas.fill_rect(x, y, w, h, color);
             }
             canvas.stroke_rect(x, y, w, h, bw as i32, color);
-        }
-        if overview {
-            // A pinned note moves its pin, not into a cell.
-            let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
-            if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
-                let target = self.drop_cell(scene, note, offset);
-                let at_target = |cell: Cell| Some(cell) == target;
-                self.draw_grid(canvas, scene, &nodes, &at_target, &window);
-            } else if let Some((group, offset)) = editing.moving_group {
-                // Every cell the group's block would cover at its drop.
-                let target = self.drop_group_cell(scene, group, offset);
-                let span = target.and_then(|t| {
-                    scene
-                        .document
-                        .group(group)
-                        .map(|g| (t, g.to.col - g.from.col, g.to.row - g.from.row))
-                });
-                let inside = |cell: Cell| {
-                    span.is_some_and(|(t, w, h)| {
-                        cell.col >= t.col
-                            && cell.col <= t.col + w
-                            && cell.row >= t.row
-                            && cell.row <= t.row + h
-                    })
-                };
-                self.draw_grid(canvas, scene, &nodes, &inside, &window);
-            } else if editing.grouping.is_some() {
-                let inside = |cell: Cell| within(grouped, cell);
-                self.draw_grid(canvas, scene, &nodes, &inside, &window);
-            }
         }
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
