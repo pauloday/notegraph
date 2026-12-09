@@ -967,9 +967,10 @@ impl GraphView {
     }
 
     /// The overview's grid while `moving` (a note or group and how far it
-    /// has been dragged): every cell in `window` outlined in solid lines
-    /// inverting the background, the ones it would drop into filled in
-    /// the selection.
+    /// has been dragged), like grid paper: long straight dashed lines,
+    /// inverting the background so they show on any, along every cell
+    /// boundary across `window`; the cells it would drop into are filled
+    /// in the selection, over the lines.
     fn draw_grid(
         &self,
         canvas: &mut Canvas,
@@ -984,23 +985,41 @@ impl GraphView {
         };
         let first = |origin: f32, pitch: f32| ((-origin) / pitch).floor() as i64;
         let last = |origin: f32, pitch: f32, end: f32| ((end - origin) / pitch).ceil() as i64;
-        // As thick as the notes' frames, inverting the background, so
-        // they show on any.
-        let bw = frame_width(m).max(1.0) as i32;
-        for row in first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h) {
-            for col in first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w) {
+        // As thick as the notes' frames.
+        let (bw, dash) = (frame_width(m).max(1.0) as i32, m.px(DASH).max(1.0) as i32);
+        let cols = first(self.origin.0, pitch_x)..=last(self.origin.0, pitch_x, window.w);
+        let rows = first(self.origin.1, pitch_y)..=last(self.origin.1, pitch_y, window.h);
+        // The grid lines, across the whole window.
+        for col in cols.clone() {
+            let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
+            canvas.inverted_dashed_vline(
+                x,
+                window.y as i32,
+                (window.y + window.h) as i32,
+                bw,
+                dash,
+            );
+        }
+        for row in rows.clone() {
+            let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
+            canvas.inverted_dashed_hline(
+                window.x as i32,
+                (window.x + window.w) as i32,
+                y,
+                bw,
+                dash,
+            );
+        }
+        // The marked cells, filled over the lines.
+        for row in rows {
+            for col in cols.clone() {
                 let x = (self.origin.0 + col as f32 * pitch_x).round() as i32;
                 let y = (self.origin.1 + row as f32 * pitch_y).round() as i32;
                 let (w, h) = (size.0 as i32, size.1 as i32);
                 if marked(Cell { col, row }) {
                     canvas.fill_rect(x, y, w, h, theme.selection.0);
                     canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
-                    continue;
                 }
-                canvas.invert_rect(x, y, w, bw);
-                canvas.invert_rect(x, y + h - bw, w, bw);
-                canvas.invert_rect(x, y + bw, bw, h - 2 * bw);
-                canvas.invert_rect(x + w - bw, y + bw, bw, h - 2 * bw);
             }
         }
     }
@@ -1508,7 +1527,14 @@ impl GraphView {
         fonts.zoom(1.0);
         let typed = editing.group_label.map(|(g, b)| (g, b.text()));
         let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
-        for tag in self.group_tags(scene, typed) {
+        for mut tag in self.group_tags(scene, typed) {
+            // A group dragged in the group overview takes its label with it.
+            if let Some((group, offset)) = editing.moving_group {
+                if group == &tag.group {
+                    tag.rect.x += offset.0;
+                    tag.rect.y += offset.1;
+                }
+            }
             let r = tag.rect;
             let shown = r.intersect(&window);
             if shown.w <= 0.0 || shown.h <= 0.0 {

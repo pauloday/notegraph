@@ -3489,7 +3489,7 @@ mod tests {
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
         // Each cell's left edge: the target's in the selection, another
-        // empty one's in a solid line inverting the background, neither drawn when not dragging.
+        // empty one's on a dashed line inverting the background, neither drawn when not dragging.
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
             y: a.y + row * (nodes[2].rect.y - a.y) + 4.0,

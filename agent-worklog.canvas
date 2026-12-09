@@ -217,6 +217,13 @@
       "id": "e30",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd22",
+      "fromSide": "right",
+      "id": "e31",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -568,10 +575,20 @@
       "type": "text",
       "x": 0,
       "y": 7452
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd22",
+      "text": "Done on vibe/group-overview-8d5be6: the snap grid now draws as long straight dashed lines inverting the background, along every cell boundary across the window (grid paper), with marked cells still filled entirely in the selection color over the lines. And a group dragged in the group overview takes its label text box with it.",
+      "title": "Reply 13: grid-paper snap grid, label follows a dragged group",
+      "type": "text",
+      "x": 0,
+      "y": 8280
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",
@@ -598,6 +615,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",
       "aa01bb02cc03dd20",
       "aa01bb02cc03dd1f",

@@ -765,11 +765,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     column and row holding a note are 0 (a note dropped left of or
     above all the others moves them instead, and one leaving the first
     row or column empty moves them back), and the view pans by as much,
-    so nothing jumps on screen. While a note is dragged the grid shows,
-    left and above the notes too: every cell in view outlined in solid
-    lines as thick as the map's frames that invert the pixels under them, so
-    they show on any background, the ones it would drop into filled in
-    `selection`. Every note has a cell
+    so nothing jumps on screen. While a note or group is dragged the
+    grid shows like grid paper, across the whole window: long straight
+    dashed lines as thick as the map's frames, inverting the pixels under
+    them so they show on any background, along every cell boundary; the
+    cells it would drop into are filled in `selection`. A dragged group
+    takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a
