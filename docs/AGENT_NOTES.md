@@ -303,7 +303,9 @@ reply conventions; follow them where the file asks. The worklog canvas
 in this repo asks that every agent reply note use color `"3"`
 (retroactively, on earlier replies too), that each reply be numbered
 ("Reply 4: …") and placed to the right of the note it answers, that
-each reply link to the user's most recent note, that a note the user
+each reply link to the user's most recent note, that each reply also
+chain off the last reply note with a `then` link (always, by default,
+so the replies read as one chain), that a note the user
 has marked red (color `"1"`) gets a reply and is then unmarked, and
 that a colored edge means respond to both of its notes and the edge's
 label, linking the reply to both.

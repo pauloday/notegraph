@@ -308,6 +308,21 @@
       "id": "e43",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2f",
+      "fromSide": "right",
+      "id": "e44",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2f",
+      "fromSide": "right",
+      "id": "e45",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd2e",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -776,15 +791,24 @@
       "type": "text",
       "x": 2560,
       "y": 7452
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd2f",
+      "text": "Done on vibe/group-overview-8d5be6: AGENT_NOTES.md now records that this worklog always chains each reply off the last reply note with a `then` link by default, in addition to the link to your most recent note \u2014 this reply starts the chain, linking back to Reply 25.",
+      "title": "Reply 26: worklog replies chain off the last reply by default",
+      "type": "text",
+      "x": 2560,
+      "y": 8280
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25"],
+    "edited": ["aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25"],
+    "open": ["aa01bb02cc03dd2f", "aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26"],
     "state": {
       "cursor": [
         2,
