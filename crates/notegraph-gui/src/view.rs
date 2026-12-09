@@ -3517,21 +3517,43 @@ mod tests {
         let empty = line(3.0, 1.0);
         assert!(any_in(&dragging, scene.width, empty, inverted));
         assert!(!any_in(&still, scene.width, empty, inverted));
-        // The highlight ends at the bisecting lines at its right and
-        // bottom edges: they stay inverted there, not solid selection.
+        // The highlight extends half a border width over the bisecting
+        // lines at its right and bottom edges: solid selection on their
+        // inner half, inverted on the outer half.
         let row_pitch = nodes[2].rect.y - a.y;
         let gap_y = (row_pitch - a.h) / 2.0;
+        let bw = crate::graph::frame_width(&m).max(1.0) as i32;
         let right = line(3.0, 0.0);
-        assert!(any_in(&dragging, scene.width, right, inverted));
-        assert!(!any_in(&dragging, scene.width, right, theme.selection.0));
+        assert!(
+            any_in(&dragging, scene.width, right, theme.selection.0),
+            "inner half covered"
+        );
+        let right_outer = Rect {
+            x: right.x + bw as f32 - 1.0,
+            ..right
+        };
+        assert!(
+            any_in(&dragging, scene.width, right_outer, inverted),
+            "outer half not covered"
+        );
         let bottom = Rect {
             x: a.x + 2.0 * pitch,
             y: a.y + row_pitch - gap_y,
             w: a.w,
             h: 1.0,
         };
-        assert!(any_in(&dragging, scene.width, bottom, inverted));
-        assert!(!any_in(&dragging, scene.width, bottom, theme.selection.0));
+        assert!(
+            any_in(&dragging, scene.width, bottom, theme.selection.0),
+            "inner half covered"
+        );
+        let bottom_outer = Rect {
+            y: bottom.y + bw as f32 - 1.0,
+            ..bottom
+        };
+        assert!(
+            any_in(&dragging, scene.width, bottom_outer, inverted),
+            "outer half not covered"
+        );
     }
 
     #[test]

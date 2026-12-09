@@ -778,9 +778,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     separate outline. The cells it would
     land on are one box filled in `selection`,
     extending half a gap past the outer cells so its top and left edges
-    cover the bisecting lines there and they show solid (the right and
-    bottom lines stay visible past the box); the box is drawn after the
-    notes and groups, on top of them. A dragged group takes its label with it. Every note has a cell
+    cover the bisecting lines there and they show solid, plus half a
+    frame width so the right and bottom lines are half covered; the box
+    is drawn after the notes and groups, on top of them. A dragged group
+    takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

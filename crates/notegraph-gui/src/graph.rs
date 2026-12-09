@@ -1015,9 +1015,9 @@ impl GraphView {
     /// The cells `marked` — where the dragged note or group would land —
     /// as one filled box in the selection, extending half a gap past the
     /// outer cells so its top and left edges cover the bisecting grid
-    /// lines and they show solid there (the right and bottom lines stay
-    /// visible past the box). Drawn after the notes and groups, so it
-    /// sits on top of them.
+    /// lines and they show solid there, plus half a border width so the
+    /// right and bottom lines are half covered. Drawn after the notes and
+    /// groups, so it sits on top of them.
     fn draw_grid_highlight(
         &self,
         canvas: &mut Canvas,
@@ -1054,8 +1054,8 @@ impl GraphView {
         if let Some((c0, r0, c1, r1)) = span {
             let x = (self.origin.0 + c0 as f32 * pitch_x).round() as i32 - gap_x;
             let y = (self.origin.1 + r0 as f32 * pitch_y).round() as i32 - gap_y;
-            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32 + 2 * gap_x;
-            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32 + 2 * gap_y;
+            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32 + 2 * gap_x + bw / 2;
+            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32 + 2 * gap_y + bw / 2;
             if w > 0 && h > 0 {
                 canvas.fill_rect(x, y, w, h, theme.selection.0);
                 canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);

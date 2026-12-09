@@ -301,6 +301,13 @@
       "id": "e42",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd2e",
+      "fromSide": "right",
+      "id": "e43",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -760,15 +767,24 @@
       "type": "text",
       "x": 2560,
       "y": 6624
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd2e",
+      "text": "Done on vibe/group-overview-8d5be6: the drag highlight box now extends half a frame width past the right and bottom snap grid lines again \u2014 halfway between the earlier full-width coverage and the too-narrow version \u2014 so those lines are half solid selection, half still dashed. Top and left lines remain fully covered. DESIGN.md updated.",
+      "title": "Reply 25: drag highlight half a frame width past the right/bottom lines",
+      "type": "text",
+      "x": 2560,
+      "y": 7452
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24"],
+    "edited": ["aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25"],
     "grid": {
       "height": 828,
       "width": 640
     },
-    "open": ["aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25", "aa01bb02cc03dd24"],
+    "open": ["aa01bb02cc03dd2e", "aa01bb02cc03dd2d", "aa01bb02cc03dd2c", "aa01bb02cc03dd2b", "aa01bb02cc03dd2a", "aa01bb02cc03dd29", "aa01bb02cc03dd28", "aa01bb02cc03dd27", "aa01bb02cc03dd26", "aa01bb02cc03dd25"],
     "state": {
       "cursor": [
         2,
