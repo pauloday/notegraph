@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use notegraph_core::grid;
 use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
@@ -324,23 +325,35 @@ impl App {
                 self.set_cursor_icon(CursorIcon::Grab);
             }
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
-                // Taken first: opening the page goes back to the map.
-                let map = self.map.take();
                 let page = match action {
                     MenuAction::NewLogNote => self.file.document.create_log_page(),
                     MenuAction::NewFileNote => self.file.document.create_file_page(),
                     _ => self.file.document.create_page(),
                 };
-                self.open_page(&page, now);
-                // A new note is for typing into.
-                self.vim.insert();
-                if let Some(mut view) = map {
-                    // In the canvas view: centred and selected.
-                    view.centre_on(&self.scene(), &page);
-                    self.mode = Mode::Graph(view);
-                    self.map_note = Some(page);
-                    self.map_typing = true;
-                    self.blink.restart(now);
+                self.open_new_note(page, now);
+            }
+            MenuAction::NewLinkedNote => {
+                if let Some(page) = page {
+                    // Linked as a whole: to the note's title, line 0.
+                    if let Some(target) = self.file.document.create_linked_page(&page, 0) {
+                        self.open_new_note(target, now);
+                    }
+                }
+            }
+            MenuAction::NewNoteInGroup => {
+                if let Some(group) = self.menu_group.take() {
+                    let cell = self
+                        .file
+                        .document
+                        .group(&group)
+                        .map(|g| grid::free_cell_in(g, &grid::cells(&self.file.document)));
+                    if let Some(cell) = cell {
+                        let page = self.file.document.create_page();
+                        if let Some(p) = self.file.document.page_mut(&page) {
+                            p.set_cell(Some(cell));
+                        }
+                        self.open_new_note(page, now);
+                    }
                 }
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
@@ -384,6 +397,24 @@ impl App {
             MenuAction::DeleteColumn => self.edit_table(Page::delete_table_column, now),
         }
         self.request_redraw();
+    }
+
+    /// Opens `page`, a fresh note, in the main panel ready to type into;
+    /// on the canvas view, centred and selected.
+    fn open_new_note(&mut self, page: NodeId, now: Instant) {
+        // Taken first: opening the page goes back to the map.
+        let map = self.map.take();
+        self.open_page(&page, now);
+        // A new note is for typing into.
+        self.vim.insert();
+        if let Some(mut view) = map {
+            // In the canvas view: centred and selected.
+            view.centre_on(&self.scene(), &page);
+            self.mode = Mode::Graph(view);
+            self.map_note = Some(page);
+            self.map_typing = true;
+            self.blink.restart(now);
+        }
     }
 
     /// A right-click in a table moves the cursor to the cell clicked, so

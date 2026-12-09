@@ -36,6 +36,11 @@ pub enum MenuAction {
     NewLogNote,
     /// Make an empty file note and open it.
     NewFileNote,
+    /// Make an empty note in the group the menu was opened in.
+    NewNoteInGroup,
+    /// Make an empty note linked as a whole to the note the menu was
+    /// opened on.
+    NewLinkedNote,
     /// Make a note titled with the selected text and open it; `linked`,
     /// linked as a whole to the selection's paragraph.
     NoteFromSelection {
@@ -989,7 +994,11 @@ impl Menu {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
-            first.extend([pin, delete_item(Some(note.title))]);
+            first.extend([
+                item("New linked note…", MenuAction::NewLinkedNote),
+                pin,
+                delete_item(Some(note.title)),
+            ]);
         }
         if !first.is_empty() {
             menus.push(("", first));
@@ -998,6 +1007,7 @@ impl Menu {
             menus.push((
                 "Group",
                 vec![
+                    Entry::Items(vec![command("+Note", MenuAction::NewNoteInGroup)]),
                     color_row(color.as_deref(), MenuAction::GroupColor),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
@@ -2299,6 +2309,7 @@ mod tests {
                 MenuAction::NoteColor(Some(4)),
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
+                MenuAction::NewLinkedNote,
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
                 MenuAction::Submenu(0),
@@ -2349,10 +2360,12 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(3);
+        menu.move_rows(4);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
+        assert_eq!(menu.hovered(), Some(MenuAction::NewNoteInGroup));
+        menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(None)));
         menu.right();
         assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(Some(1))));
@@ -2364,7 +2377,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(3);
+        menu.move_rows(4);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -2574,6 +2587,10 @@ mod tests {
         assert!(offered.contains(&MenuAction::DeleteGroup));
         assert!(offered.contains(&MenuAction::GroupBackground));
         assert!(offered.contains(&MenuAction::GroupLabel));
+        assert!(
+            offered.contains(&MenuAction::NewNoteInGroup),
+            "the group's menu makes a note in it"
+        );
         assert!(!actions(&full).contains(&MenuAction::DeleteGroup));
         assert!(!actions(&full).contains(&MenuAction::GroupBackground));
     }

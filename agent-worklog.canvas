@@ -174,6 +174,21 @@
       "id": "e22",
       "toNode": "60525609f3aec2a5",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd1a",
+      "fromSide": "right",
+      "id": "e23",
+      "toNode": "60525609f3aec2a5",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd1a",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e24",
+      "toNode": "aa01bb02cc03dd1b",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -449,7 +464,7 @@
     {
       "height": 468,
       "id": "60525609f3aec2a5",
-      "text": "Each turn, check this note for things to do. Tasks have checkboxes, do them then check them off. Don't link a note to enhancements when a task is completed successfully. Only if there's warnings or some reason it wasn't completed can you link a note to the paragraph with the task.\n- [ ] Add the above information about how to handle the TODO note to the agent notes.md\n- [ ] New notes should be added as physically close to the origin as possible. don't put them in groups.\n- [ ] add a new note option to the group right click menu which adds the note in the group\n- [ ] add a new linked note option on the right click menu for a note",
+      "text": "Each turn, check this note for things to do. Tasks have checkboxes, do them then check them off. Don't link a note to enhancements when a task is completed successfully. Only if there's warnings or some reason it wasn't completed can you link a note to the paragraph with the task.\n- [x] Add the above information about how to handle the TODO note to the agent notes.md\n- [x] New notes should be added as physically close to the origin as possible. don't put them in groups.\n- [x] add a new note option to the group right click menu which adds the note in the group\n- [x] add a new linked note option on the right click menu for a note",
       "title": "TODO",
       "type": "text",
       "width": 400,
@@ -474,10 +489,29 @@
       "type": "text",
       "x": 0,
       "y": 828
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd1a",
+      "text": "All four TODO tasks are done on this branch (boxes checked above): AGENT_NOTES.md now covers TODO-note handling and placing new notes near the origin, outside groups; a group's right-click menu starts with \"+Note\", making an empty note in the group's first free cell (below the group if full); a note's map menu has \"New linked note\u2026\", an empty note linked to that note as a whole.\nWhat changed in code",
+      "title": "Reply 7: all TODO items done on vibe/todo-batch-8d5be6",
+      "type": "text",
+      "x": 640,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd1b",
+      "text": "core grid::free_cell_in (unit-tested) finds a group's first free cell; overlay adds MenuAction::NewNoteInGroup (group submenu \"+Note\") and MenuAction::NewLinkedNote (note menu); links.rs opens both as fresh notes via a shared open_new_note helper. DESIGN.md and README.md updated. cargo test: core 197/197; gui failures identical to main's font-less sandbox set.",
+      "title": "What changed in code",
+      "type": "text",
+      "x": 640,
+      "y": 828
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd1a",
       "aa01bb02cc03dd19",
       "f7c9e7609a6789f1",
       "60525609f3aec2a5",
@@ -500,6 +534,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd1a",
       "aa01bb02cc03dd19",
       "60525609f3aec2a5",
       "f7c9e7609a6789f1",
