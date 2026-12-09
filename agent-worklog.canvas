@@ -231,6 +231,13 @@
       "id": "e32",
       "toNode": "82451345904a87ce",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd24",
+      "fromSide": "right",
+      "id": "e33",
+      "toNode": "82451345904a87ce",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -600,10 +607,20 @@
       "type": "text",
       "x": 640,
       "y": 8280
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd24",
+      "text": "Done on vibe/group-overview-8d5be6: the highlight box now extends half a gap past the outer marked cells, so its edges cover the bisecting dashed grid lines and they render as a solid selection-colored line where the highlight ends.",
+      "title": "Reply 15: highlight covers the grid line, solid at its edge",
+      "type": "text",
+      "x": 640,
+      "y": 7452
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",
@@ -632,6 +649,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd24",
       "aa01bb02cc03dd23",
       "aa01bb02cc03dd22",
       "aa01bb02cc03dd21",

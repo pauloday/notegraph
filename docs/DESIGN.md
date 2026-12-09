@@ -770,8 +770,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     dashed lines as thick as the map's frames, inverting the pixels under
     them so they show on any background, bisecting the gaps between the
     cells. The cells it would land on are one box filled in `selection`,
-    inset from the cell edges so there is space around it, drawn under
-    the notes and groups. A dragged group takes its label with it. Every note has a cell
+    extending half a gap past the outer cells so its edges cover the
+    bisecting lines and they show solid where the highlight ends; the box
+    is drawn under the notes and groups. A dragged group takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its tree
     layout cell, a note a row; the first move gives every note its
     current cell, so nothing is rearranged automatically again, and a

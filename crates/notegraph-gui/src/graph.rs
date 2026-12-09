@@ -1015,8 +1015,8 @@ impl GraphView {
                 dash,
             );
         }
-        // One box over every marked cell, inset so there is space
-        // between its edges and the lines.
+        // One box over every marked cell, extending over the dashed
+        // lines at its edges, so they show solid where the highlight ends.
         let mut span: Option<(i64, i64, i64, i64)> = None;
         for row in rows {
             for col in cols.clone() {
@@ -1031,15 +1031,15 @@ impl GraphView {
             }
         }
         if let Some((c0, r0, c1, r1)) = span {
-            let x = (self.origin.0 + c0 as f32 * pitch_x).round() as i32;
-            let y = (self.origin.1 + r0 as f32 * pitch_y).round() as i32;
-            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32;
-            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32;
-            let inset = bw + 1;
-            let (hx, hy, hw, hh) = (x + inset, y + inset, w - 2 * inset, h - 2 * inset);
-            if hw > 0 && hh > 0 {
-                canvas.fill_rect(hx, hy, hw, hh, theme.selection.0);
-                canvas.stroke_rect(hx, hy, hw, hh, bw, theme.selection.0);
+            // Extend half a gap past the outer cells, so the box's edges
+            // cover the bisecting grid lines and they show solid there.
+            let x = (self.origin.0 + c0 as f32 * pitch_x).round() as i32 - gap_x;
+            let y = (self.origin.1 + r0 as f32 * pitch_y).round() as i32 - gap_y;
+            let w = ((c1 - c0) as f32 * pitch_x + size.0).round() as i32 + 2 * gap_x;
+            let h = ((r1 - r0) as f32 * pitch_y + size.1).round() as i32 + 2 * gap_y;
+            if w > 0 && h > 0 {
+                canvas.fill_rect(x, y, w, h, theme.selection.0);
+                canvas.stroke_rect(x, y, w, h, bw, theme.selection.0);
             }
         }
     }

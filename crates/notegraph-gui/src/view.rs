@@ -3488,10 +3488,10 @@ mod tests {
             pixels
         };
         let (still, dragging) = (draw(None), draw(Some(offset)));
-        // The target cell's highlight is one box inset from the cell
-        // edges; the grid lines bisect the gaps between cells (half a
-        // gap left of each cell's left edge) and invert the background.
-        // Neither is drawn when not dragging.
+        // The target's highlight is one box extending over the bisecting
+        // grid lines; the lines themselves bisect the gaps between cells
+        // (half a gap left of each cell's left edge) and invert the
+        // background. Neither is drawn when not dragging.
         let gap = (pitch - a.w) / 2.0;
         let edge = |col: f32, row: f32| Rect {
             x: a.x + col * pitch,
