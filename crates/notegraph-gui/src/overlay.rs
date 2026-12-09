@@ -199,9 +199,10 @@ struct Swatch {
     current: bool,
 }
 
-/// A menu row choosing a color for a note or link: a heading (not a
-/// command), "none", then the six canvas presets, `current` marked.
-fn color_row(heading: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Entry {
+/// A menu row choosing a color for a note or link: "none", then the six
+/// canvas presets, `current` marked. "none" starts in the row's first
+/// column, lined up with the commands of the other rows.
+fn color_row(current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Entry {
     let current = current.map(str::trim);
     let item = |label: &str, action, enabled, swatch| Item {
         label: label.to_owned(),
@@ -211,10 +212,7 @@ fn color_row(heading: &str, current: Option<&str>, action: fn(Option<u8>) -> Men
         swatch,
     };
     let none = if current.is_none() { "[none]" } else { "none" };
-    let mut items = vec![
-        item(heading, action(None), false, None),
-        item(none, action(None), true, None),
-    ];
+    let mut items = vec![item(none, action(None), true, None)];
     for preset in 1..=6u8 {
         let swatch = Swatch {
             preset,
@@ -331,13 +329,13 @@ impl ColorChoices {
     fn rows(&self) -> Vec<Entry> {
         let mut rows = Vec::new();
         if let Some(color) = &self.note {
-            rows.push(color_row("", color.as_deref(), MenuAction::NoteColor));
+            rows.push(color_row(color.as_deref(), MenuAction::NoteColor));
         }
         if let Some(color) = &self.link {
-            rows.push(color_row("", color.as_deref(), MenuAction::LinkColor));
+            rows.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
         if let Some(color) = &self.group {
-            rows.push(color_row("", color.as_deref(), MenuAction::GroupColor));
+            rows.push(color_row(color.as_deref(), MenuAction::GroupColor));
         }
         rows
     }
@@ -981,10 +979,10 @@ impl Menu {
         let mut menus: Vec<(&str, Vec<Entry>)> = Vec::new();
         let mut first = Vec::new();
         if let Some(color) = &colors.note {
-            first.push(color_row("", color.as_deref(), MenuAction::NoteColor));
+            first.push(color_row(color.as_deref(), MenuAction::NoteColor));
         }
         if let Some(color) = &colors.link {
-            first.push(color_row("", color.as_deref(), MenuAction::LinkColor));
+            first.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
@@ -1000,7 +998,7 @@ impl Menu {
             menus.push((
                 "Group",
                 vec![
-                    color_row("", color.as_deref(), MenuAction::GroupColor),
+                    color_row(color.as_deref(), MenuAction::GroupColor),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Delete group", MenuAction::DeleteGroup),
@@ -2592,11 +2590,18 @@ mod tests {
             current[2].current && !current[0].current,
             "preset 3 is marked"
         );
-        assert_eq!(items[1].label, "none", "the note has a color");
-        // No heading: "none" then a swatch of two columns every three, so
-        // the third swatch starts at column 12.
+        assert_eq!(items[0].label, "none", "the note has a color");
+        // "none" starts in the row's first column, lined up with the
+        // commands of the other rows; then a swatch of two columns every
+        // three, so the third swatch starts at column 11.
         let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
-        let third = menu.item_at(at_col(13.0), entry_y(&menu, note, &m), &m);
+        let first = menu.item_at(at_col(0.0), entry_y(&menu, note, &m), &m);
+        assert_eq!(
+            first.and_then(|i| menu.action(i)),
+            Some(MenuAction::NoteColor(None)),
+            "\"none\" is in the first column"
+        );
+        let third = menu.item_at(at_col(12.0), entry_y(&menu, note, &m), &m);
         assert_eq!(
             third.and_then(|i| menu.action(i)),
             Some(MenuAction::NoteColor(Some(3)))
@@ -2605,12 +2610,6 @@ mod tests {
         assert_eq!(
             none.and_then(|i| menu.action(i)),
             Some(MenuAction::LinkColor(None))
-        );
-        let heading = menu.item_at(at_col(0.0), entry_y(&menu, note, &m), &m);
-        assert_eq!(
-            heading.and_then(|i| menu.action(i)),
-            None,
-            "the heading is not a command"
         );
         let plain = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         let has_colors = (0..plain.commands().count())

@@ -468,6 +468,13 @@ impl App {
         self.request_redraw();
     }
 
+    /// A file dialog could not be shown or failed: say so on screen and
+    /// in the log, so a missing kdialog/zenity is not silent.
+    fn dialog_failed(&mut self, message: &str) {
+        eprintln!("notegraph: {message}");
+        self.set_status(message);
+    }
+
     fn redraw(&mut self) {
         self.back_to_map();
         self.catch_up_pan();
@@ -1282,6 +1289,7 @@ impl App {
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
             return;
         }
         self.dialog_open = true;
@@ -1297,6 +1305,7 @@ impl App {
     /// file, on a background thread.
     fn choose_new_canvas(&mut self) {
         if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
             return;
         }
         self.dialog_open = true;
@@ -1313,7 +1322,11 @@ impl App {
     fn new_canvas_file(&mut self, path: PathBuf) {
         match storage::create(&path) {
             Ok(_) => self.open_file(path),
-            Err(err) => self.set_status(format!("Could not create {}: {err}", path.display())),
+            Err(err) => {
+                let message = format!("Could not create {}: {err}", path.display());
+                eprintln!("notegraph: {message}");
+                self.set_status(message);
+            }
         }
     }
 
@@ -2176,7 +2189,7 @@ impl ApplicationHandler<UserEvent> for App {
                 match result {
                     Ok(Some(path)) => self.open_file(path),
                     Ok(None) => {}
-                    Err(message) => self.set_status(message),
+                    Err(message) => self.dialog_failed(&message),
                 }
             }
             UserEvent::NewCanvasPath(result) => {
@@ -2184,7 +2197,7 @@ impl ApplicationHandler<UserEvent> for App {
                 match result {
                     Ok(Some(path)) => self.new_canvas_file(path),
                     Ok(None) => {}
-                    Err(message) => self.set_status(message),
+                    Err(message) => self.dialog_failed(&message),
                 }
             }
             UserEvent::LogFileChosen(id, result) => {
@@ -2192,7 +2205,7 @@ impl ApplicationHandler<UserEvent> for App {
                 match result {
                     Ok(Some(path)) => self.log_file_chosen(&id, path, Instant::now()),
                     Ok(None) => {}
-                    Err(message) => self.set_status(message),
+                    Err(message) => self.dialog_failed(&message),
                 }
             }
         }

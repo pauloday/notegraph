@@ -38,6 +38,30 @@
       "id": "aa01bb02cc03dd03-p0-30be8d49633968b1-p0",
       "toNode": "30be8d49633968b1",
       "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd06",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e5",
+      "toNode": "aa01bb02cc03dd07",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd06",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e6",
+      "toNode": "aa01bb02cc03dd08",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "aa01bb02cc03dd06",
+      "fromSide": "right",
+      "id": "e7",
+      "label": "then",
+      "toNode": "aa01bb02cc03dd01",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -100,10 +124,35 @@
       "width": 400,
       "x": 1280,
       "y": 708
+    },
+    {
+      "id": "aa01bb02cc03dd06",
+      "text": "Both fixed: the color row's \"none\" now starts in the row's first column like every other row, and a file dialog that cannot be shown (no kdialog or zenity installed) now writes \"notegraph: …\" to stderr as well as the status line, so a debug build is no longer silent. The menu closing when the item is clicked is normal: the command runs and the desktop dialog is a separate process.\nColor rows start in the first column\nDialog failures are logged",
+      "title": "Reply: color rows aligned, dialog failures logged",
+      "type": "text",
+      "x": 0,
+      "y": 708
+    },
+    {
+      "id": "aa01bb02cc03dd07",
+      "text": "color_row in overlay.rs no longer has a heading item at all: the row is \"none\" (or \"[none]\"), then the six swatches, and \"none\" begins in column 0, lined up with the first character of every other row's commands.\nThe swatches follow two columns each with one space between; the color-row test now clicks column 0 for \"none\" and column 12 for the third swatch.",
+      "title": "Color rows start in the first column",
+      "type": "text",
+      "x": 1280,
+      "y": 1416
+    },
+    {
+      "id": "aa01bb02cc03dd08",
+      "text": "Clicking \"New canvas…\" closes the menu and starts the save dialog on a background thread, like any command. If kdialog and zenity are both missing (or the dialog process fails), the error is now logged with eprintln (\"notegraph: no file dialog found: install kdialog or zenity\") in addition to the 4-second status line — before, only the status line carried it.\nThe same logging covers Open…, the log/file note input dialog, a \"file dialog is already open\" early return, and a failure to write the new canvas file.",
+      "title": "Dialog failures are logged",
+      "type": "text",
+      "x": 1280,
+      "y": 2124
     }
   ],
   "notegraph": {
     "edited": [
+      "aa01bb02cc03dd06",
       "30be8d49633968b1",
       "aa01bb02cc03dd01",
       "aa01bb02cc03dd02",
@@ -116,6 +165,7 @@
       "width": 640
     },
     "open": [
+      "aa01bb02cc03dd06",
       "30be8d49633968b1",
       "aa01bb02cc03dd04",
       "aa01bb02cc03dd03",
