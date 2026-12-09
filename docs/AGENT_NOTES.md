@@ -298,6 +298,16 @@ Say what you did not do or could not decide, plainly and in one
 paragraph each. A short reply that links to the work beats a long one
 that repeats it.
 
+**Conventions a file may set.** A note in the file can ask for its own
+reply conventions; follow them where the file asks. The worklog canvas
+in this repo asks that every agent reply note use color `"3"`
+(retroactively, on earlier replies too), that each reply be numbered
+("Reply 4: …") and placed to the right of the note it answers, that
+each reply link to the user's most recent note, that a note the user
+has marked red (color `"1"`) gets a reply and is then unmarked, and
+that a colored edge means respond to both of its notes and the edge's
+label, linking the reply to both.
+
 ## 6. Before you return the file
 
 - It is valid JSON, and it is the whole file: everything you were given

@@ -31,7 +31,50 @@ pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
         other => other,
     };
     match output {
-        Ok(output) => Ok(chosen_path(&output)),
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err("no file dialog found: install kdialog or zenity".into())
+        }
+        Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
+/// Asks the user where to put a new `.canvas` file, starting in `dir`,
+/// asking before overwriting an existing file. `Ok(None)` means the
+/// user cancelled. Blocks until the dialog closes.
+pub fn choose_new_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = dir.display().to_string();
+    let kdialog = Command::new("kdialog")
+        .args([
+            "--title",
+            "New canvas",
+            "--getsavefilename",
+            &dir,
+            "*.canvas|JSON Canvas files (*.canvas)\n*|All files",
+        ])
+        .output();
+    let output = match kdialog {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=New canvas",
+                &format!("--filename={dir}/"),
+                "--file-filter=JSON Canvas files | *.canvas",
+                "--file-filter=All files | *",
+            ])
+            .output(),
+        other => other,
+    };
+    match output {
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             Err("no file dialog found: install kdialog or zenity".into())
         }
@@ -65,11 +108,26 @@ pub fn choose_input_file(dir: &Path, existing: bool) -> Result<Option<PathBuf>, 
         other => other,
     };
     match output {
-        Ok(output) => Ok(chosen_path(&output)),
+        Ok(output) => {
+            log_dialog_stderr(&output);
+            Ok(chosen_path(&output))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             Err("no file dialog found: install kdialog or zenity".into())
         }
         Err(err) => Err(format!("file dialog failed: {err}")),
+    }
+}
+
+/// Logs what a dialog printed to stderr when it exited non-success, so a
+/// process failure is told apart from the user cancelling.
+fn log_dialog_stderr(output: &Output) {
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if !stderr.is_empty() {
+            eprintln!("notegraph: file dialog stderr: {stderr}");
+        }
     }
 }
 

@@ -376,6 +376,7 @@ impl App {
                 }
             }
             MenuAction::Open => self.choose_file(),
+            MenuAction::NewCanvas => self.choose_new_canvas(),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),

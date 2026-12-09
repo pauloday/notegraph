@@ -79,6 +79,8 @@ pub enum UserEvent {
     /// The file dialog closed: a chosen path, `None` if cancelled, or why
     /// no dialog could be shown.
     FileChosen(Result<Option<PathBuf>, String>),
+    /// The file dialog for a new canvas file closed, as above.
+    NewCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
@@ -464,6 +466,13 @@ impl App {
     fn set_status(&mut self, message: impl Into<String>) {
         self.status = Some((message.into(), Instant::now()));
         self.request_redraw();
+    }
+
+    /// A file dialog could not be shown or failed: say so on screen and
+    /// in the log, so a missing kdialog/zenity is not silent.
+    fn dialog_failed(&mut self, message: &str) {
+        eprintln!("notegraph: {message}");
+        self.set_status(message);
     }
 
     fn redraw(&mut self) {
@@ -1269,22 +1278,64 @@ impl App {
         PickerKey::Stay
     }
 
+    /// The folder a file dialog starts in: the notes file's.
+    fn dialog_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    }
+
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
             return;
         }
         self.dialog_open = true;
-        let dir = self
-            .path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            eprintln!(
+                "notegraph: opening the open-file dialog in {}",
+                dir.display()
+            );
             let chosen = dialog::choose_canvas_file(&dir);
             let _ = proxy.send_event(UserEvent::FileChosen(chosen));
         });
+    }
+
+    /// Shows the desktop's save dialog, for where to put a new canvas
+    /// file, on a background thread.
+    fn choose_new_canvas(&mut self) {
+        if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
+            return;
+        }
+        self.dialog_open = true;
+        let dir = self.dialog_dir();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            eprintln!(
+                "notegraph: opening the new-canvas dialog in {}",
+                dir.display()
+            );
+            let chosen = dialog::choose_new_canvas_file(&dir);
+            let _ = proxy.send_event(UserEvent::NewCanvasPath(chosen));
+        });
+    }
+
+    /// Makes a fresh canvas file at `path`, unless one is there already,
+    /// and opens it.
+    fn new_canvas_file(&mut self, path: PathBuf) {
+        match storage::create(&path) {
+            Ok(_) => self.open_file(path),
+            Err(err) => {
+                let message = format!("Could not create {}: {err}", path.display());
+                eprintln!("notegraph: {message}");
+                self.set_status(message);
+            }
+        }
     }
 
     /// Switches to the notes file at `path`, saving the current one first.
@@ -2144,17 +2195,34 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::FileChosen(result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(Some(path)) => self.open_file(path),
-                    Ok(None) => {}
-                    Err(message) => self.set_status(message),
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: open-file dialog chose {}", path.display());
+                        self.open_file(path);
+                    }
+                    Ok(None) => eprintln!("notegraph: open-file dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
+                }
+            }
+            UserEvent::NewCanvasPath(result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: new-canvas dialog chose {}", path.display());
+                        self.new_canvas_file(path);
+                    }
+                    Ok(None) => eprintln!("notegraph: new-canvas dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
                 }
             }
             UserEvent::LogFileChosen(id, result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(Some(path)) => self.log_file_chosen(&id, path, Instant::now()),
-                    Ok(None) => {}
-                    Err(message) => self.set_status(message),
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: input-file dialog chose {}", path.display());
+                        self.log_file_chosen(&id, path, Instant::now());
+                    }
+                    Ok(None) => eprintln!("notegraph: input-file dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
                 }
             }
         }

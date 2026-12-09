@@ -375,12 +375,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   the selection's words on one line, opened in the main panel ready to
   type; the second also links it as a whole to the paragraph the
   selection starts in; the selection is dropped, its text kept), Delete
-  "title"…, Open…,
+  "title"…, New canvas…, Open…,
   Help, Settings (Settings is last in
   every right-click menu). Above Delete, a row
-  "Note: none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
-  preset, or none; the current one is framed or bracketed), and a "Link:"
-  row the link of the section (or label) under the pointer, or the
+  "none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
+  preset, or none; the current one is framed or bracketed), and the same
+  row for the link of the section (or label) under the pointer, or the
   expanded one. A note's color is the edge of the outline beside it:
   the main panel's side of the gutter, and each section's side beside
   its body (the expanded note's while one is), only where the edge runs
@@ -409,7 +409,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   for what is typed at the top (with a text cursor), and the menu
   shows only rows with a command whose words hold every word typed,
   in any order and case, choosing the first such command. A command's
-  words are its label, its row's heading ("Note:", "Width:"), its key
+  words are its label, its row's heading ("Width:"), its key
   ("ctrl+o") and, for a color swatch, the JSON Canvas name of its
   preset (red, orange, yellow, green, cyan, purple) and "color". It
   also finds the commands a menu does not show: on the map, a note's,
@@ -444,6 +444,11 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
+- **New canvas…** (above Open… in every right-click menu) shows the desktop's
+  save dialog (zenity asks before overwriting; kdialog's
+  `--confirm-overwrite` is not portable), makes a fresh empty `.canvas` file
+  at the chosen path (an existing file is never clobbered), and switches to
+  it after saving the current one.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from the user's defaults. A file
@@ -804,7 +809,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
     behind the menu, and choosing it sets the file's `note_width` or
-    `note_height`; then "Background…", "Open…" (the file opens in the canvas view), "Help"
+    `note_height`; then "Background…", "New canvas…", "Open…" (the file opens in the canvas view), "Help"
     and "Settings". "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's

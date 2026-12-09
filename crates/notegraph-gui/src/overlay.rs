@@ -47,6 +47,8 @@ pub enum MenuAction {
     /// main panel.
     LastEdited,
     Open,
+    /// Make a new canvas file at a chosen path and open it.
+    NewCanvas,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -197,9 +199,10 @@ struct Swatch {
     current: bool,
 }
 
-/// A menu row choosing a color for a note or link: `label`, "none", then
-/// the six canvas presets, `current` marked.
-fn color_row(label: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Entry {
+/// A menu row choosing a color for a note or link: "none", then the six
+/// canvas presets, `current` marked. "none" starts in the row's first
+/// column, lined up with the commands of the other rows.
+fn color_row(current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Entry {
     let current = current.map(str::trim);
     let item = |label: &str, action, enabled, swatch| Item {
         label: label.to_owned(),
@@ -209,10 +212,7 @@ fn color_row(label: &str, current: Option<&str>, action: fn(Option<u8>) -> MenuA
         swatch,
     };
     let none = if current.is_none() { "[none]" } else { "none" };
-    let mut items = vec![
-        item(label, action(None), false, None),
-        item(none, action(None), true, None),
-    ];
+    let mut items = vec![item(none, action(None), true, None)];
     for preset in 1..=6u8 {
         let swatch = Swatch {
             preset,
@@ -251,7 +251,7 @@ fn splits(items: &[Item]) -> bool {
 }
 
 /// What typing finds `item` of row `items` by: its words, after the
-/// row's heading ("Note:", "Width:"), and its key.
+/// row's heading ("Width:"), and its key.
 fn item_text(items: &[Item], item: &Item) -> String {
     let heading = items
         .first()
@@ -329,17 +329,13 @@ impl ColorChoices {
     fn rows(&self) -> Vec<Entry> {
         let mut rows = Vec::new();
         if let Some(color) = &self.note {
-            rows.push(color_row("Note:", color.as_deref(), MenuAction::NoteColor));
+            rows.push(color_row(color.as_deref(), MenuAction::NoteColor));
         }
         if let Some(color) = &self.link {
-            rows.push(color_row("Link:", color.as_deref(), MenuAction::LinkColor));
+            rows.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
         if let Some(color) = &self.group {
-            rows.push(color_row(
-                "Group:",
-                color.as_deref(),
-                MenuAction::GroupColor,
-            ));
+            rows.push(color_row(color.as_deref(), MenuAction::GroupColor));
         }
         rows
     }
@@ -434,6 +430,7 @@ impl Menu {
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
+            item("New canvas…", MenuAction::NewCanvas, true),
             item("Open…", MenuAction::Open, true),
             item("Help", MenuAction::Help, true),
             item("Settings", MenuAction::Settings, true),
@@ -972,6 +969,7 @@ impl Menu {
         }
         background.extend([
             item("Background…", MenuAction::Background),
+            item("New canvas…", MenuAction::NewCanvas),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -981,10 +979,10 @@ impl Menu {
         let mut menus: Vec<(&str, Vec<Entry>)> = Vec::new();
         let mut first = Vec::new();
         if let Some(color) = &colors.note {
-            first.push(color_row("Note:", color.as_deref(), MenuAction::NoteColor));
+            first.push(color_row(color.as_deref(), MenuAction::NoteColor));
         }
         if let Some(color) = &colors.link {
-            first.push(color_row("Link:", color.as_deref(), MenuAction::LinkColor));
+            first.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
@@ -1000,7 +998,7 @@ impl Menu {
             menus.push((
                 "Group",
                 vec![
-                    color_row("Group:", color.as_deref(), MenuAction::GroupColor),
+                    color_row(color.as_deref(), MenuAction::GroupColor),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Delete group", MenuAction::DeleteGroup),
@@ -1909,6 +1907,7 @@ mod tests {
                 MenuAction::NoteFromSelection { linked: false },
                 MenuAction::NoteFromSelection { linked: true },
                 MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -2125,6 +2124,7 @@ mod tests {
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
                 MenuAction::Background,
+                MenuAction::NewCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -2569,13 +2569,18 @@ mod tests {
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);
-        let row = |label: &str| {
+        let row = |action: &MenuAction| {
             menu.entries
                 .iter()
-                .position(|e| matches!(e, Entry::Items(i) if i[0].label == label))
+                .position(
+                    |e| matches!(e, Entry::Items(i) if i.iter().any(|item| &item.action == action)),
+                )
                 .unwrap()
         };
-        let (note, link) = (row("Note:"), row("Link:"));
+        let (note, link) = (
+            row(&MenuAction::NoteColor(None)),
+            row(&MenuAction::LinkColor(None)),
+        );
         let Entry::Items(items) = &menu.entries[note] else {
             unreachable!()
         };
@@ -2585,25 +2590,26 @@ mod tests {
             current[2].current && !current[0].current,
             "preset 3 is marked"
         );
-        assert_eq!(items[1].label, "none", "the note has a color");
-        // "Note: none" then a swatch of two columns every three: the third
-        // swatch starts at column 11 + 2 * 3.
+        assert_eq!(items[0].label, "none", "the note has a color");
+        // "none" starts in the row's first column, lined up with the
+        // commands of the other rows; then a swatch of two columns every
+        // three, so the third swatch starts at column 11.
         let at_col = |col: f32| menu.rect.x + m.px(MENU_PAD_X) + col * m.advance();
-        let third = menu.item_at(at_col(17.5), entry_y(&menu, note, &m), &m);
+        let first = menu.item_at(at_col(0.0), entry_y(&menu, note, &m), &m);
+        assert_eq!(
+            first.and_then(|i| menu.action(i)),
+            Some(MenuAction::NoteColor(None)),
+            "\"none\" is in the first column"
+        );
+        let third = menu.item_at(at_col(12.0), entry_y(&menu, note, &m), &m);
         assert_eq!(
             third.and_then(|i| menu.action(i)),
             Some(MenuAction::NoteColor(Some(3)))
         );
-        let none = menu.item_at(at_col(7.0), entry_y(&menu, link, &m), &m);
+        let none = menu.item_at(at_col(1.0), entry_y(&menu, link, &m), &m);
         assert_eq!(
             none.and_then(|i| menu.action(i)),
             Some(MenuAction::LinkColor(None))
-        );
-        let label = menu.item_at(at_col(1.0), entry_y(&menu, note, &m), &m);
-        assert_eq!(
-            label.and_then(|i| menu.action(i)),
-            None,
-            "the label is not a command"
         );
         let plain = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         let has_colors = (0..plain.commands().count())
