@@ -738,15 +738,46 @@
       "x": 5120,
       "y": 2376,
       "width": 400
+    },
+    {
+      "color": "3",
+      "id": "aa01bb02cc03dd41",
+      "text": "Fixed on vibe/multicanvas-8d5be6: the canvas overview never appeared when zooming all the way out because min_zoom capped at half the group overview zoom (0.075), above the canvas overview threshold (0.05). min_zoom now caps at half the canvas overview zoom, so zooming out reaches it; the zoom test asserts the canvas overview stage is reached at and below its threshold.",
+      "title": "Reply 2: canvas overview reachable when zoomed all the way out",
+      "type": "text",
+      "x": 5600,
+      "y": 0
     }
   ],
   "notegraph": {
-    "edited": [ "7903ad4c9345009d", "964d60698189ea30", "95e08b3368701f67", "baece9fc1308c357", "0a5e20fa73384ce8", "acfdbe6cef899d49", "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14"],
+    "edited": [
+      "7903ad4c9345009d",
+      "964d60698189ea30",
+      "95e08b3368701f67",
+      "baece9fc1308c357",
+      "0a5e20fa73384ce8",
+      "acfdbe6cef899d49",
+      "e7d2b9fbaf7876fe",
+      "f8846fa951e39955",
+      "b9668582336d433e",
+      "9a7595c6a4847a14"
+    ],
     "grid": {
       "height": 1188,
       "width": 640
     },
-    "open": [ "7903ad4c9345009d", "964d60698189ea30", "95e08b3368701f67", "0a5e20fa73384ce8", "baece9fc1308c357", "e7d2b9fbaf7876fe", "acfdbe6cef899d49", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14"],
+    "open": [
+      "7903ad4c9345009d",
+      "964d60698189ea30",
+      "95e08b3368701f67",
+      "0a5e20fa73384ce8",
+      "baece9fc1308c357",
+      "e7d2b9fbaf7876fe",
+      "acfdbe6cef899d49",
+      "f8846fa951e39955",
+      "b9668582336d433e",
+      "9a7595c6a4847a14"
+    ],
     "state": {
       "cursor": [
         7,
