@@ -5969,6 +5969,36 @@ mod tests {
     }
 
     #[test]
+    fn the_canvas_overview_names_each_canvas_once() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut third = linked_canvas("3");
+        third.id = NodeId::from("c2");
+        third.file = "third.canvas".into();
+        third.path = "/notes/third.canvas".into();
+        let others = [linked_canvas("2"), third];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.6;
+        view.origin = (10.0, 200.0);
+        let map = view.canvas_map(&scene);
+        assert_eq!(
+            all_borders(&view, &scene).len(),
+            2,
+            "three canvases in a row"
+        );
+        let labels = view.canvas_labels(&scene, &map);
+        let mut named: Vec<usize> = labels.iter().map(|(i, ..)| *i).collect();
+        named.sort_unstable();
+        assert_eq!(named, vec![0, 1, 2], "each canvas named once: {labels:?}");
+    }
+
+    #[test]
     fn panning_keeps_a_linked_canvas_note_in_frame_as_well() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);

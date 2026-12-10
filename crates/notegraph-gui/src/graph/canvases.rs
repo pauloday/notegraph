@@ -585,33 +585,27 @@ impl GraphView {
         }
     }
 
-    /// Each border's two canvases' file names, at full size, in boxes
-    /// against the border on either side of it, opposite each other,
-    /// slid along it to the first place clear of every note.
-    pub(super) fn draw_canvas_labels(
+    /// Each canvas's file name, once, at full size, in a box against one
+    /// of its borders, inside it: the longest border in sight first, two
+    /// canvases named at the same border opposite each other, slid along
+    /// it to the first place clear of every note and name. Each is the
+    /// canvas (an index into [`CanvasMap::canvases`]), its box and name.
+    pub(crate) fn canvas_labels(
         &self,
-        canvas: &mut Canvas,
-        fonts: &mut Fonts,
         scene: &Scene,
         map: &CanvasMap,
-    ) {
-        let (m, theme) = (scene.metrics, scene.theme);
-        let window = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: scene.width,
-            h: scene.height,
-        };
-        let borders = map.borders(&window);
+    ) -> Vec<(usize, Rect, String)> {
+        let m = scene.metrics;
+        let mut borders = map.borders(&scene.window());
         if borders.is_empty() {
-            return;
+            return Vec::new();
         }
+        borders.sort_by(|a, b| (b.to - b.from).total_cmp(&(a.to - a.from)));
         let mut notes: Vec<Rect> = Vec::new();
         for shown in &map.canvases {
             let (view, sub) = self.canvas_view(scene, shown);
             notes.extend(view.nodes(&sub).into_iter().map(|n| n.rect));
         }
-        fonts.zoom(1.0);
         let grid = m.info_grid();
         let pad = m.px(MAP_LABEL_PAD);
         let t = canvas_border(m);
@@ -622,8 +616,16 @@ impl GraphView {
                 grid.line_height() + 2.0 * pad,
             )
         };
+        let mut named = vec![false; map.canvases.len()];
+        let mut labels = Vec::new();
         for b in borders {
-            let names = [b.sides.0, b.sides.1].map(|i| display_path(map.canvases[i].file, &paths));
+            let sides = [b.sides.0, b.sides.1];
+            // Only the canvases not named at another border yet.
+            let wanted = sides.map(|i| !named[i]);
+            if !wanted.contains(&true) {
+                continue;
+            }
+            let names = sides.map(|i| display_path(map.canvases[i].file, &paths));
             let sizes = [size(&names[0]), size(&names[1])];
             // The two boxes with their near edges `along` the border.
             let boxes = |along: f32| -> [Rect; 2] {
@@ -669,44 +671,69 @@ impl GraphView {
             let middle = (b.from + b.to - length) / 2.0;
             let step = length + pad;
             let clear = |along: f32| {
+                let on = |r: &Rect| {
+                    notes
+                        .iter()
+                        .any(|n| n.intersect(r).w > 0.0 && n.intersect(r).h > 0.0)
+                };
                 along >= b.from
                     && along + length <= b.to
-                    && boxes(along).iter().all(|r| {
-                        !notes
-                            .iter()
-                            .any(|n| n.intersect(r).w > 0.0 && n.intersect(r).h > 0.0)
-                    })
+                    && boxes(along).iter().zip(wanted).all(|(r, w)| !w || !on(r))
             };
             let tries = (0..64)
                 .map(|k| middle + step * if k % 2 == 0 { k / 2 } else { -(k / 2) - 1 } as f32);
             let along = tries.into_iter().find(|&a| clear(a)).unwrap_or(middle);
             for (i, r) in boxes(along).into_iter().enumerate() {
+                if !wanted[i] {
+                    continue;
+                }
+                named[sides[i]] = true;
                 let r = Rect {
                     x: r.x.round(),
                     y: r.y.round(),
                     ..r
                 };
-                let frame = canvas_color(theme, &map.canvases[[b.sides.0, b.sides.1][i]]);
-                r.fill(canvas, frame);
-                let bw = frame_width(m).max(1.0);
-                let inner = Rect {
-                    x: r.x + bw,
-                    y: r.y + bw,
-                    w: r.w - 2.0 * bw,
-                    h: r.h - 2.0 * bw,
-                };
-                inner.fill(canvas, theme.background.0);
-                let face = fonts.face(Face::Info);
-                draw_chars(
-                    canvas,
-                    face,
-                    &grid,
-                    &names[i],
-                    r.x + pad,
-                    r.y + pad,
-                    theme.text.0,
-                );
+                // Later names keep clear of it too.
+                notes.push(r);
+                labels.push((sides[i], r, names[i].clone()));
             }
+        }
+        labels
+    }
+
+    /// Draws [`Self::canvas_labels`]: framed in each canvas's color.
+    pub(super) fn draw_canvas_labels(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        map: &CanvasMap,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let labels = self.canvas_labels(scene, map);
+        fonts.zoom(1.0);
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let bw = frame_width(m).max(1.0);
+        for (i, r, name) in labels {
+            r.fill(canvas, canvas_color(theme, &map.canvases[i]));
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let face = fonts.face(Face::Info);
+            draw_chars(
+                canvas,
+                face,
+                &grid,
+                &name,
+                r.x + pad,
+                r.y + pad,
+                theme.text.0,
+            );
         }
     }
 

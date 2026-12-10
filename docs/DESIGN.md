@@ -881,11 +881,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     own background and the borders between them, and every
     note and group is a solid box of its color with no text; groups'
     names sit over their upper left corners, at full size at 10% and
-    shrinking with the map to half that. Each border here has the two
-    canvases' file names, at full size, in boxes framed in `info` (this
-    file) or `border`, against the border on either side of it,
-    opposite each other, slid along it from its middle to the first
-    place clear of every note. Here groups are dragged, by
+    shrinking with the map to half that. Each canvas's file name is shown here once, at full
+    size, in a box framed in `info` (this file) or `border`, against one
+    of its borders and inside it: the longest border in sight first,
+    two canvases named at the same border opposite each other, slid
+    along it from its middle to the first place clear of every note and
+    name (`GraphView::canvas_labels`). Here groups are dragged, by
     their block or by any note in them, the notes seated in them moving
     with them (`grid::move_group`), into any canvas: a group goes to
     the canvas under its top left corner, taking the links between its
