@@ -864,17 +864,14 @@ impl GraphView {
                 }
             })
             .collect();
-        for (id, rect) in items {
-            let shown = rect.intersect(window);
-            if shown.w <= 0.0 || shown.h <= 0.0 {
+
+        // Backgrounds first, so a canvas never paints over a neighbour's
+        // border or contents.
+        for (id, rect) in &items {
+            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
                 continue;
             }
-            let loaded = scene.canvases.iter().find(|c| c.id == id);
-            let document = if id.as_str().is_empty() {
-                scene.document
-            } else {
-                &loaded.unwrap().canvas.document
-            };
+            let loaded = scene.canvases.iter().find(|c| c.id == *id);
             let wallpaper = loaded.map_or(scene.wallpaper, |c| {
                 notegraph_core::settings::Settings::from_values(
                     &c.canvas.settings,
@@ -889,10 +886,19 @@ impl GraphView {
                 let mut backdrop = Backdrop::default();
                 self.draw_wallpaper(canvas, scene, wallpaper, &mut backdrop, (x, y, w, h));
             }
-            canvas.stroke_rect(x, y, w, h, bw as i32, theme.border.0);
+        }
 
-            // The canvas's groups and notes, solid boxes only, inside the
-            // same three-square margins.
+        // Then the solid contents of each canvas.
+        for (id, rect) in &items {
+            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
+                continue;
+            }
+            let loaded = scene.canvases.iter().find(|c| c.id == *id);
+            let document = if id.as_str().is_empty() {
+                scene.document
+            } else {
+                &loaded.unwrap().canvas.document
+            };
             let cells = grid::cells(document);
             let places = table_layout(&cells, width, |_| slot);
             let groups = grid::group_rects(document.groups(), &cells, width, |_| slot);
@@ -903,44 +909,71 @@ impl GraphView {
                     w: r.width as f32 * scale,
                     h: r.height as f32 * scale,
                 };
-                if r.intersect(window).w > 0.0 && r.intersect(window).h > 0.0 {
-                    let color = document
-                        .group(&gid)
-                        .and_then(|g| g.color.as_deref())
-                        .and_then(|c| theme.canvas_color(c))
-                        .map_or(theme.border.0, |c| c.0);
-                    r.fill(canvas, color);
+                if r.intersect(window).w <= 0.0 || r.intersect(window).h <= 0.0 {
+                    continue;
                 }
+                let color = document
+                    .group(&gid)
+                    .and_then(|g| g.color.as_deref())
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                r.fill(canvas, color);
             }
             for page in document.pages() {
-                let place = places.get(page.id()).copied();
-                if let Some(r) = place {
-                    let r = Rect {
-                        x: rect.x + margin_x + r.x as f32 * scale,
-                        y: rect.y + margin_y + r.y as f32 * scale,
-                        w: r.width as f32 * scale,
-                        h: r.height as f32 * scale,
-                    };
-                    if r.intersect(window).w > 0.0 && r.intersect(window).h > 0.0 {
-                        let color = scene
-                            .page_color(page)
-                            .and_then(|c| theme.canvas_color(c))
-                            .map_or(theme.border.0, |c| c.0);
-                        r.fill(canvas, color);
-                    }
+                let Some(r) = places.get(page.id()).copied() else {
+                    continue;
+                };
+                let r = Rect {
+                    x: rect.x + margin_x + r.x as f32 * scale,
+                    y: rect.y + margin_y + r.y as f32 * scale,
+                    w: r.width as f32 * scale,
+                    h: r.height as f32 * scale,
+                };
+                if r.intersect(window).w <= 0.0 || r.intersect(window).h <= 0.0 {
+                    continue;
                 }
+                let color = scene
+                    .page_color(page)
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                r.fill(canvas, color);
             }
+        }
 
-            // The file name, in the same style as a group's label.
+        // Borders over the backgrounds, so each canvas keeps all four
+        // edges.
+        for (_, rect) in &items {
+            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
+                continue;
+            }
+            canvas.stroke_rect(
+                rect.x as i32,
+                rect.y as i32,
+                rect.w as i32,
+                rect.h as i32,
+                bw as i32,
+                theme.border.0,
+            );
+        }
+
+        // Titles last, over everything, in the group-label style.
+        fonts.zoom(1.0);
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        for (id, rect) in &items {
+            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
+                continue;
+            }
             let path = if id.as_str().is_empty() {
                 scene.current_file
             } else {
-                loaded.map_or("", |c| c.file.as_str())
+                scene
+                    .canvases
+                    .iter()
+                    .find(|c| c.id == *id)
+                    .map_or("", |c| c.file.as_str())
             };
             let name = display_path(path, &paths);
-            fonts.zoom(1.0);
-            let grid = m.info_grid();
-            let pad = m.px(MAP_LABEL_PAD);
             let size = (
                 name.chars().count() as f32 * grid.advance() + 2.0 * pad,
                 grid.line_height() + 2.0 * pad,
