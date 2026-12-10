@@ -81,10 +81,10 @@ pub enum UserEvent {
     /// The file dialog closed: a chosen path, `None` if cancelled, or why
     /// no dialog could be shown.
     FileChosen(Result<Option<PathBuf>, String>),
-    /// The file dialog for a new canvas file closed, as above.
-    NewCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a new canvas file to link to this one closed.
     AddCanvasPath(Result<Option<PathBuf>, String>),
+    /// The file dialog for an existing canvas file to link closed.
+    LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
@@ -281,6 +281,7 @@ pub struct App {
     /// (`""` for the open file).
     drag_canvas: Option<NodeId>,
     /// The canvas box the map menu was opened on, in the canvas overview.
+    menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
     /// The input files of log notes, created and watched.
@@ -380,6 +381,7 @@ impl App {
                 .unwrap_or_default(),
             others: Vec::new(),
             drag_canvas: None,
+            menu_canvas: None,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -1432,26 +1434,6 @@ impl App {
     }
 
     /// Shows the desktop's save dialog, for where to put a new canvas
-    /// file, on a background thread.
-    fn choose_new_canvas(&mut self) {
-        if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
-            return;
-        }
-        self.dialog_open = true;
-        let dir = self.dialog_dir();
-        let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            eprintln!(
-                "notegraph: opening the new-canvas dialog in {}",
-                dir.display()
-            );
-            let chosen = dialog::choose_new_canvas_file(&dir);
-            let _ = proxy.send_event(UserEvent::NewCanvasPath(chosen));
-        });
-    }
-
-    /// Shows the desktop's save dialog, for where to put a new canvas
     /// file to link to this one, on a background thread.
     fn choose_add_canvas(&mut self) {
         if self.dialog_open {
@@ -1464,6 +1446,22 @@ impl App {
         std::thread::spawn(move || {
             let chosen = dialog::choose_new_canvas_file(&dir);
             let _ = proxy.send_event(UserEvent::AddCanvasPath(chosen));
+        });
+    }
+
+    /// Shows the desktop's open dialog, for an existing canvas file to
+    /// link to this one, on a background thread.
+    fn choose_link_canvas(&mut self) {
+        if self.dialog_open {
+            eprintln!("notegraph: a file dialog is already open");
+            return;
+        }
+        self.dialog_open = true;
+        let dir = self.dialog_dir();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let chosen = dialog::choose_canvas_file(&dir);
+            let _ = proxy.send_event(UserEvent::LinkCanvasPath(chosen));
         });
     }
 
@@ -1496,6 +1494,52 @@ impl App {
             self.mode = Mode::Graph(view);
         }
         self.request_redraw();
+    }
+
+    /// Links the existing canvas file at `path` to this file. It is not
+    /// copied or opened here.
+    fn link_canvas(&mut self, path: PathBuf, now: Instant) {
+        let dir = self.dialog_dir();
+        let file = path
+            .strip_prefix(&dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        if self.file.canvases.iter().any(|link| link.file == file) {
+            self.set_status(format!("{} is already linked", path.display()));
+            return;
+        }
+        self.file
+            .canvases
+            .push(notegraph_core::multicanvas::CanvasLink {
+                id: NodeId::generate(),
+                file,
+            });
+        self.changed(now);
+        self.others = load_linked_canvases(&self.path, &self.file);
+        self.request_redraw();
+    }
+
+    /// Removes the linked canvas the menu was opened on, then opens that
+    /// file in another window.
+    fn unlink_canvas(&mut self, now: Instant) {
+        let Some(id) = self.menu_canvas.clone() else {
+            return;
+        };
+        let Some(at) = self.file.canvases.iter().position(|link| link.id == id) else {
+            return;
+        };
+        let link = self.file.canvases.remove(at);
+        self.menu_canvas = None;
+        self.changed(now);
+        self.others = load_linked_canvases(&self.path, &self.file);
+        self.save();
+        let path = self.dialog_dir().join(&link.file);
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg(&path).spawn();
+        } else {
+            self.open_file(path);
+        }
     }
 
     /// Moves note `page` from canvas `from` into canvas `to` (`""` for
@@ -1557,19 +1601,6 @@ impl App {
         }
         self.others = load_linked_canvases(&self.path, &self.file);
         self.changed(now);
-    }
-
-    /// Makes a fresh canvas file at `path`, unless one is there already,
-    /// and opens it.
-    fn new_canvas_file(&mut self, path: PathBuf) {
-        match storage::create(&path) {
-            Ok(_) => self.open_file(path),
-            Err(err) => {
-                let message = format!("Could not create {}: {err}", path.display());
-                eprintln!("notegraph: {message}");
-                self.set_status(message);
-            }
-        }
     }
 
     /// Switches to the notes file at `path`, saving the current one first.
@@ -2529,17 +2560,6 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
-            UserEvent::NewCanvasPath(result) => {
-                self.dialog_open = false;
-                match result {
-                    Ok(Some(path)) => {
-                        eprintln!("notegraph: new-canvas dialog chose {}", path.display());
-                        self.new_canvas_file(path);
-                    }
-                    Ok(None) => eprintln!("notegraph: new-canvas dialog cancelled"),
-                    Err(message) => self.dialog_failed(&message),
-                }
-            }
             UserEvent::AddCanvasPath(result) => {
                 self.dialog_open = false;
                 match result {
@@ -2548,6 +2568,17 @@ impl ApplicationHandler<UserEvent> for App {
                         self.add_canvas_link(path, Instant::now());
                     }
                     Ok(None) => eprintln!("notegraph: add-canvas dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
+                }
+            }
+            UserEvent::LinkCanvasPath(result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: link-canvas dialog chose {}", path.display());
+                        self.link_canvas(path, Instant::now());
+                    }
+                    Ok(None) => eprintln!("notegraph: link-canvas dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }

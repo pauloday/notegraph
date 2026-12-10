@@ -80,6 +80,7 @@ impl App {
             link: link
                 .and_then(|id| document.link(id))
                 .map(|l| l.color.clone()),
+            unlink: false,
         }
     }
 
@@ -140,7 +141,14 @@ impl App {
         // The group there, the note's or label's or the background's.
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
-        let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
+        let mut colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
+        self.menu_canvas = (view.stage_in(&self.scene()) == crate::graph::Stage::CanvasOverview)
+            .then(|| view.canvas_at(&self.scene(), x, y))
+            .flatten();
+        colors.unlink = self
+            .menu_canvas
+            .as_ref()
+            .is_some_and(|id| !id.as_str().is_empty());
         let (width, height) = self.window_size();
         let title = page
             .as_ref()
@@ -376,8 +384,9 @@ impl App {
                 }
             }
             MenuAction::Open => self.choose_file(),
-            MenuAction::NewCanvas => self.choose_new_canvas(),
-            MenuAction::AddCanvas => self.choose_add_canvas(),
+            MenuAction::NewCanvas => self.choose_add_canvas(),
+            MenuAction::LinkCanvas => self.choose_link_canvas(),
+            MenuAction::UnlinkCanvas => self.unlink_canvas(now),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),

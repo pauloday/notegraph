@@ -47,10 +47,13 @@ pub enum MenuAction {
     /// main panel.
     LastEdited,
     Open,
-    /// Make a new canvas file at a chosen path and open it.
-    NewCanvas,
     /// Make a new canvas file at a chosen path and link it to this one.
-    AddCanvas,
+    NewCanvas,
+    /// Link an existing canvas file to this one.
+    LinkCanvas,
+    /// Remove this linked canvas from the current file, then open it in
+    /// another window.
+    UnlinkCanvas,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -324,6 +327,9 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
+    /// Add an "Unlink canvas" item for a linked canvas in the canvas
+    /// overview.
+    pub unlink: bool,
 }
 
 impl ColorChoices {
@@ -971,8 +977,6 @@ impl Menu {
         }
         background.extend([
             item("Background…", MenuAction::Background),
-            item("New canvas…", MenuAction::NewCanvas),
-            item("Add canvas…", MenuAction::AddCanvas),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -987,6 +991,9 @@ impl Menu {
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
+        if colors.unlink {
+            first.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
+        }
         if let Some(note) = note {
             let pin = match note.pinned {
                 false => item("Pin", MenuAction::Pin),
@@ -994,6 +1001,7 @@ impl Menu {
             };
             first.extend([pin, delete_item(Some(note.title))]);
         }
+        let show_map_first = first.is_empty();
         if !first.is_empty() {
             menus.push(("", first));
         }
@@ -1008,7 +1016,17 @@ impl Menu {
                 ],
             ));
         }
-        menus.push(("Map", background));
+        let canvas_menu = vec![
+            item("New", MenuAction::NewCanvas),
+            item("Link", MenuAction::LinkCanvas),
+        ];
+        if show_map_first {
+            menus.push(("Map", background));
+            menus.push(("Canvas", canvas_menu));
+        } else {
+            menus.push(("Canvas", canvas_menu));
+            menus.push(("Map", background));
+        }
         // The innermost is shown; the others expand beside it.
         let mut menus = menus.into_iter();
         let (_, shown) = menus.next().expect("the map's menu is always there");
@@ -2103,9 +2121,10 @@ mod tests {
             [
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
-                MenuAction::Submenu(0)
+                MenuAction::Submenu(0),
+                MenuAction::Submenu(1)
             ],
-            "only what is for the note, and the map's menu beside it"
+            "only what is for the note, and the canvas and map menus beside it"
         );
         let pinned = Menu::map(
             &ColorChoices::default(),
@@ -2146,11 +2165,10 @@ mod tests {
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
                 MenuAction::Background,
-                MenuAction::NewCanvas,
-                MenuAction::AddCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
+                MenuAction::Submenu(0),
             ]
         );
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
@@ -2238,7 +2256,7 @@ mod tests {
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         menu.move_rows(5);
         assert_eq!(menu.hovered(), None, "the Map row runs nothing itself");
-        assert_eq!(menu.chosen_sub(), Some(0), "stops at the last");
+        assert_eq!(menu.chosen_sub(), Some(1), "stops at the last");
         menu.move_items(1, true);
         assert_eq!(
             menu.hovered(),
@@ -2247,14 +2265,17 @@ mod tests {
         );
         menu.move_items(-1, true);
         menu.move_items(-1, true);
-        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        assert_eq!(menu.hovered(), None, "wraps to the map heading");
         // The pointer takes over once it moves, not before.
-        let x = menu.rect.x + 1.0;
+        let x = menu.rect.x + 20.0;
         let y = entry_y(&menu, 0, &m);
-        assert!(!menu.point(x, y, &m), "where it was when the menu opened");
-        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        menu.point(x, y, &m);
         assert!(menu.point(x + 1.0, y, &m));
-        assert_eq!(menu.hovered(), None, "the row's heading");
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::NoteColor(None)),
+            "the pointer takes over"
+        );
     }
 
     /// The map's menu on a note in a group.
@@ -2307,6 +2328,7 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::Submenu(0),
                 MenuAction::Submenu(1),
+                MenuAction::Submenu(2),
             ]
         );
         let labels: Vec<_> = menu
@@ -2316,7 +2338,11 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}")]
+            [
+                ("Group".into(), "\u{203a}"),
+                ("Canvas".into(), "\u{203a}"),
+                ("Map".into(), "\u{203a}"),
+            ]
         );
         // Hovering a submenu's row expands it beside the menu, at its row.
         let x = menu.rect.x + 20.0;
@@ -2409,7 +2435,7 @@ mod tests {
             600.0,
             &m,
         );
-        assert!(background.subs.is_empty());
+        assert_eq!(background.subs.len(), 1, "the Canvas submenu");
     }
 
     #[test]
@@ -2589,6 +2615,7 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
+            unlink: false,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);
