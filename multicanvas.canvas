@@ -578,6 +578,14 @@
       "id": "e17",
       "label": "then",
       "toNode": "c9e1a3b5d7f9c1e3"
+    },
+    {
+      "fromNode": "964d60698189ea30",
+      "fromSide": "right",
+      "id": "e28",
+      "label": "partly",
+      "toNode": "c28a1f3e5b7d9a1c",
+      "toSide": "left"
     }
   ],
   "nodes": [
@@ -849,15 +857,48 @@
       "width": 400,
       "x": 7040,
       "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 300,
+      "id": "c28a1f3e5b7d9a1c",
+      "text": "Built on vibe/multicanvas-8d5be6: cross-file links now show as sections in the editor's right panel like any other link - clicking one makes its canvas the active file and opens the note in the editor. Their labels can be edited on the map (click the label) or in the panel, and the new label is written to every file that keeps the edge; removing one removes it from all of them too. fmt, clippy and the docs build pass; the font-dependent tests cannot run in this environment (no monospace font), the rest pass, same failures as before the change.\nStill open from the list above: a linked file's own log notes are not live while another file is active.",
+      "title": "Reply 28: cross-file links in the panel, labels editable",
+      "type": "text",
+      "width": 400,
+      "x": 6400,
+      "y": 1620
     }
   ],
   "notegraph": {
-    "edited": [ "f1b3d5f7a9c1e3b5", "d5f7a9c1e3b5d7f9", "b1d3f5a7c9e1b3d5", "7903ad4c9345009d", "95e08b3368701f67", "baece9fc1308c357", "0a5e20fa73384ce8", "acfdbe6cef899d49", "e7d2b9fbaf7876fe", "f8846fa951e39955"],
+    "edited": [
+      "f1b3d5f7a9c1e3b5",
+      "d5f7a9c1e3b5d7f9",
+      "b1d3f5a7c9e1b3d5",
+      "7903ad4c9345009d",
+      "95e08b3368701f67",
+      "baece9fc1308c357",
+      "0a5e20fa73384ce8",
+      "acfdbe6cef899d49",
+      "e7d2b9fbaf7876fe",
+      "f8846fa951e39955"
+    ],
     "grid": {
       "height": 1620,
       "width": 640
     },
-    "open": [ "f1b3d5f7a9c1e3b5", "21e6aed05eb9173b", "7eb81c3cddfc65b0", "d5f7a9c1e3b5d7f9", "b1d3f5a7c9e1b3d5", "964d60698189ea30", "aa01bb02cc03dd41", "7903ad4c9345009d", "95e08b3368701f67", "0a5e20fa73384ce8"],
+    "open": [
+      "f1b3d5f7a9c1e3b5",
+      "21e6aed05eb9173b",
+      "7eb81c3cddfc65b0",
+      "d5f7a9c1e3b5d7f9",
+      "b1d3f5a7c9e1b3d5",
+      "964d60698189ea30",
+      "aa01bb02cc03dd41",
+      "7903ad4c9345009d",
+      "95e08b3368701f67",
+      "0a5e20fa73384ce8"
+    ],
     "state": {
       "cursor": [
         7,
