@@ -98,7 +98,7 @@ pub fn add_group(document: &mut Document, a: Cell, b: Cell) -> (NodeId, Cell) {
 
 /// Shifts every note's cell and every group so the first column and row
 /// used are 0. Returns the shift.
-fn normalize(document: &mut Document) -> Cell {
+pub fn normalize(document: &mut Document) -> Cell {
     let pages = document.pages().iter().filter_map(|p| p.cell());
     let corners: Vec<Cell> = pages
         .chain(document.groups().iter().map(|g| g.from))

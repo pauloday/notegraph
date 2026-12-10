@@ -143,7 +143,7 @@ impl App {
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
         self.menu_canvas = (view.stage_in(&self.scene()) == crate::graph::Stage::CanvasOverview)
-            .then(|| view.canvas_at(&self.scene(), x, y))
+            .then(|| view.canvas_at(&self.scene(), x))
             .flatten();
         colors.unlink = self
             .menu_canvas

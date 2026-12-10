@@ -17,6 +17,10 @@
 //!   node's `x` and `y` are then its cell's column and row times these.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
+//! - top-level `canvases` and `link_edges` (arrays): the canvas files
+//!   linked to this one, shown beside it, and the links that bridge two
+//!   canvases, by the full paths of their files (see
+//!   [`crate::multicanvas`]). Optional.
 //!
 //! A log note (see [`crate::log`]) is a node of `type` `log`, which
 //! other canvas viewers skip: its `title`, its `inputFile` (string) and
@@ -124,7 +128,7 @@ pub struct Canvas {
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     pub(crate) extra_page_fields: HashMap<NodeId, Map<String, Value>>,
-    extra_group_fields: HashMap<NodeId, Map<String, Value>>,
+    pub(crate) extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
 }

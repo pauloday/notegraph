@@ -62,14 +62,16 @@ file, created if missing), by default
   file keeps the arrangement). Zoomed out past 15%, a group overview:
   each group is a block, filled in its color with its name in the middle,
   draggable to rearrange (its notes move with it); notes outside every
-  group are shown as in the overview and can be moved. Zoomed out past 10%, a canvas overview
-  (a file without groups goes there past 15% instead):
-  a surface background with a box per linked canvas, each filled with its
-  own wallpaper and framed in the normal border. Each box bounds its
-  contents plus three grid squares, shows its file name like a group
-  title, and draws every note and group inside as a solid color box.
-  Zoomed back in, linked canvases sit seamlessly beside the current file,
-  separated by vertical borders. Right-click there and choose +Group, then
+  group are shown as in the overview and can be moved. Linked canvases
+  sit beside this file at every zoom, each in a strip with its own
+  background, behind a thick two-colored border three grid columns past
+  its notes (it moves as they do). In the overviews, drag a note or
+  group across a border to move it into that canvas's file: links it
+  had to notes left behind are kept as inter-canvas links in both files
+  (other apps don't see them), and become ordinary links again if the
+  notes meet in one file. Zoomed out past 10%, a canvas overview (a file
+  without groups goes there past 15% instead) shows every note and group
+  as a solid box and each canvas's file name in its middle. In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
   delete it (its notes stay). A group's name sits across its border at
@@ -109,8 +111,9 @@ file, created if missing), by default
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
-  Delete (with confirmation), New canvas…
-  (makes a new canvas file at a chosen path and opens it), Open…
+  Delete (with confirmation), Canvas: New | Link
+  (makes a new canvas file at a chosen path, or picks one, and links it
+  to this one, to sit beside it on the map), Open…
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as

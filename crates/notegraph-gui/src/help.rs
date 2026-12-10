@@ -56,7 +56,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Map:",
         &[
-            "Drag to pan, wheel to zoom; below 50% the overview (dragging a note moves it on the grid), below 15% the group overview (or straight to the canvas overview with no groups), below 10% the canvas overview. Linked canvases sit seamlessly beside this one when zoomed in.",
+            "Drag to pan, wheel to zoom; below 50% the overview (dragging a note moves it on the grid), below 15% the group overview (or straight to the canvas overview with no groups), below 10% the canvas overview. Linked canvases sit beside this one at every zoom; in the overviews, drag a note or group across a border to move it into that canvas's file.",
             "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
             "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
         ],

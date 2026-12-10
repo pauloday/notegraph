@@ -10,6 +10,11 @@
 //! to 4 logical pixels. In the overview
 //! notes are moved by dragging them, on the grid shown while they are.
 //! The view zooms with the wheel and pans by dragging; Esc leaves it.
+//!
+//! Canvas files linked to the open one are drawn beside it, each in a
+//! strip of grid columns with its own background, borders between them
+//! (see [`GraphView::strips`]); in the overviews their notes and groups
+//! are dragged as the open file's are, into any canvas.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +24,7 @@ use notegraph_core::grid::{self, table_layout, Cell};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::log::display_path;
 use notegraph_core::map_keys::Dir;
+use notegraph_core::multicanvas::{self, Strip};
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::wrap::wrap;
@@ -79,8 +85,7 @@ pub const OVERVIEW_ZOOM: f32 = 0.5;
 pub const GROUP_OVERVIEW_ZOOM: f32 = 0.15;
 
 /// The zoom below which the map is the canvas overview: every canvas
-/// file linked to this one as a box, seamless next to each other, each
-/// with its own background.
+/// file's strip with its notes and groups as solid boxes and its name.
 pub const CANVAS_OVERVIEW_ZOOM: f32 = 0.1;
 
 /// How much larger than with the canvas the overview draws its text.
@@ -124,61 +129,75 @@ pub enum Stage {
     /// rearranged; only notes outside every group shown, as in the
     /// overview.
     GroupOverview,
-    /// The canvas overview: every linked canvas file as a box next to
-    /// this one, each with its own background and border; notes can be
-    /// dragged from one canvas into another.
+    /// The canvas overview: every canvas's strip, notes and groups as
+    /// solid boxes and the file's name in the middle; notes and groups
+    /// can still be dragged from one canvas into another.
     CanvasOverview,
 }
 
-/// A canvas file linked to the one open, loaded for the canvas overview.
+/// A canvas file linked to the one open, loaded to be shown beside it.
 #[derive(Debug, Clone)]
 pub struct LoadedCanvas {
-    /// The link's id; the current file itself is `""`.
+    /// The link's id.
     pub id: NodeId,
-    /// The canvas file's path, relative to the current file's.
+    /// The canvas file's path as the link gives it, relative to the
+    /// current file's.
     pub file: String,
+    /// Its full path, which names it in inter-canvas links.
+    pub path: String,
+    /// Its background: its own `settings_bg`, else the default.
+    pub wallpaper: Wallpaper,
     pub canvas: notegraph_core::jsoncanvas::Canvas,
 }
 
-/// One canvas placed in the seamless multi-canvas layout.
+/// A canvas's strip on the map, the open file's (id `""`) or a linked
+/// canvas's, and where it is on screen.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct CanvasLayout<'a> {
-    /// The link's id; `""` for the current file.
+pub struct ShownStrip<'a> {
+    /// The link's id; `""` for the open file.
     pub id: NodeId,
+    /// Its file's name, as listed.
+    pub file: &'a str,
     pub document: &'a Document,
-    /// The canvas's bounding box on screen in the seamless layout.
-    pub bounds: Rect,
-    /// Where this canvas's content origin sits on screen: its notes'
-    /// `(0, 0)` grid position.
-    pub content_origin: (f32, f32),
+    pub wallpaper: Wallpaper,
+    /// Its columns, counted from the open file's column 0.
+    pub strip: Strip,
+    /// The screen x of the middle of its left and right borders; `None`
+    /// on a side where it goes on for ever.
+    pub left: Option<f32>,
+    pub right: Option<f32>,
 }
 
-/// A note placed in the seamless multi-canvas layout.
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct PlacedNode {
-    pub canvas: NodeId,
-    pub node: Node,
+impl ShownStrip<'_> {
+    /// Whether it is the open file's.
+    pub fn is_current(&self) -> bool {
+        self.id.as_str().is_empty()
+    }
+
+    /// Whether screen x `x` lies in it.
+    pub fn holds_x(&self, x: f32) -> bool {
+        self.left.is_none_or(|l| x >= l) && self.right.is_none_or(|r| x < r)
+    }
+
+    /// Its stretch of `window`, across: left and right; empty when it is
+    /// out of sight.
+    fn span(&self, window: &Rect) -> (f32, f32) {
+        let left = self.left.map_or(window.x, |l| l.max(window.x));
+        let right = self.right.map_or(window.right(), |r| r.min(window.right()));
+        (left, right)
+    }
+
+    fn shown(&self, window: &Rect) -> bool {
+        let (left, right) = self.span(window);
+        right > left
+    }
 }
 
-/// A group placed in the seamless multi-canvas layout.
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct PlacedGroup {
-    pub canvas: NodeId,
-    pub group: NodeId,
-    pub rect: Rect,
-}
-
-/// The seamless multi-canvas layout: every linked canvas laid out next to
-/// this one, with its notes and groups shifted into place.
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct MultiLayout<'a> {
-    pub canvases: Vec<CanvasLayout<'a>>,
-    pub nodes: Vec<PlacedNode>,
-    pub groups: Vec<PlacedGroup>,
+/// What is dragged from one place on the map to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dragged<'a> {
+    Note(&'a NodeId),
+    Group(&'a NodeId),
 }
 
 /// A note as the canvas view draws it.
@@ -263,6 +282,9 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
+    /// The linked canvas the selected note, or the group being dragged,
+    /// is in; `None` for the open file.
+    pub canvas: Option<&'a NodeId>,
 }
 
 /// What decides how the map's background looks, apart from where it is.
@@ -282,6 +304,8 @@ pub struct MapBackdrop {
     map: Backdrop<BackdropKey>,
     /// One per background shown inside a group, dropped when none is.
     groups: Vec<Backdrop<BackdropKey>>,
+    /// One per background of a linked canvas shown beside the open one.
+    canvases: Vec<Backdrop<BackdropKey>>,
 }
 
 /// What a click in the canvas view lands on.
@@ -305,8 +329,6 @@ pub struct GraphView {
     pub seed: u64,
     /// How far each scrolled note is scrolled, in canvas units.
     pub scroll: HashMap<NodeId, f32>,
-    /// Where each canvas box sits in the canvas overview's snap grid.
-    pub canvas_cells: HashMap<NodeId, Cell>,
 }
 
 impl GraphView {
@@ -317,7 +339,6 @@ impl GraphView {
             zoom: 1.0,
             seed: fresh_seed(),
             scroll: HashMap::new(),
-            canvas_cells: HashMap::new(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -361,11 +382,14 @@ impl GraphView {
         self.keep_in_frame(scene);
     }
 
-    /// Moves the canvas the least needed to keep a note in frame: at
+    /// Moves the canvas the least needed to keep a note in frame, of
+    /// this file or a linked canvas beside it: at
     /// least [`MIN_VISIBLE`] of some note's width and of its height, and
     /// no less than [`MIN_VISIBLE_PX`] of either, stays inside the window.
     pub fn keep_in_frame(&mut self, scene: &Scene) {
-        let nodes = self.nodes(scene);
+        // The linked canvases' notes beside this file's count too.
+        let mut nodes = self.nodes(scene);
+        nodes.extend(self.neighbour_nodes(scene));
         // For each note, the moves that would show enough of it; the
         // nearest such move to staying put wins.
         let least = scene.metrics.px(MIN_VISIBLE_PX);
@@ -674,16 +698,6 @@ impl GraphView {
     pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
         let crossing = (zoom >= OVERVIEW_ZOOM) != (self.zoom >= OVERVIEW_ZOOM);
-        // Leaving the canvas overview zooms into whichever canvas is at
-        // the window's centre.
-        let leaving_canvas = self.stage_in(scene) == Stage::CanvasOverview && {
-            let mut view = self.clone();
-            view.zoom = zoom;
-            view.stage_in(scene) != Stage::CanvasOverview
-        };
-        let canvas_at_centre = leaving_canvas
-            .then(|| self.canvas_at(scene, scene.width / 2.0, scene.height / 2.0))
-            .flatten();
         // The overview places notes differently: crossing into or out of
         // it keeps the note nearest `at` where it was against `at`, as a
         // share of its frame, so zooming back returns to the same place.
@@ -699,12 +713,6 @@ impl GraphView {
                 let r = node.rect;
                 self.origin.0 += at.0 - (r.x + fx * r.w);
                 self.origin.1 += at.1 - (r.y + fy * r.h);
-            }
-        }
-        if let Some(id) = canvas_at_centre {
-            if let Some((_, r)) = self.canvas_boxes(scene).into_iter().find(|(c, _)| c == &id) {
-                self.origin.0 += scene.width / 2.0 - (r.x + r.w / 2.0);
-                self.origin.1 += scene.height / 2.0 - (r.y + r.h / 2.0);
             }
         }
         self.keep_in_frame(scene);
@@ -745,507 +753,362 @@ impl GraphView {
         self.layout(scene).1
     }
 
-    /// The canvas overview's boxes on screen: this file first, then each
-    /// linked canvas, seamless in a row. Each box is as wide and tall as
-    /// its canvas's notes are laid out, and at least large enough for its
-    /// file name. The box's id is the link's id, `""` for the current
-    /// file.
-    /// Lays out the current canvas and every linked canvas side by side,
-    /// using the same grid and overview slot as the overview. Notes and
-    /// groups carry the canvas they belong to.
-    #[allow(dead_code)]
-    pub fn multi_layout<'a>(&self, scene: &'a Scene<'a>) -> MultiLayout<'a> {
-        let scale = unit(scene.metrics) * self.zoom;
-        let width = node_units(scene);
-        let slot = overview_slot(scene);
-        let margin_x = 3 * (width + COLUMN_GAP);
-
-        let mut items = vec![(NodeId::from(""), scene.document)];
+    /// The canvases' strips: the open file's, then each linked canvas's,
+    /// side by side (see [`multicanvas::strips`]).
+    pub fn strips<'a>(&self, scene: &Scene<'a>) -> Vec<ShownStrip<'a>> {
+        let mut items = vec![(
+            NodeId::from(""),
+            scene.current_file,
+            scene.document,
+            scene.wallpaper,
+        )];
         for loaded in scene.canvases {
-            items.push((loaded.id.clone(), &loaded.canvas.document));
+            let document = &loaded.canvas.document;
+            items.push((loaded.id.clone(), &loaded.file, document, loaded.wallpaper));
         }
-
-        let mut canvases = Vec::with_capacity(items.len());
-        let mut nodes = Vec::new();
-        let mut groups = Vec::new();
-        let mut offset_x = 0i64;
-        for (id, document) in items {
-            let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
-            let bounds = Rect {
-                x: self.origin.0 + offset_x as f32 * scale,
-                y: self.origin.1,
-                w: bounds_w as f32 * scale,
-                h: bounds_h as f32 * scale,
-            };
-            let content_origin = (
-                self.origin.0 + (offset_x + margin_x) as f32 * scale,
-                self.origin.1,
-            );
-
-            let cells = grid::cells(document);
-            let places = table_layout(&cells, width, |_| slot);
-            for page in document.pages() {
-                let Some(place) = places.get(page.id()) else {
-                    continue;
-                };
-                let node = Node {
-                    page: page.id().clone(),
-                    rect: Rect {
-                        x: (content_origin.0 + place.x as f32 * scale).round(),
-                        y: (content_origin.1 + place.y as f32 * scale).round(),
-                        w: width as f32 * scale,
-                        h: slot as f32 * scale,
-                    },
-                    text: TextLayout {
-                        lines: Vec::new(),
-                        height: 0.0,
-                    },
-                    top: 0.0,
-                    range: 0.0,
-                };
-                nodes.push(PlacedNode {
-                    canvas: id.clone(),
-                    node,
-                });
-            }
-            for (gid, r) in grid::group_rects(document.groups(), &cells, width, |_| slot) {
-                groups.push(PlacedGroup {
-                    canvas: id.clone(),
-                    group: gid,
-                    rect: Rect {
-                        x: content_origin.0 + r.x as f32 * scale,
-                        y: content_origin.1 + r.y as f32 * scale,
-                        w: r.width as f32 * scale,
-                        h: r.height as f32 * scale,
-                    },
-                });
-            }
-
-            canvases.push(CanvasLayout {
-                id,
-                document,
-                bounds,
-                content_origin,
-            });
-            offset_x += bounds_w;
-        }
-
-        MultiLayout {
-            canvases,
-            nodes,
-            groups,
-        }
-    }
-
-    /// Draws the vertical borders between seamless canvases: root info,
-    /// linked canvases border. Canvases are infinite vertically, so each
-    /// border spans the whole window.
-    #[allow(dead_code)]
-    pub fn draw_seamless_borders(&self, canvas: &mut Canvas, scene: &Scene, window: &Rect) {
-        let layout = self.multi_layout(scene);
-        let t = (frame_width(scene.metrics) * 3.0).max(1.0) as i32;
-        let mut xs = Vec::new();
-        for placed in &layout.canvases {
-            xs.push((placed.bounds.x as i32, placed.id.as_str().is_empty()));
-            xs.push((placed.bounds.right() as i32, placed.id.as_str().is_empty()));
-        }
-        xs.sort_by_key(|(x, _)| *x);
-        xs.dedup_by_key(|(x, _)| *x);
-        for (x, root) in xs {
-            let color = if root {
-                scene.theme.info.0
-            } else {
-                scene.theme.border.0
-            };
-            canvas.fill_rect(x - t / 2, window.y as i32, t, window.h as i32, color);
-        }
-    }
-
-    /// The topmost note at (`x`, `y`) in the seamless layout, as its
-    /// canvas id and note id.
-    #[allow(dead_code)]
-    pub fn node_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
-        self.multi_layout(scene)
-            .nodes
-            .into_iter()
-            .rev()
-            .find(|placed| placed.node.rect.contains(x, y))
-            .map(|placed| (placed.canvas, placed.node.page))
-    }
-
-    /// The topmost group at (`x`, `y`) in the seamless layout, as its
-    /// canvas id and group id.
-    #[allow(dead_code)]
-    pub fn group_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
-        self.multi_layout(scene)
-            .groups
-            .into_iter()
-            .rev()
-            .find(|placed| placed.rect.contains(x, y))
-            .map(|placed| (placed.canvas, placed.group))
-    }
-
-    /// The canvas that holds `page` in the seamless layout, if any.
-    #[allow(dead_code)]
-    pub fn canvas_for_note(&self, scene: &Scene, page: &NodeId) -> Option<NodeId> {
-        self.multi_layout(scene)
-            .nodes
-            .into_iter()
-            .find(|placed| placed.node.page == *page)
-            .map(|placed| placed.canvas)
-    }
-
-    /// Pans the seamless view so the canvas `id` is centred in the
-    /// window.
-    #[allow(dead_code)]
-    pub fn centre_on_canvas(&mut self, scene: &Scene, id: &NodeId) {
-        let layout = self.multi_layout(scene);
-        let Some(placed) = layout.canvases.iter().find(|c| c.id == *id) else {
-            return;
-        };
-        let bounds = placed.bounds;
-        self.origin.0 += scene.width / 2.0 - (bounds.x + bounds.w / 2.0);
-        self.origin.1 += scene.height / 2.0 - (bounds.y + bounds.h / 2.0);
-    }
-
-    /// Keeps some seamless-layout note in frame, using the same minimum
-    /// visibility as [`Self::keep_in_frame`].
-    #[allow(dead_code)]
-    pub fn keep_multi_in_frame(&mut self, scene: &Scene) {
-        let nodes: Vec<Node> = self
-            .multi_layout(scene)
-            .nodes
-            .into_iter()
-            .map(|placed| placed.node)
-            .collect();
-        let least = scene.metrics.px(MIN_VISIBLE_PX);
-        let range = |start: f32, size: f32, window: f32| {
-            let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
-            (min - start - size, window - min - start)
-        };
-        let best = nodes
+        let widths: Vec<i64> = items
             .iter()
-            .map(|n| {
-                let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
-                let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
-                (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
+            .map(|(_, _, document, _)| multicanvas::columns(document))
+            .collect();
+        items
+            .into_iter()
+            .zip(multicanvas::strips(&widths))
+            .map(|((id, file, document, wallpaper), strip)| ShownStrip {
+                left: strip.left.map(|col| self.column_x(scene, col)),
+                right: strip.right.map(|col| self.column_x(scene, col)),
+                id,
+                file,
+                document,
+                wallpaper,
+                strip,
             })
-            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
-        if let Some((dx, dy)) = best {
-            self.origin.0 += dx;
-            self.origin.1 += dy;
-        }
-        self.origin = (self.origin.0.round(), self.origin.1.round());
+            .collect()
     }
 
-    /// The canvas whose seamless bounds contain (`x`, `y`), if any.
-    #[allow(dead_code)]
-    pub fn canvas_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
-        self.multi_layout(scene)
-            .canvases
-            .into_iter()
-            .rev()
-            .find(|placed| placed.bounds.contains(x, y))
-            .map(|placed| placed.id)
-    }
-
-    /// The canvas overview's snap-grid pitch, on screen.
-    pub fn canvas_grid_pitch(&self, scene: &Scene) -> (f32, f32) {
+    /// The screen x of the snap grid's line just left of column `col`
+    /// (counted from the open file's column 0): the middle of the gap
+    /// before it.
+    fn column_x(&self, scene: &Scene, col: i64) -> f32 {
         let scale = unit(scene.metrics) * self.zoom;
-        (
-            (node_units(scene) + COLUMN_GAP) as f32 * scale,
-            (overview_slot(scene) + ROW_GAP) as f32 * scale,
-        )
+        let pitch = node_units(scene) + COLUMN_GAP;
+        (self.origin.0 + (col * pitch - COLUMN_GAP / 2) as f32 * scale).round()
     }
 
-    pub fn canvas_boxes(&self, scene: &Scene) -> Vec<(NodeId, Rect)> {
+    /// The view and scene that show `strip`'s canvas the way the open
+    /// file is shown: panned to its column 0, without the open file's
+    /// selection, pins or previews.
+    fn strip_view<'a>(&self, scene: &Scene<'a>, strip: &ShownStrip<'a>) -> (GraphView, Scene<'a>) {
+        if strip.is_current() {
+            return (self.clone(), *scene);
+        }
         let scale = unit(scene.metrics) * self.zoom;
-        let width = node_units(scene);
-        let slot = overview_slot(scene);
-        let note_size = (
-            width as f32 * unit(scene.metrics) * self.zoom,
-            slot as f32 * scale,
-        );
-        let pitch = self.canvas_grid_pitch(scene);
-
-        let mut items = vec![(NodeId::from(""), scene.current_file, scene.document)];
-        for loaded in scene.canvases {
-            items.push((
-                loaded.id.clone(),
-                loaded.file.as_str(),
-                &loaded.canvas.document,
-            ));
-        }
-        let mut boxes = Vec::with_capacity(items.len());
-        let mut next_x = self.origin.0.round();
-        for (id, _path, document) in items {
-            let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
-            let w = (bounds_w as f32 * scale).max(note_size.0).round();
-            let h = (bounds_h as f32 * scale).max(note_size.1).round();
-            let (x, y) = if let Some(cell) = self.canvas_cells.get(&id) {
-                (
-                    (self.origin.0 + cell.col as f32 * pitch.0).round(),
-                    (self.origin.1 + cell.row as f32 * pitch.1).round(),
-                )
-            } else {
-                (next_x, self.origin.1.round())
-            };
-            boxes.push((id, Rect { x, y, w, h }));
-            next_x = x + w;
-        }
-        boxes
+        let pitch = node_units(scene) + COLUMN_GAP;
+        let view = GraphView {
+            origin: (
+                self.origin.0 + (strip.strip.start * pitch) as f32 * scale,
+                self.origin.1,
+            ),
+            scroll: HashMap::new(),
+            ..*self
+        };
+        let sub = Scene {
+            document: strip.document,
+            wallpaper: strip.wallpaper,
+            current_file: strip.file,
+            canvases: &[],
+            pins: &[],
+            recolor: None,
+            group_background: None,
+            highlight: None,
+            label_edit: None,
+            ..*scene
+        };
+        (view, sub)
     }
 
-    /// The canvas box holding (`x`, `y`), if any: its link id (`""` for
-    /// the current file).
-    pub fn canvas_at(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
-        self.canvas_boxes(scene)
+    /// The linked canvases' notes on screen, as they are drawn.
+    fn neighbour_nodes(&self, scene: &Scene) -> Vec<Node> {
+        let strips = self.strips(scene);
+        let mut nodes = Vec::new();
+        for strip in strips.iter().filter(|s| !s.is_current()) {
+            let (view, sub) = self.strip_view(scene, strip);
+            nodes.extend(view.nodes(&sub));
+        }
+        nodes
+    }
+
+    /// The canvas whose strip holds screen x `x`: its link's id, `""` for
+    /// the open file.
+    pub fn canvas_at(&self, scene: &Scene, x: f32) -> Option<NodeId> {
+        self.strips(scene)
             .into_iter()
-            .rev()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(id, _)| id)
+            .find(|s| s.holds_x(x))
+            .map(|s| s.id)
     }
 
-    /// A note drawn in the canvas overview, in the box of its canvas.
-    #[cfg(test)]
-    pub fn canvas_note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
-        for (canvas_id, rect) in self.canvas_boxes(scene) {
-            if !rect.contains(x, y) {
+    /// A linked canvas's note at (`x`, `y`), in an overview: its canvas's
+    /// id and its own.
+    pub fn neighbour_note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        if !self.reflowed() {
+            return None;
+        }
+        let strips = self.strips(scene);
+        let strip = strips.iter().find(|s| !s.is_current() && s.holds_x(x))?;
+        let (view, sub) = self.strip_view(scene, strip);
+        Some((strip.id.clone(), view.note_at(&sub, x, y)?))
+    }
+
+    /// A linked canvas's group at (`x`, `y`), in the group and canvas
+    /// overviews: its canvas's id and its own.
+    pub fn neighbour_group_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        if !matches!(
+            self.stage_in(scene),
+            Stage::GroupOverview | Stage::CanvasOverview
+        ) {
+            return None;
+        }
+        let strips = self.strips(scene);
+        let strip = strips.iter().find(|s| !s.is_current() && s.holds_x(x))?;
+        let (view, sub) = self.strip_view(scene, strip);
+        Some((strip.id.clone(), view.group_at(&sub, x, y)?))
+    }
+
+    /// Where `item` of canvas `canvas` (`""` for the open file), dragged
+    /// `offset` on screen, would land, in an overview: the canvas whose
+    /// strip the column under its left edge is in, and its top left cell
+    /// in that canvas's grid.
+    pub fn drop_target(
+        &self,
+        scene: &Scene,
+        canvas: &NodeId,
+        item: Dragged,
+        offset: (f32, f32),
+    ) -> Option<(NodeId, Cell)> {
+        if !self.reflowed() {
+            return None;
+        }
+        let strips = self.strips(scene);
+        let from = strips.iter().find(|s| s.id == *canvas)?;
+        let (view, sub) = self.strip_view(scene, from);
+        let (nodes, groups) = view.layout(&sub);
+        let rect = match item {
+            Dragged::Note(page) => nodes.into_iter().find(|n| n.page == *page)?.rect,
+            Dragged::Group(group) => groups.into_iter().find(|(g, _)| g == group)?.1,
+        };
+        let cell = self.cell_at(scene, rect.x + offset.0, rect.y + offset.1);
+        let to = strips.iter().find(|s| s.strip.holds(cell.col))?;
+        let local = Cell {
+            col: cell.col - to.strip.start,
+            row: cell.row,
+        };
+        Some((to.id.clone(), local))
+    }
+
+    /// Fills each linked canvas's strip whose background is not the open
+    /// file's with its own, from tiles kept in `kept` between frames.
+    fn draw_strip_backdrops(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        strips: &[ShownStrip],
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        let (width, height) = canvas.size();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width as f32,
+            h: height as f32,
+        };
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let mut spare = kept
+            .as_deref_mut()
+            .map(|k| std::mem::take(&mut k.canvases))
+            .unwrap_or_default();
+        let mut used: Vec<Backdrop<BackdropKey>> = Vec::new();
+        for strip in strips {
+            if strip.is_current() || strip.wallpaper == scene.wallpaper || !strip.shown(&window) {
                 continue;
             }
-            let doc = if canvas_id.as_str().is_empty() {
-                scene.document
-            } else {
-                &scene
-                    .canvases
-                    .iter()
-                    .find(|c| c.id == canvas_id)?
-                    .canvas
-                    .document
-            };
-            for page in doc.pages() {
-                let n = self.canvas_node(scene, &canvas_id, page.id(), &rect);
-                if n.rect.contains(x, y) {
-                    return Some((canvas_id, page.id().clone()));
-                }
+            let (left, right) = strip.span(&window);
+            let area = (left as i32, 0, (right - left) as i32, height as i32);
+            if let Wallpaper::Solid(fill) = strip.wallpaper {
+                canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
+                continue;
             }
+            let key = self.backdrop_key(scene, strip.wallpaper);
+            let same = |b: &Backdrop<BackdropKey>| b.key() == Some(&key);
+            let at = match used.iter().position(same) {
+                Some(at) => at,
+                None => {
+                    let reused = spare.iter().position(same).map(|at| spare.swap_remove(at));
+                    used.push(reused.unwrap_or_default());
+                    used.len() - 1
+                }
+            };
+            // Tiles are drawn whole: the clip keeps them to the strip.
+            canvas.set_clip(area.0, area.1, area.2, area.3);
+            self.draw_wallpaper(canvas, scene, strip.wallpaper, &mut used[at], area);
+            canvas.reset_clip();
         }
-        None
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.canvases = used;
+        }
     }
 
-    /// Where a canvas's note would be drawn inside its box in the canvas
-    /// overview, were notes drawn: its place on the canvas's real
-    /// overview grid, inside the box's three-cell margins. This is the
-    /// hit area used to drag a note between canvases.
-    #[cfg(test)]
-    fn canvas_node(&self, scene: &Scene, canvas_id: &NodeId, page: &NodeId, area: &Rect) -> Node {
-        let doc = if canvas_id.as_str().is_empty() {
-            scene.document
-        } else {
-            &scene
-                .canvases
-                .iter()
-                .find(|c| c.id == *canvas_id)
-                .unwrap()
-                .canvas
-                .document
+    /// The borders between strips: each canvas's side of a border is
+    /// three frame widths thick, in its own color (`info` for the open
+    /// file, `border` for the others), so two canvases meet in a border
+    /// six frames thick, of up to two colors, across the whole window.
+    fn draw_strip_borders(&self, canvas: &mut Canvas, scene: &Scene, strips: &[ShownStrip]) {
+        let theme = scene.theme;
+        let t = (frame_width(scene.metrics) * 3.0).round().max(1.0) as i32;
+        let (_, height) = canvas.size();
+        let color = |s: &ShownStrip| {
+            if s.is_current() {
+                theme.info.0
+            } else {
+                theme.border.0
+            }
         };
-        let width = node_units(scene);
-        let slot = overview_slot(scene);
-        let cells = grid::cells(doc);
-        let places = table_layout(&cells, width, |_| slot);
-        let place = places
-            .get(page)
-            .copied()
-            .unwrap_or(notegraph_core::jsoncanvas::Rect {
-                x: 0,
-                y: 0,
-                width,
-                height: slot,
-            });
-        let scale = unit(scene.metrics) * self.zoom;
-        let margin_x = 3.0 * (width + COLUMN_GAP) as f32 * scale;
-        let margin_y = 3.0 * (slot + ROW_GAP) as f32 * scale;
-        Node {
-            page: page.clone(),
-            rect: Rect {
-                x: area.x + margin_x + place.x as f32 * scale,
-                y: area.y + margin_y + place.y as f32 * scale,
-                w: width as f32 * scale,
-                h: slot as f32 * scale,
-            },
-            text: TextLayout {
-                lines: Vec::new(),
-                height: 0.0,
-            },
-            top: 0.0,
-            range: 0.0,
+        for pair in strips.windows(2) {
+            let Some(x) = pair[0].right else {
+                continue;
+            };
+            let x = x as i32;
+            canvas.fill_rect(x - t, 0, t, height as i32, color(&pair[0]));
+            canvas.fill_rect(x, 0, t, height as i32, color(&pair[1]));
         }
     }
 
-    /// The canvas overview: a surface background with each canvas as a
-    /// box whose size matches its content plus three grid squares. The
-    /// canvas title uses the group-title drawing style, and the notes and
-    /// groups inside are solid boxes only.
+    /// The canvas overview: every canvas's strip (backgrounds and borders
+    /// already drawn), its notes and groups solid boxes of their colors
+    /// with no text, and its file's name in a label in the middle of its
+    /// notes.
     fn draw_canvas_overview(
         &self,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
         scene: &Scene,
-        window: &Rect,
-        _editing: &Editing,
+        strips: &[ShownStrip],
+        editing: &Editing,
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
-        let bw = frame_width(m).max(1.0);
-        let scale = unit(m) * self.zoom;
-        let width = node_units(scene);
-        let slot = overview_slot(scene);
-        let margin_x = 3.0 * (width + COLUMN_GAP) as f32 * scale;
-        let margin_y = 3.0 * (slot + ROW_GAP) as f32 * scale;
-        canvas.clear(theme.surface.0);
-
-        let items = self.canvas_boxes(scene);
-        let paths: Vec<&str> = items
-            .iter()
-            .map(|(id, _)| {
-                if id.as_str().is_empty() {
-                    scene.current_file
-                } else {
-                    scene
-                        .canvases
-                        .iter()
-                        .find(|c| c.id == *id)
-                        .map_or("", |c| c.file.as_str())
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let shown = |r: &Rect| {
+            let seen = r.intersect(&window);
+            seen.w > 0.0 && seen.h > 0.0
+        };
+        // The note or group being dragged, drawn last, over the rest.
+        let mut lifted: Option<(Rect, Rgb)> = None;
+        let mut middles = Vec::with_capacity(strips.len());
+        for strip in strips {
+            let (view, sub) = self.strip_view(scene, strip);
+            let (nodes, groups) = view.layout(&sub);
+            let mine = editing
+                .canvas
+                .map_or(strip.is_current(), |c| *c == strip.id);
+            let mut extent: Option<Rect> = None;
+            let mut grow = |r: &Rect| {
+                extent = Some(match extent {
+                    None => *r,
+                    Some(e) => {
+                        let (x, y) = (e.x.min(r.x), e.y.min(r.y));
+                        let right = e.right().max(r.right());
+                        let bottom = (e.y + e.h).max(r.y + r.h);
+                        Rect {
+                            x,
+                            y,
+                            w: right - x,
+                            h: bottom - y,
+                        }
+                    }
+                });
+            };
+            for (id, rect) in &groups {
+                grow(rect);
+                let color = sub
+                    .document
+                    .group(id)
+                    .and_then(|g| sub.group_color(g))
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                match editing.moving_group.filter(|(g, _)| mine && *g == id) {
+                    Some((_, (dx, dy))) => {
+                        let moved = Rect {
+                            x: rect.x + dx,
+                            y: rect.y + dy,
+                            ..*rect
+                        };
+                        lifted = Some((moved, color));
+                    }
+                    None if shown(rect) => rect.fill(canvas, color),
+                    None => {}
                 }
-            })
-            .collect();
-
-        // Backgrounds first, so a canvas never paints over a neighbour's
-        // border or contents.
-        for (id, rect) in &items {
-            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
-                continue;
             }
-            let loaded = scene.canvases.iter().find(|c| c.id == *id);
-            let wallpaper = loaded.map_or(scene.wallpaper, |c| {
-                notegraph_core::settings::Settings::from_values(
-                    &c.canvas.settings,
-                    &notegraph_core::settings::Values::new(),
-                )
-                .wallpaper
+            for node in &nodes {
+                grow(&node.rect);
+                let color = sub
+                    .document
+                    .page(&node.page)
+                    .and_then(|p| sub.page_color(p))
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                let dragged = mine && editing.note == Some(&node.page);
+                match editing.moving.filter(|_| dragged) {
+                    Some((dx, dy)) => {
+                        let moved = Rect {
+                            x: node.rect.x + dx,
+                            y: node.rect.y + dy,
+                            ..node.rect
+                        };
+                        lifted = Some((moved, color));
+                    }
+                    None if shown(&node.rect) => node.rect.fill(canvas, color),
+                    None => {}
+                }
+            }
+            // The name goes in the middle of the canvas's notes, or of
+            // where its first note would be.
+            let first = self.column_x(scene, strip.strip.start);
+            let middle = extent.map_or((first, self.origin.1), |e| {
+                (e.x + e.w / 2.0, e.y + e.h / 2.0)
             });
-            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-            if let Wallpaper::Solid(fill) = wallpaper {
-                canvas.fill_rect(x, y, w, h, fill.color(theme).0);
-            } else {
-                canvas.set_clip(x, y, w, h);
-                let mut backdrop = Backdrop::default();
-                self.draw_wallpaper(canvas, scene, wallpaper, &mut backdrop, (x, y, w, h));
-                canvas.reset_clip();
-            }
+            middles.push(middle);
+        }
+        if let Some((rect, color)) = lifted {
+            rect.fill(canvas, color);
         }
 
-        // Then the solid contents of each canvas.
-        for (id, rect) in &items {
-            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
-                continue;
-            }
-            let loaded = scene.canvases.iter().find(|c| c.id == *id);
-            let document = if id.as_str().is_empty() {
-                scene.document
-            } else {
-                &loaded.unwrap().canvas.document
-            };
-            let cells = grid::cells(document);
-            let places = table_layout(&cells, width, |_| slot);
-            let groups = grid::group_rects(document.groups(), &cells, width, |_| slot);
-            for (gid, r) in groups {
-                let r = Rect {
-                    x: rect.x + margin_x + r.x as f32 * scale,
-                    y: rect.y + margin_y + r.y as f32 * scale,
-                    w: r.width as f32 * scale,
-                    h: r.height as f32 * scale,
-                };
-                if r.intersect(window).w <= 0.0 || r.intersect(window).h <= 0.0 {
-                    continue;
-                }
-                let color = document
-                    .group(&gid)
-                    .and_then(|g| g.color.as_deref())
-                    .and_then(|c| theme.canvas_color(c))
-                    .map_or(theme.border.0, |c| c.0);
-                r.fill(canvas, color);
-            }
-            for page in document.pages() {
-                let Some(r) = places.get(page.id()).copied() else {
-                    continue;
-                };
-                let r = Rect {
-                    x: rect.x + margin_x + r.x as f32 * scale,
-                    y: rect.y + margin_y + r.y as f32 * scale,
-                    w: r.width as f32 * scale,
-                    h: r.height as f32 * scale,
-                };
-                if r.intersect(window).w <= 0.0 || r.intersect(window).h <= 0.0 {
-                    continue;
-                }
-                let color = scene
-                    .page_color(page)
-                    .and_then(|c| theme.canvas_color(c))
-                    .map_or(theme.border.0, |c| c.0);
-                r.fill(canvas, color);
-            }
-        }
-
-        // Borders over the backgrounds, so each canvas keeps all four
-        // edges. The root canvas's border is info-colored.
-        for (id, rect) in &items {
-            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
-                continue;
-            }
-            let color = if id.as_str().is_empty() {
-                theme.info.0
-            } else {
-                theme.border.0
-            };
-            canvas.stroke_rect(
-                rect.x as i32,
-                rect.y as i32,
-                rect.w as i32,
-                rect.h as i32,
-                bw as i32,
-                color,
-            );
-        }
-
-        // Titles last, over everything, in the group-label style.
+        // The file names last, over everything, in the group-label style.
         fonts.zoom(1.0);
+        let bw = frame_width(m).max(1.0);
         let grid = m.info_grid();
         let pad = m.px(MAP_LABEL_PAD);
-        for (id, rect) in &items {
-            if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
+        let paths: Vec<&str> = strips.iter().map(|s| s.file).collect();
+        for (strip, (cx, cy)) in strips.iter().zip(middles) {
+            if !strip.shown(&window) {
                 continue;
             }
-            let path = if id.as_str().is_empty() {
-                scene.current_file
-            } else {
-                scene
-                    .canvases
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .map_or("", |c| c.file.as_str())
-            };
-            let name = display_path(path, &paths);
+            let name = display_path(strip.file, &paths);
             let size = (
                 name.chars().count() as f32 * grid.advance() + 2.0 * pad,
                 grid.line_height() + 2.0 * pad,
             );
             let r = Rect {
-                x: rect.x + (rect.w - size.0) / 2.0,
-                y: rect.y + (rect.h - size.1) / 2.0,
+                x: (cx - size.0 / 2.0).round(),
+                y: (cy - size.1 / 2.0).round(),
                 w: size.0,
                 h: size.1,
             };
+            if !shown(&r) {
+                continue;
+            }
             r.fill(canvas, theme.border.0);
             let inner = Rect {
                 x: r.x + bw,
@@ -1254,9 +1117,10 @@ impl GraphView {
                 h: r.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
+            let face = fonts.face(Face::Info);
             draw_chars(
                 canvas,
-                fonts.face(Face::Info),
+                face,
                 &grid,
                 &name,
                 r.x + pad,
@@ -1829,7 +1693,7 @@ impl GraphView {
     /// The grid cell whose top left is nearest to screen (`x`, `y`).
     fn cell_at(&self, scene: &Scene, x: f32, y: f32) -> Cell {
         let scale = unit(scene.metrics) * self.zoom;
-        let row = *overview_heights(scene).values().next().unwrap_or(&0) + ROW_GAP;
+        let row = overview_slot(scene) + ROW_GAP;
         let x = (x - self.origin.0) / scale;
         let y = (y - self.origin.1) / scale;
         Cell {
@@ -1843,12 +1707,7 @@ impl GraphView {
     /// moves on screen.
     pub fn follow_shift(&mut self, scene: &Scene, shift: Cell) {
         let scale = unit(scene.metrics) * self.zoom;
-        let row = overview_heights(scene)
-            .values()
-            .next()
-            .copied()
-            .unwrap_or(0)
-            + ROW_GAP;
+        let row = overview_slot(scene) + ROW_GAP;
         self.origin.0 -= shift.col as f32 * (node_units(scene) + COLUMN_GAP) as f32 * scale;
         self.origin.1 -= shift.row as f32 * row as f32 * scale;
     }
@@ -1935,6 +1794,57 @@ impl GraphView {
             .collect()
     }
 
+    /// Paints the map over the whole window: each canvas's strip with
+    /// its background, the borders between them, and each canvas's
+    /// groups, links and notes (see [`Self::draw_contents`]).
+    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let strips = self.strips(scene);
+        self.draw_backdrop(canvas, scene, editing.backdrop);
+        self.draw_strip_backdrops(canvas, scene, &strips, editing.backdrop);
+        self.draw_strip_borders(canvas, scene, &strips);
+        if self.stage_in(scene) == Stage::CanvasOverview {
+            self.draw_canvas_overview(canvas, fonts, scene, &strips, editing);
+            return;
+        }
+        // The linked canvases first, then the open file, then the canvas
+        // a note or group is dragged from, so it is drawn over the rest.
+        let source = editing.canvas;
+        let theirs = Editing {
+            note: editing.note,
+            moving: editing.moving,
+            moving_group: editing.moving_group,
+            ..Editing::default()
+        };
+        let neighbours = strips
+            .iter()
+            .filter(|s| !s.is_current() && s.shown(&window));
+        let (dragged, quiet): (Vec<_>, Vec<_>) = neighbours.partition(|s| source == Some(&s.id));
+        for strip in quiet {
+            let (view, sub) = self.strip_view(scene, strip);
+            view.draw_contents(canvas, fonts, &sub, &Editing::default());
+        }
+        let own = match source {
+            Some(_) => Editing {
+                note: None,
+                moving: None,
+                moving_group: None,
+                ..*editing
+            },
+            None => *editing,
+        };
+        self.draw_contents(canvas, fonts, scene, &own);
+        for strip in dragged {
+            let (view, sub) = self.strip_view(scene, strip);
+            view.draw_contents(canvas, fonts, &sub, &theirs);
+        }
+    }
+
     /// Paints the canvas over the whole window: the stippled surface, the
     /// links, the notes over them, then the links' labels. The note being
     /// edited has a frame dashed in the selection color and its links are in
@@ -1946,7 +1856,13 @@ impl GraphView {
     /// border's thickness. Zoomed out, a note's
     /// paragraphs are striped, every other one
     /// in the selection color.
-    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
+    fn draw_contents(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        editing: &Editing,
+    ) {
         let theme = scene.theme;
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
@@ -1963,11 +1879,6 @@ impl GraphView {
             w: scene.width,
             h: scene.height,
         };
-        if self.stage_in(scene) == Stage::CanvasOverview {
-            self.draw_canvas_overview(canvas, fonts, scene, &window, editing);
-            return;
-        }
-        self.draw_backdrop(canvas, scene, editing.backdrop);
         let (mut nodes, groups) = self.layout(scene);
         // The note being moved follows the pointer, over the others, its
         // links with it.
@@ -2456,28 +2367,6 @@ fn overview_slot(scene: &Scene) -> i64 {
 fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let h = overview_slot(scene);
     scene.document.pages().iter().map(|p| (p.id(), h)).collect()
-}
-
-/// The width and height of `document`'s notes laid out on the overview's
-/// grid, in canvas units: the box its canvas fills in the canvas
-/// overview.
-fn canvas_bounds(document: &Document, width: i64, slot: i64) -> (i64, i64) {
-    // Canvas edges sit three snap-grid squares clear of their notes; a
-    // note moved or added closer than that extends its canvas's box.
-    const MARGIN_CELLS: i64 = 3;
-    let margin_x = MARGIN_CELLS * (width + COLUMN_GAP);
-    let margin_y = MARGIN_CELLS * (slot + ROW_GAP);
-    if document.pages().is_empty() {
-        return (width + 2 * margin_x, slot + 2 * margin_y);
-    }
-    let cells = grid::cells(document);
-    let rects = table_layout(&cells, width, |_| slot);
-    let right = rects.values().map(|r| r.x + r.width).max().unwrap_or(width);
-    let bottom = rects.values().map(|r| r.y + r.height).max().unwrap_or(slot);
-    (
-        right.max(width) + 2 * margin_x,
-        bottom.max(slot) + 2 * margin_y,
-    )
 }
 
 /// Physical pixels to one canvas unit at full size.
@@ -3046,28 +2935,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canvas_bounds_add_three_grid_square_margins() {
-        let mut doc = Document::new();
-        doc.page_mut(&doc.pages()[0].id().clone())
-            .unwrap()
-            .insert("Root");
-        let width = 400;
-        let slot = 120;
-        let (w, h) = canvas_bounds(&doc, width, slot);
-        let margin_x = 3 * (width + COLUMN_GAP);
-        let margin_y = 3 * (slot + ROW_GAP);
-        assert!(w >= width + 2 * margin_x);
-        assert!(h >= slot + 2 * margin_y);
-    }
-
-    #[test]
     fn the_stage_follows_the_zoom() {
         let view = |zoom| GraphView {
             origin: (0.0, 0.0),
             zoom,
             seed: 0,
             scroll: HashMap::new(),
-            canvas_cells: HashMap::new(),
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -3091,7 +2964,6 @@ mod tests {
             zoom: 1.0,
             seed,
             scroll: HashMap::new(),
-            canvas_cells: HashMap::new(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
