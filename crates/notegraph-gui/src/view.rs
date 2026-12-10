@@ -640,11 +640,11 @@ pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) ->
     scene
         .document
         .links_at(page, line)
-        .find_map(|l| link_color(scene, Some(l.id)))
+        .find_map(|l| link_color(scene, Some(LinkRef::Doc(l.id))))
 }
 
-/// `link`'s canvas color, if it has one.
-fn link_color(scene: &Scene, link: Option<LinkId>) -> Option<Rgb> {
+/// `link`'s canvas color, if it has one. Inter-canvas edges have none.
+fn link_color(scene: &Scene, link: Option<LinkRef>) -> Option<Rgb> {
     let color = scene.link_color(link?)?;
     scene.theme.canvas_color(color).map(|c| c.0)
 }
@@ -999,12 +999,30 @@ pub enum Side {
     Section,
 }
 
+/// A link a section, label box or hit refers to: one of the open file's
+/// links, or an inter-canvas edge by its id in `link_edges`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkRef {
+    Doc(LinkId),
+    Edge(String),
+}
+
+impl LinkRef {
+    /// The document link, if this is one.
+    pub fn doc(&self) -> Option<LinkId> {
+        match self {
+            LinkRef::Doc(id) => Some(*id),
+            LinkRef::Edge(_) => None,
+        }
+    }
+}
+
 /// What has keyboard focus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
     Pane(Pane),
     /// The label box of a link.
-    Label(LinkId),
+    Label(LinkRef),
 }
 
 /// Part of a scrollbar.
@@ -1038,7 +1056,7 @@ pub enum Hit {
     Section(usize),
     /// A text position in a link's label box.
     Label {
-        link: LinkId,
+        link: LinkRef,
         cursor: Cursor,
     },
     Scrollbar(Panel, BarPart),
@@ -1078,20 +1096,20 @@ pub struct Expanded {
 /// removed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    pub link: Option<LinkId>,
+    pub link: Option<LinkRef>,
     pub page: NodeId,
     pub line: usize,
 }
 
 /// The label being edited, which is drawn instead of the stored one.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct LabelEdit<'a> {
-    pub link: LinkId,
+    pub link: LinkRef,
     pub buffer: &'a TextBuffer,
 }
 
 /// The state needed to lay out a window.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Scene<'a> {
     pub document: &'a Document,
     pub theme: &'a Theme,
@@ -1198,11 +1216,65 @@ impl Scene<'_> {
     }
 
     /// `link`'s color as shown: its own, or the one previewed for it.
-    pub fn link_color(&self, link: LinkId) -> Option<&str> {
-        match self.recolor {
-            Some(r) if r.page.is_none() && r.link == Some(link) => r.color,
-            _ => self.document.link(link)?.color.as_deref(),
+    /// Inter-canvas edges have no color of their own.
+    pub fn link_color(&self, link: LinkRef) -> Option<&str> {
+        match link {
+            LinkRef::Edge(_) => None,
+            LinkRef::Doc(id) => match self.recolor {
+                Some(r) if r.page.is_none() && r.link == Some(id) => r.color,
+                _ => self.document.link(id)?.color.as_deref(),
+            },
         }
+    }
+
+    /// The page `id` in the open file or in a linked canvas.
+    pub fn page_any(&self, id: &NodeId) -> Option<&Page> {
+        self.document.page(id).or_else(|| {
+            self.canvases
+                .iter()
+                .find_map(|c| c.canvas.document.page(id))
+        })
+    }
+
+    /// The inter-canvas edge `id`, in the open file's or a linked
+    /// canvas's `link_edges`.
+    pub fn edge(&self, id: &str) -> Option<&notegraph_core::multicanvas::LinkEdge> {
+        self.link_edges
+            .iter()
+            .chain(
+                self.canvases
+                    .iter()
+                    .flat_map(|c| c.canvas.link_edges.iter()),
+            )
+            .find(|e| e.id == id)
+    }
+
+    /// The inter-canvas links touching paragraph `line` of `page` in this
+    /// file, one section each, as the document's own connections are.
+    pub fn cross_connections(&self, page: &NodeId, line: usize) -> Vec<Shown> {
+        let mut seen = std::collections::HashSet::new();
+        let lists = std::iter::once(self.link_edges)
+            .chain(self.canvases.iter().map(|c| &c.canvas.link_edges[..]));
+        let mut shown = Vec::new();
+        for edge in lists.flatten() {
+            if !seen.insert(edge.id.as_str()) {
+                continue;
+            }
+            for (here, there) in [(&edge.from, &edge.to), (&edge.to, &edge.from)] {
+                if here.file == self.current_path
+                    && here.note == *page
+                    && (here.line == line || here.line == 0)
+                    && there.file != self.current_path
+                {
+                    shown.push(Shown {
+                        link: Some(LinkRef::Edge(edge.id.clone())),
+                        page: there.note.clone(),
+                        line: there.line,
+                    });
+                }
+            }
+        }
+        shown
     }
 
     /// The whole window, as a rectangle.
@@ -1238,18 +1310,22 @@ impl Scene<'_> {
         }
     }
 
-    /// What the right panel's sections show: the connections, then the
-    /// expanded note if it is no longer one of them.
+    /// What the right panel's sections show: the connections, the
+    /// inter-canvas links, then the expanded note if it is no longer one
+    /// of them.
     pub fn shown(&self) -> Vec<Shown> {
         let mut shown: Vec<Shown> = self
             .connections()
             .into_iter()
             .map(|c| Shown {
-                link: Some(c.link),
+                link: Some(LinkRef::Doc(c.link)),
                 page: c.page,
                 line: c.line,
             })
             .collect();
+        if let Some(page) = self.primary() {
+            shown.extend(self.cross_connections(page.id(), self.current_line()));
+        }
         if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
@@ -1268,10 +1344,16 @@ impl Scene<'_> {
     }
 
     /// The text of `link`'s label, as being edited if it is.
-    fn label_buffer(&self, link: LinkId) -> TextBuffer {
-        match self.label_edit {
+    pub fn label_buffer(&self, link: LinkRef) -> TextBuffer {
+        match &self.label_edit {
             Some(edit) if edit.link == link => edit.buffer.clone(),
-            _ => TextBuffer::from_text(self.document.link(link).map_or("", |l| &l.label)),
+            _ => {
+                let text = match &link {
+                    LinkRef::Doc(id) => self.document.link(*id).map_or("", |l| &l.label),
+                    LinkRef::Edge(id) => self.edge(id).map_or("", |e| &e.label),
+                };
+                TextBuffer::from_text(text)
+            }
         }
     }
 
@@ -1290,7 +1372,7 @@ impl Scene<'_> {
         let m = self.metrics;
         let top = match (self.expanded, self.expanded_link()) {
             (Some(_), Some(link)) => {
-                let buffer = self.label_buffer(link);
+                let buffer = self.label_buffer(LinkRef::Doc(link));
                 bar_height(label_box(&buffer, self.top_label_columns(), m).2, m)
             }
             (Some(_), None) => bar_height(0.0, m),
@@ -1315,9 +1397,11 @@ impl Scene<'_> {
     pub(crate) fn expanded_section(&self) -> Option<usize> {
         let expanded = self.expanded?;
         let shown = self.shown();
-        let by_link = expanded
-            .link
-            .and_then(|link| shown.iter().position(|s| s.link == Some(link)));
+        let by_link = expanded.link.and_then(|link| {
+            shown
+                .iter()
+                .position(|s| s.link == Some(LinkRef::Doc(link)))
+        });
         by_link.or_else(|| shown.iter().position(|s| s.page == expanded.page))
     }
 
@@ -1363,7 +1447,7 @@ struct SectionBox {
 /// A link's label box: in its section's header, or in the top bar.
 #[derive(Debug, Clone)]
 struct LabelBox {
-    link: LinkId,
+    link: LinkRef,
     rect: Rect,
     layout: TextLayout,
     buffer: TextBuffer,
@@ -1512,7 +1596,7 @@ impl Screen {
     /// one row, or more for a label that wraps.
     fn header_height(scene: &Scene, shown: &Shown, width: f32) -> f32 {
         let m = scene.metrics;
-        let label_h = shown.link.map_or(0.0, |link| {
+        let label_h = shown.link.clone().map_or(0.0, |link| {
             let buffer = scene.label_buffer(link);
             label_box(&buffer, header_label_columns(width, m), m).2
         });
@@ -1523,7 +1607,7 @@ impl Screen {
     /// linked paragraph) and all of its note below the title.
     fn body_heights(scene: &Scene, shown: &Shown, panel: Rect) -> (f32, f32) {
         let m = scene.metrics;
-        let Some(page) = scene.document.page(&shown.page) else {
+        let Some(page) = scene.page_any(&shown.page) else {
             return (0.0, 0.0);
         };
         let pad = 2.0 * m.px(SECTION_PAD);
@@ -1802,7 +1886,7 @@ impl Screen {
                 return Vec::new();
             };
             let page = scene.page_in(Pane::Section);
-            let link = link_color(scene, scene.expanded_link());
+            let link = link_color(scene, scene.expanded_link().map(LinkRef::Doc));
             let note = page.and_then(|p| note_color(scene, p));
             let mut spans: Vec<EdgeSpan> = note
                 .zip(self.frame(scene, Pane::Section))
@@ -1821,7 +1905,7 @@ impl Screen {
         };
         let mut spans = Vec::new();
         for section in self.sections(scene, layout) {
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let (text, _, origin) = Self::context(scene, page, &section);
@@ -1849,8 +1933,8 @@ impl Screen {
     fn labels(&self, scene: &Scene, layout: &Layout) -> Vec<LabelBox> {
         let m = scene.metrics;
         let mut boxes = Vec::new();
-        if let (Some(top), Some(link)) = (layout.top, scene.expanded_link()) {
-            let buffer = scene.label_buffer(link);
+        if let (Some(top), Some(link)) = (layout.top, scene.expanded_link().map(LinkRef::Doc)) {
+            let buffer = scene.label_buffer(link.clone());
             let (text, w, h) = label_box(&buffer, scene.top_label_columns(), m);
             let centre = layout.gutter.x + layout.gutter.w / 2.0;
             let x = (centre - w / 2.0).clamp(0.0, (top.w - w).max(0.0));
@@ -1872,14 +1956,14 @@ impl Screen {
             None => self.sections(scene, layout),
         };
         for section in sections {
-            let Some(link) = section.shown.link else {
+            let Some(link) = section.shown.link.clone() else {
                 continue;
             };
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let header = section.header;
-            let buffer = scene.label_buffer(link);
+            let buffer = scene.label_buffer(link.clone());
             let (text, w, h) = label_box(&buffer, header_label_columns(header.w, m), m);
             let (title, _) = header_title(page, header, w, m);
             let title_w = (title.chars().count() + 1) as f32 * m.advance;
@@ -2095,7 +2179,7 @@ impl Screen {
     }
 
     /// The cursor position for (`x`, `y`) in `link`'s label box.
-    pub fn label_text_at(&self, scene: &Scene, link: LinkId, x: f32, y: f32) -> Option<Cursor> {
+    pub fn label_text_at(&self, scene: &Scene, link: LinkRef, x: f32, y: f32) -> Option<Cursor> {
         let labels = self.labels(scene, &scene.layout());
         let label = labels.iter().find(|l| l.link == link)?;
         let grid = scene.metrics.info_grid();
@@ -2126,7 +2210,7 @@ impl Screen {
         if let Some(label) = label {
             let grid = m.info_grid();
             return Hit::Label {
-                link: label.link,
+                link: label.link.clone(),
                 cursor: label.area(&grid).cursor_at(x, y, &grid),
             };
         }
@@ -2535,7 +2619,7 @@ impl Screen {
         let full = layout.right_full().unwrap_or(panel);
         for section in &sections {
             let i = section.index;
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let r = section.rect;
@@ -2549,7 +2633,7 @@ impl Screen {
             if section.header.h > 0.0 {
                 let label_w = labels
                     .iter()
-                    .find(|l| Some(l.link) == section.shown.link && l.rect.y >= r.y)
+                    .find(|l| Some(&l.link) == section.shown.link.as_ref() && l.rect.y >= r.y)
                     .map_or(0.0, |l| l.rect.w);
                 draw_section_header(canvas, fonts, m, theme, page, section.header, label_w);
             }
@@ -2616,7 +2700,7 @@ impl Screen {
             // The hint is info, and gone once the box has focus; typed
             // text is the text color.
             let color = theme.info.0;
-            let focused = scene.focus == Focus::Label(label.link);
+            let focused = scene.focus == Focus::Label(label.link.clone());
             if label.buffer.text().is_empty() && !focused {
                 // Just after where the cursor goes, so it stays visible.
                 let x = area.x + m.px(3.0);
@@ -2657,7 +2741,10 @@ impl Screen {
             self.right_scroll = 0.0;
             let sections = self.sections(scene, layout);
             self.right_scroll = saved;
-            if let Some(s) = sections.iter().find(|s| s.shown.link == Some(link)) {
+            if let Some(s) = sections
+                .iter()
+                .find(|s| s.shown.link == Some(LinkRef::Doc(link)))
+            {
                 let top = s.rect.y - panel.y;
                 if top < self.right_scroll {
                     self.right_scroll = top;
@@ -4084,9 +4171,15 @@ mod tests {
         let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 0));
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Label(LinkRef::Doc(link), 0)
+        );
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 7));
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Label(LinkRef::Doc(link), 7)
+        );
         let linked = nodes[1].rect;
         let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None, None);
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
@@ -4821,7 +4914,7 @@ mod tests {
         // Previewed as the map's in its picker: no fill of its own.
         let preview = Scene {
             group_background: Some((&id, None)),
-            ..scene
+            ..scene.clone()
         };
         let pixels = draw(&view, &preview, &mut fonts);
         assert!(!any_in(&pixels, scene.width, margin, own.0));
@@ -4830,7 +4923,7 @@ mod tests {
         textured.set_group_background(&id, Some(Wallpaper::Stipple));
         let scene = Scene {
             document: &textured,
-            ..scene
+            ..scene.clone()
         };
         let pixels = draw(&view, &scene, &mut fonts);
         let surface = theme.surface.0;
@@ -5180,7 +5273,7 @@ mod tests {
                 group: None,
                 color: Some(PRESETS[4]),
             }),
-            ..scene
+            ..scene.clone()
         };
         assert_eq!(preview.page_color(root_page), Some("5"));
         assert_eq!(preview.page_color(child_page), None, "others keep theirs");
@@ -5192,10 +5285,10 @@ mod tests {
                 group: None,
                 color: None,
             }),
-            ..scene
+            ..scene.clone()
         };
         assert_eq!(cleared.page_color(root_page), Some("2"));
-        assert_eq!(cleared.link_color(link), None);
+        assert_eq!(cleared.link_color(LinkRef::Doc(link)), None);
         let linked = Scene {
             recolor: Some(Recolor {
                 page: None,
@@ -5203,9 +5296,12 @@ mod tests {
                 group: None,
                 color: Some(PRESETS[0]),
             }),
-            ..scene
+            ..scene.clone()
         };
-        assert_eq!(link_color(&linked, Some(link)), Some(theme.canvas[0].0));
+        assert_eq!(
+            link_color(&linked, Some(LinkRef::Doc(link))),
+            Some(theme.canvas[0].0)
+        );
     }
 
     #[test]
@@ -5442,7 +5538,7 @@ mod tests {
         assert_eq!(
             hit,
             Hit::Label {
-                link,
+                link: LinkRef::Doc(link),
                 cursor: Cursor { line: 0, col: 0 }
             }
         );
@@ -5916,6 +6012,115 @@ mod tests {
             .any(|&i| with[i] == theme.info.0 || with[i] == theme.dim.0));
     }
 
+    /// An inter-canvas link's label box, on a map with one labelled edge.
+    fn cross_label_scene() -> (
+        Document,
+        Workspace,
+        Metrics,
+        Theme,
+        [crate::graph::LoadedCanvas; 1],
+        [notegraph_core::multicanvas::LinkEdge; 1],
+        NodeId,
+    ) {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: root,
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root.clone(),
+                line: 0,
+            },
+            label: "done".into(),
+        }];
+        (doc, ws, m, theme, others, edges, other_root)
+    }
+
+    #[test]
+    fn cross_file_links_show_as_sections_of_the_right_panel() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, ws, m, theme, mut others, edges, other_root) = cross_label_scene();
+        let other_far = others[0].canvas.document.pages()[1].id().clone();
+        // The same edge kept in both files shows one section, and an
+        // edge between the current line's note and another file's shows
+        // too; one at another line, or wholly in the other file, does not.
+        others[0].canvas.link_edges.push(edges[0].clone());
+        let mut extra = edges.to_vec();
+        extra.push(LinkEdge {
+            id: "x2".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: doc.pages()[0].id().clone(),
+                line: 3,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_far.clone(),
+                line: 0,
+            },
+            label: String::new(),
+        });
+        extra.push(LinkEdge {
+            id: "x3".into(),
+            from: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root,
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_far,
+                line: 0,
+            },
+            label: String::new(),
+        });
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &extra,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let shown = scene.shown();
+        let cross: Vec<&Shown> = shown
+            .iter()
+            .filter(|s| matches!(&s.link, Some(LinkRef::Edge(_))))
+            .collect();
+        assert_eq!(cross.len(), 1, "only the edge on the cursor's line");
+        assert_eq!(cross[0].link, Some(LinkRef::Edge("x1".into())));
+        assert_eq!(cross[0].line, 0);
+    }
+
+    #[test]
+    fn a_cross_file_links_label_is_clicked_to_edit_it() {
+        use crate::graph::MapHit;
+        let (doc, ws, m, theme, others, edges, _) = cross_label_scene();
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &edges,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let view = GraphView::new(&scene);
+        let rects = view.cross_link_label_rects(&scene);
+        assert_eq!(rects.len(), 1, "one labelled edge");
+        let (id, rect) = &rects[0];
+        let (canvas, hit) = view.hit_any(&scene, (rect.x + 1.0, rect.y + 1.0), None, None);
+        assert_eq!(canvas, None, "the label belongs to no one canvas");
+        assert!(
+            matches!(&hit, MapHit::Label(LinkRef::Edge(e), _) if e == id),
+            "the edge's own label: {hit:?}"
+        );
+    }
+
     #[test]
     fn a_click_at_full_size_lands_in_a_linked_canvas_note_too() {
         use crate::graph::MapHit;
@@ -6197,7 +6402,7 @@ mod tests {
         // Raising the cap above the count leaves every section in full.
         let wide = Scene {
             max_visible_sections: 5,
-            ..scene
+            ..scene.clone()
         };
         let sections = screen.sections(&wide, &wide.layout());
         assert!(sections.iter().all(|s| s.body.h > 0.0), "no overflow");
@@ -6206,7 +6411,7 @@ mod tests {
         let stack = [(children[4].clone(), 0), (children[2].clone(), 0)];
         let stacked = Scene {
             section_stack: &stack,
-            ..scene
+            ..scene.clone()
         };
         let sections = screen.sections(&stacked, &stacked.layout());
         assert_eq!(sections[0].shown.page, children[4]);
@@ -6238,7 +6443,7 @@ mod tests {
         assert_eq!(shown.len(), 2);
         let expanded = Expanded {
             page: shown[1].page.clone(),
-            link: shown[1].link,
+            link: shown[1].link.clone().and_then(|l| l.doc()),
             main_line: 1,
             line: 0,
             pinned: false,
@@ -6343,8 +6548,8 @@ mod tests {
 
         // Focused, the box is left for the cursor.
         let scene = Scene {
-            focus: Focus::Label(labels[0].link),
-            ..scene
+            focus: Focus::Label(labels[0].link.clone()),
+            ..scene.clone()
         };
         let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
@@ -7048,7 +7253,11 @@ mod tests {
         let layout = scene.layout();
         let labels = screen.labels(&scene, &layout);
         assert_eq!(labels.len(), 1, "the others' are hidden");
-        assert_eq!(labels[0].link, link, "the expanded one, in the top bar");
+        assert_eq!(
+            labels[0].link,
+            LinkRef::Doc(link),
+            "the expanded one, in the top bar"
+        );
         let top = layout.top.unwrap();
         assert!(top.contains(labels[0].rect.x, labels[0].rect.y));
     }
@@ -7065,7 +7274,7 @@ mod tests {
         assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&child));
         let shown = scene.shown();
         assert_eq!(shown.len(), 1);
-        assert_eq!((shown[0].link, &shown[0].page), (None, &child));
+        assert_eq!((shown[0].link.clone(), &shown[0].page), (None, &child));
         let screen = Screen::default();
         let layout = scene.layout();
         assert!(screen.labels(&scene, &layout).is_empty(), "no label");
@@ -7190,7 +7399,7 @@ mod tests {
         let mut pixels = |mode| {
             let scene = Scene {
                 vim: Some(mode),
-                ..base
+                ..base.clone()
             };
             render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing)
         };

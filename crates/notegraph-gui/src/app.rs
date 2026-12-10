@@ -27,8 +27,7 @@ use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
-    Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
-    Workspace,
+    Canvas as CanvasFile, Cursor, Document, EditCommand, NodeId, Settings, TextBuffer, Workspace,
 };
 use smithay_clipboard::Clipboard;
 use winit::application::ApplicationHandler;
@@ -58,8 +57,8 @@ use crate::storage;
 use crate::text::FontError;
 use crate::view::Rect;
 use crate::view::{
-    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
-    Side, PRESETS,
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, LinkRef, Metrics, Pane, Panel, Recolor, Scene,
+    Screen, Side, PRESETS,
 };
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
@@ -141,7 +140,7 @@ enum Mode {
     Menu {
         menu: Menu,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
     },
     /// The help page.
     Help(Help),
@@ -153,7 +152,7 @@ enum Mode {
     /// Asking whether to remove a link that has a label.
     ConfirmUnlink {
         dialog: Confirm,
-        link: LinkId,
+        link: LinkRef,
     },
     /// The open notes file changed on disk: reload it, keep the open
     /// version, or ignore until the next change.
@@ -180,14 +179,14 @@ enum PickerKey {
 }
 
 /// What a left-button drag acts on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Target {
     /// Selects text in an editor.
     Pane(Pane),
     /// Selects text in the settings editor.
     Settings,
     /// Selects text in a label box.
-    Label(LinkId),
+    Label(LinkRef),
     /// Moves a scrollbar thumb held this far below its top.
     Scrollbar(Panel, f32),
     /// Moves the settings scrollbar's thumb, held this far below its top.
@@ -265,7 +264,7 @@ pub struct App {
     section_stack: Vec<(NodeId, usize)>,
     focus: Focus,
     /// The label being edited, and its text.
-    label: Option<(LinkId, TextBuffer)>,
+    label: Option<(LinkRef, TextBuffer)>,
     /// The vim mode and half-typed command, while vim keys are on.
     vim: Vim,
     /// The map's background tiles drawn so far, while the map shows.
@@ -528,7 +527,7 @@ impl App {
             size: self.window_size(),
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
-            focus: self.focus,
+            focus: self.focus.clone(),
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -621,7 +620,7 @@ impl App {
             size,
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
-            focus: self.focus,
+            focus: self.focus.clone(),
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -668,7 +667,10 @@ impl App {
                 note: self.map_note.as_ref(),
                 typing: self.map_typing,
                 group_label: self.group_label.as_ref().map(|(g, b)| (g, b)),
-                label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
+                label: self
+                    .label
+                    .as_ref()
+                    .map(|(link, buffer)| (link.clone(), buffer)),
                 cursor,
                 backdrop: Some(&self.backdrop),
                 moving,
@@ -915,7 +917,11 @@ impl App {
     /// link is gone.
     fn settle(&mut self) {
         if let Some((link, _)) = &self.label {
-            if self.file.document.link(*link).is_none() {
+            let gone = match link {
+                LinkRef::Doc(id) => self.file.document.link(*id).is_none(),
+                LinkRef::Edge(id) => self.edge(id).is_none(),
+            };
+            if gone {
                 self.leave_label();
             }
         }
@@ -1064,19 +1070,20 @@ impl App {
     /// Whether a click at `cursor` in `target` completes a double-click.
     fn is_double_click(&self, target: Target, cursor: Cursor, now: Instant) -> bool {
         self.last_click
-            .is_some_and(|(at, t, c)| now - at < DOUBLE_CLICK && t == target && c == cursor)
+            .as_ref()
+            .is_some_and(|(at, t, c)| now - *at < DOUBLE_CLICK && *t == target && *c == cursor)
     }
 
     /// Records a text click: a single click may start a drag or a
     /// double-click; a double-click ends both.
     fn press(&mut self, target: Target, cursor: Cursor, double: bool, now: Instant) {
-        self.last_click = (!double).then_some((now, target, cursor));
+        self.last_click = (!double).then_some((now, target.clone(), cursor));
         self.drag = (!double).then_some(target);
     }
 
     /// Follows the pointer with whatever is being dragged.
     fn drag_to_pointer(&mut self) {
-        match self.drag {
+        match self.drag.clone() {
             Some(Target::Pane(pane)) => self.drag_to(pane),
             Some(Target::Settings) => self.drag_settings(),
             Some(Target::Label(link)) => self.drag_label(link),
@@ -1340,7 +1347,13 @@ impl App {
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Edit(index) => {
                 if let Some(shown) = self.screen.section(&self.scene(), index) {
-                    self.open_page(&shown.page, now);
+                    if self.file.document.page(&shown.page).is_some() {
+                        self.open_page(&shown.page, now);
+                    } else {
+                        // A note of a linked canvas: its file becomes the
+                        // active one and the note opens in the editor.
+                        self.open_remote(&shown, now);
+                    }
                 }
             }
             Hit::EditExpanded => {
@@ -1595,14 +1608,14 @@ impl App {
         if self.map_scrollbar_press(view, x, y) {
             return;
         }
-        let editing = self.label.as_ref().map(|(link, _)| *link);
+        let editing = self.label.as_ref().map(|(link, _)| link.clone());
         let (hit_canvas, hit, clicked) = {
             let scene = self.scene();
             let selected = self
                 .map_note
                 .as_ref()
                 .map(|n| (self.map_canvas.as_ref(), n));
-            let (canvas, hit) = view.hit_any(&scene, (x, y), editing, selected);
+            let (canvas, hit) = view.hit_any(&scene, (x, y), editing.clone(), selected);
             (canvas, hit, view.note_at(&scene, x, y))
         };
         // A linked canvas's note: its file becomes the active one, and the
@@ -1676,10 +1689,10 @@ impl App {
             MapHit::Label(link, col) => {
                 self.map_note = None;
                 self.map_canvas = None;
-                if editing != Some(link) {
+                if editing.as_ref() != Some(&link) {
                     self.leave_label();
-                    let text = self.file.document.link(link).map_or("", |l| &l.label);
-                    self.label = Some((link, TextBuffer::from_text(text)));
+                    let text = self.label_text(&link);
+                    self.label = Some((link.clone(), TextBuffer::from_text(&text)));
                 }
                 if let Some((_, buffer)) = &mut self.label {
                     buffer.move_to(Cursor { line: 0, col }, false);
@@ -2042,7 +2055,7 @@ impl App {
         &mut self,
         mut menu: Menu,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
         event: &KeyEvent,
         now: Instant,
     ) {
@@ -2196,7 +2209,7 @@ struct SceneParts<'a> {
     mode: &'a Mode,
     expanded: Option<&'a Expanded>,
     focus: Focus,
-    label: &'a Option<(LinkId, TextBuffer)>,
+    label: &'a Option<(LinkRef, TextBuffer)>,
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
     blinking: bool,
@@ -2250,7 +2263,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         focus: parts.focus,
         highlight,
         label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
-            link: *link,
+            link: link.clone(),
             buffer,
         }),
         // Only while typing: the cursor blinks in the focused window.
@@ -2340,7 +2353,7 @@ fn menu_recolor<'a>(mode: &'a Mode, group: Option<&'a NodeId>) -> Option<Recolor
         }),
         MenuAction::LinkColor(preset) => Some(Recolor {
             page: None,
-            link: Some((*link)?),
+            link: link.as_ref().and_then(|l| l.doc()),
             group: None,
             color: name(preset),
         }),

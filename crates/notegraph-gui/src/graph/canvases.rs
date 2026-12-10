@@ -11,7 +11,7 @@ use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::log::display_path;
 use notegraph_core::multicanvas::{self, Arrangement, Drop, LinkEdge};
 use notegraph_core::settings::Wallpaper;
-use notegraph_core::{Document, LinkId, NodeId, Theme};
+use notegraph_core::{Document, NodeId, Theme};
 
 use super::*;
 use crate::backdrop::Backdrop;
@@ -173,6 +173,8 @@ impl CanvasMap<'_> {
 /// A link between notes of two canvases, as the map draws it.
 #[derive(Debug, Clone)]
 struct CrossLink {
+    /// The edge's id in the files' `link_edges`.
+    id: String,
     points: [(f32, f32); 4],
     label: String,
     /// Whether it touches the open file's main note.
@@ -199,7 +201,7 @@ pub(super) fn canvas_scene<'a>(
     file: &'a str,
 ) -> Scene<'a> {
     if std::ptr::eq(document, scene.document) {
-        return *scene;
+        return scene.clone();
     }
     Scene {
         document,
@@ -212,7 +214,7 @@ pub(super) fn canvas_scene<'a>(
         group_background: None,
         highlight: None,
         label_edit: None,
-        ..*scene
+        ..scene.clone()
     }
 }
 
@@ -356,7 +358,7 @@ impl GraphView {
         shown: &ShownCanvas<'a>,
     ) -> (GraphView, Scene<'a>) {
         if shown.is_current() {
-            return (self.clone(), *scene);
+            return (self.clone(), scene.clone());
         }
         // Notes keep their ids across files: one map of how far each is
         // scrolled serves every canvas.
@@ -925,6 +927,7 @@ impl GraphView {
             let main =
                 |i: usize, note: &NodeId| map.canvases[i].is_current() && primary == Some(note);
             links.push(CrossLink {
+                id: edge.id.clone(),
                 points: curve(na, ya, nb, yb, None, reach),
                 label: edge.label.trim().to_owned(),
                 primary: main(a, &edge.from.note) || main(b, &edge.to.note),
@@ -1014,15 +1017,71 @@ impl GraphView {
         }
     }
 
+    /// The label box of an inter-canvas link at (`x`, `y`), if any: the
+    /// edge and the column of its text there. `editing`'s label is found
+    /// even while empty, as in [`super::GraphView::hit`].
+    /// The label boxes of the inter-canvas links as drawn, each with its
+    /// edge's id. Used by tests to click them.
+    #[cfg(test)]
+    pub fn cross_link_label_rects(&self, scene: &Scene) -> Vec<(String, Rect)> {
+        let map = self.canvas_map(scene);
+        let (links, nodes) = self.cross_links(scene, &map);
+        let tm = self.text_metrics(scene);
+        let labelled: Vec<&CrossLink> = links.iter().filter(|l| !l.label.is_empty()).collect();
+        let items: Vec<_> = labelled
+            .iter()
+            .map(|l| (&l.points, l.label.as_str()))
+            .collect();
+        place_labels(&items, &nodes, &tm, &scene.window())
+            .into_iter()
+            .zip(labelled)
+            .map(|(label, link)| (link.id.clone(), label.rect))
+            .collect()
+    }
+
+    pub fn cross_label_at(
+        &self,
+        scene: &Scene,
+        (x, y): (f32, f32),
+        editing: Option<&LinkRef>,
+    ) -> Option<(LinkRef, usize)> {
+        if self.reflowed() || self.stage() == Stage::GroupOverview || scene.canvases.is_empty() {
+            return None;
+        }
+        let map = self.canvas_map(scene);
+        let (links, nodes) = self.cross_links(scene, &map);
+        let tm = self.text_metrics(scene);
+        let labelled: Vec<&CrossLink> = links
+            .iter()
+            .filter(|l| !l.label.is_empty() || editing == Some(&LinkRef::Edge(l.id.clone())))
+            .collect();
+        let items: Vec<_> = labelled
+            .iter()
+            .map(|l| (&l.points, l.label.as_str()))
+            .collect();
+        let labels = place_labels(&items, &nodes, &tm, &scene.window());
+        for (link, label) in labelled.into_iter().zip(labels) {
+            if label.rect.contains(x, y) {
+                let col = label.column_at(x, y, &tm);
+                return Some((
+                    LinkRef::Edge(link.id.clone()),
+                    col.min(link.label.chars().count()),
+                ));
+            }
+        }
+        None
+    }
+
     /// What a click at (`x`, `y`) lands on: this file's labels and notes
-    /// as [`Self::hit`] finds them, else, at full size, a linked
-    /// canvas's note, with that canvas's id. `selected` is the note
-    /// selected and the linked canvas it is in, if not this file.
+    /// as [`Self::hit`] finds them, else an inter-canvas link's label,
+    /// else, at full size, a linked canvas's note, with that canvas's
+    /// id. `selected` is the note selected and the linked canvas it is
+    /// in, if not this file.
     pub fn hit_any(
         &self,
         scene: &Scene,
         (x, y): (f32, f32),
-        editing: Option<LinkId>,
+        editing: Option<LinkRef>,
         selected: Option<(Option<&NodeId>, &NodeId)>,
     ) -> (Option<NodeId>, MapHit) {
         let mine = selected.filter(|(c, _)| c.is_none()).map(|(_, n)| n);
@@ -1048,7 +1107,12 @@ impl GraphView {
                 }
             }
         }
-        let hit = self.hit(scene, x, y, editing, mine);
+        let hit = self.hit(scene, x, y, editing.clone(), mine);
+        if hit == MapHit::Nothing && !self.reflowed() {
+            if let Some((link, col)) = self.cross_label_at(scene, (x, y), editing.as_ref()) {
+                return (None, MapHit::Label(link, col));
+            }
+        }
         if hit != MapHit::Nothing || self.reflowed() || scene.canvases.is_empty() {
             return (None, hit);
         }

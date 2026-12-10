@@ -34,7 +34,7 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
-    overview_title_layout, page_layout, paragraph_link_color, Fonts, Metrics, Rect, Scene,
+    overview_title_layout, page_layout, paragraph_link_color, Fonts, LinkRef, Metrics, Rect, Scene,
     Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
@@ -193,14 +193,14 @@ impl Edge {
 }
 
 /// What is being edited in the canvas view, to draw with a cursor.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Editing<'a> {
     /// The note selected.
     pub note: Option<&'a NodeId>,
     /// Whether it is typed into, with a cursor (at full size).
     pub typing: bool,
     /// The label typed into, drawn from its buffer.
-    pub label: Option<(LinkId, &'a TextBuffer)>,
+    pub label: Option<(LinkRef, &'a TextBuffer)>,
     /// The group whose label is typed into, and its text.
     pub group_label: Option<(&'a NodeId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
@@ -252,7 +252,7 @@ pub struct MapBackdrop {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MapHit {
     /// A link's label box, at this column of its text.
-    Label(LinkId, usize),
+    Label(LinkRef, usize),
     /// A note, at this place in its text.
     Note(NodeId, Cursor),
     Nothing,
@@ -1182,7 +1182,7 @@ impl GraphView {
         scene: &Scene,
         x: f32,
         y: f32,
-        editing: Option<LinkId>,
+        editing: Option<LinkRef>,
         selected: Option<&NodeId>,
     ) -> MapHit {
         if self.reflowed() {
@@ -1193,13 +1193,13 @@ impl GraphView {
         let edges = self.edges(scene, &nodes, selected);
         let labelled: Vec<&Edge> = edges
             .iter()
-            .filter(|e| !e.label.is_empty() || Some(e.link) == editing)
+            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == editing)
             .collect();
         let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
         for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
-                return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
+                return MapHit::Label(LinkRef::Doc(edge.link), col.min(edge.label.chars().count()));
             }
         }
         let pad = m.px(NODE_PAD);
@@ -1355,9 +1355,9 @@ impl GraphView {
                 typing: false,
                 moving: None,
                 moving_group: None,
-                ..*editing
+                ..editing.clone()
             },
-            None => *editing,
+            None => editing.clone(),
         };
         // Pinned notes of every canvas over all the rest, when any is.
         let layers: &[Option<bool>] = match scene.pins.is_empty() {
@@ -1373,10 +1373,26 @@ impl GraphView {
                 };
                 view.draw_contents(canvas, fonts, &sub, &plain);
             }
-            self.draw_contents(canvas, fonts, scene, &Editing { layer, ..own });
+            self.draw_contents(
+                canvas,
+                fonts,
+                scene,
+                &Editing {
+                    layer,
+                    ..own.clone()
+                },
+            );
             for shown in &dragged {
                 let (view, sub) = self.canvas_view(scene, shown);
-                view.draw_contents(canvas, fonts, &sub, &Editing { layer, ..theirs });
+                view.draw_contents(
+                    canvas,
+                    fonts,
+                    &sub,
+                    &Editing {
+                        layer,
+                        ..theirs.clone()
+                    },
+                );
             }
             if layer != Some(true) {
                 self.draw_canvas_links(canvas, fonts, scene, &map, editing);
@@ -1409,7 +1425,7 @@ impl GraphView {
         // The note typed into shows vim's cursor, as the editor.
         let text_scene = Scene {
             metrics: &tm,
-            ..*scene
+            ..scene.clone()
         };
         let m = scene.metrics;
         let window = Rect {
@@ -1441,15 +1457,19 @@ impl GraphView {
             edges.clear();
         }
         let groups = if top { Vec::new() } else { groups };
-        let edited_label = editing.label.map(|(link, _)| link);
+        let edited_label = editing.label.as_ref().map(|(link, _)| link.clone());
         for edge in &mut edges {
-            if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
-                debug_assert_eq!(link, edge.link);
+            if let Some((link, buffer)) = editing
+                .label
+                .as_ref()
+                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
+            {
+                debug_assert_eq!(*link, LinkRef::Doc(edge.link));
                 edge.label = buffer.text();
             }
         }
         let link_color = |e: &Edge| {
-            let color = scene.link_color(e.link)?;
+            let color = scene.link_color(LinkRef::Doc(e.link))?;
             theme.canvas_color(color)
         };
         let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
@@ -1642,7 +1662,7 @@ impl GraphView {
         let labelled: Vec<&Edge> = edges
             .iter()
             .filter(|_| !group_overview)
-            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label)
+            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
             .collect();
         let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
         for (edge, label) in labelled.into_iter().zip(labels) {
@@ -1671,7 +1691,11 @@ impl GraphView {
                 let face = fonts.face(Face::Info);
                 draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
             }
-            if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+            if let Some((_, buffer)) = editing
+                .label
+                .as_ref()
+                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
+            {
                 if editing.cursor {
                     let (row, col) = label.locate(buffer.cursor().col);
                     let bar = Rect {

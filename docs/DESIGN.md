@@ -823,7 +823,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     `link_edges`. A note dropped on a taken cell there goes to the first
     free one below it. An inter-canvas link whose two notes end up in
     one canvas is an ordinary link again, and a third canvas linked to
-    a moved note has its copy of the link pointed at the new file. Both
+    a moved note has its copy of the link pointed at the new file.
+    Inter-canvas links also appear as sections in the right panel of a
+    note they touch, and clicking one makes its canvas the active file
+    and opens the note in the editor; their labels are edited like any
+    link's, on the map or in the panel, and written to every file that
+    keeps the link at once. Both
     files (and any such third one) are saved at once, each linked file
     read again from disk first, so changes made to it elsewhere since it
     was opened are not lost. Log and file notes move too, their `./`

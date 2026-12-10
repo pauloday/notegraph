@@ -16,6 +16,7 @@ use crate::graph::{Dragged, GraphView, LoadedCanvas, Stage};
 use crate::logfiles;
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::storage;
+use crate::view::{LinkRef, Shown};
 
 /// The id the file opened goes by among the loaded canvases while another
 /// is the active one.
@@ -657,6 +658,95 @@ impl App {
         }
         self.set_status("Linked to a note of another file: the map shows it");
         self.changed(now);
+    }
+
+    /// The inter-canvas edge `id`, in the open file's or a linked
+    /// canvas's `link_edges`.
+    pub(super) fn edge(&self, id: &str) -> Option<&multicanvas::LinkEdge> {
+        self.file
+            .link_edges
+            .iter()
+            .chain(self.others.iter().flat_map(|c| c.canvas.link_edges.iter()))
+            .find(|e| e.id == id)
+    }
+
+    /// The text of `link`'s label: a document link's or an inter-canvas
+    /// edge's.
+    pub(super) fn label_text(&self, link: &LinkRef) -> String {
+        match link {
+            LinkRef::Doc(id) => self
+                .file
+                .document
+                .link(*id)
+                .map_or(String::new(), |l| l.label.clone()),
+            LinkRef::Edge(id) => self.edge(id).map_or(String::new(), |e| e.label.clone()),
+        }
+    }
+
+    /// Sets the label of inter-canvas edge `id` in every file that keeps
+    /// it, so the two stay in step.
+    pub(super) fn set_edge_label(&mut self, id: &str, label: &str, now: Instant) {
+        let mut touched = false;
+        for (edges, canvas) in std::iter::once((&mut self.file.link_edges, None)).chain(
+            self.others
+                .iter_mut()
+                .map(|c| (&mut c.canvas.link_edges, Some(c.id.clone()))),
+        ) {
+            for edge in edges.iter_mut().filter(|e| e.id == id) {
+                edge.label = label.to_owned();
+                touched = true;
+            }
+            if touched {
+                if let Some(canvas) = canvas {
+                    if !self.linked_dirty.contains(&canvas) {
+                        self.linked_dirty.push(canvas);
+                    }
+                }
+            }
+        }
+        if touched {
+            self.changed(now);
+        }
+    }
+
+    /// Removes inter-canvas edge `id` from every file that keeps it.
+    pub(super) fn remove_edge(&mut self, id: &str, now: Instant) {
+        self.file.link_edges.retain(|e| e.id != id);
+        for other in &mut self.others {
+            let had = other.canvas.link_edges.iter().any(|e| e.id == id);
+            other.canvas.link_edges.retain(|e| e.id != id);
+            if had && !self.linked_dirty.contains(&other.id) {
+                self.linked_dirty.push(other.id.clone());
+            }
+        }
+        self.changed(now);
+    }
+
+    /// Opens `shown`'s note of a linked canvas in the editor: that file
+    /// becomes the active one, and the note opens as any other.
+    pub(super) fn open_remote(&mut self, shown: &Shown, now: Instant) {
+        let Some(LinkRef::Edge(id)) = &shown.link else {
+            return;
+        };
+        let Some(edge) = self.edge(id).cloned() else {
+            return;
+        };
+        let Some(end) = [&edge.from, &edge.to]
+            .into_iter()
+            .find(|e| e.note == shown.page)
+        else {
+            return;
+        };
+        let Some(canvas) = self
+            .others
+            .iter()
+            .find(|c| c.path == end.file)
+            .map(|c| c.id.clone())
+        else {
+            return;
+        };
+        self.switch_to(&canvas, now);
+        self.open_page(&shown.page, now);
     }
 
     /// Centres a linked canvas's note on the map, as the map's index
