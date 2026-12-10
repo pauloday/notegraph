@@ -264,6 +264,8 @@ pub struct GraphView {
     pub seed: u64,
     /// How far each scrolled note is scrolled, in canvas units.
     pub scroll: HashMap<NodeId, f32>,
+    /// Where each canvas box sits in the canvas overview's snap grid.
+    pub canvas_cells: HashMap<NodeId, Cell>,
 }
 
 impl GraphView {
@@ -274,6 +276,7 @@ impl GraphView {
             zoom: 1.0,
             seed: fresh_seed(),
             scroll: HashMap::new(),
+            canvas_cells: HashMap::new(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -706,6 +709,15 @@ impl GraphView {
     /// its canvas's notes are laid out, and at least large enough for its
     /// file name. The box's id is the link's id, `""` for the current
     /// file.
+    /// The canvas overview's snap-grid pitch, on screen.
+    pub fn canvas_grid_pitch(&self, scene: &Scene) -> (f32, f32) {
+        let scale = unit(scene.metrics) * self.zoom;
+        (
+            (node_units(scene) + COLUMN_GAP) as f32 * scale,
+            (overview_slot(scene) + ROW_GAP) as f32 * scale,
+        )
+    }
+
     pub fn canvas_boxes(&self, scene: &Scene) -> Vec<(NodeId, Rect)> {
         let scale = unit(scene.metrics) * self.zoom;
         let width = node_units(scene);
@@ -714,6 +726,7 @@ impl GraphView {
             width as f32 * unit(scene.metrics) * self.zoom,
             slot as f32 * scale,
         );
+        let pitch = self.canvas_grid_pitch(scene);
 
         let mut items = vec![(NodeId::from(""), scene.current_file, scene.document)];
         for loaded in scene.canvases {
@@ -724,21 +737,22 @@ impl GraphView {
             ));
         }
         let mut boxes = Vec::with_capacity(items.len());
-        let mut x = self.origin.0.round();
+        let mut default_cell = Cell { col: 0, row: 0 };
         for (id, _path, document) in items {
+            let cell = self.canvas_cells.get(&id).copied().unwrap_or(default_cell);
             let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
             let w = (bounds_w as f32 * scale).max(note_size.0).round();
             let h = (bounds_h as f32 * scale).max(note_size.1).round();
             boxes.push((
                 id,
                 Rect {
-                    x,
-                    y: self.origin.1.round(),
+                    x: (self.origin.0 + cell.col as f32 * pitch.0).round(),
+                    y: (self.origin.1 + cell.row as f32 * pitch.1).round(),
                     w,
                     h,
                 },
             ));
-            x += w;
+            default_cell.col += (w / pitch.0).ceil().max(1.0) as i64;
         }
         boxes
     }
@@ -754,6 +768,7 @@ impl GraphView {
     }
 
     /// A note drawn in the canvas overview, in the box of its canvas.
+    #[cfg(test)]
     pub fn canvas_note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
         for (canvas_id, rect) in self.canvas_boxes(scene) {
             if !rect.contains(x, y) {
@@ -783,6 +798,7 @@ impl GraphView {
     /// overview, were notes drawn: its place on the canvas's real
     /// overview grid, inside the box's three-cell margins. This is the
     /// hit area used to drag a note between canvases.
+    #[cfg(test)]
     fn canvas_node(&self, scene: &Scene, canvas_id: &NodeId, page: &NodeId, area: &Rect) -> Node {
         let doc = if canvas_id.as_str().is_empty() {
             scene.document
@@ -2797,6 +2813,7 @@ mod tests {
             zoom,
             seed: 0,
             scroll: HashMap::new(),
+            canvas_cells: HashMap::new(),
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -2820,6 +2837,7 @@ mod tests {
             zoom: 1.0,
             seed,
             scroll: HashMap::new(),
+            canvas_cells: HashMap::new(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());

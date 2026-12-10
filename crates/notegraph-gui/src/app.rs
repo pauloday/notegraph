@@ -198,6 +198,9 @@ enum Target {
     /// Moves a group's block in the canvas view's group overview; the
     /// pointer was pressed here.
     MoveGroup(f32, f32),
+    /// Moves a canvas box in the canvas overview; the pointer was pressed
+    /// here, the box's starting cell and grid pitch follow.
+    MoveCanvas(f32, f32, grid::Cell, (f32, f32)),
     /// Moves the scrollbar thumb of the note selected in the canvas
     /// view, held this far below its top.
     MapThumb(f32),
@@ -990,6 +993,26 @@ impl App {
         self.drag = (!double).then_some(target);
     }
 
+    /// Follows the pointer with a canvas box dragged in the canvas
+    /// overview.
+    fn drag_canvas_to_pointer(&mut self) {
+        let Some(Target::MoveCanvas(x0, y0, start, pitch)) = self.drag else {
+            return;
+        };
+        let Some(id) = self.drag_canvas.clone() else {
+            return;
+        };
+        let (x, y) = self.pointer_xy();
+        let cell = grid::Cell {
+            col: start.col + ((x - x0) / pitch.0).round() as i64,
+            row: start.row + ((y - y0) / pitch.1).round() as i64,
+        };
+        if let Mode::Graph(view) = &mut self.mode {
+            view.canvas_cells.insert(id, cell);
+        }
+        self.request_redraw();
+    }
+
     /// Follows the pointer with whatever is being dragged.
     fn drag_to_pointer(&mut self) {
         match self.drag {
@@ -1001,6 +1024,7 @@ impl App {
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
+            Some(Target::MoveCanvas(..)) => self.drag_canvas_to_pointer(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
             Some(Target::Pan(..)) => self.request_redraw(),
@@ -1772,12 +1796,24 @@ impl App {
                     }
                 }
                 if view.stage_in(&self.scene()) == Stage::CanvasOverview {
-                    // In the canvas overview, dragging any canvas's note
-                    // moves it, ready to drop into another canvas.
-                    if let Some((canvas, page)) = view.canvas_note_at(&self.scene(), x, y) {
-                        self.drag_canvas = Some(canvas);
-                        self.map_note = Some(page);
-                        self.drag = Some(Target::MoveNote(x, y));
+                    // In the canvas overview, clicking a canvas picks the
+                    // canvas itself up and drags it on the snap grid.
+                    let scene = self.scene();
+                    if let Some(id) = view.canvas_at(&scene, x, y) {
+                        let pitch = view.canvas_grid_pitch(&scene);
+                        let rect = view
+                            .canvas_boxes(&scene)
+                            .into_iter()
+                            .find(|(c, _)| *c == id)
+                            .map(|(_, r)| r);
+                        if let Some(rect) = rect {
+                            let start = grid::Cell {
+                                col: ((rect.x - view.origin.0) / pitch.0).round() as i64,
+                                row: ((rect.y - view.origin.1) / pitch.1).round() as i64,
+                            };
+                            self.drag_canvas = Some(id);
+                            self.drag = Some(Target::MoveCanvas(x, y, start, pitch));
+                        }
                     }
                 }
                 if let Some(id) = clicked.filter(|_| view.reflowed()) {

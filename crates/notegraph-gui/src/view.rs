@@ -5548,8 +5548,8 @@ mod tests {
         assert_eq!(boxes[0].0.as_str(), "", "the current file first");
         assert_eq!(boxes[1].0.as_str(), "c1");
         assert!(
-            (boxes[1].1.x - boxes[0].1.right()).abs() < 1.0,
-            "seamless: the boxes touch"
+            boxes[1].1.x >= boxes[0].1.right() - 1.0,
+            "boxes on the snap grid do not overlap"
         );
         assert!(
             boxes[1].1.w > boxes[0].1.w,

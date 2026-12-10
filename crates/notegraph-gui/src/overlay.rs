@@ -438,7 +438,10 @@ impl Menu {
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
-            item("New canvas…", MenuAction::NewCanvas, true),
+            Entry::Items(vec![
+                command("Canvas: New", MenuAction::NewCanvas, true),
+                command("Link", MenuAction::LinkCanvas, true),
+            ]),
             item("Open…", MenuAction::Open, true),
             item("Help", MenuAction::Help, true),
             item("Settings", MenuAction::Settings, true),
@@ -977,6 +980,10 @@ impl Menu {
         }
         background.extend([
             item("Background…", MenuAction::Background),
+            Entry::Items(vec![
+                command("Canvas: New", MenuAction::NewCanvas),
+                command("Link", MenuAction::LinkCanvas),
+            ]),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -1001,7 +1008,12 @@ impl Menu {
             };
             first.extend([pin, delete_item(Some(note.title))]);
         }
-        let show_map_first = first.is_empty();
+        if !first.is_empty() {
+            first.push(Entry::Items(vec![
+                command("Canvas: New", MenuAction::NewCanvas),
+                command("Link", MenuAction::LinkCanvas),
+            ]));
+        }
         if !first.is_empty() {
             menus.push(("", first));
         }
@@ -1016,17 +1028,7 @@ impl Menu {
                 ],
             ));
         }
-        let canvas_menu = vec![
-            item("New", MenuAction::NewCanvas),
-            item("Link", MenuAction::LinkCanvas),
-        ];
-        if show_map_first {
-            menus.push(("Map", background));
-            menus.push(("Canvas", canvas_menu));
-        } else {
-            menus.push(("Canvas", canvas_menu));
-            menus.push(("Map", background));
-        }
+        menus.push(("Map", background));
         // The innermost is shown; the others expand beside it.
         let mut menus = menus.into_iter();
         let (_, shown) = menus.next().expect("the map's menu is always there");
@@ -1948,6 +1950,7 @@ mod tests {
                 MenuAction::NoteFromSelection { linked: true },
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -2121,10 +2124,11 @@ mod tests {
             [
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
-                MenuAction::Submenu(0),
-                MenuAction::Submenu(1)
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
+                MenuAction::Submenu(0)
             ],
-            "only what is for the note, and the canvas and map menus beside it"
+            "only what is for the note, and the map menu beside it"
         );
         let pinned = Menu::map(
             &ColorChoices::default(),
@@ -2165,10 +2169,11 @@ mod tests {
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
                 MenuAction::Background,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
-                MenuAction::Submenu(0),
             ]
         );
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
@@ -2256,7 +2261,7 @@ mod tests {
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         menu.move_rows(5);
         assert_eq!(menu.hovered(), None, "the Map row runs nothing itself");
-        assert_eq!(menu.chosen_sub(), Some(1), "stops at the last");
+        assert_eq!(menu.chosen_sub(), Some(0), "stops at the last");
         menu.move_items(1, true);
         assert_eq!(
             menu.hovered(),
@@ -2265,7 +2270,11 @@ mod tests {
         );
         menu.move_items(-1, true);
         menu.move_items(-1, true);
-        assert_eq!(menu.hovered(), None, "wraps to the map heading");
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::LinkCanvas),
+            "wraps to the canvas row"
+        );
         // The pointer takes over once it moves, not before.
         let x = menu.rect.x + 20.0;
         let y = entry_y(&menu, 0, &m);
@@ -2326,9 +2335,10 @@ mod tests {
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Submenu(0),
                 MenuAction::Submenu(1),
-                MenuAction::Submenu(2),
             ]
         );
         let labels: Vec<_> = menu
@@ -2338,11 +2348,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            [
-                ("Group".into(), "\u{203a}"),
-                ("Canvas".into(), "\u{203a}"),
-                ("Map".into(), "\u{203a}"),
-            ]
+            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}"),]
         );
         // Hovering a submenu's row expands it beside the menu, at its row.
         let x = menu.rect.x + 20.0;
@@ -2379,7 +2385,7 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(3);
+        menu.move_rows(4);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
@@ -2435,7 +2441,7 @@ mod tests {
             600.0,
             &m,
         );
-        assert_eq!(background.subs.len(), 1, "the Canvas submenu");
+        assert!(background.subs.is_empty());
     }
 
     #[test]
