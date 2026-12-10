@@ -61,6 +61,13 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Storm => storm,
         Wallpaper::Fulgurite => fulgurite,
         Wallpaper::Mosaic => mosaic,
+        Wallpaper::Stump => stump,
+        Wallpaper::Maze => maze,
+        Wallpaper::Newton => newton,
+        Wallpaper::Warp => warp,
+        Wallpaper::Lyapunov => lyapunov,
+        Wallpaper::Chladni => chladni,
+        Wallpaper::Bitfield => bitfield,
         _ => return None,
     })
 }
@@ -2002,6 +2009,374 @@ fn mosaic(x: i64, y: i64, t: &Tones) -> u8 {
     palette[(hash(cell.0 ^ 0x1606, cell.1) % palette.len() as u64) as usize]
 }
 
+// ------------------------------------- ported from spike/wallpapers (round 5)
+
+/// Side of a stump's Voronoi parcel, in texels.
+const STUMP_CELL: f32 = 300.0;
+
+/// Stump (light): the plane parcelled out among scattered trees, as a
+/// Voronoi mosaic, each parcel filled to its edges with the rings of the
+/// tree at its heart: a bullseye about its pith, wide in good years and
+/// close in bad, wobbling round the trunk; where two trees' rings meet
+/// they simply stop against each other.
+fn stump(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (d1, d2, (i, j)) = voronoi(p, STUMP_CELL, 0x57a);
+    if d2 - d1 < 1.0 {
+        return t.mid;
+    }
+    // The pith, as `voronoi` placed it.
+    let h = hash(i ^ 0x57a, j);
+    let c = (
+        (i as f32 + 0.1 + 0.8 * unit(h)) * STUMP_CELL,
+        (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * STUMP_CELL,
+    );
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    let r = d1.max(1e-3);
+    if r < 2.5 {
+        return t.deep;
+    }
+    let (ux, uy) = (dx / r, dy / r);
+    // The rings wobble round the trunk, each tree its own way.
+    let seed = 166 + (h % 7) as i64;
+    let wobble = |size: f32| value_noise(ux * size + 17.0, uy * size + 17.0, seed) - 0.5;
+    let wobbled = r * (1.0 + 0.06 * wobble(3.0)) + 3.0 * wobble(9.0);
+    let years = wobbled / (5.5 + 2.0 * unit(h >> 32));
+    let year = years.floor();
+    let width = 0.45 + 1.1 * value_noise(year * 0.3, i as f32 * 3.1 + j as f32, 168);
+    let f = (years - year) / width;
+    if (0.0..0.22).contains(&f) {
+        t.dark
+    } else if (f < 0.5 && f > 0.0) || unit(hash(x ^ 0x5757, y)) < 0.004 {
+        t.mid
+    } else {
+        t.light
+    }
+}
+
+/// Newton (dark): Newton's method run from every texel towards the
+/// roots scattered about it, one to a cell, each weighed down the further
+/// it lies, so the plane splits into the basins of the roots it is drawn
+/// to, shaded by root, and where basins meet their borders break into
+/// the fractal lace of points that cannot decide.
+fn newton(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 64.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    // The roots near enough to pull, with their weights and names.
+    let mut roots = [(0.0f32, 0.0f32, 0.0f32, 0u64); 9];
+    let mut count = 0;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x2e7, j);
+            let r = (
+                (i as f32 + unit(h)) * CELL,
+                (j as f32 + unit(h >> 16)) * CELL,
+            );
+            let d = ((p.0 - r.0).powi(2) + (p.1 - r.1).powi(2)).sqrt();
+            // Fading to nothing a cell away keeps the field smooth as
+            // roots come into and out of reach.
+            let w = ((1.0 - d / CELL) * 3.0).clamp(0.0, 1.0);
+            if w > 0.0 {
+                roots[count] = (r.0, r.1, w, h);
+                count += 1;
+            }
+        }
+    }
+    let roots = &roots[..count];
+    let mut z = p;
+    for step in 0..32 {
+        // Newton's step for the product of (z - r)^w: z -= 1 / Σ w/(z - r).
+        let (mut a, mut b) = (0.0f32, 0.0f32);
+        for (rx, ry, w, h) in roots {
+            let (dx, dy) = (z.0 - rx, z.1 - ry);
+            let d2 = dx * dx + dy * dy;
+            if d2 < 1.5 {
+                // Shade by root, and step by step, so the slow points
+                // along the basins' borders show their lace.
+                let tone = [t.ink, t.ink1][(h >> 40) as usize % 2];
+                return match step {
+                    0..=3 => tone,
+                    s if s % 2 == 0 => t.ink2,
+                    _ => tone,
+                };
+            }
+            a += w * dx / d2;
+            b -= w * dy / d2;
+        }
+        let s2 = a * a + b * b;
+        if s2 < 1e-12 {
+            break;
+        }
+        z = (z.0 - a / s2, z.1 + b / s2);
+    }
+    t.ink3
+}
+
+/// Side of a maze cell, in texels.
+const MAZE_CELL: i64 = 20;
+/// Thickness of a maze wall, in texels.
+const MAZE_WALL: i64 = 4;
+/// Side of a maze block, in cells: each block is a maze of its own,
+/// opened to its neighbours through gaps in the walls between.
+const MAZE_BLOCK: i64 = 14;
+/// Blocks of maze kept worked out per thread.
+const MAZE_KEPT: usize = 16;
+
+/// A block of maze: per cell, whether its wall to the right (bit 0) and
+/// below (bit 1) stand.
+type MazeBlock = [u8; (MAZE_BLOCK * MAZE_BLOCK) as usize];
+
+/// The maze blocks kept, each with its block coordinates.
+type MazeBlocks = Vec<((i64, i64), Box<MazeBlock>)>;
+
+thread_local! {
+    /// The blocks worked out lately, by block: texels side by side mostly
+    /// fall in the same block, so it is carved once, not per texel.
+    static MAZES: std::cell::RefCell<MazeBlocks> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Carves block (`bx`, `by`) by a random walk that backtracks when it is
+/// boxed in (depth first), which makes long winding passages with few
+/// short dead ends; the same block every time.
+fn carve_maze(bx: i64, by: i64) -> Box<MazeBlock> {
+    const N: i64 = MAZE_BLOCK;
+    let mut walls = Box::new([3u8; (N * N) as usize]);
+    let mut seen = [false; (N * N) as usize];
+    let mut rng = hash(bx ^ 0x3a5, by) | 1;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let start = (next() % (N * N) as u64) as i64;
+    let mut stack = vec![start];
+    seen[start as usize] = true;
+    while let Some(&cell) = stack.last() {
+        let (cx, cy) = (cell % N, cell / N);
+        let mut options = [(0i64, 0i64); 4];
+        let mut count = 0;
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (nx, ny) = (cx + dx, cy + dy);
+            if (0..N).contains(&nx) && (0..N).contains(&ny) && !seen[(ny * N + nx) as usize] {
+                options[count] = (dx, dy);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            stack.pop();
+            continue;
+        }
+        let (dx, dy) = options[(next() % count as u64) as usize];
+        let (nx, ny) = (cx + dx, cy + dy);
+        // Knock down the wall between: it belongs to the left or upper cell.
+        match (dx, dy) {
+            (1, 0) => walls[cell as usize] &= !1,
+            (-1, 0) => walls[(ny * N + nx) as usize] &= !1,
+            (0, 1) => walls[cell as usize] &= !2,
+            _ => walls[(ny * N + nx) as usize] &= !2,
+        }
+        let id = ny * N + nx;
+        seen[id as usize] = true;
+        stack.push(id);
+    }
+    walls
+}
+
+/// The walls of cell (`cx`, `cy`) in its block: right (bit 0) and below
+/// (bit 1), with the gaps between blocks opened.
+fn maze_walls(cx: i64, cy: i64) -> u8 {
+    let (bx, by) = (cx.div_euclid(MAZE_BLOCK), cy.div_euclid(MAZE_BLOCK));
+    let (lx, ly) = (cx.rem_euclid(MAZE_BLOCK), cy.rem_euclid(MAZE_BLOCK));
+    let mut walls = MAZES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some((_, block)) = kept.iter().find(|(key, _)| *key == (bx, by)) {
+            return block[(ly * MAZE_BLOCK + lx) as usize];
+        }
+        let block = carve_maze(bx, by);
+        let walls = block[(ly * MAZE_BLOCK + lx) as usize];
+        if kept.len() == MAZE_KEPT {
+            kept.remove(0);
+        }
+        kept.push(((bx, by), block));
+        walls
+    });
+    // Between blocks: two gaps a side, agreed by both blocks.
+    let gaps = |salt: i64, i: i64, j: i64, at: i64| {
+        let h = hash(i ^ salt, j);
+        at == (h % MAZE_BLOCK as u64) as i64 || at == ((h >> 20) % MAZE_BLOCK as u64) as i64
+    };
+    if lx == MAZE_BLOCK - 1 {
+        walls = if gaps(0x3a1, bx, by, ly) {
+            walls & !1
+        } else {
+            walls | 1
+        };
+    }
+    if ly == MAZE_BLOCK - 1 {
+        walls = if gaps(0x3a2, bx, by, lx) {
+            walls & !2
+        } else {
+            walls | 2
+        };
+    }
+    walls
+}
+
+/// Maze (dark): a perfect, winding maze in every block, carved by a
+/// random walk that backtracks, with thick walls and wide passages; the
+/// blocks open into each other, so the maze runs on without end.
+fn maze(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(MAZE_CELL), y.div_euclid(MAZE_CELL));
+    let (lx, ly) = (x.rem_euclid(MAZE_CELL), y.rem_euclid(MAZE_CELL));
+    // Walls sit at the right and bottom of a cell.
+    let edge = MAZE_CELL - MAZE_WALL;
+    let (right, below) = (lx >= edge, ly >= edge);
+    if !right && !below {
+        return t.ink;
+    }
+    let wall = if right && below {
+        // The post at the corner always stands.
+        true
+    } else if right {
+        maze_walls(cx, cy) & 1 != 0
+    } else {
+        maze_walls(cx, cy) & 2 != 0
+    };
+    if !wall {
+        return t.ink;
+    }
+    // Lit along the top and left of each wall, as if raised.
+    let lit = (right && lx == edge) || (below && ly == edge);
+    if lit {
+        t.ink3
+    } else {
+        t.ink2
+    }
+}
+
+/// Warp (dark): smooth noise looked up not where the texel is but where a
+/// second noise sends it, which is itself looked up where a third sends
+/// it, drawn as contours: marbling no fluid made, folding over itself
+/// with no scale or direction to it.
+fn warp(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 / 110.0, y as f32 / 110.0);
+    let f = |x: f32, y: f32, seed: i64| fbm(x, y, seed, 3);
+    let q = (f(fx, fy, 131), f(fx + 5.2, fy + 1.3, 135));
+    let r = (
+        f(fx + 4.0 * q.0 + 1.7, fy + 4.0 * q.1 + 9.2, 139),
+        f(fx + 4.0 * q.0 + 8.3, fy + 4.0 * q.1 + 2.8, 143),
+    );
+    let v = f(fx + 4.0 * r.0, fy + 4.0 * r.1, 147);
+    let band = (v * 14.0).fract();
+    if band < 0.12 {
+        t.ink2
+    } else if (r.0 - r.1).abs() < 0.04 || q.0 > 0.62 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// The logistic map's growth rates along the plane, folded back and
+/// forth between the edges of its most tangled stretch so the plane never
+/// runs out of it, and bent so the folds never line up.
+fn lyapunov_rates(x: i64, y: i64) -> (f32, f32) {
+    let (fx, fy) = (x as f32, y as f32);
+    let fold = |v: f32, period: f32| ((v / period).rem_euclid(2.0) - 1.0).abs();
+    let bend = 260.0 * fbm(fx / 500.0, fy / 500.0, 151, 2);
+    let a = 2.7 + 1.28 * fold(fx + bend, 733.0);
+    let b = 2.7 + 1.28 * fold(fy - bend * 0.7, 547.0);
+    (a, b)
+}
+
+/// Lyapunov (light): each texel a logistic map x → r·x·(1 − x) whose rate
+/// r swaps between two values by turns, the texel's position
+/// choosing the two; shaded by whether the orbit settles (and how fast)
+/// or goes chaotic, which carves out sharp spurs and shells in no shape
+/// anyone would draw.
+fn lyapunov(x: i64, y: i64, t: &Tones) -> u8 {
+    const PATTERN: [bool; 2] = [true, false];
+    let (a, b) = lyapunov_rates(x, y);
+    let mut v = 0.5f32;
+    // Settle first, then measure the mean log of the slope, a few
+    // factors at a time.
+    for n in 0..20 {
+        let r = if PATTERN[n % 2] { a } else { b };
+        v = r * v * (1.0 - v);
+    }
+    let (mut sum, mut product) = (0.0f32, 1.0f32);
+    for n in 0..30 {
+        let r = if PATTERN[n % 2] { a } else { b };
+        product *= (r * (1.0 - 2.0 * v)).abs().max(1e-6);
+        v = r * v * (1.0 - v);
+        if n % 5 == 4 {
+            sum += product.ln();
+            product = 1.0;
+        }
+    }
+    let exponent = sum / 30.0;
+    if exponent > 0.0 {
+        // Chaos: the plain ground.
+        t.base
+    } else if exponent < -1.1 {
+        // The superstable seams, where the orbit locks on hardest.
+        t.dark
+    } else if exponent > -0.12 || (exponent * 3.0).fract() < -0.88 {
+        // The edge of chaos, and contours through the calm.
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Side of a Chladni plate, in texels.
+const PLATE: f32 = 84.0;
+
+/// Chladni (light): a mosaic of square plates, each ringing in its own pair
+/// of modes, drawn where sand would gather: on the lines that stay still.
+/// Every plate's edges are still too, so the plates join seamlessly.
+fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (i, j) = ((fx / PLATE).floor() as i64, (fy / PLATE).floor() as i64);
+    let (u, v) = (fx / PLATE - i as f32, fy / PLATE - j as f32);
+    let h = hash(i ^ 0xc4d, j);
+    let n = 1.0 + (h % 7) as f32;
+    let m = n + 1.0 + ((h >> 8) % 5) as f32;
+    let sign = if h & 0x10000 == 0 { 1.0 } else { -1.0 };
+    let (nu, nv, mu, mv) = (n * PI * u, n * PI * v, m * PI * u, m * PI * v);
+    let f = nu.sin() * mv.sin() + sign * mu.sin() * nv.sin();
+    // The slope across the plate, to keep the lines one texel wide.
+    let du = n * PI * nu.cos() * mv.sin() + sign * m * PI * mu.cos() * nv.sin();
+    let dv = m * PI * nu.sin() * mv.cos() + sign * n * PI * mu.sin() * nv.cos();
+    let slope = (du * du + dv * dv).sqrt() / PLATE;
+    let distance = f.abs() / slope.max(1e-4);
+    if distance < 0.6 {
+        t.dark
+    } else if distance < 1.6 && unit(hash(x ^ 0xc5c5, y)) < 0.35 {
+        // Loose sand beside the lines.
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
+/// arithmetic on the binary digits of the coordinates, which tiles the
+/// plane with blocks of hatching, nested triangles and staircases that
+/// change at every power of two.
+fn bitfield(x: i64, y: i64, t: &Tones) -> u8 {
+    let (a, b) = ((x + (1 << 20)) as u64, (y + (1 << 20)) as u64);
+    let v = ((a ^ b).wrapping_mul(a & b) >> 9) & 3;
+    match v {
+        0 => t.mid,
+        3 if (a ^ b) % 9 == 0 => t.dark,
+        _ => t.base,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -2037,12 +2412,12 @@ mod tests {
     }
 
     #[test]
-    fn forty_four_new_textures() {
+    fn fifty_one_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 44);
+        assert_eq!(count, 51);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

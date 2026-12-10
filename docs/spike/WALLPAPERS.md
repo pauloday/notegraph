@@ -89,5 +89,18 @@ And lightning and color:
 `briar`'s leaves grew more varied: per-leaf size, angle and lean, a vein,
 tendril curls and buds along the stem.
 
+Ported from `spike/wallpapers` round 5 (without its light-ground variants
+and default-colors toggle):
+
+| name | kind | idea |
+|---|---|---|
+| stump | nature, light | Voronoi parcels filled with each tree's wobbling growth rings |
+| maze | pattern, dark | perfect mazes carved per block, opened into their neighbours |
+| newton | math, dark | Newton's-method basins, fractal lace at their borders |
+| warp | math, dark | triple-warped noise drawn as contours |
+| lyapunov | math, light | logistic-map Lyapunov exponents, chaos vs. calm spurs |
+| chladni | math, light | vibrating-plate nodal lines in a mosaic of plates |
+| bitfield | math, light | bitwise arithmetic of the coordinates |
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
