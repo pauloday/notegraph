@@ -977,22 +977,21 @@ impl GraphView {
             ));
         }
         let mut boxes = Vec::with_capacity(items.len());
-        let mut default_cell = Cell { col: 0, row: 0 };
+        let mut next_x = self.origin.0.round();
         for (id, _path, document) in items {
-            let cell = self.canvas_cells.get(&id).copied().unwrap_or(default_cell);
             let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
             let w = (bounds_w as f32 * scale).max(note_size.0).round();
             let h = (bounds_h as f32 * scale).max(note_size.1).round();
-            boxes.push((
-                id,
-                Rect {
-                    x: (self.origin.0 + cell.col as f32 * pitch.0).round(),
-                    y: (self.origin.1 + cell.row as f32 * pitch.1).round(),
-                    w,
-                    h,
-                },
-            ));
-            default_cell.col += (w / pitch.0).ceil().max(1.0) as i64;
+            let (x, y) = if let Some(cell) = self.canvas_cells.get(&id) {
+                (
+                    (self.origin.0 + cell.col as f32 * pitch.0).round(),
+                    (self.origin.1 + cell.row as f32 * pitch.1).round(),
+                )
+            } else {
+                (next_x, self.origin.1.round())
+            };
+            boxes.push((id, Rect { x, y, w, h }));
+            next_x = x + w;
         }
         boxes
     }
