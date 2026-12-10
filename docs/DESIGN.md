@@ -476,6 +476,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   first), Up/Down move the selection, Tab fills in the top (or selected)
   suggestion, Enter chooses, a click on an entry chooses it, the wheel
   scrolls, Esc or a click outside cancels.
+- **List picker.** Views that list things (the index switcher, the global
+  checklist) share one control, `overlay::ListPicker`: a fuzzy filter field
+  over a scrollable single-column list of (label, payload) items, with the
+  highlight moved by Up/Down (wrapping), Enter choosing the highlighted
+  item, Esc closing, and an optional per-item action key (e.g. toggling a
+  checklist entry) that acts without closing. Its item list is built when
+  the picker opens and dropped when it closes — no cached global index.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
