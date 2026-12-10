@@ -319,6 +319,14 @@
       "toSide": "left"
     },
     {
+      "fromNode": "b9668582336d433e",
+      "fromSide": "right",
+      "id": "b9668582336d433e-p0-f8846fa951e39955-p0",
+      "label": "then",
+      "toNode": "f8846fa951e39955",
+      "toSide": "left"
+    },
+    {
       "fromNode": "f7a9c1e3b5d7f9a1",
       "fromParagraph": 0,
       "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
@@ -339,9 +347,9 @@
       "toNode": "c9e1a3b5d7f9c1e3"
     },
     {
-      "id": "b9668582336d433e-p0-f8846fa951e39955-p0",
-      "fromNode": "b9668582336d433e",
-      "toNode": "f8846fa951e39955",
+      "id": "f8846fa951e39955-p0-e7d2b9fbaf7876fe-p0",
+      "fromNode": "f8846fa951e39955",
+      "toNode": "e7d2b9fbaf7876fe",
       "fromSide": "right",
       "toSide": "left",
       "label": "then"
@@ -488,23 +496,34 @@
       "y": 2376
     },
     {
-      "id": "f8846fa951e39955",
-      "type": "text",
-      "title": "Reply 22: group overview boxes, thinner borders",
-      "text": "Done as asked in chat; fmt, clippy, the 467 tests and the docs build pass.\nThe group overview draws every note as a solid box of its color, as the canvas overview does, the grouped ones over their block.\nLinks still show there, but not their labels.\nEach side of a border between canvases is now one border width, so a whole border is two.",
       "color": "3",
+      "height": 300,
+      "id": "f8846fa951e39955",
+      "text": "Done as asked in chat; fmt, clippy, the 467 tests and the docs build pass.\nThe group overview draws every note as a solid box of its color, as the canvas overview does, the grouped ones over their block.\nLinks still show there, but not their labels.\nEach side of a border between canvases is now one border width, so a whole border is two.",
+      "title": "Reply 22: group overview boxes, thinner borders",
+      "type": "text",
+      "width": 400,
       "x": 3840,
+      "y": 2376
+    },
+    {
+      "id": "e7d2b9fbaf7876fe",
+      "type": "text",
+      "title": "Reply 23: sweep",
+      "text": "Swept the multicanvas work; fmt, clippy, the 468 tests and the docs build pass, three runs in a row.\nLog and file notes now stay in their own file, since their input files belong to it; a refused move says why, and a move says where the note went.\nA linked file is read again before a move saves it, so edits made to it elsewhere are kept.\nPanning no longer lays out the linked canvases while this file's notes are in view, and a file with no linked canvas does no extra layout.\nThe code moved into graph/canvases.rs and app/canvases.rs, dead group-overview code went, and a test that failed at random was fixed.\nStill open: links between canvases are not drawn, linked notes cannot be typed into, linked files are only re-read on a move or reopen, and a move between files cannot be undone.\nNot checked live (no sway, grim or wtype here), and nothing is pushed: the branch still differs from origin by one remote commit whose fix is already here.",
+      "color": "3",
+      "x": 4480,
       "y": 2376,
       "width": 400
     }
   ],
   "notegraph": {
-    "edited": [ "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0"],
+    "edited": [ "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179"],
     "grid": {
       "height": 1188,
       "width": 640
     },
-    "open": [ "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179", "f9b1d3a5c7e9f1b3"],
+    "open": [ "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179"],
     "state": {
       "cursor": [
         1,
@@ -517,5 +536,8 @@
       },
       "view": "map"
     }
+  },
+  "settings": {
+    "settings_bg": "marble"
   }
 }
