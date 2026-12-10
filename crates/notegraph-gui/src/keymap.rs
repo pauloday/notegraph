@@ -1,5 +1,10 @@
-//! Translation of winit key events into core editing commands.
+//! Translation of winit key events into core editing commands, and the
+//! command keys: `COMMAND_KEYS` is the table of their default chords,
+//! while `keys.<action>` settings override them per action (see
+//! [`resolve`]). The help page and the menus' key hints are made from
+//! the resolved keys, so they always say what the keys do.
 
+use notegraph_core::settings::KeyBindings;
 use notegraph_core::{EditCommand, Motion};
 use winit::keyboard::{Key, NamedKey};
 
@@ -10,8 +15,16 @@ use crate::overlay::MenuAction;
 pub struct Mods {
     pub ctrl: bool,
     pub shift: bool,
+    pub alt: bool,
+    /// Super (the "Meta" or "Windows" key).
+    pub meta: bool,
+}
+
+impl Mods {
     /// Alt or Super: chords with them are never text.
-    pub other: bool,
+    pub fn other(self) -> bool {
+        self.alt || self.meta
+    }
 }
 
 /// The editing command for a key press, if any.
@@ -46,10 +59,10 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
         Key::Named(NamedKey::Enter) if mods.ctrl => EditCommand::ToggleCheck,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
-        Key::Named(NamedKey::Tab) if mods.ctrl || mods.other => return None,
+        Key::Named(NamedKey::Tab) if mods.ctrl || mods.other() => return None,
         Key::Named(NamedKey::Tab) if mods.shift => EditCommand::PreviousCell,
         Key::Named(NamedKey::Tab) => EditCommand::NextCell,
-        Key::Character(c) if mods.ctrl && !mods.other => {
+        Key::Character(c) if mods.ctrl && !mods.other() => {
             return match c.to_ascii_lowercase().as_str() {
                 "z" if mods.shift => Some(EditCommand::Redo),
                 "z" => Some(EditCommand::Undo),
@@ -57,7 +70,7 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
                 _ => None,
             };
         }
-        _ if mods.ctrl || mods.other => return None,
+        _ if mods.ctrl || mods.other() => return None,
         _ => EditCommand::Insert(text.filter(|t| is_printable(t))?.to_owned()),
     };
     Some(command)
@@ -170,36 +183,180 @@ pub fn key_for(action: &MenuAction) -> &'static str {
         .unwrap_or("")
 }
 
-/// The name of the chord `key` makes with `mods`, as [`COMMAND_KEYS`]
-/// writes it ("Ctrl+N", "Ctrl+Shift+P", "F1"), if it could be one.
-pub fn chord_name(key: &Key, mods: Mods) -> Option<String> {
-    if mods.other {
-        return None;
-    }
-    match key {
-        Key::Named(NamedKey::F1) if !mods.ctrl && !mods.shift => Some("F1".to_owned()),
-        Key::Character(c) if mods.ctrl => {
-            let shift = if mods.shift { "Shift+" } else { "" };
-            Some(format!("Ctrl+{shift}{}", c.to_uppercase()))
-        }
-        _ => None,
-    }
+/// The key for `action` with the overrides in `keys` applied: its
+/// `keys.<action>` chord if it has one, else [`key_for`].
+pub fn key_for_keys(action: &MenuAction, keys: &KeyBindings) -> String {
+    action_name(action)
+        .and_then(|name| keys.get(name))
+        .map(str::to_owned)
+        .unwrap_or_else(|| key_for(action).to_owned())
 }
 
-/// The command `key` with `mods` runs, if any.
-pub fn command_key(key: &Key, mods: Mods) -> Option<MenuAction> {
-    let name = chord_name(key, mods)?;
+/// The name of a command's `keys.<action>` setting, if it has one.
+pub fn action_name(action: &MenuAction) -> Option<&'static str> {
     COMMAND_KEYS
         .iter()
-        .find(|c| c.key == name)
+        .find(|c| c.action == *action)
+        .and_then(|c| match c.action {
+            MenuAction::Help => Some("help"),
+            MenuAction::Palette => Some("palette"),
+            MenuAction::NewNote => Some("new_note"),
+            MenuAction::Index => Some("index"),
+            MenuAction::LastEdited => Some("last_edited"),
+            MenuAction::Map => Some("map"),
+            MenuAction::Open => Some("open"),
+            MenuAction::Settings => Some("settings"),
+            _ => None,
+        })
+}
+
+/// The `keys.<action>` setting's name for `action`.
+pub fn key_setting_name(action: &str) -> String {
+    format!("{}{action}", notegraph_core::settings::KEYS_PREFIX)
+}
+
+/// The action a `keys.<action>` setting name sets, if it names a command.
+pub fn action_of_key_setting(name: &str) -> Option<&'static str> {
+    let action = notegraph_core::settings::key_action(name)?;
+    COMMAND_KEYS
+        .iter()
+        .find(|c| action_name(&c.action) == Some(action))
+        .and_then(|c| action_name(&c.action))
+}
+
+/// Every command's `keys.<action>` setting for the settings view: the
+/// action's name and its default chord from [`COMMAND_KEYS`].
+pub fn key_settings() -> Vec<(&'static str, &'static str)> {
+    COMMAND_KEYS
+        .iter()
+        .filter_map(|c| action_name(&c.action).map(|a| (a, c.key)))
+        .collect()
+}
+
+/// The default chord for `action`, from [`COMMAND_KEYS`].
+pub fn default_key(action: &str) -> Option<&'static str> {
+    COMMAND_KEYS
+        .iter()
+        .find(|c| action_name(&c.action) == Some(action))
+        .map(|c| c.key)
+}
+
+/// The name of the chord `key` makes with `mods`, as [`COMMAND_KEYS`]
+/// writes it ("Ctrl+N", "Ctrl+Alt+S", "F1"), if it could be one. A
+/// plain character is text, never a chord; only function keys stand
+/// alone.
+pub fn chord_name(key: &Key, mods: Mods) -> Option<String> {
+    let mut name = String::new();
+    if mods.ctrl {
+        name.push_str("Ctrl+");
+    }
+    if mods.alt {
+        name.push_str("Alt+");
+    }
+    if mods.shift {
+        name.push_str("Shift+");
+    }
+    if mods.meta {
+        name.push_str("Meta+");
+    }
+    let key_name = match key {
+        Key::Named(NamedKey::Space) if mods.ctrl || mods.alt || mods.meta => "Space".to_owned(),
+        Key::Character(c) => {
+            let c = c.chars().next()?;
+            // A character needs Ctrl, Alt or Meta: alone or with Shift
+            // only, it is text.
+            if c.is_control() || !(mods.ctrl || mods.alt || mods.meta) {
+                return None;
+            }
+            if c == ' ' {
+                "Space".to_owned()
+            } else {
+                c.to_uppercase().to_string()
+            }
+        }
+        Key::Named(named) if name.is_empty() || !mods.ctrl && !mods.alt && !mods.meta => {
+            let n = match named {
+                NamedKey::F1 => "F1",
+                NamedKey::F2 => "F2",
+                NamedKey::F3 => "F3",
+                NamedKey::F4 => "F4",
+                NamedKey::F5 => "F5",
+                NamedKey::F6 => "F6",
+                NamedKey::F7 => "F7",
+                NamedKey::F8 => "F8",
+                NamedKey::F9 => "F9",
+                NamedKey::F10 => "F10",
+                NamedKey::F11 => "F11",
+                NamedKey::F12 => "F12",
+                _ => return None,
+            };
+            n.to_owned()
+        }
+        _ => return None,
+    };
+    name.push_str(&key_name);
+    Some(name)
+}
+
+/// The command `key` with `mods` runs, if any: the first action in
+/// [`COMMAND_KEYS`] order whose override in `keys` (else its default)
+/// is the chord the key makes, so a user override always wins and a
+/// conflict between two has a deterministic winner.
+pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> {
+    let chord = chord_name(key, mods)?;
+    for command in COMMAND_KEYS {
+        if let Some(action) = action_name(&command.action) {
+            if keys.get(action) == Some(chord.as_str()) {
+                return Some(command.action.clone());
+            }
+        }
+    }
+    // An action with an override no longer has its default chord.
+    COMMAND_KEYS
+        .iter()
+        .find(|c| c.key == chord && action_name(&c.action).is_none_or(|a| keys.get(a).is_none()))
         .map(|c| c.action.clone())
+}
+
+/// The command `key` with `mods` runs with no overrides, if any.
+#[cfg(test)]
+pub fn command_key(key: &Key, mods: Mods) -> Option<MenuAction> {
+    resolve(key, mods, &KeyBindings::default())
+}
+
+/// Chord conflicts among the active bindings: each (winner, loser,
+/// chord) where two actions resolve to the same chord. The winner is
+/// the first of them in [`COMMAND_KEYS`] order, so it is deterministic.
+pub fn conflicts(keys: &KeyBindings) -> Vec<(&'static str, &'static str, String)> {
+    let resolved: Vec<(&'static str, String)> = COMMAND_KEYS
+        .iter()
+        .filter_map(|c| {
+            action_name(&c.action).map(|a| {
+                (
+                    a,
+                    keys.get(a)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| c.key.to_owned()),
+                )
+            })
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (i, (loser, chord)) in resolved.iter().enumerate() {
+        for (winner, other) in &resolved[..i] {
+            if other == chord {
+                out.push((*winner, *loser, chord.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// Whether `key` with `mods` opens the menu from the keyboard.
 pub fn is_menu_key(key: &Key, mods: Mods) -> bool {
     match key {
-        Key::Named(NamedKey::ContextMenu) => !mods.ctrl && !mods.other,
-        Key::Named(NamedKey::F10) => mods.shift && !mods.ctrl && !mods.other,
+        Key::Named(NamedKey::ContextMenu) => !mods.ctrl && !mods.other(),
+        Key::Named(NamedKey::F10) => mods.shift && !mods.ctrl && !mods.other(),
         _ => false,
     }
 }
@@ -219,11 +376,23 @@ mod tests {
     const NONE: Mods = Mods {
         ctrl: false,
         shift: false,
-        other: false,
+        alt: false,
+        meta: false,
     };
     const CTRL: Mods = Mods { ctrl: true, ..NONE };
     const SHIFT: Mods = Mods {
         shift: true,
+        ..NONE
+    };
+    const ALT: Mods = Mods { alt: true, ..NONE };
+    const CTRL_SHIFT: Mods = Mods {
+        ctrl: true,
+        shift: true,
+        ..NONE
+    };
+    const CTRL_ALT: Mods = Mods {
+        ctrl: true,
+        alt: true,
         ..NONE
     };
 
@@ -250,10 +419,7 @@ mod tests {
     #[test]
     fn modified_chords_are_not_text() {
         assert_eq!(command_for(&character("s"), Some("s"), CTRL), None);
-        let alt = Mods {
-            other: true,
-            ..NONE
-        };
+        let alt = ALT;
         assert_eq!(command_for(&character("s"), Some("s"), alt), None);
     }
 
@@ -294,11 +460,7 @@ mod tests {
             command_for(&left, None, CTRL),
             Some(EditCommand::Move(Motion::WordLeft))
         );
-        let both = Mods {
-            ctrl: true,
-            shift: true,
-            other: false,
-        };
+        let both = CTRL_SHIFT;
         assert_eq!(
             command_for(&Key::Named(NamedKey::End), None, both),
             Some(EditCommand::Select(Motion::End))
@@ -323,11 +485,7 @@ mod tests {
 
     #[test]
     fn ctrl_z_undoes_and_ctrl_y_or_ctrl_shift_z_redo() {
-        let ctrl_shift = Mods {
-            ctrl: true,
-            shift: true,
-            other: false,
-        };
+        let ctrl_shift = CTRL_SHIFT;
         let undo = Some(EditCommand::Undo);
         let redo = Some(EditCommand::Redo);
         assert_eq!(command_for(&character("z"), None, CTRL), undo);
@@ -337,10 +495,7 @@ mod tests {
             command_for(&character("z"), Some("z"), NONE),
             Some(EditCommand::Insert("z".into()))
         );
-        let alt = Mods {
-            other: true,
-            ..CTRL
-        };
+        let alt = CTRL_ALT;
         assert_eq!(command_for(&character("z"), None, alt), None);
     }
 
@@ -360,11 +515,7 @@ mod tests {
 
     #[test]
     fn command_keys_are_named_as_typed_and_found() {
-        let ctrl_shift = Mods {
-            ctrl: true,
-            shift: true,
-            other: false,
-        };
+        let ctrl_shift = CTRL_SHIFT;
         assert_eq!(chord_name(&character("n"), CTRL).as_deref(), Some("Ctrl+N"));
         assert_eq!(
             chord_name(&character("P"), ctrl_shift).as_deref(),
@@ -414,5 +565,118 @@ mod tests {
         }
         assert_eq!(key_for(&MenuAction::Copy), "Ctrl+C");
         assert_eq!(key_for(&MenuAction::Pin), "");
+    }
+
+    #[test]
+    fn chord_names_cover_alt_meta_and_function_keys_but_never_plain_text() {
+        assert_eq!(
+            chord_name(&character("s"), CTRL_ALT).as_deref(),
+            Some("Ctrl+Alt+S")
+        );
+        assert_eq!(
+            chord_name(&character("z"), Mods { meta: true, ..NONE }).as_deref(),
+            Some("Meta+Z")
+        );
+        assert_eq!(
+            chord_name(&Key::Named(NamedKey::F5), SHIFT).as_deref(),
+            Some("Shift+F5")
+        );
+        assert_eq!(
+            chord_name(&Key::Named(NamedKey::F1), NONE).as_deref(),
+            Some("F1")
+        );
+        assert_eq!(chord_name(&character("a"), NONE), None, "text");
+        assert_eq!(chord_name(&character("a"), SHIFT), None, "text");
+        assert_eq!(chord_name(&Key::Named(NamedKey::Enter), NONE), None);
+        assert_eq!(
+            chord_name(&Key::Named(NamedKey::Space), CTRL).as_deref(),
+            Some("Ctrl+Space")
+        );
+        // The names match the chords the core parses canonically.
+        for (key, mods, name) in [
+            (&character("n"), CTRL, "Ctrl+N"),
+            (&character("P"), CTRL_SHIFT, "Ctrl+Shift+P"),
+            (&Key::Named(NamedKey::F1), NONE, "F1"),
+            (&character("s"), CTRL_ALT, "Ctrl+Alt+S"),
+        ] {
+            assert_eq!(
+                notegraph_core::settings::Chord::canonical(name).as_deref(),
+                Some(name),
+                "{name} is canonical"
+            );
+            assert_eq!(chord_name(key, mods).as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn every_command_has_an_action_name_and_a_keys_setting() {
+        let settings = key_settings();
+        assert_eq!(settings.len(), COMMAND_KEYS.len());
+        for command in COMMAND_KEYS {
+            let name = action_name(&command.action).expect("named");
+            assert_eq!(default_key(name), Some(command.key));
+            assert_eq!(key_setting_name(name), format!("keys.{name}"));
+            assert_eq!(action_of_key_setting(&key_setting_name(name)), Some(name));
+        }
+        assert_eq!(action_name(&MenuAction::Pin), None);
+        assert_eq!(action_of_key_setting("keys.pin"), None, "not a command");
+        assert_eq!(action_of_key_setting("font_size"), None);
+    }
+
+    #[test]
+    fn resolve_prefers_an_override_over_the_default_and_defaults_work() {
+        let mut keys = KeyBindings::default();
+        // No overrides: the defaults resolve.
+        assert_eq!(
+            resolve(&character("n"), CTRL, &keys),
+            Some(MenuAction::NewNote)
+        );
+        assert_eq!(
+            resolve(&Key::Named(NamedKey::F1), NONE, &keys),
+            Some(MenuAction::Help)
+        );
+        // An override moves the command to its new chord, old and new.
+        assert!(keys.set("new_note", "ctrl+alt+n"));
+        assert_eq!(
+            resolve(&character("n"), CTRL_ALT, &keys),
+            Some(MenuAction::NewNote)
+        );
+        assert_eq!(resolve(&character("n"), CTRL, &keys), None, "moved away");
+        // A chord no action has resolves to nothing.
+        assert_eq!(resolve(&character("q"), CTRL, &keys), None);
+        // An override beats another action's default.
+        assert!(keys.set("help", "ctrl+n"));
+        assert_eq!(
+            resolve(&character("n"), CTRL, &keys),
+            Some(MenuAction::Help)
+        );
+        // Hints follow the overrides.
+        assert_eq!(key_for_keys(&MenuAction::NewNote, &keys), "Ctrl+Alt+N");
+        assert_eq!(key_for_keys(&MenuAction::Help, &keys), "Ctrl+N");
+        assert_eq!(key_for_keys(&MenuAction::Map, &keys), "Ctrl+M", "default");
+        assert_eq!(
+            key_for_keys(&MenuAction::Copy, &keys),
+            "Ctrl+C",
+            "editing key"
+        );
+    }
+
+    #[test]
+    fn conflicts_name_a_deterministic_winner_first_in_command_keys() {
+        let mut keys = KeyBindings::default();
+        assert!(conflicts(&keys).is_empty(), "the defaults do not clash");
+        // Two overrides on one chord: the earlier command wins.
+        assert!(keys.set("map", "ctrl+p"));
+        let clashes = conflicts(&keys);
+        assert_eq!(clashes.len(), 1);
+        assert_eq!(clashes[0], ("index", "map", "Ctrl+P".to_owned()));
+        // An override onto another action's default chord: the override
+        // wins, and help is first in COMMAND_KEYS order.
+        assert!(keys.set("help", "ctrl+n"));
+        let clashes = conflicts(&keys);
+        assert!(clashes.contains(&("help", "new_note", "Ctrl+N".to_owned())));
+        // A non-chord override is not a binding at all.
+        assert!(!keys.set("open", "banana"));
+        assert_eq!(keys.get("open"), None);
     }
 }

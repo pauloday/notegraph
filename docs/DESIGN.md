@@ -475,6 +475,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+, settings. Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
+  - Each command can be remapped with a `keys.<action>` setting (see
+    *Settings*), a chord such as `ctrl+alt+s` (canonical form
+    `Ctrl+Alt+S`). Resolution (`keymap::resolve`) is: a user override
+    first, else the `COMMAND_KEYS` default; the help page and the
+    menus' hints are made from the resolved keys, so they always match
+    what the keys do. An action with an override no longer answers to
+    its default chord. When two actions resolve to the same chord, the
+    first in `COMMAND_KEYS` order wins (deterministically) and the app
+    says so in the status line.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -619,6 +628,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     antialiased. The former `control` and `highlight` colors are gone;
     stored values for them are ignored. Colors are reused
     across roles where contrast allows; `dim` replaced the former `faint`.
+  - `keys.<action>` (a chord such as `Ctrl+N` or `F1`, one line per
+    command, after the colors): the key that runs the command anywhere,
+    overriding its default in `keymap::COMMAND_KEYS`. The value is drawn
+    as a link: clicking it starts a capture — the next chord pressed
+    becomes the value, Esc cancels, Backspace restores the default (an
+    override equal to the default is not stored). Invalid chords are
+    ignored. See **Command keys** above.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
 - **Markdown live preview** in every note editor (the main panel, the

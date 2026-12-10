@@ -1132,6 +1132,8 @@ pub struct Scene<'a> {
     /// Show the hint and help in the right panel while it has no
     /// sections; else it is left blank.
     pub panel_help: bool,
+    /// The active key chord overrides, for the help's key list.
+    pub keys: notegraph_core::settings::KeyBindings,
     /// How many sections the right panel shows in full; more are shown
     /// as titlebars only.
     pub max_visible_sections: usize,
@@ -2126,7 +2128,7 @@ impl Screen {
             (true, Some(right)) => {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
-                let rows = empty_panel_rows(columns, scene.panel_help).len();
+                let rows = empty_panel_rows(columns, scene.panel_help, &scene.keys).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2587,7 +2589,7 @@ impl Screen {
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            let rows = empty_panel_rows(max, scene.panel_help);
+            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys);
             for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
@@ -3203,16 +3205,20 @@ fn empty_panel_columns(panel: Rect, m: &Metrics) -> usize {
 /// What the right panel shows without sections, wrapped at `columns`:
 /// a hint, a blank row, then the help (with `help`) or the key for it,
 /// each row with whether it is a heading.
-fn empty_panel_rows(columns: usize, help: bool) -> Vec<(bool, String)> {
+fn empty_panel_rows(
+    columns: usize,
+    help: bool,
+    keys: &notegraph_core::settings::KeyBindings,
+) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
     let help = match help {
-        true => crate::help::wrapped(columns),
+        true => crate::help::wrapped(columns, keys),
         false => vec![(
             false,
             format!(
                 "{}: help",
-                crate::keymap::key_for(&crate::overlay::MenuAction::Help)
+                crate::keymap::key_for_keys(&crate::overlay::MenuAction::Help, keys)
             ),
         )],
     };
@@ -3321,6 +3327,7 @@ mod tests {
             // were written for.
             note_size: (56.0, 80.0),
             panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
             max_visible_sections: 3,
             section_stack: &[],
             current_file: "test.canvas",
@@ -7363,7 +7370,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
-        let rows = empty_panel_rows(columns, true);
+        let rows = empty_panel_rows(columns, true, &scene.keys);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -7373,11 +7380,12 @@ mod tests {
         assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
         // Hidden by the setting: the hint and the key for the help,
         // with nothing to scroll.
+        let keys = scene.keys.clone();
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let rows = empty_panel_rows(columns, false);
+        let rows = empty_panel_rows(columns, false, &keys);
         assert_eq!(rows.last().unwrap().1, "F1: help");
         assert_eq!(rows.len(), 4);
         let screen = Screen::default();

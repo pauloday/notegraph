@@ -1,10 +1,13 @@
 //! The help page: what the mouse and keys do, over the window until a
-//! click or a key closes it.
+//! click or a key closes it. The command keys are listed with their
+//! active chords (a `keys.<action>` override if there is one), so the
+//! page always says what the keys do.
 
+use notegraph_core::settings::KeyBindings;
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
-use crate::keymap::{COMMAND_KEYS, MENU_KEYS};
+use crate::keymap::{key_for_keys, COMMAND_KEYS, MENU_KEYS};
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
 
 /// Space around the text, in pixels before scaling.
@@ -75,15 +78,23 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The help page's text: lines not indented are headings.
-pub fn text() -> String {
+/// The help page's text: lines not indented are headings. The command
+/// keys are listed with their active chords, from `keys`.
+pub fn text(keys: &KeyBindings) -> String {
     let mut lines = vec!["Keys anywhere:".to_owned()];
     for command in COMMAND_KEYS {
-        lines.push(format!("  {}: {}.", command.key, command.does));
+        lines.push(format!(
+            "  {}: {}.",
+            key_for_keys(&command.action, keys),
+            command.does
+        ));
     }
     lines.push(format!(
         "  {MENU_KEYS}: the menu for the cursor's place or the selected note."
     ));
+    lines.push(
+        "  Remap any of them in Settings: click a keys.* line, press the new chord.".to_owned(),
+    );
     for (heading, items) in SECTIONS {
         lines.push((*heading).to_owned());
         lines.extend(items.iter().map(|item| format!("  {item}")));
@@ -93,10 +104,10 @@ pub fn text() -> String {
 
 /// The help text's rows wrapped at `columns`, each with whether it is a
 /// heading. A wrapped line's further rows hang under its text.
-pub fn wrapped(columns: usize) -> Vec<(bool, String)> {
+pub fn wrapped(columns: usize, keys: &KeyBindings) -> Vec<(bool, String)> {
     let columns = columns.max(8);
     let mut rows = Vec::new();
-    for line in text().lines() {
+    for line in text(keys).lines() {
         let heading = !line.starts_with(' ');
         if line.chars().count() <= columns {
             rows.push((heading, line.to_owned()));
@@ -123,24 +134,32 @@ pub fn wrapped(columns: usize) -> Vec<(bool, String)> {
     rows
 }
 
-/// The help page, scrolled `scroll` lines down.
+/// The help page, scrolled `scroll` lines down, listing the keys with
+/// their active chords.
 #[derive(Debug, Clone, Default)]
 pub struct Help {
     scroll: usize,
+    keys: KeyBindings,
 }
 
 impl Help {
+    /// The page with the active keybindings `keys`.
+    pub fn with_keys(mut self, keys: KeyBindings) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// The rows shown in a page as wide as the window allows.
-    fn rows(width: f32, m: &Metrics) -> Vec<(bool, String)> {
+    fn rows(&self, width: f32, m: &Metrics) -> Vec<(bool, String)> {
         let fit = ((width - 2.0 * m.px(PAD)) / m.advance()).max(1.0) as usize;
-        wrapped(fit.min(MAX_COLUMNS))
+        wrapped(fit.min(MAX_COLUMNS), &self.keys)
     }
 
     /// The page's box in a `width`×`height` window: centred, as large as
     /// the text or the window allows.
     pub fn frame(&self, width: f32, height: f32, m: &Metrics) -> Rect {
         let pad = m.px(PAD);
-        let rows = Self::rows(width, m);
+        let rows = self.rows(width, m);
         let columns = rows
             .iter()
             .map(|(_, r)| r.chars().count())
@@ -161,7 +180,7 @@ impl Help {
     pub fn scroll(&mut self, lines: isize, (width, height): (f32, f32), m: &Metrics) {
         let frame = self.frame(width, height, m);
         let shown = ((frame.h - 2.0 * m.px(PAD)) / m.line_height()).max(1.0) as usize;
-        let most = Self::rows(width, m).len().saturating_sub(shown);
+        let most = self.rows(width, m).len().saturating_sub(shown);
         self.scroll = self.scroll.saturating_add_signed(lines).min(most);
     }
 
@@ -186,7 +205,8 @@ impl Help {
             h: r.h - 2.0 * pad,
         };
         inner.clip(canvas);
-        for (i, (heading, line)) in Self::rows(width, m)
+        for (i, (heading, line)) in self
+            .rows(width, m)
             .into_iter()
             .skip(self.scroll)
             .enumerate()
@@ -213,9 +233,10 @@ mod tests {
     #[test]
     fn the_page_fits_its_text_or_the_window_and_scrolls_within_it() {
         let m = crate::view::test_metrics();
+        let keys = KeyBindings::default();
         let help = Help::default();
         let big = help.frame(2000.0, 2000.0, &m);
-        let rows = wrapped(MAX_COLUMNS).len() as f32;
+        let rows = wrapped(MAX_COLUMNS, &keys).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
         let small = help.frame(300.0, 200.0, &m);
@@ -224,7 +245,7 @@ mod tests {
         let mut help = Help::default();
         help.scroll(1000, (300.0, 200.0), &m);
         let shown = ((200.0 - 2.0 * m.px(PAD)) / m.line_height()) as usize;
-        let rows = Help::rows(300.0, &m).len();
+        let rows = help.rows(300.0, &m).len();
         assert_eq!(help.scroll, rows - shown, "stops at the end");
         help.scroll(-1000, (300.0, 200.0), &m);
         assert_eq!(help.scroll, 0);
@@ -232,12 +253,13 @@ mod tests {
 
     #[test]
     fn the_text_wraps_to_a_narrow_panel_keeping_its_headings() {
-        let rows = wrapped(30);
+        let keys = KeyBindings::default();
+        let rows = wrapped(30, &keys);
         assert!(
             rows.iter().all(|(_, r)| r.chars().count() <= 30),
             "{rows:?}"
         );
-        assert!(rows.len() > text().lines().count());
+        assert!(rows.len() > text(&keys).lines().count());
         assert_eq!(rows[0], (true, "Keys anywhere:".to_owned()));
         assert!(rows[1].1.starts_with("  F1"));
         let long = rows
@@ -245,7 +267,7 @@ mod tests {
             .position(|(_, r)| r.starts_with("  Ctrl+Shift+P"))
             .unwrap();
         assert!(rows[long + 1].1.starts_with("    "), "hangs under its text");
-        assert!(wrapped(MAX_COLUMNS)
+        assert!(wrapped(MAX_COLUMNS, &keys)
             .iter()
             .all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
         let words = |text: String| {
@@ -254,20 +276,28 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all: Vec<_> = rows.into_iter().flat_map(|(_, r)| words(r)).collect();
-        assert_eq!(all, words(text()), "no word lost");
-        assert_eq!(wrapped(400).len(), text().lines().count());
+        assert_eq!(all, words(text(&keys)), "no word lost");
+        assert_eq!(wrapped(400, &keys).len(), text(&keys).lines().count());
     }
 
     #[test]
     fn the_page_lists_every_command_key_and_the_menu_keys() {
-        let page = text();
+        let keys = KeyBindings::default();
+        let page = text(&keys);
         for command in COMMAND_KEYS {
             assert!(page.contains(&format!("{}: {}", command.key, command.does)));
         }
         assert!(page.contains(MENU_KEYS));
+        assert!(page.contains("keys.*"), "mentions remapping");
         for (_, key) in crate::keymap::EDIT_KEYS.iter().take(3) {
             let letter = key.trim_start_matches("Ctrl+");
             assert!(page.contains(letter), "{key}");
         }
+        // An override is what the page shows.
+        let mut keys = KeyBindings::default();
+        assert!(keys.set("help", "ctrl+h"));
+        let page = text(&keys);
+        assert!(page.contains("  Ctrl+H: this help."), "{page}");
+        assert!(!page.contains("  F1: this help."), "{page}");
     }
 }

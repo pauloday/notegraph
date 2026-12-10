@@ -40,7 +40,7 @@ impl App {
     /// Returns whether `event` was one of them.
     pub(super) fn panel_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
-        if !mods.ctrl || mods.other {
+        if !mods.ctrl || mods.other() {
             return false;
         }
         let Key::Character(c) = &event.logical_key else {
@@ -119,7 +119,7 @@ impl App {
             return false;
         }
         let mods = self.mods();
-        let actions = self.vim.key(vim_key(event, mods.ctrl, mods.other));
+        let actions = self.vim.key(vim_key(event, mods.ctrl, mods.other()));
         if actions == [Action::Pass] {
             return false;
         }
