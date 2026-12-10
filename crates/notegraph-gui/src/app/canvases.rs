@@ -618,6 +618,7 @@ impl App {
                 items.push(PickItem {
                     label: format!("{title} ({})", other.file),
                     value: format!("{}{LINKED}{}", other.id.as_str(), page.id().as_str()),
+                    group: "",
                 });
             }
         }

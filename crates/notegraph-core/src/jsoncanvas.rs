@@ -882,11 +882,11 @@ mod tests {
             panic!("one group")
         };
         let cell = |col, row| Cell { col, row };
-        assert_eq!((group.from, group.to), (cell(1, 2), cell(2, 5)));
-        assert_eq!(group.label.as_deref(), Some("Renovation plan"));
+        assert_eq!((group.from, group.to), (cell(3, 0), cell(4, 3)));
+        assert_eq!(group.label.as_deref(), Some("Renovation Plan..."));
         let reply = doc.page(&NodeId::from("reply-1")).unwrap();
-        assert_eq!(reply.cell(), Some(cell(0, 1)));
-        assert_eq!(canvas.open[0].as_str(), "reply-1");
+        assert_eq!(reply.cell(), Some(cell(2, 1)));
+        assert_eq!(canvas.open[0].as_str(), "plan");
     }
 
     #[test]

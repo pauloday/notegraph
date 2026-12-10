@@ -758,10 +758,72 @@ pub enum Wallpaper {
     Treadplate,
     /// Quadratic residues of the texel's coordinates.
     Residue,
+    /// Banded agate: wavy closed rings round a few centres.
+    Agate,
+    /// Cobblestones: rounded stones in dark mortar.
+    Cobbles,
+    /// Tartan plaid: crossing bands of the border color.
+    Tartan,
+    /// Meshing gears with teeth, hubs and axle holes.
+    Gears,
+    /// A retro-futurist grid floor under a striped sun.
+    Synthwave,
+    /// Fireflies: soft glowing specks drifting on a night ground.
+    Fireflies,
+    /// Two fine gratings a breath apart, beating into moire rosettes.
+    Moire,
+    /// Primes as dots on the Ulam spiral.
+    Ulam,
+    /// Aurora curtains in the info tint on a night sky.
+    Aurora,
+    /// Sparse info-colored dashes scattered on the surface.
+    Sprinkles,
+    /// Sonar rings in the info tint from scattered sources.
+    Signal,
+    /// Rising sparks in the important color on a night ground.
+    Embers,
+    /// Clusters of important-colored berries on the surface.
+    Berries,
+    /// Sparse important-colored poppy heads in a pale field.
+    Poppies,
+    /// A few neon signs glowing in the info and important tints.
+    Neon,
+    /// A warped sunset: info sky over an important glow band.
+    Sunset,
+    /// Holly sprigs: info leaves with important berries.
+    Holly,
+    /// A classic damask motif, mirrored each way.
+    Damask,
+    /// Scrolling vines with leaves and five-petal blossoms.
+    Briar,
+    /// Scattered ornate double-petalled blossoms with leaves.
+    Posy,
+    /// An ornate radial medallion per tile.
+    Mandala,
+    /// Fractal lightning bolts glowing in the info tint on a night sky.
+    Storm,
+    /// Fractal lightning branches as dark cracks in a pale surface.
+    Fulgurite,
+    /// Mosaic tiles in every one of the theme's base colors.
+    Mosaic,
+    /// Cut tree faces filling a Voronoi mosaic, rings round each pith.
+    Stump,
+    /// A perfect winding maze in every block, opened into its neighbours.
+    Maze,
+    /// Newton's method basins among scattered roots, fractal at their borders.
+    Newton,
+    /// Noise bent by noise bent by noise, drawn as contours.
+    Warp,
+    /// Lyapunov exponents of the logistic map, forced in turns.
+    Lyapunov,
+    /// A mosaic of vibrating-plate figures.
+    Chladni,
+    /// Bitwise arithmetic of the coordinates.
+    Bitfield,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 27] = [
+    pub const ALL: [Wallpaper; 58] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -789,9 +851,40 @@ impl Wallpaper {
         Wallpaper::Linen,
         Wallpaper::Treadplate,
         Wallpaper::Residue,
+        Wallpaper::Agate,
+        Wallpaper::Cobbles,
+        Wallpaper::Tartan,
+        Wallpaper::Gears,
+        Wallpaper::Synthwave,
+        Wallpaper::Fireflies,
+        Wallpaper::Moire,
+        Wallpaper::Ulam,
+        Wallpaper::Aurora,
+        Wallpaper::Sprinkles,
+        Wallpaper::Signal,
+        Wallpaper::Embers,
+        Wallpaper::Berries,
+        Wallpaper::Poppies,
+        Wallpaper::Neon,
+        Wallpaper::Sunset,
+        Wallpaper::Holly,
+        Wallpaper::Damask,
+        Wallpaper::Briar,
+        Wallpaper::Posy,
+        Wallpaper::Mandala,
+        Wallpaper::Storm,
+        Wallpaper::Fulgurite,
+        Wallpaper::Mosaic,
+        Wallpaper::Stump,
+        Wallpaper::Maze,
+        Wallpaper::Newton,
+        Wallpaper::Warp,
+        Wallpaper::Lyapunov,
+        Wallpaper::Chladni,
+        Wallpaper::Bitfield,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 27] = [
+    const TEXTURES: [&'static str; 58] = [
         "stipple",
         "weave",
         "bubbles",
@@ -819,7 +912,55 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "agate",
+        "cobbles",
+        "tartan",
+        "gears",
+        "synthwave",
+        "fireflies",
+        "moire",
+        "ulam",
+        "aurora",
+        "sprinkles",
+        "signal",
+        "embers",
+        "berries",
+        "poppies",
+        "neon",
+        "sunset",
+        "holly",
+        "damask",
+        "briar",
+        "posy",
+        "mandala",
+        "storm",
+        "fulgurite",
+        "mosaic",
+        "stump",
+        "maze",
+        "newton",
+        "warp",
+        "lyapunov",
+        "chladni",
+        "bitfield",
     ];
+    /// The textures' categories, in [`Wallpaper::ALL`] order.
+    const CATEGORIES: [&'static str; 58] = [
+        "pattern", "textile", "pattern", "pattern", "dark", "pattern", "pattern", "nature",
+        "nature", "machine", "city", "machine", "90s", "math", "math", "math", "dark", "pattern",
+        "textile", "city", "city", "nature", "nature", "nature", "textile", "machine", "math",
+        "nature", "city", "textile", "machine", "90s", "dark", "math", "math", "dark", "pattern",
+        "dark", "dark", "floral", "floral", "dark", "dark", "floral", "floral", "floral", "floral",
+        "floral", "dark", "pattern", "pattern", "nature", "pattern", "math", "math", "math",
+        "math", "math",
+    ];
+    /// The background picker's columns, in order: the textures'
+    /// categories, then [`Wallpaper::COLOR_CATEGORY`].
+    pub const CATEGORY_ORDER: [&'static str; 10] = [
+        "nature", "city", "textile", "machine", "90s", "floral", "pattern", "dark", "math", "color",
+    ];
+    /// The category of the plain colors.
+    pub const COLOR_CATEGORY: &'static str = "color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
@@ -851,10 +992,56 @@ impl Wallpaper {
         "linen",
         "treadplate",
         "residue",
+        "agate",
+        "cobbles",
+        "tartan",
+        "gears",
+        "synthwave",
+        "fireflies",
+        "moire",
+        "ulam",
+        "aurora",
+        "sprinkles",
+        "signal",
+        "embers",
+        "berries",
+        "poppies",
+        "neon",
+        "sunset",
+        "holly",
+        "damask",
+        "briar",
+        "posy",
+        "mandala",
+        "storm",
+        "fulgurite",
+        "mosaic",
+        "stump",
+        "maze",
+        "newton",
+        "warp",
+        "lyapunov",
+        "chladni",
+        "bitfield",
         "background",
         "surface",
         "text",
     ];
+
+    /// What kind of background this is, for the picker's columns: a
+    /// texture's category, or [`Wallpaper::COLOR_CATEGORY`].
+    pub fn category(self) -> &'static str {
+        match Self::ALL.iter().position(|w| *w == self) {
+            Some(i) => Self::CATEGORIES[i],
+            None => Self::COLOR_CATEGORY,
+        }
+    }
+
+    /// Every color a plain background can be named by: the color
+    /// settings, then the canvas colors.
+    pub fn color_names() -> impl Iterator<Item = &'static str> {
+        COLORS.iter().map(|key| key.name).chain(CANVAS_COLORS)
+    }
 
     pub fn name(self) -> String {
         match self {
@@ -1564,12 +1751,31 @@ mod tests {
     }
 
     #[test]
+    fn every_texture_has_a_picker_category_and_solids_are_colors() {
+        for (wallpaper, category) in Wallpaper::ALL.into_iter().zip(Wallpaper::CATEGORIES) {
+            assert_eq!(wallpaper.category(), category);
+            assert!(Wallpaper::CATEGORY_ORDER.contains(&category), "{category}");
+        }
+        assert_eq!(
+            Wallpaper::Solid(Fill::Named("text")).category(),
+            Wallpaper::COLOR_CATEGORY
+        );
+        assert_eq!(
+            Wallpaper::CATEGORY_ORDER.last(),
+            Some(&Wallpaper::COLOR_CATEGORY)
+        );
+        let colors: Vec<_> = Wallpaper::color_names().collect();
+        assert!(colors.contains(&"info"));
+        assert!(colors.contains(&"color_1"));
+    }
+
+    #[test]
     fn a_choice_setting_cycles_through_its_names_by_click() {
         let kind = kind_of(SETTINGS_BG).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("residue").as_deref(), Some("background"));
+        assert_eq!(kind.next("bitfield").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

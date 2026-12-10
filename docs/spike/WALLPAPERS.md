@@ -41,5 +41,66 @@ are laid on the surface.
 | turing | crazy-subtle, dark | reaction-diffusion mazes and spots |
 | residue | the unthinkable one | x²+y² mod a prime: number theory draws rosettes |
 
+Eight more, one per kind, on `vibe/wallpapers-8cb397`:
+
+| name | kind | idea |
+|---|---|---|
+| agate | nature, light | wavy closed bands round wandering centres |
+| cobbles | city, light | rounded stones in dark mortar, lit from above |
+| tartan | textile, light | crossing plaid bands with pale hairlines |
+| gears | machine, light | toothed gears meshed on a bare plate |
+| synthwave | 90s, dark | striped sun and perspective grid, fixed in the world |
+| fireflies | dark | warm glowing specks with wide halos in swarms |
+| moire | crazy-subtle, dark | two gratings a breath apart beating into rosettes |
+| ulam | the unthinkable one | primes lit on the Ulam spiral, a Fermat test per texel |
+
+Nine more whose only color is a quiet accent of `info` and/or `important`
+(a test keeps their accent share between 0.4% and 12% of texels):
+
+| name | accent | idea |
+|---|---|---|
+| aurora | info | swaying curtains of light on a night sky |
+| sprinkles | info | sparse one-texel dashes on the surface |
+| signal | info | sonar rings from scattered sources |
+| embers | important | sparks drifting up on a night ground |
+| berries | important | stems with clusters of berries |
+| poppies | important | sparse poppy heads in a pale field |
+| neon | both | the odd glowing shop sign |
+| sunset | both | a thin glow band under a faint sky |
+| holly | both | leaf sprigs with berries |
+
+Four intricate floral ornate ones:
+
+| name | kind | idea |
+|---|---|---|
+| damask | light | classic mirrored motif: eight-petal flower, ring, corner sprigs |
+| briar | light | scrolling sine vines with alternating leaves and blossoms |
+| posy | light | scattered double-petalled blossoms with leaf pairs |
+| mandala | dark | radial medallion per tile: petal rings, dots, heart |
+
+And lightning and color:
+
+| name | kind | idea |
+|---|---|---|
+| storm | dark, info | fractal midpoint-displacement bolts glowing on a night sky |
+| fulgurite | light | the same fractal bolts as dark cracks in a pale surface |
+| mosaic | light, every color | voronoi tiles in all eight base theme colors, in dark grout |
+
+`briar`'s leaves grew more varied: per-leaf size, angle and lean, a vein,
+tendril curls and buds along the stem.
+
+Ported from `spike/wallpapers` round 5 (without its light-ground variants
+and default-colors toggle):
+
+| name | kind | idea |
+|---|---|---|
+| stump | nature, light | Voronoi parcels filled with each tree's wobbling growth rings |
+| maze | pattern, dark | perfect mazes carved per block, opened into their neighbours |
+| newton | math, dark | Newton's-method basins, fractal lace at their borders |
+| warp | math, dark | triple-warped noise drawn as contours |
+| lyapunov | math, light | logistic-map Lyapunov exponents, chaos vs. calm spurs |
+| chladni | math, light | vibrating-plate nodal lines in a mosaic of plates |
+| bitfield | math, light | bitwise arithmetic of the coordinates |
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
