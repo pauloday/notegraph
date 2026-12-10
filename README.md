@@ -142,7 +142,9 @@ file, created if missing), by default
   typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
-  each command's key beside it.
+  each command's key beside it. Any of them can be remapped in Settings
+  with a `keys.*` line: click the key, press the new chord (Esc cancels,
+  Backspace restores the default).
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,

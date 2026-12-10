@@ -372,7 +372,7 @@ impl Chord {
         Some(chord)
     }
 
-    /// The chord's canonical text, as [`Display`] writes it.
+    /// The chord's canonical text, as its `Display` writes it.
     pub fn canonical(text: &str) -> Option<String> {
         Self::parse(text).map(|chord| chord.to_string())
     }
