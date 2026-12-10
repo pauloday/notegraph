@@ -783,7 +783,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     zoom*, 15%, the map is a *group overview*: groups become blocks,
     filled in their color with their name on the upper left edge of the
     block, outside it, and
-    only notes outside every group are shown, as in the overview. Every
+    every note is a solid box of its color, as in the canvas overview,
+    those in groups over their block (the selected one framed in dashes
+    as in the overview). Links are drawn, but not their labels. Every
     file goes through it, with groups or not.
     Groups are moved only in the canvas overview (below).
 
@@ -805,7 +807,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     one snap grid, and every slot's edges lie on its lines. Borders are
     drawn wherever two canvases' slots meet, so moving a note redraws
     them and a note or group dropped on one pushes it out. A border is
-    a band two frame widths thick each side of the line that inverts
+    a band one `border_width` thick each side of the line (two in all)
+    that inverts
     what is under it, so it shows on any background; it is drawn only
     between canvases with the same background (different backgrounds
     part them already), and where two borders meet no pixel is

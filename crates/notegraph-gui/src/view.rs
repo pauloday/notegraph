@@ -4527,7 +4527,72 @@ mod tests {
     }
 
     #[test]
-    fn the_group_overview_shows_groups_as_blocks_and_only_notes_outside_them() {
+    fn the_group_overview_draws_notes_as_solid_boxes_and_links_without_labels() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&child).unwrap().set_color(Some("2".into()));
+        let link = doc.links()[0].id;
+        doc.set_label(link, "because");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let draw = |zoom: f32, fonts: &mut Fonts| {
+            let mut view = GraphView::new(&scene);
+            view.zoom = zoom;
+            view.centre_on(&scene, &root);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, fonts, &scene, &Editing::default());
+            let note = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == child)
+                .unwrap();
+            let edges = view.edges(&scene, &view.nodes(&scene), None);
+            (pixels, note.rect, edges)
+        };
+        let (pixels, rect, edges) = draw(GROUP_OVERVIEW_ZOOM * 0.8, &mut fonts);
+        let inside = Rect {
+            x: rect.x + 4.0,
+            y: rect.y + 4.0,
+            w: rect.w - 8.0,
+            h: rect.h - 8.0,
+        };
+        let w = scene.width as usize;
+        let solid = (inside.y as usize..inside.bottom() as usize).all(|y| {
+            (inside.x as usize..inside.right() as usize)
+                .all(|x| pixels[y * w + x] == theme.canvas[1].0)
+        });
+        assert!(solid, "the note is a solid box of its color");
+        assert_eq!(edges.len(), 1, "the link is still drawn");
+        let middle = edges[0].at(0.5);
+        let around = Rect {
+            x: middle.0 - 3.0,
+            y: middle.1 - 3.0,
+            w: 6.0,
+            h: 6.0,
+        };
+        assert!(
+            !any_in(&pixels, scene.width, around, theme.background.0),
+            "no label box over the link's middle"
+        );
+        let (pixels, rect, _) = draw(OVERVIEW_ZOOM * 0.8, &mut fonts);
+        let inner = Rect {
+            x: rect.x + 8.0,
+            y: rect.y + 8.0,
+            w: rect.w - 16.0,
+            h: rect.h - 16.0,
+        };
+        assert!(
+            any_in(&pixels, scene.width, inner, theme.background.0),
+            "the overview keeps text boxes"
+        );
+    }
+
+    #[test]
+    fn the_group_overview_shows_groups_as_blocks_and_every_note_over_them() {
         use notegraph_core::grid::{self, Cell};
         use notegraph_core::jsoncanvas::COLUMN_GAP;
         let (mut doc, root, child) = linked_document(&["first"]);
@@ -4545,8 +4610,12 @@ mod tests {
         view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
         assert_eq!(view.stage(), Stage::GroupOverview);
         let nodes = view.nodes(&scene);
-        assert_eq!(nodes.len(), 1, "only the ungrouped note is drawn");
-        assert_eq!(nodes[0].page, alone);
+        assert_eq!(
+            nodes.len(),
+            3,
+            "every note, the grouped ones over their block"
+        );
+        assert!(nodes.iter().any(|n| n.page == alone));
         assert_eq!(view.groups(&scene).len(), 1);
         // Dropping the block where it is keeps its cells; one column
         // pitch to the right moves it one column.
@@ -5748,7 +5817,7 @@ mod tests {
                 );
                 let row = |y: usize, x: f32| pixels[y * w + x as usize];
                 let inverted = !ground & 0xff_ffff;
-                let t = (crate::graph::frame_width(&m) * 2.0).round();
+                let t = crate::view::border_width(&m).round();
                 let top = 2;
                 if same {
                     assert_eq!(row(top, border - 1.0), inverted, "an inverted band");

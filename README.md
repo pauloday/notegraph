@@ -61,8 +61,8 @@ file, created if missing), by default
   you drag (onto another, they swap; the
   file keeps the arrangement). Zoomed out past 15%, a group overview:
   each group is a block, filled in its color with its name on its upper
-  left edge; notes outside every group are shown as in the overview and
-  can be moved. Linked canvases sit round this file at every zoom, in a
+  left edge, every note a solid box of its color (as in the canvas
+  overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a
   grid of canvases, each with its own background, one grid space past
   its notes (the edge moves as they do); canvases with the same
   background are parted by an inverted border. In the overviews, drag a

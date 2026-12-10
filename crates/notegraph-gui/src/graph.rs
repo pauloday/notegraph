@@ -81,8 +81,8 @@ const MIN_VISIBLE_PX: f32 = 60.0;
 pub const OVERVIEW_ZOOM: f32 = 0.5;
 
 /// The zoom below which the map is the group overview: groups become
-/// blocks, dragged to be rearranged, and only notes outside every group
-/// are shown, as in the overview.
+/// blocks, and notes solid boxes of their colors over them, with their
+/// links but not the links' labels.
 pub const GROUP_OVERVIEW_ZOOM: f32 = 0.15;
 
 /// The zoom below which the map is the canvas overview: every canvas
@@ -126,9 +126,8 @@ pub enum Stage {
     /// Titles alone, as large as fit, in notes all alike, on the grid
     /// notes are moved on.
     Overview,
-    /// Groups as blocks with their name in the middle, dragged to be
-    /// rearranged; only notes outside every group shown, as in the
-    /// overview.
+    /// Groups as blocks with their name on their upper left edge, notes
+    /// as solid boxes of their colors, and links without labels.
     GroupOverview,
     /// The canvas overview: every canvas, notes and groups as solid boxes
     /// and groups' names, smaller; notes, groups and whole canvases are
@@ -1139,8 +1138,8 @@ impl GraphView {
     }
 
     /// The borders between canvases with the same background (where the
-    /// backgrounds differ, they part the canvases already): a band two
-    /// frame widths thick each side of the line, inverting what is under
+    /// backgrounds differ, they part the canvases already): a band one
+    /// border width thick each side of the line, inverting what is under
     /// it, so it shows on any background. Where two borders meet, their
     /// bands are trimmed so no pixel is inverted twice.
     fn draw_canvas_borders(&self, canvas: &mut Canvas, scene: &Scene, map: &CanvasMap) {
@@ -1539,19 +1538,10 @@ impl GraphView {
                 (id, rect)
             })
             .collect();
-        // In the group overview, notes inside a group are not drawn:
-        // their group's block stands for them.
-        let grouped = |page: &NodeId| {
-            stage == Stage::GroupOverview
-                && grid::cells(scene.document)
-                    .get(page)
-                    .is_some_and(|cell| scene.document.groups().iter().any(|g| g.contains(*cell)))
-        };
         let nodes = scene
             .document
             .pages()
             .iter()
-            .filter(|page| !grouped(page.id()))
             .filter_map(|page| {
                 let place = places.get(page.id())?;
                 let text = texts.remove(page.id())?;
@@ -2346,6 +2336,16 @@ impl GraphView {
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
             rect.fill(canvas, frame);
+            if group_overview {
+                // A solid box of its color, as in the canvas overview;
+                // selected, its frame dashed as in the overview.
+                if edited {
+                    let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                    let off = colored.map_or(theme.info.0, |c| c.0);
+                    canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+                }
+                continue;
+            }
             let inner = Rect {
                 x: rect.x + bw,
                 y: rect.y + bw,
@@ -2402,8 +2402,10 @@ impl GraphView {
         if let Some(span) = grouped {
             self.outline_cells(canvas, scene, &nodes, span);
         }
+        // The group overview draws links but not their labels.
         let labelled = edges
             .iter()
+            .filter(|_| !group_overview)
             .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
         for edge in labelled {
             let label = label_box(edge, &nodes, &tm);
@@ -2716,10 +2718,10 @@ fn canvas_scene<'a>(
     }
 }
 
-/// How thick each canvas's side of a border between canvases is: two
-/// frame widths.
+/// How thick each canvas's side of a border between canvases is: one
+/// border width, so a border is two.
 fn canvas_border(m: &Metrics) -> f32 {
-    (frame_width(m) * 2.0).round().max(1.0)
+    border_width(m).round().max(1.0)
 }
 
 /// The color of the frame round `shown`'s name: `info` for the open
