@@ -281,6 +281,44 @@
       "toSide": "left"
     },
     {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p2-9a7595c6a4847a14-p1",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p3-9a7595c6a4847a14-p2",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p4-9a7595c6a4847a14-p3",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p0-b9668582336d433e-p0",
+      "label": "then",
+      "toNode": "b9668582336d433e",
+      "toSide": "left"
+    },
+    {
       "fromNode": "f7a9c1e3b5d7f9a1",
       "fromParagraph": 0,
       "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
@@ -301,39 +339,9 @@
       "toNode": "c9e1a3b5d7f9c1e3"
     },
     {
-      "id": "b9668582336d433e-p2-9a7595c6a4847a14-p1",
+      "id": "b9668582336d433e-p0-f8846fa951e39955-p0",
       "fromNode": "b9668582336d433e",
-      "toNode": "9a7595c6a4847a14",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 1,
-      "toParagraph": 0,
-      "label": "done"
-    },
-    {
-      "id": "b9668582336d433e-p3-9a7595c6a4847a14-p2",
-      "fromNode": "b9668582336d433e",
-      "toNode": "9a7595c6a4847a14",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 2,
-      "toParagraph": 1,
-      "label": "done"
-    },
-    {
-      "id": "b9668582336d433e-p4-9a7595c6a4847a14-p3",
-      "fromNode": "b9668582336d433e",
-      "toNode": "9a7595c6a4847a14",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 3,
-      "toParagraph": 2,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p0-b9668582336d433e-p0",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "b9668582336d433e",
+      "toNode": "f8846fa951e39955",
       "fromSide": "right",
       "toSide": "left",
       "label": "then"
@@ -465,41 +473,49 @@
       "title": "minor fixes",
       "type": "text",
       "width": 400,
-      "x": 3840,
-      "y": 1188
+      "x": 3200,
+      "y": 3564
     },
     {
-      "id": "b9668582336d433e",
-      "type": "text",
-      "title": "Reply 21: minor fixes done",
-      "text": "All three are done and committed; fmt, clippy, the 466 tests and the docs build pass.\nBorders are now two frame widths each side of the line instead of three, and drawn only between canvases with the same background.\nA border inverts whatever is under it; where two meet, the bands are trimmed so nothing is inverted twice.\nCanvas names against the borders now show only in the canvas overview.",
       "color": "3",
-      "x": 4480,
-      "y": 1188,
+      "height": 324,
+      "id": "b9668582336d433e",
+      "text": "All three are done and committed; fmt, clippy, the 466 tests and the docs build pass.\nBorders are now two frame widths each side of the line instead of three, and drawn only between canvases with the same background.\nA border inverts whatever is under it; where two meet, the bands are trimmed so nothing is inverted twice.\nCanvas names against the borders now show only in the canvas overview.",
+      "title": "Reply 21: minor fixes done",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 2376
+    },
+    {
+      "id": "f8846fa951e39955",
+      "type": "text",
+      "title": "Reply 22: group overview boxes, thinner borders",
+      "text": "Done as asked in chat; fmt, clippy, the 467 tests and the docs build pass.\nThe group overview draws every note as a solid box of its color, as the canvas overview does, the grouped ones over their block.\nLinks still show there, but not their labels.\nEach side of a border between canvases is now one border width, so a whole border is two.",
+      "color": "3",
+      "x": 3840,
+      "y": 2376,
       "width": 400
     }
   ],
   "notegraph": {
-    "edited": [ "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5"],
+    "edited": [ "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0"],
     "grid": {
       "height": 1188,
       "width": 640
     },
-    "open": [ "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179", "f9b1d3a5c7e9f1b3", "7eb81c3cddfc65b0"],
+    "open": [ "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179", "f9b1d3a5c7e9f1b3"],
     "state": {
       "cursor": [
-        10,
-        35
+        1,
+        40
       ],
       "map": {
-        "x": 735.8,
-        "y": -2192.6,
-        "zoom": 0.05
+        "x": 3017.7,
+        "y": 449.5,
+        "zoom": 0.2472
       },
       "view": "map"
     }
-  },
-  "settings": {
-    "settings_bg": "granite"
   }
 }
