@@ -45,6 +45,15 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Fireflies => fireflies,
         Wallpaper::Moire => moire,
         Wallpaper::Ulam => ulam,
+        Wallpaper::Aurora => aurora,
+        Wallpaper::Sprinkles => sprinkles,
+        Wallpaper::Signal => signal,
+        Wallpaper::Embers => embers,
+        Wallpaper::Berries => berries,
+        Wallpaper::Poppies => poppies,
+        Wallpaper::Neon => neon,
+        Wallpaper::Sunset => sunset,
+        Wallpaper::Holly => holly,
         _ => return None,
     })
 }
@@ -1270,6 +1279,319 @@ fn ulam(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+// ------------------------------- quiet accents of the info and important colors
+
+/// Aurora (dark, info): curtains of light in the sky, a few wide bands
+/// swaying with height, brightest along their cores, in steps of the
+/// info tint over the ink ground.
+fn aurora(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let mut glow = 0.0f32;
+    for b in 0..3i64 {
+        let xb = 50.0
+            + b as f32 * 130.0
+            + 34.0 * value_noise(b as f32 * 7.7, fy / 240.0, 161)
+            + 8.0 * value_noise(b as f32 * 3.1, fy / 60.0, 162);
+        let w = 24.0 + 12.0 * value_noise(b as f32 * 5.3, fy / 90.0, 163);
+        let d = (fx - xb) / w;
+        let strength = 0.4 + 0.6 * value_noise(fx / 34.0, fy / 210.0, 164);
+        glow = glow.max((-d * d).exp() * strength);
+    }
+    if glow > 0.66 {
+        t.ink_info2
+    } else if glow > 0.42 {
+        pick(x, y, (glow - 0.42) / 0.24, &[t.ink, t.ink_info])
+    } else if unit(hash(x ^ 0xa001, y)) < 0.008 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Sprinkles (light, info): a sparse scatter of one- and two-texel dashes
+/// in the info color on the surface, over faint speckle.
+fn sprinkles(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 8;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0x5eed, cy);
+    if unit(h) < 0.16 {
+        let along_x = (h >> 8) & 1 == 0;
+        let ox = unit(h >> 16) * CELL as f32;
+        let oy = unit(h >> 24) * CELL as f32;
+        let dx = x as f32 + 0.5 - (cx * CELL) as f32 - ox;
+        let dy = y as f32 + 0.5 - (cy * CELL) as f32 - oy;
+        let (across, along) = if along_x { (dy, dx) } else { (dx, dy) };
+        if across.abs() < 0.8 && along.abs() < 1.6 {
+            return t.info;
+        }
+    }
+    if unit(hash(x ^ 0x5e5e, y)) < 0.04 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Signal (dark, info): sonar rings in the info tint spreading from
+/// scattered sources, fading with distance.
+fn signal(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 90.0;
+    const REACH: f32 = 55.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut v = 0.0f32;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x5161, j);
+            if unit(h) > 0.2 {
+                continue;
+            }
+            let c = (
+                (i as f32 + unit(h >> 16)) * CELL,
+                (j as f32 + unit(h >> 24)) * CELL,
+            );
+            let d = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+            if d >= REACH {
+                continue;
+            }
+            let fade = 1.0 - d / REACH;
+            v = v.max(fade * cos_turns(d / 7.0));
+        }
+    }
+    if v > 0.75 {
+        t.ink_info2
+    } else if v > 0.4 {
+        pick(x, y, (v - 0.4) / 0.35, &[t.ink, t.ink_info])
+    } else if v > 0.15 || unit(hash(x ^ 0x5162, y)) < 0.02 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Embers (dark, important): sparks drifting sideways as they rise, each
+/// an important-colored core in a warm halo over the ink ground.
+fn embers(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 24.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut glow = 0.0f32;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xe205, j);
+            if unit(h) > 0.24 {
+                continue;
+            }
+            let rise = value_noise(i as f32 * 2.3, j as f32 * 2.3 + y as f32 / 40.0, 171);
+            let c = (
+                (i as f32 + 0.5) * CELL + (rise - 0.5) * 14.0,
+                (j as f32 + 0.5) * CELL + (unit(h >> 16) - 0.5) * 8.0,
+            );
+            let d2 = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+            glow = glow.max((-d2 / 16.0).exp());
+        }
+    }
+    if glow > 0.55 {
+        t.important
+    } else if glow > 0.28 {
+        t.ink_imp
+    } else if glow > 0.1 {
+        pick(x, y, (glow - 0.1) / 0.18, &[t.ink, t.ink1])
+    } else {
+        t.ink
+    }
+}
+
+/// Berries (light, important): a stem with a cluster of three
+/// important-colored berries in some cells, over speckled surface.
+fn berries(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 30;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0xbe77, cy);
+    if unit(h) > 0.45 {
+        return if unit(hash(x ^ 0xbe01, y)) < 0.03 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * CELL as f32 + (unit(h >> 8) - 0.5) * 8.0,
+        (cy as f32 + 0.5) * CELL as f32 + (unit(h >> 16) - 0.5) * 8.0,
+    );
+    // The stem above the cluster.
+    if (x as f32 - c.0).abs() < 0.7 && (y as f32 - c.1).abs() < 7.0 && y < c.1 as i64 {
+        return t.dark;
+    }
+    for k in 0..3u64 {
+        let bx = c.0 + (unit(h >> (24 + k * 6)) - 0.5) * 7.0;
+        let by = c.1 + (unit(h >> (30 + k * 6)) - 0.5) * 5.0;
+        let d = ((x as f32 + 0.5 - bx).powi(2) + (y as f32 + 0.5 - by).powi(2)).sqrt();
+        if (d - 2.1).abs() < 0.8 {
+            return t.dark;
+        }
+        if d < 2.1 {
+            return t.important;
+        }
+    }
+    if unit(hash(x ^ 0xbe02, y)) < 0.03 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Poppies (light, important): a sparse poppy head — an important-colored
+/// disc round a dark centre, on a short stem — in a pale field.
+fn poppies(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 46;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0x9099, cy);
+    if unit(h) > 0.16 {
+        return if unit(hash(x ^ 0x9001, y)) < 0.03 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * CELL as f32 + (unit(h >> 8) - 0.5) * 20.0,
+        (cy as f32 + 0.5) * CELL as f32 + (unit(h >> 16) - 0.5) * 14.0,
+    );
+    let r = 4.0 + 2.5 * unit(h >> 24);
+    let d = ((x as f32 + 0.5 - c.0).powi(2) + (y as f32 + 0.5 - c.1).powi(2)).sqrt();
+    if d < r {
+        return if d < 1.1 { t.dark } else { t.important };
+    }
+    if (d - r).abs() < 0.7 {
+        return t.dark;
+    }
+    // The stem.
+    if (x as f32 - c.0).abs() < 0.7 && y > c.1 as i64 && (y as f32 - c.1) < 9.0 {
+        return t.mid;
+    }
+    if unit(hash(x ^ 0x9002, y)) < 0.03 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Neon (dark, info and important): the odd shop sign, a short glowing
+/// segment in one tint or the other, with a halo, on the ink ground.
+fn neon(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 100;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    for j in cy - 1..=cy + 1 {
+        for i in cx - 1..=cx + 1 {
+            let h = hash(i ^ 0x1e01, j);
+            if unit(h) > 0.18 {
+                continue;
+            }
+            let c = (
+                (i as f32 + unit(h >> 8)) * CELL as f32,
+                (j as f32 + unit(h >> 16)) * CELL as f32,
+            );
+            let angle = unit(h >> 24) * PI;
+            let len = 20.0 + 26.0 * unit(h >> 32);
+            let (ca, sa) = (angle.cos(), angle.sin());
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let along = dx * ca + dy * sa;
+            let across = -dx * sa + dy * ca;
+            if along < -len || along > len || across.abs() > 4.0 {
+                continue;
+            }
+            let (core, halo) = if (h >> 40) & 1 == 0 {
+                (t.ink_info2, t.ink_info)
+            } else {
+                (t.ink_imp, t.ink_imp)
+            };
+            if across.abs() < 1.1 {
+                return core;
+            }
+            if across.abs() < 2.6 {
+                return halo;
+            }
+            if unit(hash(x ^ 0x1e02, y)) < 0.3 {
+                return t.ink1;
+            }
+        }
+    }
+    if unit(hash(x ^ 0x1e03, y)) < 0.04 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Sunset (dark, info and important): a slow warped gradient — the info
+/// sky above a band of important-colored glow — over the ink ground.
+fn sunset(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let v = fbm(fx / 200.0, fy / 280.0, 181, 3);
+    // A thin band of important glow, and the info sky above it; the
+    // field's middle is dense, so the bands sit in its tails.
+    if v > 0.664 {
+        t.ink_info2
+    } else if v > 0.656 {
+        t.ink_info
+    } else if v > 0.648 {
+        t.ink_imp
+    } else if v > 0.64 {
+        pick(x, y, (v - 0.64) / 0.008, &[t.ink, t.ink_imp])
+    } else {
+        t.ink
+    }
+}
+
+/// Holly (light, info and important): a sprig of two info-colored leaves
+/// with a cluster of important berries in some cells, on speckled surface.
+fn holly(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 36;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0x7011, cy);
+    if unit(h) > 0.26 {
+        return if unit(hash(x ^ 0x7001, y)) < 0.03 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * CELL as f32 + (unit(h >> 8) - 0.5) * 10.0,
+        (cy as f32 + 0.5) * CELL as f32 + (unit(h >> 16) - 0.5) * 10.0,
+    );
+    // Two leaves, angled apart.
+    for k in 0..2u64 {
+        let a = if k == 0 { 0.7 } else { -0.7 } + (unit(h >> (24 + k * 8)) - 0.5) * 0.4;
+        let (ca, sa) = (a.cos(), a.sin());
+        let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
+        let (u, v) = (dx * ca + dy * sa, -dx * sa + dy * ca);
+        let shape = (u / 6.0).powi(2) + (v / 2.2).powi(2);
+        if shape < 1.0 {
+            return if shape > 0.55 { t.info } else { t.dark };
+        }
+    }
+    // Three berries below.
+    for k in 0..3u64 {
+        let bx = c.0 + (unit(h >> (40 + k * 5)) - 0.5) * 6.0;
+        let by = c.1 + 3.0 + (unit(h >> (44 + k * 5)) - 0.5) * 4.0;
+        let d = ((x as f32 + 0.5 - bx).powi(2) + (y as f32 + 0.5 - by).powi(2)).sqrt();
+        if d < 1.6 {
+            return t.important;
+        }
+        if (d - 1.6).abs() < 0.6 {
+            return t.dark;
+        }
+    }
+    if unit(hash(x ^ 0x7002, y)) < 0.03 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -1305,12 +1627,51 @@ mod tests {
     }
 
     #[test]
-    fn twenty_eight_new_textures() {
+    fn thirty_seven_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 28);
+        assert_eq!(count, 37);
+    }
+
+    /// The accent wallpapers keep their info and important colors subtle:
+    /// present enough to read as colored, never enough to distract.
+    #[test]
+    fn accent_wallpapers_keep_info_and_important_subtle() {
+        let accents = [
+            TONES.info,
+            TONES.important,
+            TONES.ink_info,
+            TONES.ink_info2,
+            TONES.ink_imp,
+        ];
+        for name in [
+            "aurora",
+            "sprinkles",
+            "signal",
+            "embers",
+            "berries",
+            "poppies",
+            "neon",
+            "sunset",
+            "holly",
+        ] {
+            let wallpaper = Wallpaper::parse(name).unwrap();
+            let shade = shade(wallpaper).unwrap();
+            let size = 240;
+            let mut count = 0usize;
+            for y in -size / 2..size / 2 {
+                for x in -size / 2..size / 2 {
+                    if accents.contains(&shade(x, y, &TONES)) {
+                        count += 1;
+                    }
+                }
+            }
+            let share = count as f32 / (size * size) as f32;
+            assert!(share > 0.004, "{name}: accent share {share}, invisible");
+            assert!(share < 0.12, "{name}: accent share {share}, distracting");
+        }
     }
 
     #[test]

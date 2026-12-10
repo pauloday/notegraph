@@ -774,10 +774,28 @@ pub enum Wallpaper {
     Moire,
     /// Primes as dots on the Ulam spiral.
     Ulam,
+    /// Aurora curtains in the info tint on a night sky.
+    Aurora,
+    /// Sparse info-colored dashes scattered on the surface.
+    Sprinkles,
+    /// Sonar rings in the info tint from scattered sources.
+    Signal,
+    /// Rising sparks in the important color on a night ground.
+    Embers,
+    /// Clusters of important-colored berries on the surface.
+    Berries,
+    /// Sparse important-colored poppy heads in a pale field.
+    Poppies,
+    /// A few neon signs glowing in the info and important tints.
+    Neon,
+    /// A warped sunset: info sky over an important glow band.
+    Sunset,
+    /// Holly sprigs: info leaves with important berries.
+    Holly,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 35] = [
+    pub const ALL: [Wallpaper; 44] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -813,9 +831,18 @@ impl Wallpaper {
         Wallpaper::Fireflies,
         Wallpaper::Moire,
         Wallpaper::Ulam,
+        Wallpaper::Aurora,
+        Wallpaper::Sprinkles,
+        Wallpaper::Signal,
+        Wallpaper::Embers,
+        Wallpaper::Berries,
+        Wallpaper::Poppies,
+        Wallpaper::Neon,
+        Wallpaper::Sunset,
+        Wallpaper::Holly,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 35] = [
+    const TEXTURES: [&'static str; 44] = [
         "stipple",
         "weave",
         "bubbles",
@@ -851,6 +878,15 @@ impl Wallpaper {
         "fireflies",
         "moire",
         "ulam",
+        "aurora",
+        "sprinkles",
+        "signal",
+        "embers",
+        "berries",
+        "poppies",
+        "neon",
+        "sunset",
+        "holly",
     ];
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
@@ -891,6 +927,15 @@ impl Wallpaper {
         "fireflies",
         "moire",
         "ulam",
+        "aurora",
+        "sprinkles",
+        "signal",
+        "embers",
+        "berries",
+        "poppies",
+        "neon",
+        "sunset",
+        "holly",
         "background",
         "surface",
         "text",
@@ -1609,7 +1654,7 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("ulam").as_deref(), Some("background"));
+        assert_eq!(kind.next("holly").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

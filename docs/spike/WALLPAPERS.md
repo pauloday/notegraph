@@ -54,5 +54,20 @@ Eight more, one per kind, on `vibe/wallpapers-8cb397`:
 | moire | crazy-subtle, dark | two gratings a breath apart beating into rosettes |
 | ulam | the unthinkable one | primes lit on the Ulam spiral, a Fermat test per texel |
 
+Nine more whose only color is a quiet accent of `info` and/or `important`
+(a test keeps their accent share between 0.4% and 12% of texels):
+
+| name | accent | idea |
+|---|---|---|
+| aurora | info | swaying curtains of light on a night sky |
+| sprinkles | info | sparse one-texel dashes on the surface |
+| signal | info | sonar rings from scattered sources |
+| embers | important | sparks drifting up on a night ground |
+| berries | important | stems with clusters of berries |
+| poppies | important | sparse poppy heads in a pale field |
+| neon | both | the odd glowing shop sign |
+| sunset | both | a thin glow band under a faint sky |
+| holly | both | leaf sprigs with berries |
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
