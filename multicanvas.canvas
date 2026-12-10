@@ -327,6 +327,23 @@
       "toSide": "left"
     },
     {
+      "fromNode": "f8846fa951e39955",
+      "fromSide": "right",
+      "id": "f8846fa951e39955-p0-e7d2b9fbaf7876fe-p0",
+      "label": "then",
+      "toNode": "e7d2b9fbaf7876fe",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e7d2b9fbaf7876fe",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "e7d2b9fbaf7876fe-p6-acfdbe6cef899d49-p0",
+      "label": "test",
+      "toNode": "acfdbe6cef899d49",
+      "toSide": "left"
+    },
+    {
       "fromNode": "f7a9c1e3b5d7f9a1",
       "fromParagraph": 0,
       "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
@@ -347,9 +364,58 @@
       "toNode": "c9e1a3b5d7f9c1e3"
     },
     {
-      "id": "f8846fa951e39955-p0-e7d2b9fbaf7876fe-p0",
-      "fromNode": "f8846fa951e39955",
+      "id": "baece9fc1308c357-p2-acfdbe6cef899d49-p2",
+      "fromNode": "baece9fc1308c357",
+      "toNode": "acfdbe6cef899d49",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 1,
+      "toParagraph": 1,
+      "label": "done"
+    },
+    {
+      "id": "baece9fc1308c357-p3-e7d2b9fbaf7876fe-p6",
+      "fromNode": "baece9fc1308c357",
       "toNode": "e7d2b9fbaf7876fe",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 2,
+      "toParagraph": 5,
+      "label": "done"
+    },
+    {
+      "id": "baece9fc1308c357-p5-acfdbe6cef899d49-p3",
+      "fromNode": "baece9fc1308c357",
+      "toNode": "acfdbe6cef899d49",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 4,
+      "toParagraph": 2,
+      "label": "done"
+    },
+    {
+      "id": "baece9fc1308c357-p6-acfdbe6cef899d49-p4",
+      "fromNode": "baece9fc1308c357",
+      "toNode": "acfdbe6cef899d49",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 5,
+      "toParagraph": 3,
+      "label": "done"
+    },
+    {
+      "id": "baece9fc1308c357-p7-0a5e20fa73384ce8-p0",
+      "fromNode": "baece9fc1308c357",
+      "toNode": "0a5e20fa73384ce8",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 6,
+      "label": "questions"
+    },
+    {
+      "id": "e7d2b9fbaf7876fe-p0-baece9fc1308c357-p0",
+      "fromNode": "e7d2b9fbaf7876fe",
+      "toNode": "baece9fc1308c357",
       "fromSide": "right",
       "toSide": "left",
       "label": "then"
@@ -507,23 +573,54 @@
       "y": 2376
     },
     {
-      "id": "e7d2b9fbaf7876fe",
-      "type": "text",
-      "title": "Reply 23: sweep",
-      "text": "Swept the multicanvas work; fmt, clippy, the 468 tests and the docs build pass, three runs in a row.\nLog and file notes now stay in their own file, since their input files belong to it; a refused move says why, and a move says where the note went.\nA linked file is read again before a move saves it, so edits made to it elsewhere are kept.\nPanning no longer lays out the linked canvases while this file's notes are in view, and a file with no linked canvas does no extra layout.\nThe code moved into graph/canvases.rs and app/canvases.rs, dead group-overview code went, and a test that failed at random was fixed.\nStill open: links between canvases are not drawn, linked notes cannot be typed into, linked files are only re-read on a move or reopen, and a move between files cannot be undone.\nNot checked live (no sway, grim or wtype here), and nothing is pushed: the branch still differs from origin by one remote commit whose fix is already here.",
       "color": "3",
+      "height": 684,
+      "id": "e7d2b9fbaf7876fe",
+      "text": "Swept the multicanvas work; fmt, clippy, the 468 tests and the docs build pass, three runs in a row.\nLog and file notes now stay in their own file, since their input files belong to it; a refused move says why, and a move says where the note went.\nA linked file is read again before a move saves it, so edits made to it elsewhere are kept.\nPanning no longer lays out the linked canvases while this file's notes are in view, and a file with no linked canvas does no extra layout.\nThe code moved into graph/canvases.rs and app/canvases.rs, dead group-overview code went, and a test that failed at random was fixed.\nStill open: links between canvases are not drawn, linked notes cannot be typed into, linked files are only re-read on a move or reopen, and a move between files cannot be undone.\nNot checked live (no sway, grim or wtype here), and nothing is pushed: the branch still differs from origin by one remote commit whose fix is already here.",
+      "title": "Reply 23: sweep",
+      "type": "text",
+      "width": 400,
       "x": 4480,
+      "y": 2376
+    },
+    {
+      "height": 444,
+      "id": "acfdbe6cef899d49",
+      "text": "implement what you can of these features plus the two below and get back to me with info about the rest.\nEverything should work between canvases, they should be indistinguqishable in terms of the index, undo, etc. as much as possible without cross contaminating data between files. I will probably need to make decisions here, get what you can (editing etc) done before asking.\nfinish adding the link rendering between files.\nlabels for edges are always drawn on screen if possible without overlapping other labels or notes.",
+      "title": "final features",
+      "type": "text",
+      "width": 400,
+      "x": 6400,
+      "y": 1188
+    },
+    {
+      "id": "baece9fc1308c357",
+      "type": "text",
+      "title": "Reply 24: final features, part one",
+      "text": "Built what I could without your decisions; it is committed, and fmt, clippy, the 471 tests and the docs build pass.\nLinked canvases' notes can now be typed into on the map at full size like this file's: click, select, vim, undo, the cursor kept in sight, the wheel scrolling a tall note; edits save to their own file with autosave.\nLinked files are watched like this one: a file changed elsewhere is read again, unless you edited it here since; then the status box warns and your edits win on the next save.\nThe map's Index lists linked canvases' notes after this file's, each with its file's name, and centres the one you pick.\nLinks between files are drawn on the map like other links, labels included; not in the canvas overview, and without labels in the group overview.\nA label whose usual place is off screen or on another label now slides along its link to the first spot in the window clear of notes and labels.\nThe rest needs your decisions, listed one per paragraph.",
+      "color": "3",
+      "x": 7040,
+      "y": 1188,
+      "width": 400
+    },
+    {
+      "id": "0a5e20fa73384ce8",
+      "type": "text",
+      "title": "Multicanvas: decisions needed",
+      "text": "Editor panels: should a linked note open in the editor (main or right panel)? Options: switch the open file to it, show it read-only, or edit it in place with saves going to its file.\nLinks across files: should you be able to make a link from a note here to a linked canvas's note, and edit those links' labels? Today they only come from moving notes.\nUndo: text edits undo per note in every canvas; moving notes, groups and canvases is not undoable anywhere. Add a map undo (Ctrl+Z) for moves, cross-file ones included?\nRecent lists: each file keeps its own opened and edited lists, so linked notes never enter this file's (no cross-contamination). Keep it that way?\nMenus on linked notes and canvases: color, pin, delete, and +Note on a linked canvas's background are not offered yet. Which do you want?\nOutside changes: a linked file changed elsewhere after you edited it here is overwritten on the next save, with a warning. Should it ask, like the open file does?\nLog and file notes refuse to move between files, because their input files belong to their folder. Keep that, or move them and rewrite their paths?",
+      "color": "3",
+      "x": 7040,
       "y": 2376,
       "width": 400
     }
   ],
   "notegraph": {
-    "edited": [ "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179"],
+    "edited": [ "baece9fc1308c357", "0a5e20fa73384ce8", "acfdbe6cef899d49", "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8"],
     "grid": {
       "height": 1188,
       "width": 640
     },
-    "open": [ "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179"],
+    "open": [ "baece9fc1308c357", "0a5e20fa73384ce8", "acfdbe6cef899d49", "e7d2b9fbaf7876fe", "f8846fa951e39955", "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b"],
     "state": {
       "cursor": [
         1,
@@ -538,6 +635,7 @@
     }
   },
   "settings": {
+    "dim_others": false,
     "settings_bg": "marble"
   }
 }
