@@ -408,6 +408,158 @@
       "toSide": "left"
     },
     {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p2-95e08b3368701f67-p1",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p3-95e08b3368701f67-p2",
+      "label": "partly",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p4-95e08b3368701f67-p3",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p5-95e08b3368701f67-p4",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p6-95e08b3368701f67-p5",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p7-95e08b3368701f67-p6",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 7,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p8-95e08b3368701f67-p7",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 6,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p0-7903ad4c9345009d-p0",
+      "label": "then",
+      "toNode": "7903ad4c9345009d",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "964d60698189ea30",
+      "fromSide": "right",
+      "id": "964d60698189ea30-p0-7903ad4c9345009d-p9",
+      "label": "open",
+      "toNode": "7903ad4c9345009d",
+      "toParagraph": 8,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromSide": "right",
+      "id": "e19",
+      "label": "then",
+      "toNode": "7903ad4c9345009d",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p1-964d60698189ea30-p0",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p2-964d60698189ea30-p1",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p3-964d60698189ea30-p2",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "d5f7a9c1e3b5d7f9",
+      "fromSide": "right",
+      "id": "e20",
+      "label": "then",
+      "toNode": "b1d3f5a7c9e1b3d5",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "d5f7a9c1e3b5d7f9",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "d5f7a9c1e3b5d7f9-p0-964d60698189ea30-p0",
+      "label": "blocked",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "f1b3d5f7a9c1e3b5",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "f1b3d5f7a9c1e3b5-p0-964d60698189ea30-p0",
+      "label": "plan",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
       "fromNode": "f7a9c1e3b5d7f9a1",
       "fromParagraph": 0,
       "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
@@ -426,93 +578,6 @@
       "id": "e17",
       "label": "then",
       "toNode": "c9e1a3b5d7f9c1e3"
-    },
-    {
-      "id": "7903ad4c9345009d-p2-95e08b3368701f67-p1",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 1,
-      "toParagraph": 0,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p3-95e08b3368701f67-p2",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 2,
-      "toParagraph": 1,
-      "label": "partly"
-    },
-    {
-      "id": "7903ad4c9345009d-p4-95e08b3368701f67-p3",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 3,
-      "toParagraph": 2,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p5-95e08b3368701f67-p4",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 4,
-      "toParagraph": 3,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p6-95e08b3368701f67-p5",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 5,
-      "toParagraph": 4,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p7-95e08b3368701f67-p6",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 6,
-      "toParagraph": 5,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p8-95e08b3368701f67-p7",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "95e08b3368701f67",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 7,
-      "toParagraph": 6,
-      "label": "done"
-    },
-    {
-      "id": "7903ad4c9345009d-p9-964d60698189ea30-p0",
-      "fromNode": "7903ad4c9345009d",
-      "toNode": "964d60698189ea30",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 8,
-      "label": "open"
-    },
-    {
-      "id": "baece9fc1308c357-p0-7903ad4c9345009d-p0",
-      "fromNode": "baece9fc1308c357",
-      "toNode": "7903ad4c9345009d",
-      "fromSide": "right",
-      "toSide": "left",
-      "label": "then"
     }
   ],
   "nodes": [
@@ -535,7 +600,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 2376
+      "y": 3240
     },
     {
       "color": "3",
@@ -546,7 +611,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 3564
+      "y": 4860
     },
     {
       "color": "3",
@@ -557,7 +622,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 1188
+      "y": 1620
     },
     {
       "color": "3",
@@ -568,7 +633,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 2376
+      "y": 3240
     },
     {
       "color": "3",
@@ -590,7 +655,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 1188
+      "y": 1620
     },
     {
       "height": 420,
@@ -600,7 +665,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 2376
+      "y": 3240
     },
     {
       "height": 468,
@@ -610,7 +675,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 3564
+      "y": 4860
     },
     {
       "color": "3",
@@ -621,7 +686,7 @@
       "type": "text",
       "width": 400,
       "x": 2560,
-      "y": 2376
+      "y": 3240
     },
     {
       "color": "3",
@@ -632,7 +697,7 @@
       "type": "text",
       "width": 400,
       "x": 2560,
-      "y": 3564
+      "y": 4860
     },
     {
       "height": 252,
@@ -642,7 +707,7 @@
       "type": "text",
       "width": 400,
       "x": 3200,
-      "y": 3564
+      "y": 4860
     },
     {
       "color": "3",
@@ -653,7 +718,7 @@
       "type": "text",
       "width": 400,
       "x": 3200,
-      "y": 2376
+      "y": 3240
     },
     {
       "color": "3",
@@ -685,7 +750,7 @@
       "type": "text",
       "width": 400,
       "x": 3840,
-      "y": 1188
+      "y": 1620
     },
     {
       "color": "3",
@@ -717,67 +782,82 @@
       "type": "text",
       "width": 400,
       "x": 4480,
-      "y": 1188
+      "y": 1620
     },
     {
+      "color": "3",
+      "height": 852,
       "id": "7903ad4c9345009d",
-      "type": "text",
-      "title": "Reply 25: the answers built",
       "text": "Built on all seven answers and committed; fmt, clippy, the 474 tests and the docs build pass. I could not try it in the running app here.\nOne file at a time is now the active one: clicking, right-clicking or double-clicking a linked note makes its file active, so it opens in the editor and works like any note; the map stays where it is.\nLinks across files: linking a paragraph now also lists the linked canvases' notes, and picking one links them in both files. Editing those links' labels is not done yet.\nEach zoom past full size has its own undo chain for moves (u or Ctrl+Z), entries naming their files by path; a move between files is undone by moving it back. Text undo stays per note.\nKept: each file has its own recent lists.\nMenus and commands are the same code for every file, through the active file; in the canvas overview a right-click stays with the file you opened, so its canvas commands work.\nA linked file changed on disk after you edited it is not overwritten: Reload / Keep mine / Cancel shows over its canvas on the map without blocking, and asks again on save or focus.\nLog and file notes now move between files, their ./ paths rewritten from the new folder, using ./ where possible.\nWhat is left.",
-      "color": "3",
-      "x": 5120,
-      "y": 1188,
-      "width": 400
-    },
-    {
-      "id": "964d60698189ea30",
+      "title": "Reply 25: the answers built",
       "type": "text",
-      "title": "Multicanvas: still to do",
-      "text": "Labels of links across files cannot be edited yet, and those links do not show in the editor's right panel, only on the map.\nWhile another file is active, pins of the file you opened are not applied, and the settings view edits the active file's settings.\nA linked file's own log notes are not live; only the opened file's log notes run, whichever file is active.\nNothing was checked in the running app: sway, grim and wtype are missing here.",
-      "color": "3",
+      "width": 400,
       "x": 5120,
-      "y": 2376,
-      "width": 400
+      "y": 1620
     },
     {
       "color": "3",
+      "height": 324,
       "id": "aa01bb02cc03dd41",
       "text": "Fixed on vibe/multicanvas-8d5be6: the canvas overview never appeared when zooming all the way out because min_zoom capped at half the group overview zoom (0.075), above the canvas overview threshold (0.05). min_zoom now caps at half the canvas overview zoom, so zooming out reaches it; the zoom test asserts the canvas overview stage is reached at and below its threshold.",
       "title": "Reply 2: canvas overview reachable when zoomed all the way out",
       "type": "text",
-      "x": 5600,
+      "width": 400,
+      "x": 0,
+      "y": 1620
+    },
+    {
+      "color": "1",
+      "height": 348,
+      "id": "964d60698189ea30",
+      "text": "Labels of links across files cannot be edited yet, and those links do not show in the editor's right panel, only on the map.\nWhile another file is active, pins of the file you opened are not applied, and the settings view edits the active file's settings.\nA linked file's own log notes are not live; only the opened file's log notes run, whichever file is active.\nNothing was checked in the running app: sway, grim and wtype are missing here.",
+      "title": "Multicanvas: still to do",
+      "type": "text",
+      "width": 400,
+      "x": 5760,
       "y": 0
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "b1d3f5a7c9e1b3d5",
+      "text": "Switching to a linked canvas now applies that file's settings, so the settings view edits the active file's settings.\nCross-file links still do not appear in the right panel, and their labels cannot be edited.\nPins still belong to the opened file rather than the active one.\nLinked log notes are still not fully live while another file is active.",
+      "title": "Reply 26: active settings fixed",
+      "type": "text",
+      "width": 400,
+      "x": 6400,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 180,
+      "id": "d5f7a9c1e3b5d7f9",
+      "text": "Cross-file links need a new connection type and cross-document section/label editing path. Not implemented; the blocker is described in the reply note.",
+      "title": "Reply 27: cross-file links blocked",
+      "type": "text",
+      "width": 400,
+      "x": 7040,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 1500,
+      "id": "f1b3d5f7a9c1e3b5",
+      "text": "Data model:\n- Keep only the current/root file's top-level link_edges.\n- A LinkEdge represents the root canvas pointing to a note in a linked canvas, invisible to the linked canvas.\n- The other side stores nothing; the root owns the link.\n\nMove rules:\n- Moving a linked note into the root canvas removes the root-side edge and makes an ordinary document link where possible.\n- Moving a root note into a linked canvas keeps the edge in the root file, retargeted to the note's new location.\n- Moving a linked note between two non-root canvases does not move the edge; the root file's edge is retargeted to the new canvas/path.\n\nPhase 1: core format.\n- Update LinkEnd/LinkEdge to keep only one file owner.\n- Remove dual storage in move_note_between; write link_edges only to the current file.\n- Add retarget/delete helpers that follow note moves.\n\nPhase 2: layout/hit-testing.\n- Load root link_edges into the scene as today.\n- Resolve the remote end against the currently loaded canvases by file path and note id.\n- Return a cross-file connection type that carries the edge id, remote canvas id, remote note and line.\n\nPhase 3: right panel.\n- Extend Scene::connections to include cross-file edges touching the active page/line.\n- Extend Shown/section drawing to resolve remote pages from scene.canvases.\n- Allow clicking a cross-file section to switch to that canvas and open the note.\n\nPhase 4: label editing.\n- Add a cross-file label handle (edge id string) alongside LinkId.\n- Hit-test labels on cross-file links into that handle.\n- On commit, update only the root file's link_edges and mark it saved.\n\nPhase 5: tests and docs.\n- Core tests for ownership, retargeting, deletion and round-trip.\n- GUI tests for right-panel sections and label editing.\n- Update DESIGN, README and help.",
+      "title": "Cross-file links plan",
+      "type": "text",
+      "width": 400,
+      "x": 7040,
+      "y": 1620
     }
   ],
   "notegraph": {
-    "edited": [
-      "7903ad4c9345009d",
-      "964d60698189ea30",
-      "95e08b3368701f67",
-      "baece9fc1308c357",
-      "0a5e20fa73384ce8",
-      "acfdbe6cef899d49",
-      "e7d2b9fbaf7876fe",
-      "f8846fa951e39955",
-      "b9668582336d433e",
-      "9a7595c6a4847a14"
-    ],
+    "edited": [ "f1b3d5f7a9c1e3b5", "d5f7a9c1e3b5d7f9", "b1d3f5a7c9e1b3d5", "7903ad4c9345009d", "95e08b3368701f67", "baece9fc1308c357", "0a5e20fa73384ce8", "acfdbe6cef899d49", "e7d2b9fbaf7876fe", "f8846fa951e39955"],
     "grid": {
-      "height": 1188,
+      "height": 1620,
       "width": 640
     },
-    "open": [
-      "7903ad4c9345009d",
-      "964d60698189ea30",
-      "95e08b3368701f67",
-      "0a5e20fa73384ce8",
-      "baece9fc1308c357",
-      "e7d2b9fbaf7876fe",
-      "acfdbe6cef899d49",
-      "f8846fa951e39955",
-      "b9668582336d433e",
-      "9a7595c6a4847a14"
-    ],
+    "open": [ "f1b3d5f7a9c1e3b5", "21e6aed05eb9173b", "7eb81c3cddfc65b0", "d5f7a9c1e3b5d7f9", "b1d3f5a7c9e1b3d5", "964d60698189ea30", "aa01bb02cc03dd41", "7903ad4c9345009d", "95e08b3368701f67", "0a5e20fa73384ce8"],
     "state": {
       "cursor": [
         7,
@@ -787,6 +867,6 @@
   },
   "settings": {
     "dim_others": false,
-    "settings_bg": "marble"
+    "settings_bg": "damask"
   }
 }
