@@ -44,6 +44,11 @@ pub enum MenuAction {
     },
     /// Pick a note to open, most recently edited first.
     Index,
+    /// Switch to another note: the index list over every note, opened by
+    /// its command key — tap to pick from the list, hold the key and
+    /// press it again to cycle the highlight, release to open (see
+    /// `keymap::COMMAND_KEYS`).
+    Switcher,
     /// Open the note edited most recently, besides the main one, in the
     /// main panel.
     LastEdited,
@@ -1920,15 +1925,12 @@ impl Picker {
 
 /// One item in a [`ListPicker`]: what is listed and what choosing or
 /// acting on it gives.
-// Delivered ahead of its users (#26, #38): nothing constructs it yet.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListItem<T> {
     pub label: String,
     pub payload: T,
 }
 
-#[allow(dead_code)]
 impl<T> ListItem<T> {
     /// An item listed as `label`, carrying `payload`.
     pub fn new(label: impl Into<String>, payload: T) -> Self {
@@ -1940,7 +1942,6 @@ impl<T> ListItem<T> {
 }
 
 /// A key press in a [`ListPicker`], as the app translates the window's.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListKey {
     /// Enter: choose the highlighted item.
@@ -1949,6 +1950,8 @@ pub enum ListKey {
     Escape,
     /// The per-item action key, when the picker has one (see
     /// [`ListPicker::with_action`]): act on the highlighted item.
+    // Delivered ahead of its user (#38): nothing sets an action key yet.
+    #[allow(dead_code)]
     Action,
     /// Any other key, as an editing command: into the filter field, or
     /// Up/Down to move the highlight.
@@ -1956,7 +1959,6 @@ pub enum ListKey {
 }
 
 /// What a key press did in a [`ListPicker`].
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListOutcome<T> {
     /// Enter chose the highlighted item.
@@ -1977,8 +1979,6 @@ pub enum ListOutcome<T> {
 /// the optional action key acts on it without closing. The items are
 /// built when the picker opens and dropped when it closes: no cached
 /// global list.
-// Delivered ahead of its users (#26, #38): nothing constructs it yet.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ListPicker<T> {
     /// What to type, in italics in the empty field.
@@ -1997,7 +1997,6 @@ pub struct ListPicker<T> {
     scroll: usize,
 }
 
-#[allow(dead_code)]
 impl<T: Clone> ListPicker<T> {
     /// A picker listing `items`, with `hint` in the empty field.
     pub fn new(hint: &'static str, items: Vec<ListItem<T>>) -> Self {
@@ -2016,6 +2015,8 @@ impl<T: Clone> ListPicker<T> {
 
     /// This picker with a per-item action key, labelled `hint` at the
     /// right of the field (e.g. "Space toggles").
+    // Delivered ahead of its user (#38): nothing sets an action key yet.
+    #[allow(dead_code)]
     pub fn with_action(mut self, hint: &'static str) -> Self {
         self.action_hint = Some(hint);
         self

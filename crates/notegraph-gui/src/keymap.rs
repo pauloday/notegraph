@@ -138,6 +138,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "find a note by its title (the index)",
     },
     CommandKey {
+        key: "Ctrl+T",
+        action: MenuAction::Switcher,
+        does: "switch to another note from the index list: tap to pick by typing, hold and press again to cycle, release to open",
+    },
+    CommandKey {
         key: "Ctrl+E",
         action: MenuAction::LastEdited,
         does: "the note edited last, besides this one (again: back)",
@@ -202,6 +207,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Palette => Some("palette"),
             MenuAction::NewNote => Some("new_note"),
             MenuAction::Index => Some("index"),
+            MenuAction::Switcher => Some("switcher"),
             MenuAction::LastEdited => Some("last_edited"),
             MenuAction::Map => Some("map"),
             MenuAction::Open => Some("open"),
@@ -322,6 +328,23 @@ pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> 
 #[cfg(test)]
 pub fn command_key(key: &Key, mods: Mods) -> Option<MenuAction> {
     resolve(key, mods, &KeyBindings::default())
+}
+
+/// The modifiers a chord name holds, as [`COMMAND_KEYS`] writes it
+/// ("Ctrl+Alt+S" holds ctrl and alt): everything before the key itself.
+/// A function key alone holds none.
+pub fn chord_mods(chord: &str) -> Mods {
+    let mut mods = Mods::default();
+    for part in chord.split('+') {
+        match part {
+            "Ctrl" => mods.ctrl = true,
+            "Alt" => mods.alt = true,
+            "Shift" => mods.shift = true,
+            "Meta" => mods.meta = true,
+            _ => {}
+        }
+    }
+    mods
 }
 
 /// Chord conflicts among the active bindings: each (winner, loser,
@@ -528,6 +551,10 @@ mod tests {
         );
         assert_eq!(command_key(&character("p"), CTRL), Some(MenuAction::Index));
         assert_eq!(
+            command_key(&character("t"), CTRL),
+            Some(MenuAction::Switcher)
+        );
+        assert_eq!(
             command_key(&character("e"), CTRL),
             Some(MenuAction::LastEdited)
         );
@@ -659,6 +686,17 @@ mod tests {
             "Ctrl+C",
             "editing key"
         );
+    }
+
+    #[test]
+    fn chord_mods_reads_the_modifiers_of_a_chord_name() {
+        let none = chord_mods("F5");
+        assert_eq!(none, NONE);
+        assert_eq!(chord_mods("Ctrl+T"), CTRL);
+        let ctrl_alt = chord_mods("Ctrl+Alt+S");
+        assert!(ctrl_alt.ctrl && ctrl_alt.alt && !ctrl_alt.shift && !ctrl_alt.meta);
+        assert!(chord_mods("Ctrl+Shift+P").shift);
+        assert_eq!(chord_mods("Meta+Z"), Mods { meta: true, ..NONE });
     }
 
     #[test]

@@ -30,7 +30,8 @@ use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
-    Canvas as CanvasFile, Cursor, Document, EditCommand, NodeId, Settings, TextBuffer, Workspace,
+    Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
+    Workspace,
 };
 use smithay_clipboard::Clipboard;
 use winit::application::ApplicationHandler;
@@ -52,7 +53,8 @@ use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::logfiles::LogFiles;
 use crate::overlay::{
-    draw_status, Choice, Click, Confirm, ConfirmButton, Menu, MenuAction, Picker,
+    draw_status, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome, ListPicker, Menu,
+    MenuAction, Picker,
 };
 use crate::present::{ShmFrame, ShmSurface};
 use crate::settings_view::SettingsEditor;
@@ -167,6 +169,14 @@ enum Mode {
         picker: Box<Picker>,
         purpose: Purpose,
     },
+    /// The index switcher: the list of every note, opened by its command
+    /// key. `held` is whether the key was pressed again while its chord's
+    /// modifiers stayed held, so releasing them opens the highlighted
+    /// note, alt-tab style (a plain tap leaves the list open).
+    Switcher {
+        picker: Box<ListPicker<NodeId>>,
+        held: bool,
+    },
     Settings(Box<SettingsEditor>),
     /// The canvas view, instead of the panels.
     Graph(GraphView),
@@ -189,6 +199,7 @@ impl Mode {
             self,
             Mode::Menu { .. }
                 | Mode::PickNote { .. }
+                | Mode::Switcher { .. }
                 | Mode::Help(_)
                 | Mode::ConfirmDelete { .. }
                 | Mode::ConfirmUnlink { .. }
@@ -754,6 +765,9 @@ impl App {
                 );
             }
             Mode::PickNote { picker, .. } => {
+                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
+            }
+            Mode::Switcher { picker, .. } => {
                 picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
             }
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
@@ -1522,6 +1536,99 @@ impl App {
         PickerKey::Stay
     }
 
+    /// Handles a key press in the index switcher. The switcher's own
+    /// command key, pressed again while its chord's modifiers are still
+    /// held (auto-repeat does not count), moves the highlight one note
+    /// down, alt-tab style; anything else goes to the list: Enter opens
+    /// the highlighted note, Esc closes, typing filters.
+    fn switcher_key(
+        &mut self,
+        mut picker: Box<ListPicker<NodeId>>,
+        held: bool,
+        event: &KeyEvent,
+        now: Instant,
+    ) {
+        let mods = self.mods();
+        if !event.repeat
+            && crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
+                == Some(MenuAction::Switcher)
+        {
+            picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+            self.enter_mode(Mode::Switcher { picker, held: true });
+            return;
+        }
+        let key = match &event.logical_key {
+            Key::Named(NamedKey::Escape) => ListKey::Escape,
+            Key::Named(NamedKey::Enter) => ListKey::Enter,
+            _ if self.shortcut(event) == Some(Shortcut::Paste) => {
+                if let Some(text) = self.clipboard_text() {
+                    picker.insert(&text);
+                }
+                self.enter_mode(Mode::Switcher { picker, held });
+                return;
+            }
+            _ => match self.command(event) {
+                Some(command) => ListKey::Edit(command),
+                None => {
+                    self.enter_mode(Mode::Switcher { picker, held });
+                    return;
+                }
+            },
+        };
+        match picker.key(key) {
+            ListOutcome::Chosen(id) => self.switch_to_note(&id, now),
+            ListOutcome::Closed => {}
+            ListOutcome::Action(_) | ListOutcome::Stay => {
+                self.enter_mode(Mode::Switcher { picker, held });
+            }
+        }
+    }
+
+    /// The modifiers the switcher's active chord holds (its
+    /// `keys.switcher` override if there is one, else its default):
+    /// releasing them after cycling commits the highlighted note.
+    fn switcher_chord_mods(&self) -> Mods {
+        let chord = crate::keymap::key_for_keys(&MenuAction::Switcher, &self.settings.keys);
+        crate::keymap::chord_mods(&chord)
+    }
+
+    /// Releasing the switcher key's modifier after the key was pressed
+    /// again while held opens the highlighted note and closes the list,
+    /// alt-tab style. Released without a further press (a tap), the list
+    /// simply stays open.
+    fn switcher_commit(&mut self, before: ModifiersState, now: Instant) {
+        let hold = match &self.mode {
+            Mode::Switcher { held: true, .. } => self.switcher_chord_mods(),
+            _ => return,
+        };
+        let was = Mods {
+            ctrl: before.control_key(),
+            shift: before.shift_key(),
+            alt: before.alt_key(),
+            meta: before.super_key(),
+        };
+        let now_mods = self.mods();
+        let held_then = (!hold.ctrl || was.ctrl)
+            && (!hold.shift || was.shift)
+            && (!hold.alt || was.alt)
+            && (!hold.meta || was.meta);
+        let held_now = (!hold.ctrl || now_mods.ctrl)
+            && (!hold.shift || now_mods.shift)
+            && (!hold.alt || now_mods.alt)
+            && (!hold.meta || now_mods.meta);
+        if !held_then || held_now {
+            return;
+        }
+        let id = match &self.mode {
+            Mode::Switcher { picker, .. } => picker.selected().map(|(_, id)| id.clone()),
+            _ => None,
+        };
+        match id {
+            Some(id) => self.switch_to_note(&id, now),
+            None => self.enter_mode(Mode::Normal),
+        }
+    }
+
     /// The folder a file dialog starts in: the notes file's.
     fn dialog_dir(&self) -> PathBuf {
         self.path
@@ -1872,6 +1979,12 @@ impl App {
                 picker.set_hover(item);
                 CursorIcon::Default
             }
+            Mode::Switcher { picker, .. } => {
+                if let Some(item) = picker.item_at(x, y, width, height, &self.metrics) {
+                    picker.select(item);
+                }
+                CursorIcon::Default
+            }
             Mode::Settings(_) => self.settings_hover(x, y),
             Mode::Help(_) => CursorIcon::Default,
             Mode::Graph(_) => map_icon,
@@ -1937,6 +2050,12 @@ impl App {
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
+            Mode::Switcher { picker, .. } => {
+                let rows = (dy / self.metrics.line_height()).round() as i32;
+                picker.scroll_by(if rows == 0 { dy.signum() as i32 } else { rows });
+                self.update_hover();
+                return;
+            }
             Mode::Settings(editor) => match &mut editor.picker {
                 Some((_, picker)) => Some(picker),
                 None if editor.confirm.is_some() || editor.style_dialog.is_some() => return,
@@ -2031,6 +2150,23 @@ impl App {
                     None => {}
                 }
             }
+            Mode::Switcher { mut picker, held } => {
+                let m = &self.metrics;
+                match picker.item_at(x, y, width, height, m) {
+                    Some(index) => {
+                        picker.select(index);
+                        if let Some((_, id)) = picker.selected() {
+                            let id = id.clone();
+                            self.switch_to_note(&id, now);
+                        }
+                    }
+                    None if picker.contains(x, y, width, height, m) => {
+                        self.enter_mode(Mode::Switcher { picker, held });
+                    }
+                    // A click outside closes the switcher.
+                    None => {}
+                }
+            }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
             // Any click closes the help.
             Mode::Help(_) => {}
@@ -2055,6 +2191,10 @@ impl App {
         else {
             return false;
         };
+        if action == MenuAction::Switcher && event.repeat {
+            // Holding the switcher key does not reopen the list.
+            return true;
+        }
         match action {
             MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
                 // The map's key leaves it again.
@@ -2203,6 +2343,7 @@ impl App {
                 PickerKey::Close => {}
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
+            Mode::Switcher { picker, held } => self.switcher_key(picker, held, event, now),
             Mode::Settings(editor) => self.settings_key(editor, event),
             Mode::Help(mut help) => {
                 // j, k and the arrows scroll it; any other key closes it.
@@ -2589,7 +2730,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => {
+                let before = self.modifiers;
                 self.modifiers = modifiers.state();
+                self.switcher_commit(before, now);
                 self.update_hover();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {

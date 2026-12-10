@@ -469,7 +469,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),
-  Ctrl+E the note edited most recently besides the main one, in the main
+  Ctrl+T the index switcher (below), Ctrl+E the note edited most recently
+  besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
   Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
   Ctrl+, settings. Menus show a command's key at the right of its row
@@ -502,6 +503,20 @@ prompt, verbatim). This document summarizes the design derived from it.
   item, Esc closing, and an optional per-item action key (e.g. toggling a
   checklist entry) that acts without closing. Its item list is built when
   the picker opens and dropped when it closes — no cached global index.
+- **Index switcher** (Ctrl+T): the list picker over every note in the
+  file, in the index's order (most recently edited first, then by how
+  recently opened; `workspace::index`), built when it opens. Tap the key
+  and the list stays open — type to filter, Up/Down to move the
+  highlight, Enter to open the highlighted note and close, Esc to close
+  without opening, the wheel to scroll, a click on an entry to open it.
+  Hold the key's chord and press the key again: each distinct press
+  (auto-repeat does not count) moves the highlight one note down,
+  wrapping, live; releasing the chord's modifiers then opens the
+  highlighted note and closes the list, alt-tab style. Releasing them
+  without a further press leaves the list open (the tap). Opening a note
+  goes the same path as the index picker's (`open_page`, so the
+  workspace's open/edited lists stay consistent), leaving the map if it
+  was open.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.

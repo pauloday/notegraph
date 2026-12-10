@@ -82,6 +82,19 @@ impl Workspace {
         &self.order
     }
 
+    /// Every page with its shown title, in the index's order (see
+    /// [`Self::recent`]): the index switcher lists these, built when it
+    /// opens.
+    pub fn index(&self, document: &Document) -> Vec<(NodeId, String)> {
+        self.recent()
+            .into_iter()
+            .filter_map(|id| {
+                let page = document.page(&id)?;
+                Some((id, document.shown_title(page).into_owned()))
+            })
+            .collect()
+    }
+
     /// The page in the primary editor.
     pub fn primary(&self) -> Option<&NodeId> {
         self.order.first()
@@ -144,6 +157,30 @@ mod tests {
         let saved = [ids[2].clone(), NodeId::from("gone"), ids[2].clone()];
         let ws = Workspace::new(&doc, &saved, &[]);
         assert_eq!(ws.order(), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    }
+
+    #[test]
+    fn the_index_lists_every_page_with_its_title_in_recent_order() {
+        let (mut doc, ids) = document_with(3);
+        let page = doc.page_mut(&ids[1]).unwrap();
+        page.apply(crate::EditCommand::Insert("Middle note".into()), 80);
+        let mut ws = Workspace::new(&doc, &[], &[ids[2].clone()]);
+        ws.touch(&ids[1]);
+        let index = ws.index(&doc);
+        assert_eq!(
+            index.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [&ids[1], &ids[2], &ids[0]],
+            "edited most recent first, then the rest in opened order"
+        );
+        assert_eq!(index[0].1, "Middle note");
+        assert_eq!(index[1].1, "", "untitled pages have an empty title");
+        // A deleted page leaves the index on sync.
+        doc.delete_page(&ids[2]);
+        ws.sync(&doc);
+        assert_eq!(
+            ws.index(&doc).iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [&ids[1], &ids[0]]
+        );
     }
 
     #[test]

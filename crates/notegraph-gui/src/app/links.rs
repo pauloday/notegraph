@@ -14,7 +14,8 @@ use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
 use crate::overlay::{
-    Choice, ColorChoices, Confirm, MapNote, Menu, MenuAction, MenuSpec, PickItem, Picker,
+    Choice, ColorChoices, Confirm, ListItem, ListPicker, MapNote, Menu, MenuAction, MenuSpec,
+    PickItem, Picker,
 };
 
 use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side};
@@ -397,6 +398,13 @@ impl App {
                     self.note_picker("type a title to open a note", primary.as_ref(), false);
                 self.open_picker(picker, Purpose::Open, now);
             }
+            MenuAction::Switcher => {
+                let picker = self.index_switcher();
+                self.enter_mode(Mode::Switcher {
+                    picker: Box::new(picker),
+                    held: false,
+                });
+            }
             MenuAction::DeleteNote => {
                 if let Some(page) = page {
                     self.ask_delete(page);
@@ -489,6 +497,40 @@ impl App {
             .with_new_text("Enter makes a new note");
         self.open_picker(picker, Purpose::Link((primary, line)), now);
         self.request_redraw();
+    }
+
+    /// The index switcher: every note in the file, in the index's order
+    /// (most recently edited first, then by how recently opened), as list
+    /// items whose payloads are their ids.
+    pub(super) fn index_switcher(&self) -> ListPicker<NodeId> {
+        let items = self
+            .workspace
+            .index(&self.file.document)
+            .into_iter()
+            .map(|(id, title)| {
+                let label = match title.trim() {
+                    "" => "Untitled".to_owned(),
+                    title => title.to_owned(),
+                };
+                ListItem::new(label, id)
+            })
+            .collect();
+        ListPicker::new("type a title to switch notes", items)
+    }
+
+    /// Opens `id` in the main panel, the same path the index's picker
+    /// takes (so the workspace's recency lists stay consistent), leaving
+    /// the map if the switcher was opened on it.
+    pub(super) fn switch_to_note(&mut self, id: &NodeId, now: Instant) {
+        if self.file.document.page(id).is_none() {
+            self.enter_mode(Mode::Normal);
+            return;
+        }
+        self.map = None;
+        self.map_note = None;
+        self.enter_mode(Mode::Normal);
+        self.open_page(id, now);
+        self.focus = Focus::Pane(Pane::Primary);
     }
 
     /// Shows `picker` over the window, for `purpose`, its cursor visible.
