@@ -42,6 +42,9 @@ pub enum MenuAction {
     NoteFromSelection {
         linked: bool,
     },
+    /// Move the current paragraph into its own note and open it; the
+    /// picker asks whether to link it back to the source note.
+    ExtractParagraph,
     /// Pick a note to open, most recently edited first.
     Index,
     /// Open the note edited most recently, besides the main one, in the
@@ -449,6 +452,11 @@ impl Menu {
             Entry::Separator,
             canvas_row(),
             Entry::Separator,
+            item(
+                "Extract paragraph\u{2026}",
+                MenuAction::ExtractParagraph,
+                true,
+            ),
             item("Cut", MenuAction::Cut, spec.can_copy),
             item("Copy", MenuAction::Copy, spec.can_copy),
             item("Paste", MenuAction::Paste, spec.can_paste),
@@ -2523,6 +2531,7 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::ExtractParagraph,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,

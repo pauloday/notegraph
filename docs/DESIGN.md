@@ -472,7 +472,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+E the note edited most recently besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
   Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
-  Ctrl+, settings. Menus show a command's key at the right of its row
+  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
+  asks whether to link it back to the source note; the paragraph moves
+  into the new note's title, and a linked extraction keeps a link on the
+  old key, which follows the removal to the neighbouring line).
+  Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
   - Each command can be remapped with a `keys.<action>` setting (see
