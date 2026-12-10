@@ -7,13 +7,18 @@ use std::time::Instant;
 use notegraph_core::grid;
 use notegraph_core::multicanvas::{self, CanvasSlot, Moving};
 use notegraph_core::settings::Values;
-use notegraph_core::{Canvas as CanvasFile, Document, NodeId, Settings};
+use notegraph_core::{Canvas as CanvasFile, Document, NodeId, Page, Settings, Workspace};
 
 use super::{App, Mode, Target, UserEvent};
 use crate::dialog;
-use crate::graph::{Dragged, GraphView, Stage};
-use crate::overlay::{PickItem, Picker};
+use crate::graph::{Dragged, GraphView, LoadedCanvas, Stage};
+use crate::logfiles;
+use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::storage;
+
+/// The id the file opened goes by among the loaded canvases while another
+/// is the active one.
+pub(super) const ROOT: &str = "\u{1f}root";
 
 /// Between a linked canvas's id and a note's in the map index's values.
 pub(super) const LINKED: char = '\u{1f}';
@@ -75,6 +80,8 @@ impl App {
     /// Makes a fresh canvas file at `path` unless one is there already,
     /// links it to this file, and zooms out to the canvas overview.
     pub(super) fn add_canvas_link(&mut self, path: PathBuf, now: Instant) {
+        // Canvases are linked to the file opened.
+        self.switch_to_root(now);
         if let Err(err) = storage::create(&path) {
             self.set_status(format!("Could not create {}: {err}", path.display()));
             return;
@@ -106,6 +113,7 @@ impl App {
     /// Links the existing canvas file at `path` to this file. It is not
     /// copied or opened here.
     pub(super) fn link_canvas(&mut self, path: PathBuf, now: Instant) {
+        self.switch_to_root(now);
         let dir = self.dialog_dir();
         let file = path
             .strip_prefix(&dir)
@@ -133,6 +141,8 @@ impl App {
         let Some(id) = self.menu_canvas.clone() else {
             return;
         };
+        let id = self.root_name(&id);
+        self.switch_to_root(now);
         let Some(at) = self.file.canvases.iter().position(|link| link.id == id) else {
             return;
         };
@@ -165,10 +175,17 @@ impl App {
         cell: grid::Cell,
         now: Instant,
     ) {
+        // Named as the file opened has them, which becomes the active one
+        // if it is not.
+        let (from, to) = (self.root_name(from), self.root_name(to));
+        let (from, to) = (&from, &to);
         // A linked file may have changed since it was read: start from
         // what is on disk, so saving it loses nothing.
         if !from.as_str().is_empty() || !to.as_str().is_empty() {
             self.load_others();
+            if let Mode::Graph(shown) = &self.mode {
+                view = shown.clone();
+            }
         }
         if from == to {
             let document = match self.others.iter_mut().find(|c| c.id == *from) {
@@ -205,6 +222,19 @@ impl App {
                 return self.request_redraw();
             }
         };
+        // Log and file notes name their files from their new folder.
+        let rewrite = |input: &str| match input.trim().starts_with("./") {
+            true => {
+                let file = logfiles::resolve(input, Path::new(&src_path));
+                logfiles::relative(&file, Path::new(&dst_path))
+            }
+            false => input.to_owned(),
+        };
+        let target = match self.others.iter_mut().find(|c| c.id == *to) {
+            Some(other) => &mut other.canvas,
+            None => &mut self.file,
+        };
+        multicanvas::rewrite_inputs(target, &moved.notes, rewrite);
         // Any other canvas linked to a moved note follows it.
         let mut followed = Vec::new();
         for other in &mut self.others {
@@ -300,6 +330,20 @@ impl App {
     /// (`""`) is saved as usual.
     pub(super) fn save_linked(&mut self, ids: &[&NodeId]) {
         let mut failed = None;
+        // One changed on disk since it was edited here waits for an answer.
+        let stale: Vec<NodeId> = ids
+            .iter()
+            .filter(|id| self.linked_stale.contains(id))
+            .map(|id| (*id).clone())
+            .collect();
+        for id in &stale {
+            self.prompt_stale(id);
+        }
+        let ids: Vec<&NodeId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !stale.contains(id))
+            .collect();
         for other in self.others.iter().filter(|o| ids.contains(&&o.id)) {
             match storage::save(Path::new(&other.path), &other.canvas) {
                 Ok(()) => {
@@ -333,6 +377,8 @@ impl App {
     /// Reads every canvas linked to the open file again, after saving
     /// the edits made to any of them, and watches their files.
     pub(super) fn load_others(&mut self) {
+        // The canvases linked are the file opened's.
+        self.switch_to_root(Instant::now());
         self.save_edited_linked();
         self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
         self.linked_watches = self
@@ -356,8 +402,12 @@ impl App {
                 continue;
             };
             if self.linked_dirty.contains(&id) {
-                let file = &self.others[at].file;
-                self.set_status(format!("{file} changed on disk: saving here replaces it"));
+                // Edited here too: ask, over the canvas, without stopping
+                // anything; it is not saved until answered.
+                if !self.linked_stale.contains(&id) {
+                    self.linked_stale.push(id.clone());
+                }
+                self.prompt_stale(&id);
                 continue;
             }
             if let Ok(canvas) = storage::load(Path::new(&self.others[at].path)) {
@@ -450,6 +500,9 @@ impl App {
             self.map_typing = false;
             self.drag = Some(Target::MoveNote(x, y));
         } else if let Some(canvas) = canvas {
+            // Canvases are arranged as the file opened has them.
+            let canvas = self.root_name(&canvas);
+            self.switch_to_root(now);
             let ids: Vec<&str> = self.others.iter().map(|c| c.id.as_str()).collect();
             let slots = multicanvas::slots(&self.file.canvas_layout, &ids);
             self.canvas_drag = Some((canvas, slots));
@@ -525,6 +578,231 @@ impl App {
             self.map = Some(view);
         }
     }
+
+    /// Every canvas's slot as the file opened has them, its own id `""`.
+    fn root_slots(&self) -> Vec<CanvasSlot> {
+        match &self.layout_view {
+            None => {
+                let ids: Vec<&str> = self.others.iter().map(|c| c.id.as_str()).collect();
+                multicanvas::slots(&self.file.canvas_layout, &ids)
+            }
+            // Named as the active canvas sees them: back to the opened file's names.
+            Some(view) => renamed(view, &[(ROOT, ""), ("", self.active.as_str())]),
+        }
+    }
+
+    /// Makes canvas `id` (a linked canvas's id, or [`ROOT`] for the file
+    /// opened) the active one, the one the editor, the menus and every
+    /// other command work on, as the open file always was. The others
+    /// stay loaded; the map keeps laid out as the file opened has it, and
+    /// still on screen. Each file keeps its own recent lists and is saved
+    /// to its own path.
+    pub(super) fn switch_to(&mut self, id: &NodeId, now: Instant) {
+        let Some(at) = self.others.iter().position(|o| o.id == *id) else {
+            return;
+        };
+        // Where its notes are on screen, to keep them there.
+        let content = {
+            let scene = self.scene();
+            let view = match &self.mode {
+                Mode::Graph(view) => Some(view),
+                _ => self.map.as_ref(),
+            };
+            view.and_then(|view| {
+                let map = view.canvas_map(&scene);
+                map.canvases.iter().find(|c| c.id == *id).map(|c| c.content)
+            })
+        };
+        let root = self.root_slots();
+        // The active file joins the others...
+        self.file.open = self.workspace.order().to_vec();
+        self.file.edited = self.workspace.edited().to_vec();
+        let was = match self.active.as_str() {
+            "" => NodeId::from(ROOT),
+            _ => self.active.clone(),
+        };
+        let wallpaper = self.active_wallpaper.unwrap_or(self.settings.wallpaper);
+        let stashed = LoadedCanvas {
+            id: was.clone(),
+            file: std::mem::take(&mut self.file_name),
+            path: std::mem::take(&mut self.full_path),
+            wallpaper,
+            canvas: std::mem::take(&mut self.file),
+        };
+        if self.unsaved_since.take().is_some() && !self.linked_dirty.contains(&was) {
+            self.linked_dirty.push(was.clone());
+        }
+        let target = self.others.remove(at);
+        let watch = match self
+            .linked_watches
+            .iter()
+            .position(|(w, _)| *w == target.id)
+        {
+            Some(at) => self.linked_watches.remove(at).1,
+            None => storage::Watch::new(Path::new(&target.path)),
+        };
+        let old_watch = std::mem::replace(&mut self.watch, watch);
+        self.linked_watches.push((was.clone(), old_watch));
+        self.others.push(stashed);
+        // ...and the one asked for takes its place.
+        if let Some(dirty) = self.linked_dirty.iter().position(|d| *d == target.id) {
+            self.linked_dirty.remove(dirty);
+            self.unsaved_since = Some(now);
+        }
+        let opened = target.id.as_str() == ROOT;
+        self.active = if opened {
+            NodeId::from("")
+        } else {
+            target.id.clone()
+        };
+        self.active_wallpaper = (!opened).then_some(target.wallpaper);
+        self.path = PathBuf::from(&target.path);
+        self.full_path = target.path;
+        self.file_name = target.file;
+        self.file = target.canvas;
+        self.workspace = Workspace::new(&self.file.document, &self.file.open, &self.file.edited);
+        let active = self.active.as_str();
+        self.layout_view = (!opened).then(|| renamed(&root, &[("", ROOT), (active, "")]));
+        // What was selected keeps its canvas, by its new name.
+        self.map_canvas = match self.map_canvas.take() {
+            None => Some(was),
+            Some(c) if c == target.id => None,
+            other => other,
+        };
+        self.collapse();
+        self.label = None;
+        self.group_label = None;
+        if let Some(content) = content {
+            match &mut self.mode {
+                Mode::Graph(view) => view.origin = content,
+                _ => {
+                    if let Some(view) = &mut self.map {
+                        view.origin = content;
+                    }
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Makes the file opened the active one again, if it is not.
+    pub(super) fn switch_to_root(&mut self, now: Instant) {
+        if !self.active.as_str().is_empty() {
+            self.switch_to(&NodeId::from(ROOT), now);
+        }
+    }
+
+    /// Canvas `id` as named while the file opened is the active one: the
+    /// active canvas (`""`) by its link id, the file opened ([`ROOT`]) as
+    /// `""`.
+    pub(super) fn root_name(&self, id: &NodeId) -> NodeId {
+        match id.as_str() {
+            "" => self.active.clone(),
+            ROOT => NodeId::from(""),
+            _ => id.clone(),
+        }
+    }
+
+    /// The page `id` in whichever loaded canvas has it, and that canvas
+    /// (`None`: the active one).
+    pub(super) fn page_anywhere_mut(&mut self, id: &NodeId) -> Option<(Option<NodeId>, &mut Page)> {
+        if self.file.document.page(id).is_some() {
+            return self.file.document.page_mut(id).map(|p| (None, p));
+        }
+        let other = self
+            .others
+            .iter_mut()
+            .find(|o| o.canvas.document.page(id).is_some())?;
+        let canvas = other.id.clone();
+        other
+            .canvas
+            .document
+            .page_mut(id)
+            .map(|p| (Some(canvas), p))
+    }
+
+    /// Asks again about every linked canvas changed on disk since edited
+    /// here whose question was put off.
+    pub(super) fn prompt_all_stale(&mut self) {
+        for id in self.linked_stale.clone() {
+            self.prompt_stale(&id);
+        }
+    }
+
+    /// Asks, over linked canvas `id` on the map, whether to read it again
+    /// from disk or keep the edits made here, unless it already asks.
+    fn prompt_stale(&mut self, id: &NodeId) {
+        if self.linked_prompts.iter().any(|(p, _)| p == id) {
+            return;
+        }
+        let Some(other) = self.others.iter().find(|o| o.id == *id) else {
+            return;
+        };
+        let lines = vec![
+            format!("{} changed on disk.", other.file),
+            "Read it again, or keep your edits?".to_owned(),
+        ];
+        let dialog = Confirm::with_middle(lines, "Reload", Some("Keep mine"));
+        self.linked_prompts.push((id.clone(), dialog));
+        self.request_redraw();
+    }
+
+    /// A click on a button of a prompt over a linked canvas: Reload reads
+    /// it again, dropping the edits made here; Keep mine saves them over
+    /// the file; Cancel puts the question off until the next save or
+    /// focus. Whether the click was on one.
+    pub(super) fn stale_prompt_click(&mut self, x: f32, y: f32) -> bool {
+        let hit = self
+            .linked_prompts
+            .iter()
+            .find_map(|(id, dialog)| dialog.button_at(x, y).map(|b| (id.clone(), b)));
+        let Some((id, button)) = hit else {
+            return false;
+        };
+        self.linked_prompts.retain(|(p, _)| *p != id);
+        match button {
+            ConfirmButton::Confirm => {
+                self.linked_stale.retain(|s| *s != id);
+                self.linked_dirty.retain(|d| *d != id);
+                if let Some(other) = self.others.iter_mut().find(|o| o.id == id) {
+                    if let Ok(canvas) = storage::load(Path::new(&other.path)) {
+                        other.canvas = canvas;
+                    }
+                }
+            }
+            ConfirmButton::Middle => {
+                self.linked_stale.retain(|s| *s != id);
+                self.save_linked(&[&id]);
+            }
+            ConfirmButton::Cancel => {}
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// Draws the prompts over the linked canvases they ask about, each in
+    /// the middle of the canvas's notes, kept in the window.
+    pub(super) fn draw_stale_prompts(
+        prompts: &mut [(NodeId, Confirm)],
+        view: &GraphView,
+        scene: &crate::view::Scene,
+        canvas: &mut crate::canvas::Canvas,
+        fonts: &mut crate::view::Fonts,
+    ) {
+        if prompts.is_empty() {
+            return;
+        }
+        let map = view.canvas_map(scene);
+        for (id, dialog) in prompts.iter_mut() {
+            let Some(shown) = map.canvases.iter().find(|c| c.id == *id) else {
+                continue;
+            };
+            let core = shown.core;
+            dialog.centre = Some((core.x + core.w / 2.0, core.y + core.h / 2.0));
+            let size = (scene.width, scene.height);
+            dialog.draw(canvas, fonts, scene.metrics, scene.theme, size);
+        }
+    }
 }
 
 /// Loads the canvas files `file` links, their paths relative to `path`'s
@@ -573,5 +851,44 @@ pub(super) fn shown_slots<'a>(
     match (drag, preview) {
         (Some(Target::MoveCanvas), Some(preview)) => preview,
         _ => layout,
+    }
+}
+
+/// `slots` with each canvas named as `names` says (the first pair whose
+/// first name is its), the others as they were.
+fn renamed(slots: &[CanvasSlot], names: &[(&str, &str)]) -> Vec<CanvasSlot> {
+    slots
+        .iter()
+        .map(|slot| {
+            let canvas = names
+                .iter()
+                .find(|(from, _)| *from == slot.canvas)
+                .map_or_else(|| slot.canvas.clone(), |(_, to)| (*to).to_owned());
+            CanvasSlot {
+                canvas,
+                ..slot.clone()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot(canvas: &str, col: i64) -> CanvasSlot {
+        CanvasSlot {
+            canvas: canvas.into(),
+            cell: grid::Cell { col, row: 0 },
+        }
+    }
+
+    #[test]
+    fn slots_renamed_for_the_active_canvas_name_back_the_same() {
+        let opened = vec![slot("", 0), slot("b", 1), slot("c", 2)];
+        // "b" active: it is "" now, and the file opened is ROOT.
+        let seen = renamed(&opened, &[("", ROOT), ("b", "")]);
+        assert_eq!(seen, vec![slot(ROOT, 0), slot("", 1), slot("c", 2)]);
+        assert_eq!(renamed(&seen, &[(ROOT, ""), ("", "b")]), opened);
     }
 }

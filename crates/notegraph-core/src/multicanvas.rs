@@ -498,8 +498,6 @@ pub enum Moving<'a> {
 pub enum MoveError {
     /// There is no such note or group.
     Missing,
-    /// It is, or a group holds, a log or file note.
-    LogNote,
     /// The target already has a note with a moved note's id.
     IdTaken,
     /// A group would cover notes or groups of the target.
@@ -510,7 +508,6 @@ impl std::fmt::Display for MoveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Missing => "There is nothing to move",
-            Self::LogNote => "Log and file notes stay in their own file",
             Self::IdTaken => "That canvas already has a note with the same id",
             Self::Occupied => "There is no room for the group there",
         })
@@ -545,12 +542,13 @@ pub struct Moved {
 /// one that followed a moved note to `dst` is moved to `dst`'s list. A
 /// note dropped on a taken cell goes to the first free one below it.
 ///
-/// Log and file notes stay in their canvas: their input files are named
-/// from its folder and kept open by it.
+/// Log and file notes move too; their input files' paths, named from
+/// their canvas's folder, are for the caller to rewrite (see
+/// [`rewrite_inputs`]).
 ///
-/// Fails, changing nothing, if there is no such note or group, it is or
-/// holds a log or file note, `dst` already has a note with a moved id, or
-/// a group's cells in `dst` would cover a note or another group there.
+/// Fails, changing nothing, if there is no such note or group, `dst`
+/// already has a note with a moved id, or a group's cells in `dst` would
+/// cover a note or another group there.
 pub fn move_between(
     src: &mut Canvas,
     src_file: &str,
@@ -578,13 +576,6 @@ pub fn move_between(
             (seated, Some(group), anchor)
         }
     };
-    if pages.iter().any(|p| {
-        src.document
-            .page(p)
-            .is_some_and(|page| page.log().is_some())
-    }) {
-        return Err(MoveError::LogNote);
-    }
     if pages.iter().any(|p| dst.document.page(p).is_some()) {
         return Err(MoveError::IdTaken);
     }
@@ -738,6 +729,24 @@ fn kept_in(edges: &[LinkEdge], file: &str, had: &[LinkEdge], moved: [&str; 2]) -
         .filter(|e| e.touches_file(file) || foreign(e))
         .cloned()
         .collect()
+}
+
+/// Gives each of `notes` in `canvas` that is a log or file note the
+/// input path `rewrite` makes of its own: after notes moved to a canvas
+/// file in another folder, their `./` paths name the same files from it.
+pub fn rewrite_inputs(canvas: &mut Canvas, notes: &[NodeId], rewrite: impl Fn(&str) -> String) {
+    for id in notes {
+        let Some(page) = canvas.document.page_mut(id) else {
+            continue;
+        };
+        let Some(input) = page.log().map(|l| l.input.clone()) else {
+            continue;
+        };
+        let new = rewrite(&input);
+        if new != input {
+            page.set_log_input(new);
+        }
+    }
 }
 
 /// Points the ends of `edges` at notes `notes` in canvas file `from` to
@@ -1015,19 +1024,19 @@ mod tests {
     }
 
     #[test]
-    fn log_and_file_notes_stay_in_their_canvas() {
-        let (mut a, root, _) = canvas_with_note();
+    fn log_and_file_notes_move_and_their_inputs_can_be_named_anew() {
+        let (mut a, _, _) = canvas_with_note();
         let log = a.document.create_log_page();
+        a.document
+            .page_mut(&log)
+            .unwrap()
+            .set_log_input("./build.log".into());
         let (mut b, ..) = canvas_with_note();
-        let before = a.clone();
-        let refused = move_between(&mut a, A, &mut b, B, Moving::Note(&log), origin());
-        assert_eq!(refused.err(), Some(MoveError::LogNote));
-        assert!(
-            !grid::arranged(&a.document),
-            "nothing changed, cells included"
-        );
-        assert_eq!(a.document.pages().len(), before.document.pages().len());
-        let _ = root;
+        let moved = move_between(&mut a, A, &mut b, B, Moving::Note(&log), origin()).unwrap();
+        assert!(b.document.page(&log).is_some_and(|p| p.log().is_some()));
+        rewrite_inputs(&mut b, &moved.notes, |input| input.replace("./", "../a/"));
+        let input = &b.document.page(&log).unwrap().log().unwrap().input;
+        assert_eq!(input, "../a/build.log");
     }
 
     #[test]

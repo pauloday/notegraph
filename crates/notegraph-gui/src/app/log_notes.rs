@@ -155,9 +155,20 @@ impl App {
         for change in self.log_files.poll() {
             match change {
                 Change::Written(id, text) => {
-                    let page = self.file.document.page_mut(&id);
-                    if page.is_some_and(|p| p.set_live_text(&text)) {
-                        self.unsaved_since.get_or_insert(now);
+                    // The note may be in a canvas that is not the active one.
+                    let Some((canvas, page)) = self.page_anywhere_mut(&id) else {
+                        continue;
+                    };
+                    if page.set_live_text(&text) {
+                        match canvas {
+                            Some(canvas) if !self.linked_dirty.contains(&canvas) => {
+                                self.linked_dirty.push(canvas);
+                                self.unsaved_since.get_or_insert(now);
+                            }
+                            _ => {
+                                self.unsaved_since.get_or_insert(now);
+                            }
+                        }
                         self.request_redraw();
                     }
                 }

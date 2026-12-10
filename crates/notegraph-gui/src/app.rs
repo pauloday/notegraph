@@ -285,9 +285,23 @@ pub struct App {
     /// The canvas files linked to the open one, loaded for the canvas
     /// overview.
     others: Vec<crate::graph::LoadedCanvas>,
+    /// The canvas the editor, menus and commands work on, `file`: `""`
+    /// for the file opened, else the linked canvas's id (the file opened
+    /// then being among `others` as [`canvases::ROOT`]).
+    active: NodeId,
+    /// While a linked canvas is the active one: every canvas's slot as
+    /// the file opened has them, named as the active one sees them.
+    layout_view: Option<Vec<multicanvas::CanvasSlot>>,
+    /// While a linked canvas is the active one: its background.
+    active_wallpaper: Option<Wallpaper>,
     /// The linked canvases whose notes were edited on the map since they
     /// were saved.
     linked_dirty: Vec<NodeId>,
+    /// Linked canvases changed on disk since edited here, not saved
+    /// until it is settled which version to keep.
+    linked_stale: Vec<NodeId>,
+    /// The questions about them shown over their canvases on the map.
+    linked_prompts: Vec<(NodeId, Confirm)>,
     /// Watches the linked canvases' files for changes made elsewhere.
     linked_watches: Vec<(NodeId, storage::Watch)>,
     /// The linked canvas the note selected on the map, or the group
@@ -401,7 +415,12 @@ impl App {
                 .unwrap_or_default(),
             others: Vec::new(),
             map_canvas: None,
+            active: NodeId::from(""),
+            layout_view: None,
+            active_wallpaper: None,
             linked_dirty: Vec::new(),
+            linked_stale: Vec::new(),
+            linked_prompts: Vec::new(),
             linked_watches: Vec::new(),
             canvas_drag: None,
             canvas_preview: None,
@@ -514,11 +533,14 @@ impl App {
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
+            active_wallpaper: self.active_wallpaper,
             link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
-                &self.file.canvas_layout,
+                self.layout_view
+                    .as_deref()
+                    .unwrap_or(&self.file.canvas_layout),
             ),
         })
     }
@@ -604,11 +626,14 @@ impl App {
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
+            active_wallpaper: self.active_wallpaper,
             link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
-                &self.file.canvas_layout,
+                self.layout_view
+                    .as_deref()
+                    .unwrap_or(&self.file.canvas_layout),
             ),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
@@ -647,6 +672,8 @@ impl App {
                 canvas: self.map_canvas.as_ref(),
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
+            fonts.zoom(1.0);
+            App::draw_stale_prompts(&mut self.linked_prompts, view, &scene, &mut canvas, fonts);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
         } else {
@@ -739,10 +766,21 @@ impl App {
     /// Puts what the app shows in the notes file, to save with it; what
     /// the file kept, should it not be shown yet.
     fn keep_session(&mut self) {
-        self.file.session = match &self.pending_session {
+        let session = match &self.pending_session {
             Some(pending) => pending.clone(),
             None => self.session(),
         };
+        // The map's state belongs to the file opened, active or not.
+        let root = NodeId::from(canvases::ROOT);
+        match self.others.iter_mut().find(|o| o.id == root) {
+            Some(opened) => {
+                opened.canvas.session = session;
+                if !self.linked_dirty.contains(&root) {
+                    self.linked_dirty.push(root);
+                }
+            }
+            None => self.file.session = session,
+        }
     }
 
     fn save(&mut self) {
@@ -1459,6 +1497,20 @@ impl App {
     /// Reloads the open notes file from disk, discarding local edits.
     fn reload_file(&mut self) {
         let path = self.path.clone();
+        // A linked canvas active: only it is read again, the map kept.
+        if !self.active.as_str().is_empty() {
+            match storage::load(&path) {
+                Ok(file) => {
+                    self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
+                    self.file = file;
+                    self.unsaved_since = None;
+                    self.collapse();
+                    self.request_redraw();
+                }
+                Err(err) => self.set_status(format!("Could not reload {}: {err}", path.display())),
+            }
+            return;
+        }
         let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
             Ok(file) => self.adopt_file(file, path, in_map),
@@ -1475,6 +1527,9 @@ impl App {
         self.apply_settings(settings);
         self.full_path = full_path(&path);
         self.path = path;
+        self.active = NodeId::from("");
+        self.layout_view = None;
+        self.active_wallpaper = None;
         self.file_name = self
             .path
             .file_name()
@@ -1510,6 +1565,10 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        // The questions about linked files changed on disk are over all.
+        if self.stale_prompt_click(x, y) {
+            return self.after_input(now);
+        }
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
         if self.grouping.is_some() {
@@ -1540,10 +1599,31 @@ impl App {
             let (canvas, hit) = view.hit_any(&scene, (x, y), editing, selected);
             (canvas, hit, view.note_at(&scene, x, y))
         };
+        // A linked canvas's note: its file becomes the active one, and the
+        // click is taken as any other.
+        if let Some(canvas) = hit_canvas {
+            self.switch_to(&canvas, now);
+            if let Mode::Graph(view) = &self.mode {
+                let view = view.clone();
+                self.map_click(&view, x, y, now);
+            }
+            return;
+        }
+        // In an overview, a double-click on a linked note opens it too.
+        let linked = match clicked {
+            None if view.reflowed() => view.neighbour_note_at(&self.scene(), x, y),
+            _ => None,
+        };
+        let clicked_any = clicked
+            .clone()
+            .or_else(|| linked.as_ref().map(|(_, id)| id.clone()));
         let first = self
             .map_last_click
             .take()
-            .filter(|(at, id)| now - *at < DOUBLE_CLICK && clicked.as_ref() == Some(id));
+            .filter(|(at, id)| now - *at < DOUBLE_CLICK && clicked_any.as_ref() == Some(id));
+        if let (Some(_), Some((canvas, _))) = (&first, &linked) {
+            self.switch_to(canvas, now);
+        }
         if let Some((_, id)) = first {
             // A double-click on a note edits it in the editor, the cursor
             // where it was clicked.
@@ -1565,20 +1645,19 @@ impl App {
             self.after_input(now);
             return;
         }
-        if let Some(id) = clicked.clone() {
+        if let Some(id) = clicked_any {
             self.map_last_click = Some((now, id));
         }
         match hit {
             MapHit::Note(id, cursor) => {
                 self.leave_label();
-                let same = self.map_note == Some(id.clone()) && self.map_canvas == hit_canvas;
+                let same = self.map_note == Some(id.clone()) && self.map_canvas.is_none();
                 let extend = self.modifiers.shift_key() && same;
-                // A linked canvas's note is typed into where it is.
-                self.map_canvas = hit_canvas;
-                if let Some(page) = self.map_document_mut().page_mut(&id) {
+                self.map_canvas = None;
+                if let Some(page) = self.file.document.page_mut(&id) {
                     page.move_to(cursor, extend);
                 }
-                if self.map_canvas.is_none() && self.workspace.primary() != Some(&id) {
+                if self.workspace.primary() != Some(&id) {
                     self.open_page(&id, now);
                 }
                 if self.vim.mode() == VimMode::Visual {
@@ -2128,6 +2207,8 @@ struct SceneParts<'a> {
     canvas_slots: &'a [multicanvas::CanvasSlot],
     current_path: &'a str,
     link_edges: &'a [multicanvas::LinkEdge],
+    /// The active canvas's own background, when it is a linked one.
+    active_wallpaper: Option<Wallpaper>,
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2174,7 +2255,9 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
-        wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
+        wallpaper: previewed_wallpaper(parts.mode)
+            .or(parts.active_wallpaper)
+            .unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,
@@ -2430,6 +2513,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if focused {
                     self.poll_file_change();
                     self.poll_linked_changes();
+                    self.prompt_all_stale();
                 }
                 self.request_redraw();
             }

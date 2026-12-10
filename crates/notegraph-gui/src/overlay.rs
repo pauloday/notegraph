@@ -1772,6 +1772,9 @@ pub struct Confirm {
     pub hover: Option<ConfirmButton>,
     /// Where the links were last drawn.
     links: Vec<(ConfirmButton, Rect)>,
+    /// The point its box is centred on, kept in the window; else the
+    /// window's middle.
+    pub centre: Option<(f32, f32)>,
 }
 
 impl Confirm {
@@ -1791,6 +1794,7 @@ impl Confirm {
             middle_label,
             hover: None,
             links: Vec::new(),
+            centre: None,
         }
     }
 
@@ -1811,9 +1815,10 @@ impl Confirm {
         let w = (columns as f32 * m.advance() + 2.0 * pad).min(width);
         let rows = self.lines.len() as f32 + 2.0;
         let h = rows * m.line_height() + 2.0 * pad;
+        let (cx, cy) = self.centre.unwrap_or((width / 2.0, height / 2.0));
         Rect {
-            x: ((width - w) / 2.0).round(),
-            y: ((height - h) / 2.0).round(),
+            x: (cx - w / 2.0).clamp(0.0, (width - w).max(0.0)).round(),
+            y: (cy - h / 2.0).clamp(0.0, (height - h).max(0.0)).round(),
             w,
             h,
         }
