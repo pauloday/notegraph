@@ -916,6 +916,22 @@ impl Wallpaper {
         "fulgurite",
         "mosaic",
     ];
+    /// The textures' categories, in [`Wallpaper::ALL`] order.
+    const CATEGORIES: [&'static str; 51] = [
+        "pattern", "textile", "pattern", "pattern", "dark", "pattern", "pattern", "nature",
+        "nature", "machine", "city", "machine", "90s", "math", "math", "math", "dark", "pattern",
+        "textile", "city", "city", "nature", "nature", "nature", "textile", "machine", "math",
+        "nature", "city", "textile", "machine", "90s", "dark", "math", "math", "dark", "pattern",
+        "dark", "dark", "floral", "floral", "dark", "dark", "floral", "floral", "floral", "floral",
+        "floral", "dark", "pattern", "pattern",
+    ];
+    /// The background picker's columns, in order: the textures'
+    /// categories, then [`Wallpaper::COLOR_CATEGORY`].
+    pub const CATEGORY_ORDER: [&'static str; 10] = [
+        "nature", "city", "textile", "machine", "90s", "floral", "pattern", "dark", "math", "color",
+    ];
+    /// The category of the plain colors.
+    pub const COLOR_CATEGORY: &'static str = "color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
@@ -975,6 +991,21 @@ impl Wallpaper {
         "surface",
         "text",
     ];
+
+    /// What kind of background this is, for the picker's columns: a
+    /// texture's category, or [`Wallpaper::COLOR_CATEGORY`].
+    pub fn category(self) -> &'static str {
+        match Self::ALL.iter().position(|w| *w == self) {
+            Some(i) => Self::CATEGORIES[i],
+            None => Self::COLOR_CATEGORY,
+        }
+    }
+
+    /// Every color a plain background can be named by: the color
+    /// settings, then the canvas colors.
+    pub fn color_names() -> impl Iterator<Item = &'static str> {
+        COLORS.iter().map(|key| key.name).chain(CANVAS_COLORS)
+    }
 
     pub fn name(self) -> String {
         match self {
@@ -1681,6 +1712,25 @@ mod tests {
             let first = line.split(':').next().unwrap_or_default();
             assert!(kind_of(first).is_none(), "comment line {line:?}");
         }
+    }
+
+    #[test]
+    fn every_texture_has_a_picker_category_and_solids_are_colors() {
+        for (wallpaper, category) in Wallpaper::ALL.into_iter().zip(Wallpaper::CATEGORIES) {
+            assert_eq!(wallpaper.category(), category);
+            assert!(Wallpaper::CATEGORY_ORDER.contains(&category), "{category}");
+        }
+        assert_eq!(
+            Wallpaper::Solid(Fill::Named("text")).category(),
+            Wallpaper::COLOR_CATEGORY
+        );
+        assert_eq!(
+            Wallpaper::CATEGORY_ORDER.last(),
+            Some(&Wallpaper::COLOR_CATEGORY)
+        );
+        let colors: Vec<_> = Wallpaper::color_names().collect();
+        assert!(colors.contains(&"info"));
+        assert!(colors.contains(&"color_1"));
     }
 
     #[test]

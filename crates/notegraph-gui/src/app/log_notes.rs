@@ -288,7 +288,11 @@ impl App {
                 if live.as_ref() == Some(&key) {
                     label.push_str("  (live)");
                 }
-                PickItem { label, value: key }
+                PickItem {
+                    label,
+                    value: key,
+                    group: "",
+                }
             })
             .collect();
         let shown = log.shown.clone().unwrap_or_default();
