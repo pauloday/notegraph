@@ -5543,6 +5543,39 @@ mod tests {
                 "note ends inside its canvas"
             );
         }
+
+        // Phase 3 groundwork: seamless hit-testing.
+        let linked_note = layout
+            .nodes
+            .iter()
+            .find(|n| n.canvas.as_str() == "c1")
+            .unwrap();
+        let (canvas, note) = view
+            .node_at_any(
+                &scene,
+                linked_note.node.rect.x + linked_note.node.rect.w / 2.0,
+                linked_note.node.rect.y + linked_note.node.rect.h / 2.0,
+            )
+            .unwrap();
+        assert_eq!(canvas.as_str(), "c1");
+        assert_eq!(note, linked_note.node.page);
+        assert_eq!(
+            view.canvas_at_any(&scene, layout.canvases[1].bounds.x + 1.0, 0.0)
+                .map(|id| id.as_str().to_owned()),
+            Some("c1".to_owned())
+        );
+
+        // Phase 2 groundwork: seamless borders draw without panicking.
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let mut pixels = vec![0; w * h];
+        view.draw_seamless_borders(&mut Canvas::new(&mut pixels, w, h), &scene, &window);
+        assert!(pixels.contains(&theme.info.0) || pixels.contains(&theme.border.0));
     }
     #[test]
     fn files_without_groups_go_straight_to_the_canvas_overview() {

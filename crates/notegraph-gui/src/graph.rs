@@ -837,6 +837,65 @@ impl GraphView {
         }
     }
 
+    /// Draws the vertical borders between seamless canvases: root info,
+    /// linked canvases border. Canvases are infinite vertically, so each
+    /// border spans the whole window.
+    #[allow(dead_code)]
+    pub fn draw_seamless_borders(&self, canvas: &mut Canvas, scene: &Scene, window: &Rect) {
+        let layout = self.multi_layout(scene);
+        let t = (frame_width(scene.metrics) * 3.0).max(1.0) as i32;
+        let mut xs = Vec::new();
+        for placed in &layout.canvases {
+            xs.push((placed.bounds.x as i32, placed.id.as_str().is_empty()));
+            xs.push((placed.bounds.right() as i32, placed.id.as_str().is_empty()));
+        }
+        xs.sort_by_key(|(x, _)| *x);
+        xs.dedup_by_key(|(x, _)| *x);
+        for (x, root) in xs {
+            let color = if root {
+                scene.theme.info.0
+            } else {
+                scene.theme.border.0
+            };
+            canvas.fill_rect(x - t / 2, window.y as i32, t, window.h as i32, color);
+        }
+    }
+
+    /// The topmost note at (`x`, `y`) in the seamless layout, as its
+    /// canvas id and note id.
+    #[allow(dead_code)]
+    pub fn node_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        self.multi_layout(scene)
+            .nodes
+            .into_iter()
+            .rev()
+            .find(|placed| placed.node.rect.contains(x, y))
+            .map(|placed| (placed.canvas, placed.node.page))
+    }
+
+    /// The topmost group at (`x`, `y`) in the seamless layout, as its
+    /// canvas id and group id.
+    #[allow(dead_code)]
+    pub fn group_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        self.multi_layout(scene)
+            .groups
+            .into_iter()
+            .rev()
+            .find(|placed| placed.rect.contains(x, y))
+            .map(|placed| (placed.canvas, placed.group))
+    }
+
+    /// The canvas whose seamless bounds contain (`x`, `y`), if any.
+    #[allow(dead_code)]
+    pub fn canvas_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {
+        self.multi_layout(scene)
+            .canvases
+            .into_iter()
+            .rev()
+            .find(|placed| placed.bounds.contains(x, y))
+            .map(|placed| placed.id)
+    }
+
     /// The canvas overview's snap-grid pitch, on screen.
     pub fn canvas_grid_pitch(&self, scene: &Scene) -> (f32, f32) {
         let scale = unit(scene.metrics) * self.zoom;
