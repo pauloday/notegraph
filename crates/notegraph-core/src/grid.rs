@@ -10,6 +10,13 @@
 //! A [`Group`] is a box round a rectangle of cells (a JSON Canvas group
 //! node). Adding one fixes every note's cell, like a move, so the box
 //! keeps round the same notes; it moves with the grid when that shifts.
+//!
+//! This module is the one layout engine for every consumer (the map, a
+//! board view, a CLI, note-under-cursor): [`arrange`] fixes the cells by
+//! hand, [`cells`] is every note's cell, [`table_layout`] and
+//! [`group_rects`] place them, and [`cell_at`], [`notes_in_group`] and
+//! [`bounds`] answer questions about the arrangement. All of it is pure:
+//! no windowing types, and the same document always lays out the same.
 
 use std::collections::{HashMap, HashSet};
 
@@ -199,6 +206,76 @@ pub fn group_of(document: &Document, page: &NodeId) -> Option<NodeId> {
 /// own.
 pub fn arranged(document: &Document) -> bool {
     document.pages().iter().any(|p| p.cell().is_some())
+}
+
+/// Arranges the notes by hand: gives every note the cell it has now (its
+/// tree cell, or the first free one below it in its column), so nothing
+/// is rearranged automatically again. Does nothing once any note has a
+/// cell of its own (see [`arranged`]), so calling it again changes
+/// nothing.
+pub fn arrange(document: &mut Document) {
+    if !arranged(document) {
+        pin(document);
+    }
+}
+
+/// A point on the canvas, in canvas units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+/// The cell whose note, placed by [`table_layout`] with `cells`, `width`
+/// and `height`, contains `point`; `None` when no note's box does.
+pub fn cell_at(
+    cells: &HashMap<NodeId, Cell>,
+    width: i64,
+    height: impl Fn(&NodeId) -> i64,
+    point: Point,
+) -> Option<Cell> {
+    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
+    let (tops, _) = rows(cells, &height, last);
+    cells.iter().find_map(|(id, cell)| {
+        let row = cell.row.max(0) as usize;
+        let rect = Rect {
+            x: cell.col * (width + COLUMN_GAP),
+            y: tops[row],
+            width,
+            height: height(id),
+        };
+        let inside = (rect.x..rect.x + rect.width).contains(&point.x)
+            && (rect.y..rect.y + rect.height).contains(&point.y);
+        inside.then_some(*cell)
+    })
+}
+
+/// The notes seated in `group`, in page order.
+pub fn notes_in_group(document: &Document, group: &Group) -> Vec<NodeId> {
+    let cells = cells(document);
+    document
+        .pages()
+        .iter()
+        .filter(|page| group.contains(cells[page.id()]))
+        .map(|page| page.id().clone())
+        .collect()
+}
+
+/// The cells covering every note and group, as `(first, last)`, or
+/// `None` when the grid holds neither.
+pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
+    let cells = cells(document);
+    let mut corners: Vec<Cell> = cells.values().copied().collect();
+    corners.extend(document.groups().iter().flat_map(|g| [g.from, g.to]));
+    let first = Cell {
+        col: corners.iter().map(|c| c.col).min()?,
+        row: corners.iter().map(|c| c.row).min()?,
+    };
+    let last = Cell {
+        col: corners.iter().map(|c| c.col).max().unwrap_or(first.col),
+        row: corners.iter().map(|c| c.row).max().unwrap_or(first.row),
+    };
+    Some((first, last))
 }
 
 /// Every note's cell: its own, else its tree cell; a note whose cell is
@@ -557,5 +634,217 @@ mod tests {
         // Row 0 is 300 tall; the empty row 1 as short as the shortest note.
         assert_eq!(rects[&ids[2]].y, 300 + ROW_GAP + 50 + ROW_GAP);
         assert_eq!(rects[&ids[2]].height, 50);
+    }
+
+    #[test]
+    fn arrange_fixes_the_cells_once_and_is_idempotent() {
+        let (mut doc, ids) = document();
+        assert!(!arranged(&doc));
+        arrange(&mut doc);
+        assert!(arranged(&doc), "every note keeps its cell now");
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[0]], cell(0, 0), "the tree cell");
+        arrange(&mut doc);
+        assert_eq!(cells(&doc), layout, "a second arrange changes nothing");
+        // A note moved by hand keeps its cell through arrange.
+        move_note(&mut doc, &ids[3], cell(5, 5));
+        let before = cells(&doc);
+        arrange(&mut doc);
+        assert_eq!(cells(&doc), before);
+    }
+
+    #[test]
+    fn cell_at_finds_the_cell_whose_box_holds_the_point() {
+        let ids: Vec<NodeId> = ["a", "b", "c"].map(NodeId::from).to_vec();
+        let cells = HashMap::from([
+            (ids[0].clone(), cell(0, 0)),
+            (ids[1].clone(), cell(1, 0)),
+            (ids[2].clone(), cell(1, 2)),
+        ]);
+        let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300), (&ids[2], 50)]);
+        let height = |id: &NodeId| heights[id];
+        let at = |x, y| cell_at(&cells, 400, height, Point { x, y });
+        assert_eq!(at(0, 0), Some(cell(0, 0)));
+        assert_eq!(at(399, 99), Some(cell(0, 0)));
+        assert_eq!(at(400 + COLUMN_GAP, 10), Some(cell(1, 0)));
+        // Row 2 starts below row 0 (300 tall) and the empty row 1 (as
+        // short as the shortest note, 50).
+        let rects = table_layout(&cells, 400, height);
+        let y2 = rects[&ids[2]].y;
+        assert_eq!(y2, 300 + ROW_GAP + 50 + ROW_GAP);
+        assert_eq!(at(400 + COLUMN_GAP, y2), Some(cell(1, 2)));
+        assert_eq!(at(400 + COLUMN_GAP + 399, y2 + 49), Some(cell(1, 2)));
+        // The gaps between notes and columns hold no cell.
+        assert_eq!(at(400, 0), None, "the column gap");
+        assert_eq!(at(0, 100 + ROW_GAP), None, "the row gap");
+        assert_eq!(at(-1, 0), None);
+        assert_eq!(at(10_000, 10_000), None);
+    }
+
+    #[test]
+    fn notes_in_group_are_the_notes_seated_in_it() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
+        let group = doc.group(&group).unwrap().clone();
+        assert_eq!(
+            notes_in_group(&doc, &group),
+            vec![ids[1].clone(), ids[2].clone()]
+        );
+        // A group moved takes its notes with it.
+        move_group(&mut doc, &group.id, cell(3, 3));
+        let group = doc.group(&group.id).unwrap().clone();
+        assert_eq!(
+            notes_in_group(&doc, &group),
+            vec![ids[1].clone(), ids[2].clone()]
+        );
+        // A note moved into the group joins it (swapping with the one there).
+        move_note(&mut doc, &ids[0], cell(3, 3));
+        let group = doc.group(&group.id).unwrap().clone();
+        let seated = notes_in_group(&doc, &group);
+        assert!(seated.contains(&ids[0]) && seated.contains(&ids[2]));
+        assert!(!seated.contains(&ids[1]), "swapped out of the group");
+        assert!(
+            notes_in_group(&doc, &Group::new(NodeId::from("g"), cell(9, 9), cell(9, 9))).is_empty()
+        );
+    }
+
+    #[test]
+    fn bounds_cover_every_note_and_group() {
+        let (mut doc, ids) = document();
+        let (_group, _) = add_group(&mut doc, cell(1, 0), cell(2, 1));
+        move_note(&mut doc, &ids[3], cell(4, 3));
+        assert_eq!(bounds(&doc), Some((cell(0, 0), cell(4, 3))));
+        let mut empty = Document::new();
+        assert_eq!(
+            bounds(&empty),
+            Some((cell(0, 0), cell(0, 0))),
+            "its tree cell"
+        );
+        let id = empty.pages()[0].id().clone();
+        empty.delete_page(&id);
+        assert_eq!(bounds(&empty), None, "no notes, no groups");
+    }
+
+    /// A tiny deterministic PRNG, so property-style tests need no
+    /// dependencies and always run the same cases.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn below(&mut self, n: i64) -> i64 {
+            (self.next() % n as u64) as i64
+        }
+    }
+
+    /// A document shaped by `rng`: linked pages, notes moved by hand and
+    /// groups added, so the layout API is exercised on arbitrary grids.
+    fn random_document(rng: &mut Rng) -> Document {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let mut ids = vec![root];
+        for _ in 0..rng.below(6) {
+            let from = ids[rng.below(ids.len() as i64) as usize].clone();
+            let lines = doc.page(&from).unwrap().buffer().line_count();
+            let line = if lines > 2 {
+                1 + rng.below(2) as usize
+            } else {
+                0
+            };
+            let id = doc.create_linked_page(&from, line).unwrap();
+            doc.page_mut(&id).unwrap().insert("Note\nbody");
+            ids.push(id);
+        }
+        for _ in 0..rng.below(8) {
+            let id = ids[rng.below(ids.len() as i64) as usize].clone();
+            move_note(&mut doc, &id, cell(rng.below(6) - 2, rng.below(6) - 2));
+        }
+        for _ in 0..rng.below(3) {
+            add_group(
+                &mut doc,
+                cell(rng.below(5) - 1, rng.below(5) - 1),
+                cell(rng.below(5) + 1, rng.below(5) + 1),
+            );
+        }
+        doc
+    }
+
+    #[test]
+    fn the_layout_api_keeps_its_guarantees_on_arbitrary_grids() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..200 {
+            let mut doc = random_document(&mut rng);
+            // Deterministic: the same document lays out the same twice.
+            assert_eq!(cells(&doc), cells(&doc));
+            // No overlaps: every note has its own cell.
+            let layout = cells(&doc);
+            let all: HashSet<_> = layout.values().collect();
+            assert_eq!(all.len(), doc.pages().len(), "no two notes share a cell");
+            // Idempotent: arranging by hand, then again, changes nothing.
+            arrange(&mut doc);
+            let arranged = cells(&doc);
+            arrange(&mut doc);
+            assert_eq!(cells(&doc), arranged, "arrange is idempotent");
+            // Bounds cover every note and every group's corners.
+            let (first, last) = bounds(&doc).expect("notes exist");
+            for c in layout.values().chain(&[first, last]) {
+                assert!(first.col <= c.col && c.col <= last.col);
+                assert!(first.row <= c.row && c.row <= last.row);
+            }
+            for group in doc.groups() {
+                for corner in [group.from, group.to] {
+                    assert!(first.col <= corner.col && corner.col <= last.col);
+                    assert!(first.row <= corner.row && corner.row <= last.row);
+                }
+                // notes_in_group agrees with the group's own contains.
+                let seated = notes_in_group(&doc, group);
+                for page in doc.pages() {
+                    assert_eq!(
+                        seated.contains(page.id()),
+                        group.contains(layout[page.id()]),
+                        "note {} in group {}",
+                        page.id(),
+                        group.id
+                    );
+                }
+            }
+            // cell_at maps the middle of every note's box back to its cell,
+            // and a point in no box to None.
+            let width = 400;
+            let heights: HashMap<&NodeId, i64> = doc
+                .pages()
+                .iter()
+                .map(|p| (p.id(), 60 + 24 * p.buffer().line_count() as i64))
+                .collect();
+            let height = |id: &NodeId| heights[id];
+            let rects = table_layout(&layout, width, height);
+            for (id, rect) in &rects {
+                let middle = Point {
+                    x: rect.x + rect.width / 2,
+                    y: rect.y + rect.height / 2,
+                };
+                assert_eq!(cell_at(&layout, width, height, middle), Some(layout[id]));
+            }
+            assert_eq!(
+                cell_at(
+                    &layout,
+                    width,
+                    height,
+                    Point {
+                        x: -10_000,
+                        y: -10_000
+                    }
+                ),
+                None
+            );
+        }
     }
 }
