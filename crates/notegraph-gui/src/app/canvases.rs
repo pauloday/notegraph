@@ -755,6 +755,7 @@ impl App {
         self.file_name = target.file;
         self.file = target.canvas;
         self.workspace = Workspace::new(&self.file.document, &self.file.open, &self.file.edited);
+        self.apply_settings(Settings::from_values(&self.file.settings, &self.defaults));
         let active = self.active.as_str();
         self.layout_view = (!opened).then(|| renamed(&root, &[("", ROOT), (active, "")]));
         // What was selected keeps its canvas, by its new name.
