@@ -8,6 +8,11 @@
 //! [`view_text`], with the values (or the defaults) filled in. While
 //! editing, [`SettingsText`] lets only the values change, and [`store`]
 //! writes them back.
+//!
+//! Besides the fixed settings, `keys.<action>` lines hold key chord
+//! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
+//! instead of its default, which the app keeps in its own command key
+//! table.
 
 use std::ops::Range;
 
@@ -34,6 +39,11 @@ pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
 pub const MAX_VISIBLE_SECTIONS: &str = "max_visible_sections";
+
+/// The prefix of the keybinding settings: `keys.<action>` holds the
+/// chord that runs `action`, overriding the default the app's command
+/// key table gives it.
+pub const KEYS_PREFIX: &str = "keys.";
 
 /// Spaces between the columns of settings on one line: room for a color
 /// swatch before a setting's name.
@@ -195,6 +205,10 @@ the style to change it. Sizes are in pixels (before display scaling), 6
 to 96. Empty: the system's monospace font, the text font, the text size.
 ";
 
+const KEYS_COMMENT: &str = "\
+The keys that run each command anywhere, as chords such as Ctrl+N or F1.\n\
+Click a key, then press the new chord; Esc cancels, Backspace restores the default.\n";
+
 const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
 secondary text and comments. border: borders and rules. info: links
@@ -218,15 +232,19 @@ pub enum Kind {
     /// One of these names, the next chosen by clicking the line.
     Choice(&'static [&'static str]),
     Color,
+    /// A key chord such as `Ctrl+Shift+P`, set by pressing the keys in
+    /// the settings view rather than typed.
+    Keybinding,
 }
 
 impl Kind {
     /// Whether the value is typed. Fonts are picked from a list, styles
-    /// in a dialog and booleans switched by a click instead.
+    /// in a dialog, booleans switched by a click and key chords pressed
+    /// instead.
     pub fn is_typed(self) -> bool {
         !matches!(
             self,
-            Kind::Font | Kind::Style | Kind::Bool | Kind::Choice(_)
+            Kind::Font | Kind::Style | Kind::Bool | Kind::Choice(_) | Kind::Keybinding
         )
     }
 
@@ -243,6 +261,196 @@ impl Kind {
             _ => None,
         }
     }
+}
+
+/// The action a `keys.<action>` setting name sets, if the name is one.
+pub fn key_action(name: &str) -> Option<&str> {
+    let slug = name.strip_prefix(KEYS_PREFIX)?;
+    let valid = !slug.is_empty()
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    valid.then_some(slug)
+}
+
+/// The named keys a chord's key can be besides a single character, in
+/// their canonical spelling.
+const NAMED_KEYS: &[&str] = &[
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "Enter",
+    "Escape",
+    "Tab",
+    "Space",
+    "Backspace",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowDown",
+];
+
+/// A key chord, written as the app's command keys are: the modifiers
+/// Ctrl, Alt, Shift and Meta (Super), in that order, then the key, as
+/// `Ctrl+Shift+P`, `Ctrl+,` or `F1`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chord {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+    pub key: String,
+}
+
+impl Chord {
+    /// Parses a chord's text: any letter case, the modifiers in any
+    /// order. `None` for anything that is not a chord — an empty key, an
+    /// unknown modifier or key name, or a plain character, which is
+    /// text rather than a chord.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let (mods, key) = match text.rsplit_once('+') {
+            // "Ctrl++" is Ctrl and the + key.
+            Some((mods, "")) if mods.ends_with('+') => (mods.trim_end_matches('+'), "+"),
+            Some((mods, key)) => (mods, key),
+            None => ("", text),
+        };
+        let mut chord = Self {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+            key: String::new(),
+        };
+        for part in mods.split('+').filter(|p| !p.is_empty()) {
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => chord.ctrl = true,
+                "alt" | "option" => chord.alt = true,
+                "shift" => chord.shift = true,
+                "super" | "meta" | "cmd" | "command" | "win" => chord.meta = true,
+                _ => return None,
+            }
+        }
+        let key = key.trim();
+        let single = key.chars().count() == 1;
+        chord.key = if single {
+            let c = key.chars().next().unwrap_or('\0');
+            if c.is_control() {
+                return None;
+            }
+            if c == ' ' {
+                "Space".to_owned()
+            } else {
+                c.to_uppercase().to_string()
+            }
+        } else {
+            (*NAMED_KEYS.iter().find(|n| n.eq_ignore_ascii_case(key))?).to_owned()
+        };
+        // Without a modifier, only a named key (F1, Escape, ...) is a
+        // chord: a plain character is text.
+        if single && !(chord.ctrl || chord.alt || chord.shift || chord.meta) {
+            return None;
+        }
+        Some(chord)
+    }
+
+    /// The chord's canonical text, as [`Display`] writes it.
+    pub fn canonical(text: &str) -> Option<String> {
+        Self::parse(text).map(|chord| chord.to_string())
+    }
+}
+
+impl std::fmt::Display for Chord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (on, name) in [
+            (self.ctrl, "Ctrl"),
+            (self.alt, "Alt"),
+            (self.shift, "Shift"),
+            (self.meta, "Meta"),
+        ] {
+            if on {
+                write!(f, "{name}+")?;
+            }
+        }
+        f.write_str(&self.key)
+    }
+}
+
+/// Per-action key chord overrides, from `keys.<action>` settings: each
+/// action's name to its chord, in canonical form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyBindings {
+    map: Vec<(String, String)>,
+}
+
+impl KeyBindings {
+    /// The chord `action` is overridden to, if it is.
+    pub fn get(&self, action: &str) -> Option<&str> {
+        self.map
+            .iter()
+            .find(|(a, _)| a == action)
+            .map(|(_, chord)| chord.as_str())
+    }
+
+    /// Sets `action`'s chord, canonicalized. Returns false, changing
+    /// nothing, for a text that is not a chord.
+    pub fn set(&mut self, action: &str, chord: &str) -> bool {
+        let Some(chord) = Chord::canonical(chord) else {
+            return false;
+        };
+        match self.map.iter_mut().find(|(a, _)| a == action) {
+            Some(entry) => entry.1 = chord,
+            None => self.map.push((action.to_owned(), chord)),
+        }
+        true
+    }
+
+    /// Every override, as (action, chord).
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.map
+            .iter()
+            .map(|(a, chord)| (a.as_str(), chord.as_str()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// The `keys.*` settings of `values`, the valid ones only.
+    pub fn from_values(values: &Values) -> Self {
+        let mut keys = Self::default();
+        for (name, value) in values {
+            if let (Some(action), Some(text)) = (key_action(name), value_text(value)) {
+                keys.set(action, &text);
+            }
+        }
+        keys
+    }
+}
+
+/// The chord `values` sets for `action` (its `keys.<action>` setting),
+/// canonicalized; `None` if it is unset or not a chord.
+pub fn key_chord(values: &Values, action: &str) -> Option<String> {
+    let text = values.get(&format!("{KEYS_PREFIX}{action}"))?;
+    Chord::canonical(&value_text(text)?)
 }
 
 /// Every setting name and its kind.
@@ -327,10 +535,25 @@ fn groups() -> Vec<Group> {
 }
 
 pub fn kind_of(name: &str) -> Option<Kind> {
+    if key_action(name).is_some() {
+        return Some(Kind::Keybinding);
+    }
     known_keys().find(|(n, _)| *n == name).map(|(_, kind)| kind)
 }
 
-fn default_value(name: &str) -> String {
+/// A `keys.<action>` setting's built-in default: the chord `keys` gives
+/// the action, or empty.
+fn key_default(name: &str, keys: &[(&str, &str)]) -> Option<String> {
+    let action = key_action(name)?;
+    keys.iter()
+        .find(|(a, _)| *a == action)
+        .map(|(_, chord)| (*chord).to_owned())
+}
+
+fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
+    if let Some(default) = key_default(name, keys) {
+        return default;
+    }
     let defaults = Settings::default();
     match name {
         FONT_SIZE => format!("{}", defaults.font_size),
@@ -367,6 +590,17 @@ fn default_value(name: &str) -> String {
 /// `values`, or where it has none from `defaults` (the user's defaults;
 /// for the defaults themselves, empty), or else the built-in default.
 pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
+    view_text_with_keys(scope, values, defaults, &[])
+}
+
+/// The settings text for `scope`, with a `keys.<action>` line for each
+/// of `keys` (each action and its default chord) after the other groups.
+pub fn view_text_with_keys(
+    scope: Scope,
+    values: &Values,
+    defaults: &Values,
+    keys: &[(&str, &str)],
+) -> String {
     let mut lines: Vec<String> = match scope {
         Scope::File => HEADER,
         Scope::Defaults => DEFAULTS_HEADER,
@@ -379,9 +613,15 @@ pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
             let legacy = (name == SETTINGS_BG).then(|| values.get(LEGACY_SETTINGS_BG));
             values.get(name).or(legacy.flatten()).and_then(value_text)
         };
-        stored(values)
+        let text = stored(values)
             .or_else(|| stored(defaults))
-            .unwrap_or_else(|| default_value(name))
+            .unwrap_or_else(|| default_value(name, keys));
+        // A key chord is shown in its canonical form.
+        if kind_of(name) == Some(Kind::Keybinding) {
+            Chord::canonical(&text).unwrap_or(text)
+        } else {
+            text
+        }
     };
     for (comment, rows) in groups() {
         // A blank line before each commented group of settings.
@@ -395,6 +635,22 @@ pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
             lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
         }
     }
+    if !keys.is_empty() {
+        lines.push(String::new());
+        lines.extend(KEYS_COMMENT.lines().map(str::to_owned));
+        for pair in keys.chunks(2) {
+            let cells: Vec<String> = pair
+                .iter()
+                .map(|(action, _)| {
+                    format!(
+                        "{KEYS_PREFIX}{action}: {}",
+                        value(&format!("{KEYS_PREFIX}{action}"))
+                    )
+                })
+                .collect();
+            lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
+        }
+    }
     let (mut lines, _) = align(&lines, None);
     lines.push(String::new());
     lines.join("\n")
@@ -402,11 +658,11 @@ pub fn view_text(scope: Scope, values: &Values, defaults: &Values) -> String {
 
 /// What `name` is when it is not set: the user's default from
 /// `defaults`, or the built-in one.
-fn fallback(name: &str, defaults: &Values) -> String {
+fn fallback(name: &str, defaults: &Values, keys: &[(&str, &str)]) -> String {
     defaults
         .get(name)
         .and_then(value_text)
-        .unwrap_or_else(|| default_value(name))
+        .unwrap_or_else(|| default_value(name, keys))
 }
 
 /// Settings values read from JSON (the user's defaults file); none when
@@ -425,7 +681,12 @@ pub fn values_to_json(values: &Values) -> String {
 /// The settings text for `scope` with every setting at its built-in
 /// default.
 pub fn default_settings(scope: Scope) -> String {
-    view_text(scope, &Values::new(), &Values::new())
+    default_settings_with_keys(scope, &[])
+}
+
+/// [`default_settings`], with a `keys.<action>` line for each of `keys`.
+pub fn default_settings_with_keys(scope: Scope, keys: &[(&str, &str)]) -> String {
+    view_text_with_keys(scope, &Values::new(), &Values::new(), keys)
 }
 
 /// A stored value as text; `None` for values no setting can hold.
@@ -461,23 +722,33 @@ fn json_value(kind: Kind, text: &str) -> Value {
 /// setting at its default (from `defaults`, else built in) is left out,
 /// so only what differs is kept. Entries that are not settings are kept.
 pub fn store(text: &str, values: &mut Values, defaults: &Values) {
+    store_with_keys(text, values, defaults, &[])
+}
+
+/// [`store`], with `keys` giving each `keys.<action>` line's default
+/// chord, so an override equal to it is left out.
+pub fn store_with_keys(text: &str, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
     for line in classify(text.lines()) {
         for s in line.settings() {
-            store_one(s, values, defaults);
+            store_one(s, values, defaults, keys);
         }
     }
 }
 
-fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values) {
+fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
     if s.name == SETTINGS_BG {
         values.remove(LEGACY_SETTINGS_BG);
     }
-    {
-        if s.value == fallback(s.name, defaults) {
-            values.remove(s.name);
-        } else {
-            values.insert(s.name.to_owned(), json_value(s.kind, s.value));
-        }
+    // A key chord is stored in its canonical form.
+    let value = if s.kind == Kind::Keybinding {
+        Chord::canonical(s.value).unwrap_or_else(|| s.value.to_owned())
+    } else {
+        s.value.to_owned()
+    };
+    if value == fallback(s.name, defaults, keys) {
+        values.remove(s.name);
+    } else {
+        values.insert(s.name.to_owned(), json_value(s.kind, &value));
     }
 }
 
@@ -485,7 +756,7 @@ fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values) {
 /// Positions are `char` columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingLine<'a> {
-    pub name: &'static str,
+    pub name: &'a str,
     pub kind: Kind,
     /// Where the name starts.
     pub start: usize,
@@ -498,6 +769,14 @@ pub struct SettingLine<'a> {
     pub value: &'a str,
     /// The column of the line it is in, from 0.
     pub column: usize,
+}
+
+impl SettingLine<'_> {
+    /// The name, when it is one of the fixed known settings (a
+    /// `keys.<action>` name is borrowed from the line instead).
+    pub fn known_name(&self) -> Option<&'static str> {
+        known_keys().find(|(n, _)| *n == self.name).map(|(n, _)| n)
+    }
 }
 
 /// How a line of the settings file reads.
@@ -520,9 +799,9 @@ impl<'a> Line<'a> {
     }
 }
 
-/// The settings of `line`: each `name: value` for a known name, at the
-/// start of the line or after at least two spaces (a column gap), its
-/// value running to the next one.
+/// The settings of `line`: each `name: value` for a known name or a
+/// `keys.<action>` one, at the start of the line or after at least two
+/// spaces (a column gap), its value running to the next one.
 fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
     let chars: Vec<char> = line.chars().collect();
     let byte: Vec<usize> = line
@@ -530,10 +809,16 @@ fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
         .map(|(b, _)| b)
         .chain([line.len()])
         .collect();
-    let starts: Vec<(usize, &'static str, Kind)> = (0..chars.len())
+    let starts: Vec<(usize, &str, Kind)> = (0..chars.len())
         .filter(|&p| p == 0 || (p >= 2 && chars[p - 1] == ' ' && chars[p - 2] == ' '))
         .filter_map(|p| {
             let rest = &line[byte[p]..];
+            if let Some(colon) = rest.find(':') {
+                let name = &rest[..colon];
+                if key_action(name).is_some() {
+                    return Some((p, &rest[..name.len()], Kind::Keybinding));
+                }
+            }
             known_keys()
                 .find(|(name, _)| rest.starts_with(name) && rest[name.len()..].starts_with(':'))
                 .map(|(name, kind)| (p, name, kind))
@@ -1185,6 +1470,9 @@ pub struct Settings {
     /// Draw with the GPU instead of the CPU. The frontend reads this once
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
+    /// Key chord overrides (`keys.<action>` settings): the chord that
+    /// runs each command instead of its default.
+    pub keys: KeyBindings,
     pub theme: Theme,
 }
 
@@ -1208,6 +1496,7 @@ impl Default for Settings {
             note_height: 80.0,
             max_visible_sections: 3,
             gpu_rendering: false,
+            keys: KeyBindings::default(),
             theme: Theme::default(),
         }
     }
@@ -1217,10 +1506,18 @@ impl Settings {
     /// The settings a notes file's `settings` object asks for, over the
     /// user's `defaults`.
     pub fn from_values(values: &Values, defaults: &Values) -> Settings {
-        Settings::parse(
+        let mut settings = Settings::parse(
             &view_text(Scope::File, values, defaults),
             &Settings::default(),
-        )
+        );
+        // The keys lines are not part of that text; take them from the
+        // values directly, the file's over the user's defaults'.
+        let mut keys = KeyBindings::from_values(defaults);
+        for (action, chord) in KeyBindings::from_values(values).iter() {
+            keys.set(action, chord);
+        }
+        settings.keys = keys;
+        settings
     }
 
     /// Reads settings from `text`, starting from `base`: settings that are
@@ -1298,6 +1595,12 @@ impl Settings {
                     {
                         settings.max_visible_sections = n;
                     }
+                }
+                name if key_action(name).is_some() => {
+                    // An invalid chord keeps the previous binding.
+                    settings
+                        .keys
+                        .set(key_action(name).unwrap_or_default(), value);
                 }
                 name => {
                     let key = COLORS.iter().find(|key| key.name == name);
@@ -2180,5 +2483,172 @@ mod tests {
             "{row:?}"
         );
         assert_eq!(row.find("color_1:"), below.find("color_2:"));
+    }
+
+    #[test]
+    fn chords_parse_in_any_case_and_order_and_write_canonically() {
+        let chord = Chord::parse("ctrl+alt+s").unwrap();
+        assert_eq!(chord.to_string(), "Ctrl+Alt+S");
+        assert_eq!(
+            Chord::parse("  CTRL+SHIFT+P ")
+                .map(|c| c.to_string())
+                .as_deref(),
+            Some("Ctrl+Shift+P")
+        );
+        assert_eq!(
+            Chord::parse("F1").map(|c| c.to_string()).as_deref(),
+            Some("F1")
+        );
+        assert_eq!(
+            Chord::parse("shift+f12").map(|c| c.to_string()).as_deref(),
+            Some("Shift+F12")
+        );
+        assert_eq!(
+            Chord::parse("Ctrl+,").map(|c| c.to_string()).as_deref(),
+            Some("Ctrl+,")
+        );
+        assert_eq!(
+            Chord::parse("Ctrl++").map(|c| c.to_string()).as_deref(),
+            Some("Ctrl++")
+        );
+        assert_eq!(
+            Chord::parse("ctrl+space").map(|c| c.to_string()).as_deref(),
+            Some("Ctrl+Space")
+        );
+        assert_eq!(
+            Chord::parse("super+z").map(|c| c.to_string()).as_deref(),
+            Some("Meta+Z")
+        );
+        assert_eq!(
+            Chord::canonical("control+option+x").as_deref(),
+            Some("Ctrl+Alt+X")
+        );
+    }
+
+    #[test]
+    fn invalid_chords_are_rejected() {
+        for text in [
+            "",
+            "   ",
+            "a",
+            "+",
+            "ctrl",
+            "ctrl+",
+            "ctrl+banana",
+            "ctrl+alt",
+            "hyper+k",
+            "ctrl+\u{1b}",
+        ] {
+            assert_eq!(Chord::parse(text), None, "{text:?}");
+        }
+        assert_eq!(
+            Chord::parse("escape").map(|c| c.to_string()).as_deref(),
+            Some("Escape")
+        );
+    }
+
+    #[test]
+    fn keys_settings_are_keybindings_and_recognized_on_lines() {
+        assert_eq!(key_action("keys.help"), Some("help"));
+        assert_eq!(key_action("keys.new_note"), Some("new_note"));
+        assert_eq!(key_action("keys."), None);
+        assert_eq!(key_action("keys.Help"), None, "the slug is lowercase");
+        assert_eq!(key_action("keys.a b"), None);
+        assert_eq!(key_action("keys"), None);
+        assert_eq!(key_action("font_size"), None);
+        assert_eq!(kind_of("keys.help"), Some(Kind::Keybinding));
+        assert!(!Kind::Keybinding.is_typed(), "set by pressing keys");
+        assert_eq!(Kind::Keybinding.next("Ctrl+N"), None);
+        let lines = classify(["keys.help: F1", "keys.map: ctrl+m", "unknown: 1"]);
+        let first = &lines[0].settings()[0];
+        assert_eq!(
+            (first.name, first.kind, first.value),
+            ("keys.help", Kind::Keybinding, "F1")
+        );
+        assert_eq!(first.known_name(), None);
+        assert_eq!(lines[1].settings()[0].value, "ctrl+m");
+        assert_eq!(lines[2], Line::Comment);
+        assert_eq!(kind_of("font_size"), Some(Kind::Number));
+    }
+
+    #[test]
+    fn the_view_lists_keys_lines_with_their_defaults_and_overrides() {
+        let keys = [("help", "F1"), ("map", "Ctrl+M"), ("settings", "Ctrl+,")];
+        let values: Values =
+            serde_json::from_value(serde_json::json!({"keys.map": "ctrl+b"})).unwrap();
+        let text = view_text_with_keys(Scope::File, &values, &Values::new(), &keys);
+        assert!(text.contains("keys.help: F1"), "{text}");
+        assert!(
+            text.contains("keys.map: Ctrl+B"),
+            "the override, canonicalized: {text}"
+        );
+        assert!(text.contains("keys.settings: Ctrl+,"), "{text}");
+        assert!(default_settings_with_keys(Scope::File, &keys).contains("keys.help: F1"));
+        assert!(
+            !default_settings(Scope::File).contains("keys."),
+            "no keys without actions"
+        );
+    }
+
+    #[test]
+    fn keys_round_trip_through_the_settings_text_view() {
+        let keys = [("help", "F1"), ("map", "Ctrl+M")];
+        let mut values = Values::new();
+        let text = view_text_with_keys(Scope::File, &Values::new(), &Values::new(), &keys);
+        // Storing the untouched view keeps no keys: they are all default.
+        store_with_keys(&text, &mut values, &Values::new(), &keys);
+        assert!(!values.contains_key("keys.help"), "{values:?}");
+        // An override is kept, canonicalized.
+        let changed = text.replace("keys.help: F1", "keys.help: ctrl+f1");
+        store_with_keys(&changed, &mut values, &Values::new(), &keys);
+        assert_eq!(values.get("keys.help"), Some(&Value::from("Ctrl+F1")));
+        // Setting it back to the default removes it.
+        let back = changed.replace("keys.help: ctrl+f1", "keys.help: F1");
+        store_with_keys(&back, &mut values, &Values::new(), &keys);
+        assert!(!values.contains_key("keys.help"), "{values:?}");
+        // A non-chord value is stored as typed, and ignored when read.
+        let junk = text.replace("keys.map: Ctrl+M", "keys.map: banana");
+        store_with_keys(&junk, &mut values, &Values::new(), &keys);
+        assert_eq!(values.get("keys.map"), Some(&Value::from("banana")));
+        let settings = Settings::parse(&junk, &Settings::default());
+        assert_eq!(settings.keys.get("map"), None, "invalid: not a binding");
+    }
+
+    #[test]
+    fn settings_read_key_overrides_and_invalid_ones_keep_the_previous() {
+        let base = Settings::default();
+        let settings = Settings::parse("keys.help: ctrl+h\nkeys.map: nope", &base);
+        assert_eq!(settings.keys.get("help"), Some("Ctrl+H"));
+        assert_eq!(settings.keys.get("map"), None, "invalid: kept unset");
+        let with_base = Settings {
+            keys: {
+                let mut k = KeyBindings::default();
+                k.set("map", "Ctrl+B");
+                k
+            },
+            ..Settings::default()
+        };
+        let settings = Settings::parse("keys.map: nope", &with_base);
+        assert_eq!(
+            settings.keys.get("map"),
+            Some("Ctrl+B"),
+            "invalid keeps base"
+        );
+    }
+
+    #[test]
+    fn from_values_takes_key_overrides_from_the_file_over_the_defaults() {
+        let defaults: Values =
+            serde_json::from_value(serde_json::json!({"keys.help": "f2"})).unwrap();
+        let file: Values =
+            serde_json::from_value(serde_json::json!({"keys.map": "ctrl+b"})).unwrap();
+        let settings = Settings::from_values(&file, &defaults);
+        assert_eq!(settings.keys.get("help"), Some("F2"), "the user's default");
+        assert_eq!(settings.keys.get("map"), Some("Ctrl+B"), "the file's own");
+        let both: Values = serde_json::from_value(serde_json::json!({"keys.help": "f3"})).unwrap();
+        let settings = Settings::from_values(&both, &defaults);
+        assert_eq!(settings.keys.get("help"), Some("F3"), "the file's own wins");
+        assert_eq!(key_chord(&both, "help").as_deref(), Some("F3"));
+        assert_eq!(key_chord(&both, "map"), None);
     }
 }
