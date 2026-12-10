@@ -458,8 +458,8 @@ impl App {
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
-        app.open_log_files();
         app.load_others();
+        app.open_log_files();
         Ok(app)
     }
 
@@ -675,6 +675,7 @@ impl App {
                 moving_group,
                 grouping,
                 canvas: self.map_canvas.as_ref(),
+                layer: None,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
             fonts.zoom(1.0);
@@ -1129,6 +1130,20 @@ impl App {
             return;
         };
         let mut view = view.clone();
+        // A pinned note, in any canvas, moves its pin, where it is drawn.
+        if self.pins.iter().any(|p| p.note == id) {
+            let scene = self.scene();
+            let at = scene.pinned_at(&id).map(|(x, y)| {
+                links::pin_fraction((x + offset.0, y + offset.1), (scene.width, scene.height))
+            });
+            if let (Some(at), Some(pin)) = (at, self.pins.iter_mut().find(|p| p.note == id)) {
+                pin.at = at;
+            }
+            self.drag = None;
+            self.map_canvas = None;
+            self.request_redraw();
+            return;
+        }
         if let Some(from) = self.map_canvas.take() {
             // A linked canvas's note: into whichever canvas it is over.
             let target = view.drop_target(&self.scene(), &from, Dragged::Note(&id), offset);
@@ -1138,25 +1153,6 @@ impl App {
                 return self.request_redraw();
             };
             return self.drop_into(view, (&from, &to), Moving::Note(&id), cell, now);
-        }
-        if self.pins.iter().any(|p| p.note == id) {
-            let scene = self.scene();
-            let at = view
-                .nodes(&scene)
-                .into_iter()
-                .find(|n| n.page == id)
-                .map(|n| {
-                    links::pin_fraction(
-                        (n.rect.x + offset.0, n.rect.y + offset.1),
-                        (scene.width, scene.height),
-                    )
-                });
-            if let (Some(at), Some(pin)) = (at, self.pins.iter_mut().find(|p| p.note == id)) {
-                pin.at = at;
-            }
-            self.drag = None;
-            self.request_redraw();
-            return;
         }
         let here = NodeId::from("");
         let target = view.drop_target(&self.scene(), &here, Dragged::Note(&id), offset);

@@ -5942,6 +5942,33 @@ mod tests {
     }
 
     #[test]
+    fn pins_hold_a_linked_canvas_note_too() {
+        use crate::graph::MapHit;
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let pins = [notegraph_core::session::Pin {
+            note: other_root.clone(),
+            at: (0.5, 0.5),
+        }];
+        let scene = Scene {
+            canvases: &others,
+            pins: &pins,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = 1.0;
+        view.origin = (0.0, 0.0);
+        let (x, y) = (scene.width / 2.0 + 10.0, scene.height / 2.0 + 10.0);
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, Some(NodeId::from("c1")), "drawn at its pin");
+        assert!(matches!(hit, MapHit::Note(id, _) if id == other_root));
+    }
+
+    #[test]
     fn panning_keeps_a_linked_canvas_note_in_frame_as_well() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);

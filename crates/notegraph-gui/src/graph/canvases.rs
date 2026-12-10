@@ -208,7 +208,6 @@ pub(super) fn canvas_scene<'a>(
         canvases: &[],
         canvas_slots: &[],
         link_edges: &[],
-        pins: &[],
         recolor: None,
         group_background: None,
         highlight: None,
@@ -994,6 +993,28 @@ impl GraphView {
         selected: Option<(Option<&NodeId>, &NodeId)>,
     ) -> (Option<NodeId>, MapHit) {
         let mine = selected.filter(|(c, _)| c.is_none()).map(|(_, n)| n);
+        // Pinned notes are over every canvas: a linked canvas's pinned
+        // note is hit before this file's notes, if none of its pinned
+        // ones is there.
+        let pinned_here = |nodes: Vec<Node>| {
+            nodes
+                .into_iter()
+                .any(|n| scene.pinned_at(&n.page).is_some() && n.rect.contains(x, y))
+        };
+        if !self.reflowed() && !scene.pins.is_empty() && !pinned_here(self.nodes(scene)) {
+            let map = self.canvas_map(scene);
+            for shown in map.canvases.iter().filter(|c| !c.is_current()) {
+                let (view, sub) = self.canvas_view(scene, shown);
+                if pinned_here(view.nodes(&sub)) {
+                    let theirs = selected
+                        .filter(|(c, _)| *c == Some(&shown.id))
+                        .map(|(_, n)| n);
+                    if let hit @ MapHit::Note(..) = view.hit(&sub, x, y, None, theirs) {
+                        return (Some(shown.id.clone()), hit);
+                    }
+                }
+            }
+        }
         let hit = self.hit(scene, x, y, editing, mine);
         if hit != MapHit::Nothing || self.reflowed() || scene.canvases.is_empty() {
             return (None, hit);

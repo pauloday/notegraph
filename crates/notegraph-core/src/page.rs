@@ -1018,6 +1018,37 @@ impl Page {
     /// Starts a session at `key` (a [`log::timestamp`]; a file note's is
     /// [`log::FILE_SESSION`]): the input file was just created (or
     /// opened). The note goes on showing the live session.
+    /// Takes the state of `old`'s log that the notes file does not keep
+    /// (its live session, the one shown, whether its input file could be
+    /// used, and a file note's text), when this is `old` read again from
+    /// the file while its input file stays open.
+    pub fn keep_live_log(&mut self, old: &Page) {
+        let Some(was) = &old.log else {
+            return;
+        };
+        let live_text = old.live_text();
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        log.live = was.live.clone();
+        log.ended = was.ended.clone();
+        log.conflict = was.conflict;
+        if log.kind == Kind::File {
+            log.sessions = was.sessions.clone();
+        }
+        if let (Some(live), Some(text)) = (&was.live, live_text) {
+            let session = log.sessions.entry(live.clone()).or_insert(Session {
+                name: None,
+                text: String::new(),
+            });
+            session.text = text;
+        }
+        // Shown as it was, its text drawn afresh.
+        if let Some(shown) = &was.shown {
+            self.show_log_session(shown);
+        }
+    }
+
     pub fn start_log_session(&mut self, key: String) {
         self.sync_shown();
         let Some(log) = &mut self.log else {
@@ -1602,6 +1633,19 @@ mod tests {
             saved.values().next().unwrap().name.as_deref(),
             Some("first!")
         );
+    }
+
+    #[test]
+    fn a_log_read_again_keeps_its_live_session() {
+        let mut live = log_page();
+        live.start_log_session("2026-02-01T00:00:00Z".into());
+        assert!(live.set_live_text("built"));
+        // The same note as its file has it, saved before the session began.
+        let mut again = log_page();
+        assert_eq!(again.live_text(), None);
+        again.keep_live_log(&live);
+        assert_eq!(again.live_text().as_deref(), Some("built"));
+        assert!(again.set_live_text("built\nok"), "fed as before");
     }
 
     #[test]

@@ -221,6 +221,10 @@ pub struct Editing<'a> {
     /// The linked canvas the selected note, or the group being dragged,
     /// is in; `None` for the open file.
     pub canvas: Option<&'a NodeId>,
+    /// Which notes to draw: all (`None`); all but the pinned ones, with
+    /// everything else (`Some(false)`); or the pinned ones alone
+    /// (`Some(true)`), drawn over every canvas.
+    pub layer: Option<bool>,
 }
 
 /// What decides how the map's background looks, apart from where it is.
@@ -1345,10 +1349,6 @@ impl GraphView {
         };
         let neighbours = map.canvases.iter().filter(|s| !s.is_current()).filter(seen);
         let (dragged, quiet): (Vec<_>, Vec<_>) = neighbours.partition(|s| source == Some(&s.id));
-        for shown in quiet {
-            let (view, sub) = self.canvas_view(scene, shown);
-            view.draw_contents(canvas, fonts, &sub, &Editing::default());
-        }
         let own = match source {
             Some(_) => Editing {
                 note: None,
@@ -1359,12 +1359,29 @@ impl GraphView {
             },
             None => *editing,
         };
-        self.draw_contents(canvas, fonts, scene, &own);
-        for shown in dragged {
-            let (view, sub) = self.canvas_view(scene, shown);
-            view.draw_contents(canvas, fonts, &sub, &theirs);
+        // Pinned notes of every canvas over all the rest, when any is.
+        let layers: &[Option<bool>] = match scene.pins.is_empty() {
+            true => &[None],
+            false => &[Some(false), Some(true)],
+        };
+        for &layer in layers {
+            for shown in &quiet {
+                let (view, sub) = self.canvas_view(scene, shown);
+                let plain = Editing {
+                    layer,
+                    ..Editing::default()
+                };
+                view.draw_contents(canvas, fonts, &sub, &plain);
+            }
+            self.draw_contents(canvas, fonts, scene, &Editing { layer, ..own });
+            for shown in &dragged {
+                let (view, sub) = self.canvas_view(scene, shown);
+                view.draw_contents(canvas, fonts, &sub, &Editing { layer, ..theirs });
+            }
+            if layer != Some(true) {
+                self.draw_canvas_links(canvas, fonts, scene, &map, editing);
+            }
         }
-        self.draw_canvas_links(canvas, fonts, scene, &map, editing);
     }
 
     /// Paints the canvas over the whole window: the stippled surface, the
@@ -1413,6 +1430,17 @@ impl GraphView {
             }
         }
         let mut edges = self.edges(scene, &nodes, editing.note);
+        // Pinned notes may be drawn in a layer of their own, over every
+        // canvas; links and labels keep to every note all the same.
+        let placed = nodes.clone();
+        let top = editing.layer == Some(true);
+        if let Some(pinned) = editing.layer {
+            nodes.retain(|n| scene.pinned_at(&n.page).is_some() == pinned);
+        }
+        if top {
+            edges.clear();
+        }
+        let groups = if top { Vec::new() } else { groups };
         let edited_label = editing.label.map(|(link, _)| link);
         for edge in &mut edges {
             if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
@@ -1444,7 +1472,8 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        let grid_shown = overview && (editing.moving.is_some() || editing.grouping.is_some());
+        let grid_shown =
+            !top && overview && (editing.moving.is_some() || editing.grouping.is_some());
         // The cells the drag would land on, highlighted once the notes
         // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
@@ -1600,7 +1629,7 @@ impl GraphView {
             .filter(|_| !group_overview)
             .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label)
             .collect();
-        let labels = place_labels(&curves(&labelled), &nodes, &tm, &window);
+        let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
         for (edge, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
@@ -1640,7 +1669,9 @@ impl GraphView {
                 }
             }
         }
-        self.draw_group_tags(canvas, fonts, scene, editing);
+        if !top {
+            self.draw_group_tags(canvas, fonts, scene, editing);
+        }
     }
 
     /// Groups' labels, last, at full size whatever the zoom, over all.

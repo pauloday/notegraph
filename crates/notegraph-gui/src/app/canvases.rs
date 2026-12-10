@@ -419,12 +419,20 @@ impl App {
         // The canvases linked are the file opened's.
         self.switch_to_root(Instant::now());
         self.save_edited_linked();
+        let old = std::mem::take(&mut self.others);
         self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        // Live log and file notes go on as they were.
+        for other in &mut self.others {
+            if let Some(was) = old.iter().find(|o| o.path == other.path) {
+                keep_live_logs(&was.canvas, &mut other.canvas);
+            }
+        }
         self.linked_watches = self
             .others
             .iter()
             .map(|o| (o.id.clone(), storage::Watch::new(Path::new(&o.path))))
             .collect();
+        self.sync_log_files();
     }
 
     /// Reads again each linked canvas another program changed on disk
@@ -449,9 +457,10 @@ impl App {
                 self.prompt_stale(&id);
                 continue;
             }
-            if let Ok(canvas) = storage::load(Path::new(&self.others[at].path)) {
+            if let Ok(mut canvas) = storage::load(Path::new(&self.others[at].path)) {
                 let wallpaper = Settings::from_values(&canvas.settings, &self.defaults).wallpaper;
                 let other = &mut self.others[at];
+                keep_live_logs(&other.canvas, &mut canvas);
                 other.canvas = canvas;
                 other.wallpaper = wallpaper;
                 self.request_redraw();
@@ -849,7 +858,8 @@ impl App {
                 self.linked_stale.retain(|s| *s != id);
                 self.linked_dirty.retain(|d| *d != id);
                 if let Some(other) = self.others.iter_mut().find(|o| o.id == id) {
-                    if let Ok(canvas) = storage::load(Path::new(&other.path)) {
+                    if let Ok(mut canvas) = storage::load(Path::new(&other.path)) {
+                        keep_live_logs(&other.canvas, &mut canvas);
                         other.canvas = canvas;
                     }
                 }
@@ -935,6 +945,23 @@ pub(super) fn shown_slots<'a>(
     match (drag, preview) {
         (Some(Target::MoveCanvas), Some(preview)) => preview,
         _ => layout,
+    }
+}
+
+/// Gives the notes of `new`, `old` read again from its file, the state of
+/// their live log and file sessions, which the file does not keep.
+fn keep_live_logs(old: &CanvasFile, new: &mut CanvasFile) {
+    let ids: Vec<NodeId> = new
+        .document
+        .pages()
+        .iter()
+        .filter(|p| p.log().is_some())
+        .map(|p| p.id().clone())
+        .collect();
+    for id in ids {
+        if let (Some(was), Some(page)) = (old.document.page(&id), new.document.page_mut(&id)) {
+            page.keep_live_log(was);
+        }
     }
 }
 
