@@ -1,18 +1,152 @@
 {
+  "canvases": [
+    {
+      "file": "/var/mnt/home/paul/Code/notegraph/agent-worklog.canvas",
+      "id": "62a9cf14d316b8e4"
+    }
+  ],
   "edges": [
     {
-      "fromNode": "aa01bb02cc03dd40",
+      "fromNode": "a1c3e5f7b9d1a3c5",
       "fromSide": "right",
-      "id": "e1",
-      "toNode": "7eb81c3cddfc65b0",
+      "id": "e18",
+      "label": "then",
+      "toNode": "f9b1d3a5c7e9f1b3",
       "toSide": "left"
+    },
+    {
+      "fromNode": "f7a9c1e3b5d7f9a1",
+      "fromParagraph": 0,
+      "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
+      "label": "implements",
+      "toNode": "d1f3a5c7e9b1d3f5"
+    },
+    {
+      "fromNode": "a9b1d3f5c7e9a1b3",
+      "fromParagraph": 0,
+      "id": "a9b1d3f5c7e9a1b3-p0-d1f3a5c7e9b1d3f5",
+      "label": "implements",
+      "toNode": "d1f3a5c7e9b1d3f5"
+    },
+    {
+      "fromNode": "f9b1d3a5c7e9f1b3",
+      "id": "e17",
+      "label": "then",
+      "toNode": "c9e1a3b5d7f9c1e3"
+    },
+    {
+      "id": "21e6aed05eb9173b-p2-7eb81c3cddfc65b0-p3",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 1,
+      "toParagraph": 2
+    },
+    {
+      "id": "21e6aed05eb9173b-p3-7eb81c3cddfc65b0-p4",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 2,
+      "toParagraph": 3
+    },
+    {
+      "id": "21e6aed05eb9173b-p4-7eb81c3cddfc65b0-p5",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 3,
+      "toParagraph": 4
+    },
+    {
+      "id": "21e6aed05eb9173b-p5-7eb81c3cddfc65b0-p6",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 4,
+      "toParagraph": 5
+    },
+    {
+      "id": "21e6aed05eb9173b-p6-7eb81c3cddfc65b0-p7",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 5,
+      "toParagraph": 6
+    },
+    {
+      "id": "21e6aed05eb9173b-p7-7eb81c3cddfc65b0-p8",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 6,
+      "toParagraph": 7
+    },
+    {
+      "id": "21e6aed05eb9173b-p8-7eb81c3cddfc65b0-p9",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 7,
+      "toParagraph": 8
+    },
+    {
+      "id": "21e6aed05eb9173b-p9-7eb81c3cddfc65b0-p10",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "done",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 8,
+      "toParagraph": 9
+    },
+    {
+      "id": "21e6aed05eb9173b-p10-2f051f42c12e8179-p0",
+      "fromNode": "21e6aed05eb9173b",
+      "toNode": "2f051f42c12e8179",
+      "label": "details",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 9
+    },
+    {
+      "id": "a1c3e5f7b9d1a3c5-p0-21e6aed05eb9173b-p0",
+      "fromNode": "a1c3e5f7b9d1a3c5",
+      "toNode": "21e6aed05eb9173b",
+      "label": "then",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "2f051f42c12e8179-p2-7eb81c3cddfc65b0-p6",
+      "fromNode": "2f051f42c12e8179",
+      "toNode": "7eb81c3cddfc65b0",
+      "label": "reads",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromParagraph": 1,
+      "toParagraph": 5
     }
   ],
   "nodes": [
     {
-      "height": 876,
+      "height": 900,
       "id": "7eb81c3cddfc65b0",
-      "text": "you can link canvases with a right click menu \"add canvas\" option. new canvas links a new canvas to this file.\nwhen a canvas is added switch to a new zoom level above group overview mode.\nthis canvas overview shows the canvases as boxes with their filename in the middle.\nthe bg in this mode is the canvas bg, but each canvas has its own bg displayed.\nso any canvases that have bg that matches the current file's have a empty border with a text box (reuse the group label) in the center with the name.\ncanvas json file can now have a color. right clicking on a canvas in the overview allows you to pick it. this is just for the border, not the bg. only add it to the canvas overview right click as it's only used there.\ncanvases sit seamlessly next to each other. the border between them is a triple thick border for each right next to each othe. so a 6x thick border potentially of two colors. separates files.\ngroups and nodes can be dragged seamlesly between canvases. this moves the node, deleting it from one file and adding it to the other. if a link bridges a canvas it's removed, and a special inter-canvas link object is added. this is in its own link_edges array to avoid messing with other programs. to other programs the link just disapears like the node.\ngroups cannot bridge canvases. if a group is dropped across two canvases it's put back.",
+      "text": "- [x] you can link canvases with a right click menu \"add canvas\" option. new canvas links a new canvas to this file.\n- [x] when a canvas is added switch to a new zoom level above group overview mode.\n- [x] this canvas overview should show as infinite spaces bounded only by other canvases.\n- [x] canvases sit seamlessly next to each other. the border between them is a triple thick border for each right next to each othe. so a 6x thick border potentially of two colors. separates files.\n- [x] groups and nodes can be dragged seamlesly between canvases. this moves the node, deleting it from one file and adding it to the other. if a link bridges a canvas it's removed, and a special inter-canvas link object is added to both. this is in its own link_edges array to avoid messing with other programs. it contains the full path of both canvases. \n- [x] groups cannot bridge canvases. if a group is dropped across two canvases it's put back.\n- [x] in group and note overviews, the user can see adjacent canvases. this is how they are able to drag things seamlessly between them.\n- [x] the border between canvases is drawn 3 grid snap spaces away from the nearest node.\n- [x] when nodes/groups are moved the border is redrawn if needed.\n- [x] if a group or note is placed on the border, the border is extended to include it (plus the standard 3 spaces)",
       "title": "multicanvas",
       "type": "text",
       "width": 400,
@@ -21,16 +155,89 @@
     },
     {
       "color": "3",
-      "id": "aa01bb02cc03dd40",
-      "text": "Implemented on vibe/multicanvas-8d5be6. File format: top-level `color`, `canvases` ([{id, file}]) and `link_edges` (inter-canvas links, so other programs just see the bridged link disappear). The map's background menu has \"Add canvas\u2026\", which makes and links a new canvas file and zooms out to the new canvas overview (below the group overview zoom): each canvas is a box seamless next to the next, filled with its own background pattern, triple-thick border in its own color, file name centred like a group label, notes inside. Right-clicking a canvas box offers the color rows (border only). Dragging a note into another canvas's box moves it between the files, removing bridged links into `link_edges` in both; a group dropped across two canvases is put back. Core tests cover the format round-trip and the move; a GUI test covers the boxes.",
-      "title": "Reply 1: multicanvas implemented",
+      "height": 156,
+      "id": "f7a9c1e3b5d7f9a1",
+      "text": "Added a canvas_bounds unit test plus the existing multi-layout, border, hit-test, centring and framing tests. All GUI tests pass.",
+      "title": "Phase 6 done",
       "type": "text",
+      "width": 400,
       "x": 0,
-      "y": 0
+      "y": 1020
+    },
+    {
+      "color": "3",
+      "height": 156,
+      "id": "a9b1d3f5c7e9a1b3",
+      "text": "Updated DESIGN, README and help text to describe the seamless multi-canvas layout and its borders.",
+      "title": "Phase 7 done",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 1296
+    },
+    {
+      "color": "3",
+      "height": 156,
+      "id": "f9b1d3a5c7e9f1b3",
+      "text": "Canvas boxes in the overview can no longer be dragged onto another canvas; the drop cell is checked for overlap first.",
+      "title": "Reply 17: canvas overlap fixed",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 1572
+    },
+    {
+      "color": "3",
+      "height": 132,
+      "id": "a1c3e5f7b9d1a3c5",
+      "text": "Default canvas boxes now touch exactly; only explicitly dragged boxes use snap-grid cells.",
+      "title": "Reply 18: canvases touch",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 1572
+    },
+    {
+      "id": "21e6aed05eb9173b",
+      "type": "text",
+      "title": "Reply 19: multicanvas checklist done",
+      "text": "All eight open checklist items are built on vibe/multicanvas-8d5be6 and ticked; fmt, clippy, the 461 tests and the docs build pass.\nEvery canvas is now an endless vertical strip beside the next, the canvas overview included; its notes and groups show as solid boxes with the file name in the middle.\nA border is three frame widths per side, each side in its own canvas's color (blue for this file), so six thick where two canvases meet.\nDragging a note or group across a border moves it into that file and saves both; bridged links go to link_edges in both files, now with both full paths, and turn back into normal links if the notes meet again.\nA group always lands whole in the canvas under its left edge; one whose cells would cover the other canvas's notes or groups is put back.\nNeighbouring canvases are drawn at every zoom, not just the overviews, and panning can reach them; their notes and groups are dragged like this file's.\nEach border sits three free grid columns past its canvas's last note or group, on a snap grid line, and the next canvas starts three columns past it.\nBorders are worked out from the notes every frame, so they follow any move.\nA note or group dropped on a border belongs to the strip under its left edge, and that canvas's border moves out to keep three free columns.\nDecisions and what is not done yet.",
+      "color": "3",
+      "x": 640,
+      "y": 0,
+      "width": 400
+    },
+    {
+      "id": "2f051f42c12e8179",
+      "type": "text",
+      "title": "Multicanvas: decisions and open points",
+      "text": "Dragging whole canvas boxes in the canvas overview is gone: strips sit in the order of the canvases list, this file first, which the endless-strip layout needs.\nThe two group rules are read together: a group dropped on a border extends it, as the last item asks, and is only put back when it would overlap the other canvas's contents.\nNot done: inter-canvas links are not drawn on the map yet, and a linked canvas's notes can be dragged but not selected or typed into.\nNot checked live: the headless UI script needs sway, grim and wtype, which are not installed here, so frames were rendered through the drawing code in a test instead; that caught and fixed a neighbour wallpaper spilling past its border.\nThe branch has diverged from origin by one remote commit whose fix is already here; nothing was pushed.",
+      "color": "3",
+      "x": 1280,
+      "y": 0,
+      "width": 400
     }
   ],
   "notegraph": {
-    "edited": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"],
-    "open": ["aa01bb02cc03dd40", "7eb81c3cddfc65b0"]
+    "edited": [ "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5", "f9b1d3a5c7e9f1b3", "a9b1d3f5c7e9a1b3", "f7a9c1e3b5d7f9a1"],
+    "open": [ "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5", "f9b1d3a5c7e9f1b3", "a9b1d3f5c7e9a1b3", "f7a9c1e3b5d7f9a1"],
+    "state": {
+      "cursor": [
+        1,
+        41
+      ],
+      "map": {
+        "scroll": {
+          "7eb81c3cddfc65b0": 346.6666564941406
+        },
+        "x": 4393.2,
+        "y": 915.7,
+        "zoom": 0.076
+      },
+      "view": "map"
+    }
+  },
+  "settings": {
+    "settings_bg": "granite"
   }
 }
