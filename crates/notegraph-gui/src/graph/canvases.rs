@@ -4,12 +4,12 @@
 //! or canvas dragged across them lands.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use notegraph_core::grid::{self, Cell};
 use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::log::display_path;
-use notegraph_core::multicanvas::{self, Arrangement, Drop};
+use notegraph_core::multicanvas::{self, Arrangement, Drop, LinkEdge};
 use notegraph_core::settings::Wallpaper;
 use notegraph_core::{Document, NodeId, Theme};
 
@@ -42,6 +42,8 @@ pub struct ShownCanvas<'a> {
     pub id: NodeId,
     /// Its file's name, as listed.
     pub file: &'a str,
+    /// Its file's full path, which names it in inter-canvas links.
+    pub path: &'a str,
     pub document: &'a Document,
     pub wallpaper: Wallpaper,
     /// Where its notes' column 0 and row 0 are on screen.
@@ -168,6 +170,18 @@ impl CanvasMap<'_> {
     }
 }
 
+/// A link between notes of two canvases, as the map draws it.
+#[derive(Debug, Clone)]
+struct CrossLink {
+    points: [(f32, f32); 4],
+    label: String,
+    /// Whether it touches the open file's main note.
+    primary: bool,
+    /// Its ends: each a canvas (an index into [`CanvasMap::canvases`])
+    /// and a note.
+    ends: [(usize, NodeId); 2],
+}
+
 /// What is dragged from one place on the map to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dragged<'a> {
@@ -193,6 +207,7 @@ pub(super) fn canvas_scene<'a>(
         current_file: file,
         canvases: &[],
         canvas_slots: &[],
+        link_edges: &[],
         pins: &[],
         recolor: None,
         group_background: None,
@@ -235,25 +250,20 @@ impl GraphView {
             .iter()
             .filter_map(|slot| {
                 if slot.canvas.is_empty() {
-                    let file = scene.current_file;
-                    return Some((NodeId::from(""), file, scene.document, scene.wallpaper));
+                    let here = (NodeId::from(""), scene.current_file, scene.current_path);
+                    return Some((here, scene.document, scene.wallpaper));
                 }
                 let loaded = scene
                     .canvases
                     .iter()
                     .find(|c| c.id.as_str() == slot.canvas)?;
-                let document = &loaded.canvas.document;
-                Some((
-                    loaded.id.clone(),
-                    &loaded.file[..],
-                    document,
-                    loaded.wallpaper,
-                ))
+                let names = (loaded.id.clone(), &loaded.file[..], &loaded.path[..]);
+                Some((names, &loaded.canvas.document, loaded.wallpaper))
             })
             .collect();
         let sizes: Vec<(i64, i64)> = entries
             .iter()
-            .map(|(_, file, document, wallpaper)| {
+            .map(|((_, file, _), document, wallpaper)| {
                 // Alone, a canvas's height matters to nothing: no layout.
                 let rows = match slots.len() {
                     1 => 1,
@@ -276,7 +286,7 @@ impl GraphView {
         };
         let current = entries
             .iter()
-            .position(|e| e.0.as_str().is_empty())
+            .position(|e| e.0 .0.as_str().is_empty())
             .unwrap_or(0);
         let (cx, cy) = offset(current);
         let zero = (
@@ -286,13 +296,14 @@ impl GraphView {
         let canvases = entries
             .into_iter()
             .enumerate()
-            .map(|(i, (id, file, document, wallpaper))| {
+            .map(|(i, ((id, file, path), document, wallpaper))| {
                 let (ox, oy) = offset(i);
                 let (sx, sy) = arrangement.origin(i);
                 let (w, h) = sizes[i];
                 ShownCanvas {
                     id,
                     file,
+                    path,
                     document,
                     wallpaper,
                     content: (
@@ -832,5 +843,140 @@ impl GraphView {
         let t = (self.zoom / CANVAS_OVERVIEW_ZOOM).clamp(0.5, 1.0);
         let px = scene.metrics.font_px();
         ((px * t * 2.0).round() / 2.0).max(0.5) / px
+    }
+
+    /// The links between notes of two canvases on the map (every file's
+    /// `link_edges`, each once), as curves on screen, with the notes of
+    /// every canvas they were laid out among.
+    fn cross_links(&self, scene: &Scene, map: &CanvasMap) -> (Vec<CrossLink>, Vec<Node>) {
+        let mut seen = HashSet::new();
+        let lists = std::iter::once(scene.link_edges)
+            .chain(scene.canvases.iter().map(|c| &c.canvas.link_edges[..]));
+        let edges: Vec<&LinkEdge> = lists
+            .flatten()
+            .filter(|e| seen.insert(e.id.as_str()))
+            .collect();
+        if edges.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let index = |file: &str| map.canvases.iter().position(|c| c.path == file);
+        let tm = self.text_metrics(scene);
+        let reach = tm.px(EDGE_REACH);
+        let primary = scene.primary().map(|p| p.id());
+        let mut nodes: Vec<Option<Vec<Node>>> = vec![None; map.canvases.len()];
+        let mut links = Vec::new();
+        for edge in edges {
+            let (Some(a), Some(b)) = (index(&edge.from.file), index(&edge.to.file)) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            for i in [a, b] {
+                if nodes[i].is_none() {
+                    let (view, sub) = self.canvas_view(scene, &map.canvases[i]);
+                    nodes[i] = Some(view.nodes(&sub));
+                }
+            }
+            let find = |i: usize, note: &NodeId| {
+                nodes[i]
+                    .as_ref()
+                    .and_then(|n| n.iter().find(|n| n.page == *note))
+            };
+            let (Some(na), Some(nb)) = (find(a, &edge.from.note), find(b, &edge.to.note)) else {
+                continue;
+            };
+            let ya = row_middle(na, edge.from.line, &tm);
+            let yb = row_middle(nb, edge.to.line, &tm);
+            let main =
+                |i: usize, note: &NodeId| map.canvases[i].is_current() && primary == Some(note);
+            links.push(CrossLink {
+                points: curve(na, ya, nb, yb, None, reach),
+                label: edge.label.trim().to_owned(),
+                primary: main(a, &edge.from.note) || main(b, &edge.to.note),
+                ends: [(a, edge.from.note.clone()), (b, edge.to.note.clone())],
+            });
+        }
+        (links, nodes.into_iter().flatten().flatten().collect())
+    }
+
+    /// Draws the links between notes of two canvases as the links within
+    /// one are, over the canvases: `info` touching the main note, else
+    /// `dim`, dashed in `selection` touching the selected note, with their
+    /// labels kept in sight (none in the group overview).
+    pub(super) fn draw_canvas_links(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        map: &CanvasMap,
+        editing: &Editing,
+    ) {
+        let (links, nodes) = self.cross_links(scene, map);
+        if links.is_empty() {
+            return;
+        }
+        let (m, theme) = (scene.metrics, scene.theme);
+        let window = scene.window();
+        let dash = m.px(DASH).max(1.0);
+        let selected = |l: &CrossLink| {
+            let Some(note) = editing.note else {
+                return false;
+            };
+            l.ends.iter().any(|(i, page)| {
+                let shown = &map.canvases[*i];
+                page == note
+                    && editing
+                        .canvas
+                        .map_or(shown.is_current(), |c| *c == shown.id)
+            })
+        };
+        let stroke = |l: &CrossLink| Stroke {
+            color: if l.primary { theme.info.0 } else { theme.dim.0 },
+            dashes: selected(l).then_some((theme.selection.0, dash)),
+        };
+        for link in &links {
+            draw_curve(canvas, &link.points, frame_width(m), stroke(link), &window);
+        }
+        if self.stage() == Stage::GroupOverview {
+            return;
+        }
+        let tm = self.text_metrics(scene);
+        fonts.zoom(self.text_scale(scene));
+        let labelled: Vec<&CrossLink> = links.iter().filter(|l| !l.label.is_empty()).collect();
+        let items: Vec<_> = labelled
+            .iter()
+            .map(|l| (&l.points, l.label.as_str()))
+            .collect();
+        let labels = place_labels(&items, &nodes, &tm, &window);
+        let bw = frame_width(m);
+        let grid = tm.info_grid();
+        let pad = tm.px(MAP_LABEL_PAD);
+        for (link, label) in labelled.into_iter().zip(labels) {
+            let r = label.rect;
+            let seen = r.intersect(&window);
+            if seen.w <= 0.0 || seen.h <= 0.0 {
+                continue;
+            }
+            let Stroke { color, dashes } = stroke(link);
+            r.fill(canvas, color);
+            if let Some((on, dash)) = dashes {
+                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+                canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
+            }
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            for (i, row) in label.rows.iter().enumerate() {
+                let text: String = link.label.chars().skip(row.start).take(row.len()).collect();
+                let top = r.y + pad + i as f32 * grid.line_height();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &text, r.x + pad, top, theme.text.0);
+            }
+        }
     }
 }

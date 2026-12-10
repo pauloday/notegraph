@@ -1138,6 +1138,10 @@ pub struct Scene<'a> {
     /// The canvas files linked to the open one, loaded for the canvas
     /// overview.
     pub canvases: &'a [crate::graph::LoadedCanvas],
+    /// The open file's full path, which names it in inter-canvas links.
+    pub current_path: &'a str,
+    /// The open file's links to notes of other canvas files.
+    pub link_edges: &'a [notegraph_core::multicanvas::LinkEdge],
     /// Where each canvas sits in the grid of canvases, as arranged by
     /// hand (see [`notegraph_core::multicanvas::slots`]).
     pub canvas_slots: &'a [notegraph_core::multicanvas::CanvasSlot],
@@ -1198,6 +1202,16 @@ impl Scene<'_> {
         match self.recolor {
             Some(r) if r.page.is_none() && r.link == Some(link) => r.color,
             _ => self.document.link(link)?.color.as_deref(),
+        }
+    }
+
+    /// The whole window, as a rectangle.
+    pub fn window(&self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: self.width,
+            h: self.height,
         }
     }
 
@@ -3225,6 +3239,8 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -5830,6 +5846,65 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn links_between_canvases_are_drawn_across_the_border() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: root.clone(),
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root,
+                line: 0,
+            },
+            label: String::new(),
+        }];
+        let plain = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let draw = |link_edges: &[LinkEdge], fonts: &mut Fonts| {
+            let scene = Scene {
+                canvases: &others,
+                link_edges,
+                wallpaper: plain,
+                ..scene(&doc, &ws, &m, &theme)
+            };
+            let mut view = GraphView::new(&scene);
+            view.zoom = OVERVIEW_ZOOM * 0.5;
+            view.origin = (20.0, 20.0);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, fonts, &scene, &Editing::default());
+            (pixels, border_x(&view, &scene))
+        };
+        let (without, border) = draw(&[], &mut fonts);
+        let (with, _) = draw(&edges, &mut fonts);
+        assert_ne!(without, with, "the link is drawn");
+        let w = scene(&doc, &ws, &m, &theme).width as usize;
+        let changed: Vec<usize> = (0..with.len()).filter(|&i| with[i] != without[i]).collect();
+        assert!(
+            changed
+                .iter()
+                .any(|&i| ((i % w) as f32 - border).abs() < 5.0),
+            "it crosses the border"
+        );
+        assert!(changed
+            .iter()
+            .any(|&i| with[i] == theme.info.0 || with[i] == theme.dim.0));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod canvases;
-use canvases::load_linked_canvases;
+use canvases::{full_path, load_linked_canvases};
 mod links;
 mod log_notes;
 mod map_keys;
@@ -241,6 +241,8 @@ pub struct App {
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
+    /// `path` in full, which names this file in inter-canvas links.
+    full_path: String,
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
@@ -365,6 +367,7 @@ impl App {
         let mut app = Self {
             gui: None,
             proxy,
+            full_path: full_path(&path),
             path: path.clone(),
             file,
             workspace,
@@ -503,6 +506,8 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
+            current_path: &self.full_path,
+            link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -591,6 +596,8 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
+            current_path: &self.full_path,
+            link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -1457,6 +1464,7 @@ impl App {
         let settings = Settings::from_values(&file.settings, &self.defaults);
         self.file = file;
         self.apply_settings(settings);
+        self.full_path = full_path(&path);
         self.path = path;
         self.file_name = self
             .path
@@ -2105,6 +2113,8 @@ struct SceneParts<'a> {
     canvases: &'a [crate::graph::LoadedCanvas],
     /// Where each canvas sits in the grid of canvases.
     canvas_slots: &'a [multicanvas::CanvasSlot],
+    current_path: &'a str,
+    link_edges: &'a [multicanvas::LinkEdge],
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2158,6 +2168,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         current_file: parts.current_file,
         canvases: parts.canvases,
         canvas_slots: parts.canvas_slots,
+        current_path: parts.current_path,
+        link_edges: parts.link_edges,
     }
 }
 

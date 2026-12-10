@@ -60,6 +60,10 @@ const NOTE_SCROLLBAR: f32 = 14.0;
 /// typed into on the map may come before the canvas pans.
 const AUTOPAN_MARGIN: f32 = 48.0;
 
+/// How many places along each half of its curve a label that would be
+/// out of sight is tried at.
+const LABEL_STEPS: usize = 40;
+
 /// How many half-label steps up and down a label is tried at to find a
 /// place clear of notes.
 const LABEL_TRIES: usize = 24;
@@ -182,14 +186,9 @@ impl Edge {
     }
 
     /// The point `t` (0 to 1) along the curve.
+    #[cfg(test)]
     pub fn at(&self, t: f32) -> (f32, f32) {
-        let [p0, p1, p2, p3] = self.points;
-        let u = 1.0 - t;
-        let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-        (
-            a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
-            a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
-        )
+        bezier_at(&self.points, t)
     }
 }
 
@@ -1188,11 +1187,12 @@ impl GraphView {
         let m = &self.text_metrics(scene);
         let nodes = self.nodes(scene);
         let edges = self.edges(scene, &nodes, selected);
-        let labelled = edges
+        let labelled: Vec<&Edge> = edges
             .iter()
-            .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
-        for edge in labelled {
-            let label = label_box(edge, &nodes, m);
+            .filter(|e| !e.label.is_empty() || Some(e.link) == editing)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
+        for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
                 return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
@@ -1295,31 +1295,10 @@ impl GraphView {
                 let (na, nb) = (by_page.get(&a.page)?, by_page.get(&b.page)?);
                 let ya = row_middle(na, scene.document.line_of(a)?, m);
                 let yb = row_middle(nb, scene.document.line_of(b)?, m);
-                let (ca, cb) = (na.rect.x + na.rect.w / 2.0, nb.rect.x + nb.rect.w / 2.0);
-                let (da, db) = if (ca - cb).abs() < 1.0 {
-                    (1.0, 1.0)
-                } else if cb > ca {
-                    (1.0, -1.0)
-                } else {
-                    (-1.0, 1.0)
-                };
-                let side = |n: &Node, dir: f32, y: f32| {
-                    // The pixel just outside the frame, at its centre.
-                    if dir < 0.0 {
-                        return n.rect.x - 0.5;
-                    }
-                    match &jut {
-                        Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => {
-                            t.right() + 0.5
-                        }
-                        _ => n.rect.right() + 0.5,
-                    }
-                };
-                let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
-                let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
+                let points = curve(na, ya, nb, yb, jut.as_ref(), reach);
                 Some(Edge {
                     link: link.id,
-                    points: [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3],
+                    points,
                     label: link.label.trim().to_owned(),
                     primary: primary.is_some_and(|p| *p == a.page || *p == b.page),
                     pages: [a.page.clone(), b.page.clone()],
@@ -1381,6 +1360,7 @@ impl GraphView {
             let (view, sub) = self.canvas_view(scene, shown);
             view.draw_contents(canvas, fonts, &sub, &theirs);
         }
+        self.draw_canvas_links(canvas, fonts, scene, &map, editing);
     }
 
     /// Paints the canvas over the whole window: the stippled surface, the
@@ -1529,7 +1509,7 @@ impl GraphView {
             dashes: selected(e).then_some((theme.selection.0, dash)),
         };
         for edge in &edges {
-            draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
+            draw_curve(canvas, &edge.points, frame_width(m), stroke(edge), &window);
         }
         for node in &nodes {
             let rect = node.rect;
@@ -1611,12 +1591,13 @@ impl GraphView {
             self.outline_cells(canvas, scene, &nodes, span);
         }
         // The group overview draws links but not their labels.
-        let labelled = edges
+        let labelled: Vec<&Edge> = edges
             .iter()
             .filter(|_| !group_overview)
-            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
-        for edge in labelled {
-            let label = label_box(edge, &nodes, &tm);
+            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &nodes, &tm, &window);
+        for (edge, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
@@ -2044,6 +2025,120 @@ fn text_columns(w: f32, pad: f32, m: &Metrics) -> usize {
 
 /// The screen height of the middle of the first row of `line` in `node`,
 /// or of its title if that line is not shown.
+/// The control points of a link's curve from the row at height `ya` of
+/// note `na` to the row at `yb` of `nb`: each end leaves the side of its
+/// note facing the other (both on the right for notes in one column), at
+/// least `reach` straight out; beside a scrollbar thumb that `jut`s from
+/// a note, from the thumb's side.
+fn curve(
+    na: &Node,
+    ya: f32,
+    nb: &Node,
+    yb: f32,
+    jut: Option<&(NodeId, Rect)>,
+    reach: f32,
+) -> [(f32, f32); 4] {
+    let (ca, cb) = (na.rect.x + na.rect.w / 2.0, nb.rect.x + nb.rect.w / 2.0);
+    let (da, db) = if (ca - cb).abs() < 1.0 {
+        (1.0, 1.0)
+    } else if cb > ca {
+        (1.0, -1.0)
+    } else {
+        (-1.0, 1.0)
+    };
+    let side = |n: &Node, dir: f32, y: f32| {
+        // The pixel just outside the frame, at its centre.
+        if dir < 0.0 {
+            return n.rect.x - 0.5;
+        }
+        match jut {
+            Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => t.right() + 0.5,
+            _ => n.rect.right() + 0.5,
+        }
+    };
+    let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
+    let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
+    [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3]
+}
+
+/// Each of `edges`' curve and label text.
+fn curves<'e>(edges: &[&'e Edge]) -> Vec<(&'e [(f32, f32); 4], &'e str)> {
+    edges
+        .iter()
+        .map(|e| (&e.points, e.label.as_str()))
+        .collect()
+}
+
+/// Where the labels of `items` (each a curve's control points and its
+/// label's text) go, in order, so they show if they can: each where
+/// [`curve_label`] puts it when that is wholly in `window` and clear of
+/// the labels placed before it; else at the first point along its curve,
+/// out from the middle either way, where it is wholly in the window,
+/// clear of `nodes` and of the labels before it; else where
+/// `curve_label` put it.
+fn place_labels(
+    items: &[(&[(f32, f32); 4], &str)],
+    nodes: &[Node],
+    m: &Metrics,
+    window: &Rect,
+) -> Vec<Label> {
+    let clear = m.px(LABEL_CLEARANCE);
+    let meets = |a: &Rect, b: &Rect, by: f32| {
+        a.x < b.right() + by
+            && b.x < a.right() + by
+            && a.y < b.bottom() + by
+            && b.y < a.bottom() + by
+    };
+    let inside = |r: &Rect| {
+        r.x >= window.x
+            && r.y >= window.y
+            && r.right() <= window.right()
+            && r.bottom() <= window.bottom()
+    };
+    let mut placed: Vec<Label> = Vec::with_capacity(items.len());
+    for (points, text) in items {
+        let first = curve_label(points, text, nodes, m);
+        let free = |r: &Rect, placed: &[Label]| !placed.iter().any(|p| meets(r, &p.rect, 0.0));
+        if inside(&first.rect) && free(&first.rect, &placed) {
+            placed.push(first);
+            continue;
+        }
+        let (w, h) = (first.rect.w, first.rect.h);
+        let along = (1..=LABEL_STEPS).flat_map(|i| {
+            let d = 0.5 * i as f32 / LABEL_STEPS as f32;
+            [0.5 + d, 0.5 - d]
+        });
+        let moved = std::iter::once(0.5)
+            .chain(along)
+            .map(|t| {
+                let (x, y) = bezier_at(points, t);
+                Rect {
+                    x: (x - w / 2.0).round(),
+                    y: (y - h / 2.0).round(),
+                    w,
+                    h,
+                }
+            })
+            .find(|r| {
+                inside(r) && free(r, &placed) && !nodes.iter().any(|n| meets(r, &n.rect, clear))
+            });
+        let rect = moved.unwrap_or(first.rect);
+        placed.push(Label { rect, ..first });
+    }
+    placed
+}
+
+/// The point `t` (0 to 1) along the curve with control points `points`.
+fn bezier_at(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
+    let [p0, p1, p2, p3] = *points;
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
 fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
     let lines = &node.text.lines;
     let shown = lines
@@ -2164,21 +2259,30 @@ fn draw_focus_marks(
     }
 }
 
+/// `edge`'s label where [`curve_label`] puts it.
+#[cfg(test)]
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
+    curve_label(&edge.points, &edge.label, nodes, m)
+}
+
+/// The label `label` of the curve with control points `points`: over
+/// its middle, wrapped to the room between its ends, moved up or down
+/// to the nearest place clear of `nodes`.
+fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metrics) -> Label {
     let grid = m.info_grid();
     let pad = m.px(MAP_LABEL_PAD);
     let clear = m.px(LABEL_CLEARANCE);
-    let (a, b) = (edge.points[0].0, edge.points[3].0);
+    let (a, b) = (points[0].0, points[3].0);
     let (left, right) = (a.min(b) + clear, a.max(b) - clear);
     let room = ((right - left - 2.0 * pad) / grid.advance())
         .floor()
         .max(0.0) as usize;
     let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
-    let rows = wrap(&edge.label, columns);
+    let rows = wrap(label, columns);
     let widest = rows
         .iter()
         .map(|r| {
-            edge.label
+            label
                 .chars()
                 .skip(r.start)
                 .take(r.len())
@@ -2191,7 +2295,7 @@ pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
     let chars = (widest + 1).min(columns.max(1));
     let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
     let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
-    let (cx, cy) = edge.at(0.5);
+    let (cx, cy) = bezier_at(points, 0.5);
     let mut x = cx - w / 2.0;
     if w <= right - left {
         x = x.clamp(left, right - w);
@@ -2232,10 +2336,17 @@ struct Stroke {
     dashes: Option<(Rgb, f32)>,
 }
 
-/// Draws `edge` as a line `width` thick, if any of it is in `window`.
-fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, window: &Rect) {
-    let xs = edge.points.map(|p| p.0);
-    let ys = edge.points.map(|p| p.1);
+/// Draws the curve with control points `points` as a line `width`
+/// thick, if any of it is in `window`.
+fn draw_curve(
+    canvas: &mut Canvas,
+    points: &[(f32, f32); 4],
+    width: f32,
+    stroke: Stroke,
+    window: &Rect,
+) {
+    let xs = points.map(|p| p.0);
+    let ys = points.map(|p| p.1);
     let (x0, x1) = (
         xs.iter().copied().fold(f32::MAX, f32::min),
         xs.iter().copied().fold(f32::MIN, f32::max),
@@ -2255,8 +2366,7 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
     }
     // The control polygon is at least as long as the curve: a step of
     // half a pixel along it leaves no gaps.
-    let length: f32 = edge
-        .points
+    let length: f32 = points
         .windows(2)
         .map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1))
         .sum();
@@ -2266,9 +2376,9 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
     let size = width as i32;
     let back = (size - 1) / 2;
     let mut along = 0.0;
-    let mut last = edge.at(0.0);
+    let mut last = bezier_at(points, 0.0);
     for i in 0..=steps {
-        let (x, y) = edge.at(i as f32 / steps as f32);
+        let (x, y) = bezier_at(points, i as f32 / steps as f32);
         along += (x - last.0).hypot(y - last.1);
         last = (x, y);
         let color = match stroke.dashes {
@@ -2463,6 +2573,36 @@ fn luminance(rgb: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
+        let m = crate::view::test_metrics();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 300.0,
+        };
+        let line = |y: f32| [(-800.0, y), (-400.0, y), (300.0, y), (380.0, y)];
+        let (a, b) = (line(100.0), line(100.0));
+        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window);
+        for label in &labels {
+            let r = label.rect;
+            assert!(r.x >= 0.0 && r.right() <= 400.0, "in the window: {r:?}");
+        }
+        let (p, q) = (labels[0].rect, labels[1].rect);
+        let apart = p.right() <= q.x || q.right() <= p.x || p.bottom() <= q.y || q.bottom() <= p.y;
+        assert!(apart, "the second clear of the first: {p:?} {q:?}");
+        // One in sight already stays where it is.
+        let shown = [
+            (50.0, 100.0),
+            (150.0, 100.0),
+            (250.0, 100.0),
+            (350.0, 100.0),
+        ];
+        let label = &place_labels(&[(&shown, "x")], &[], &m, &window)[0];
+        assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
+    }
 
     #[test]
     fn the_stage_follows_the_zoom() {
