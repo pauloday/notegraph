@@ -60,18 +60,21 @@ file, created if missing), by default
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
   file keeps the arrangement). Zoomed out past 15%, a group overview:
-  each group is a block, filled in its color with its name in the middle,
-  draggable to rearrange (its notes move with it); notes outside every
-  group are shown as in the overview and can be moved. Linked canvases
-  sit beside this file at every zoom, each in a strip with its own
-  background, behind a thick two-colored border three grid columns past
-  its notes (it moves as they do). In the overviews, drag a note or
-  group across a border to move it into that canvas's file: links it
-  had to notes left behind are kept as inter-canvas links in both files
+  each group is a block, filled in its color with its name on its upper
+  left edge; notes outside every group are shown as in the overview and
+  can be moved. Linked canvases sit round this file at every zoom, in a
+  grid of canvases, each with its own background behind a thick
+  two-colored border one grid space past its notes (it moves as they
+  do), with both canvases' names against it. In the overviews, drag a
+  note across a border to move it into that canvas's file: links it had
+  to notes left behind are kept as inter-canvas links in both files
   (other apps don't see them), and become ordinary links again if the
-  notes meet in one file. Zoomed out past 10%, a canvas overview (a file
-  without groups goes there past 15% instead) shows every note and group
-  as a solid box and each canvas's file name in its middle. In the overview, right-click and choose +Group, then
+  notes meet in one file. Zoomed out past 10%, a canvas overview shows
+  every note and group as a solid box, with the groups' names. Drag a
+  group (or any note in it) to move it with its notes, into any canvas;
+  drag anywhere else in a canvas to move the whole canvas: onto another
+  canvas's middle they change places, onto its top or bottom it goes
+  above or below it (the middle button pans). In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
   delete it (its notes stay). A group's name sits across its border at

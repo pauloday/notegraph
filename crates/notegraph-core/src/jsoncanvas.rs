@@ -17,9 +17,10 @@
 //!   node's `x` and `y` are then its cell's column and row times these.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
-//! - top-level `canvases` and `link_edges` (arrays): the canvas files
-//!   linked to this one, shown beside it, and the links that bridge two
-//!   canvases, by the full paths of their files (see
+//! - top-level `canvases`, `link_edges` and `canvasLayout` (arrays): the
+//!   canvas files linked to this one, shown round it, the links that
+//!   bridge two canvases, by the full paths of their files, and where
+//!   each canvas sits in the grid of canvases (see
 //!   [`crate::multicanvas`]). Optional.
 //!
 //! A log note (see [`crate::log`]) is a node of `type` `log`, which
@@ -125,6 +126,9 @@ pub struct Canvas {
     pub canvases: Vec<crate::multicanvas::CanvasLink>,
     /// Links that bridge this canvas and another, in `link_edges`.
     pub link_edges: Vec<crate::multicanvas::LinkEdge>,
+    /// Where each canvas sits in the grid of canvases, bottom first, once
+    /// arranged by hand (`canvasLayout`).
+    pub canvas_layout: Vec<crate::multicanvas::CanvasSlot>,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
     pub(crate) extra_page_fields: HashMap<NodeId, Map<String, Value>>,
@@ -194,7 +198,7 @@ impl Canvas {
             Some(_) => return Err(CanvasError::Format("settings is not an object")),
             None => Values::new(),
         };
-        let (canvases, link_edges) = crate::multicanvas::take_multicanvas(&mut top);
+        let (canvases, link_edges, canvas_layout) = crate::multicanvas::take_multicanvas(&mut top);
 
         let mut canvas = Self {
             open,
@@ -203,6 +207,7 @@ impl Canvas {
             session,
             canvases,
             link_edges,
+            canvas_layout,
             extra_top_level: top,
             ..Self::default()
         };
@@ -291,7 +296,12 @@ impl Canvas {
         let mut top = self.extra_top_level.clone();
         top.insert("nodes".into(), Value::Array(nodes));
         top.insert("edges".into(), Value::Array(edges));
-        crate::multicanvas::put_multicanvas(&mut top, &self.canvases, &self.link_edges);
+        crate::multicanvas::put_multicanvas(
+            &mut top,
+            &self.canvases,
+            &self.link_edges,
+            &self.canvas_layout,
+        );
         let existing = |ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .filter(|id| document.page(id).is_some())

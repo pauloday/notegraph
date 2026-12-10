@@ -1138,6 +1138,9 @@ pub struct Scene<'a> {
     /// The canvas files linked to the open one, loaded for the canvas
     /// overview.
     pub canvases: &'a [crate::graph::LoadedCanvas],
+    /// Where each canvas sits in the grid of canvases, as arranged by
+    /// hand (see [`notegraph_core::multicanvas::slots`]).
+    pub canvas_slots: &'a [notegraph_core::multicanvas::CanvasSlot],
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -3221,6 +3224,7 @@ mod tests {
             section_stack: &[],
             current_file: "test.canvas",
             canvases: &[],
+            canvas_slots: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -5491,8 +5495,28 @@ mod tests {
         }
     }
 
+    /// The borders between canvases, wherever they are.
+    fn all_borders(view: &GraphView, scene: &Scene) -> Vec<crate::graph::ShownBorder> {
+        let everywhere = Rect {
+            x: -1e7,
+            y: -1e7,
+            w: 2e7,
+            h: 2e7,
+        };
+        view.canvas_map(scene).borders(&everywhere)
+    }
+
+    /// The x of the first border running down.
+    fn border_x(view: &GraphView, scene: &Scene) -> f32 {
+        all_borders(view, scene)
+            .into_iter()
+            .find(|b| b.vertical)
+            .expect("a border between the canvases")
+            .at
+    }
+
     #[test]
-    fn linked_canvases_are_strips_bordered_three_free_columns_past_their_notes() {
+    fn linked_canvases_sit_beside_this_one_one_free_space_past_their_notes() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let m = test_metrics();
@@ -5505,15 +5529,12 @@ mod tests {
         let mut view = GraphView::new(&scene);
         view.origin = (0.0, 0.0);
         view.zoom = OVERVIEW_ZOOM * 0.8;
-        let strips = view.strips(&scene);
-        assert_eq!(strips.len(), 2);
-        assert!(
-            strips[0].is_current() && strips[0].left.is_none(),
-            "on for ever left"
-        );
-        assert!(strips[1].right.is_none(), "and the last on for ever right");
-        assert_eq!(strips[0].right, strips[1].left, "they meet at one border");
-        let border = strips[0].right.unwrap();
+        let map = view.canvas_map(&scene);
+        assert_eq!(map.canvases.len(), 2);
+        assert!(map.canvases[0].is_current());
+        let borders = all_borders(&view, &scene);
+        assert_eq!(borders.len(), 1, "one border, on for ever up and down");
+        let border = borders[0].at;
         // Columns are as far apart as the two linked notes.
         let nodes = view.nodes(&scene);
         let xs: Vec<f32> = nodes.iter().map(|n| n.rect.x).collect();
@@ -5524,27 +5545,24 @@ mod tests {
             .filter(|x| *x > first)
             .fold(f32::INFINITY, f32::min)
             - first;
-        let last = nodes
-            .iter()
-            .map(|n| n.rect.x)
-            .fold(f32::NEG_INFINITY, f32::max);
+        let last = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let free = (border - last) / pitch;
         assert!(
-            (3.0..4.0).contains(&free),
-            "three free columns, then the gap: {free}"
+            (1.0..2.0).contains(&free),
+            "one free column, then the gap: {free}"
         );
         // The linked canvas's first note is as far past the border.
         let (canvas, _) = view
-            .neighbour_note_at(&scene, border + 3.5 * pitch, 2.0)
+            .neighbour_note_at(&scene, border + 1.5 * pitch, 2.0)
             .expect("the linked canvas's note is there");
         assert_eq!(canvas.as_str(), "c1");
-        assert_eq!(view.canvas_at(&scene, border - 1.0), Some(NodeId::from("")));
+        assert_eq!(view.canvas_at(&scene, border - 1.0, 0.0), NodeId::from(""));
         assert_eq!(
-            view.canvas_at(&scene, border + 1.0),
-            Some(NodeId::from("c1"))
+            view.canvas_at(&scene, border + 1.0, 0.0),
+            NodeId::from("c1")
         );
-        assert_eq!(view.canvas_at(&scene, -1e6), Some(NodeId::from("")));
-        assert_eq!(view.canvas_at(&scene, 1e6), Some(NodeId::from("c1")));
+        assert_eq!(view.canvas_at(&scene, -1e6, 1e6), NodeId::from(""));
+        assert_eq!(view.canvas_at(&scene, 1e6, -1e6), NodeId::from("c1"));
     }
 
     #[test]
@@ -5562,10 +5580,10 @@ mod tests {
             let mut view = GraphView::new(&scene);
             view.origin = (0.0, 0.0);
             view.zoom = OVERVIEW_ZOOM * 0.8;
-            view.strips(&scene)[0].right.unwrap()
+            border_x(&view, &scene)
         };
         let before = border(&doc);
-        let cell = notegraph_core::grid::Cell { col: 3, row: 0 };
+        let cell = notegraph_core::grid::Cell { col: 2, row: 0 };
         notegraph_core::grid::move_note(&mut doc, &child, cell);
         assert!(border(&doc) > before, "the border moved out with the note");
     }
@@ -5596,20 +5614,71 @@ mod tests {
             .drop_target(&scene, &here, Dragged::Note(&root), (0.0, 0.0))
             .unwrap();
         assert_eq!((to.as_str(), cell.col), ("", 0), "not moved: where it was");
-        let border = view.strips(&scene)[0].right.unwrap();
-        let past = (border - rect.x + 1.0, 0.0);
+        let past = (border_x(&view, &scene) - rect.x + 1.0, 0.0);
         let (to, cell) = view
             .drop_target(&scene, &here, Dragged::Note(&root), past)
             .unwrap();
-        assert_eq!(to.as_str(), "c1", "over the linked canvas's strip");
-        assert!(
-            cell.col < 0,
-            "in its left margin, before its column 0: {cell:?}"
+        assert_eq!(to.as_str(), "c1", "over the linked canvas");
+        assert_eq!(cell.col, -1, "in its margin, before its column 0");
+    }
+
+    #[test]
+    fn canvases_arranged_in_a_grid_go_above_and_below_each_other() {
+        use notegraph_core::multicanvas::{CanvasSlot, Drop};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let slots = [
+            CanvasSlot {
+                canvas: String::new(),
+                cell: notegraph_core::grid::Cell { col: 0, row: 0 },
+            },
+            CanvasSlot {
+                canvas: "c1".into(),
+                cell: notegraph_core::grid::Cell { col: 0, row: 1 },
+            },
+        ];
+        let scene = Scene {
+            canvases: &others,
+            canvas_slots: &slots,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let borders = all_borders(&view, &scene);
+        assert_eq!(borders.len(), 1);
+        assert!(!borders[0].vertical, "a border across, between the rows");
+        let y = borders[0].at;
+        let bottom = view
+            .nodes(&scene)
+            .iter()
+            .map(|n| n.rect.bottom())
+            .fold(0.0, f32::max);
+        assert!(y > bottom, "below this file's notes");
+        assert_eq!(view.canvas_at(&scene, 0.0, y + 1.0), NodeId::from("c1"));
+        let map = view.canvas_map(&scene);
+        let core = map.canvases[1].core;
+        let middle = core.y + core.h / 2.0;
+        let here = NodeId::from("");
+        let drop = |y| {
+            view.canvas_drop(&scene, &here, core.x + 5.0, y)
+                .map(|(_, d)| d)
+        };
+        assert_eq!(drop(middle), Some(Drop::Swap));
+        assert_eq!(drop(core.y + core.h - 2.0), Some(Drop::Below));
+        assert_eq!(drop(core.y + 2.0), Some(Drop::Above));
+        assert_eq!(
+            view.canvas_drop(&scene, &here, 0.0, 0.0),
+            None,
+            "onto itself"
         );
     }
 
     #[test]
-    fn empty_linked_canvases_still_get_a_strip() {
+    fn empty_linked_canvases_still_get_a_place() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let m = test_metrics();
@@ -5624,13 +5693,12 @@ mod tests {
         };
         let mut view = GraphView::new(&scene);
         view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
-        let strips = view.strips(&scene);
-        assert_eq!(strips.len(), 2);
-        assert!(strips[1].left.is_some());
+        assert_eq!(view.canvas_map(&scene).canvases.len(), 2);
+        assert_eq!(all_borders(&view, &scene).len(), 1);
     }
 
     #[test]
-    fn linked_canvases_are_drawn_beside_this_one_behind_a_two_colored_border() {
+    fn linked_canvases_are_drawn_beside_this_one_named_at_the_border() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -5649,8 +5717,8 @@ mod tests {
             view.origin = (0.0, 0.0);
             view.zoom = zoom;
             // The border near the window's left edge.
-            view.origin.0 -= view.strips(&scene)[0].right.unwrap() - 10.0;
-            let border = view.strips(&scene)[0].right.unwrap();
+            view.origin.0 -= border_x(&view, &scene) - 200.0;
+            let border = border_x(&view, &scene);
             let (w, h) = (scene.width as usize, scene.height as usize);
             let mut pixels = vec![0; w * h];
             view.draw(
@@ -5669,9 +5737,18 @@ mod tests {
                 any_in(&pixels, scene.width, beyond, theme.canvas[1].0),
                 "the linked canvas's colored note shows past the border at zoom {zoom}"
             );
-            let at = |x: f32| pixels[(scene.height / 2.0) as usize * w + x as usize];
-            assert_eq!(at(border - 1.0), theme.info.0, "this file's side");
-            assert_eq!(at(border), theme.border.0, "the linked canvas's side");
+            let row = |y: usize, x: f32| pixels[y * w + x as usize];
+            let middle = h / 2;
+            let t = (crate::graph::frame_width(&m) * 3.0).round();
+            assert_eq!(row(middle, border - 1.0), theme.info.0, "this file's side");
+            assert_eq!(
+                row(middle, border),
+                theme.border.0,
+                "the linked canvas's side"
+            );
+            // Its name against the border, framed in its side's color.
+            let framed = (0..h).any(|y| row(y, border - t - 2.0) == theme.info.0);
+            assert!(framed, "this file's name beside the border at zoom {zoom}");
         }
     }
 
@@ -5694,15 +5771,14 @@ mod tests {
         view.origin.0 -= 1e5;
         view.keep_in_frame(&scene);
         assert!(view.nodes(&scene).iter().all(|n| n.rect.right() < 0.0));
-        let border = view.strips(&scene)[0].right.unwrap();
         assert!(
-            border < scene.width,
-            "the linked canvas's strip is in sight"
+            border_x(&view, &scene) < scene.width,
+            "the linked canvas is in sight"
         );
     }
 
     #[test]
-    fn files_without_groups_go_straight_to_the_canvas_overview() {
+    fn files_without_groups_still_pass_through_the_group_overview() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let m = test_metrics();
@@ -5710,8 +5786,11 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
         view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
-        assert_eq!(view.stage(), Stage::GroupOverview);
-        assert_eq!(view.stage_in(&scene), Stage::CanvasOverview);
+        assert_eq!(
+            view.stage(),
+            Stage::GroupOverview,
+            "the canvas overview starts lower"
+        );
     }
 
     #[test]

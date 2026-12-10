@@ -13,12 +13,17 @@
 //!   with the moved note. (Older files named the canvas by its link id in
 //!   `canvas`; that is read as the path.)
 //!
-//! Strips: every canvas is a strip of grid columns, unbounded up and
-//! down, the open file's first and then each linked canvas. A strip's
-//! border lies [`MARGIN_COLUMNS`] free columns past its last note or
-//! group, and the next canvas's notes start as many columns past the
-//! border, so the border moves as notes do and a note dropped near it
-//! pushes it out.
+//! - top-level `"canvasLayout"`: `{"canvas", "col", "row"}` entries, each
+//!   canvas's slot in the grid of canvases (`canvas` a linked canvas's id,
+//!   `""` for this file), bottom first; written once canvases are
+//!   arranged by hand.
+//!
+//! Layout: the canvases sit in a table of slots (see [`Arrangement`]).
+//! Each takes its notes and groups and [`MARGIN`] free grid spaces round
+//! them; columns of slots are as wide as their widest canvas and rows as
+//! tall as their tallest, and slots no canvas is in, and the outer ones
+//! on for ever, belong to the nearest canvas, so borders move with the
+//! notes and a note dropped on one pushes it out.
 
 use std::collections::HashSet;
 
@@ -29,8 +34,8 @@ use crate::grid::{self, Cell};
 use crate::id::NodeId;
 use crate::jsoncanvas::Canvas;
 
-/// Free grid columns between a canvas's notes and its border.
-pub const MARGIN_COLUMNS: i64 = 3;
+/// Free grid spaces between a canvas's notes and its borders.
+pub const MARGIN: i64 = 1;
 
 /// A canvas file linked to this one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,12 +127,12 @@ impl LinkEdge {
     }
 }
 
-/// Parses the top-level `canvases` and `link_edges` a JSON Canvas file may
+/// Parses the top-level `canvases`, `link_edges` and `canvasLayout` a JSON Canvas file may
 /// carry, discarding a `color` if an older file had one, and leaves the
 /// rest of the object alone.
 pub fn take_multicanvas(
     top: &mut serde_json::Map<String, Value>,
-) -> (Vec<CanvasLink>, Vec<LinkEdge>) {
+) -> (Vec<CanvasLink>, Vec<LinkEdge>, Vec<CanvasSlot>) {
     top.remove("color");
     let canvases = match top.remove("canvases") {
         Some(Value::Array(list)) => list.iter().filter_map(CanvasLink::from_value).collect(),
@@ -137,7 +142,11 @@ pub fn take_multicanvas(
         Some(Value::Array(list)) => list.iter().filter_map(LinkEdge::from_value).collect(),
         _ => Vec::new(),
     };
-    (canvases, link_edges)
+    let layout = match top.remove("canvasLayout") {
+        Some(Value::Array(list)) => list.iter().filter_map(CanvasSlot::from_value).collect(),
+        _ => Vec::new(),
+    };
+    (canvases, link_edges, layout)
 }
 
 /// Writes the multicanvas fields back into the top-level object.
@@ -145,6 +154,7 @@ pub fn put_multicanvas(
     top: &mut serde_json::Map<String, Value>,
     canvases: &[CanvasLink],
     link_edges: &[LinkEdge],
+    layout: &[CanvasSlot],
 ) {
     if !canvases.is_empty() {
         top.insert(
@@ -158,6 +168,12 @@ pub fn put_multicanvas(
             Value::Array(link_edges.iter().map(LinkEdge::to_value).collect()),
         );
     }
+    if !layout.is_empty() {
+        top.insert(
+            "canvasLayout".into(),
+            Value::Array(layout.iter().map(CanvasSlot::to_value).collect()),
+        );
+    }
 }
 
 /// How many grid columns `document`'s notes and groups take, from column
@@ -168,46 +184,304 @@ pub fn columns(document: &Document) -> i64 {
     notes.chain(groups).max().map_or(1, |last| last + 1).max(1)
 }
 
-/// One canvas's strip of grid columns, counted from the first canvas's
-/// column 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Strip {
-    /// The canvas's own column 0.
-    pub start: i64,
-    /// The column just right of its left border; `None` for the first
-    /// strip, which goes on for ever to the left.
-    pub left: Option<i64>,
-    /// The column just right of its right border, where the next strip
-    /// begins; `None` for the last, which goes on for ever to the right.
-    pub right: Option<i64>,
+/// How many grid rows `document`'s notes and groups take, from row 0:
+/// one past the last used, at least 1.
+pub fn rows(document: &Document) -> i64 {
+    let notes = grid::cells(document).into_values().map(|c| c.row);
+    let groups = document.groups().iter().map(|g| g.to.row);
+    notes.chain(groups).max().map_or(1, |last| last + 1).max(1)
 }
 
-impl Strip {
-    /// Whether column `col` lies in this strip.
-    pub fn holds(&self, col: i64) -> bool {
-        self.left.is_none_or(|l| col >= l) && self.right.is_none_or(|r| col < r)
+/// Where a canvas sits in the grid of canvases: `canvas` is a linked
+/// canvas's id, or `""` for the file itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanvasSlot {
+    pub canvas: String,
+    pub cell: Cell,
+}
+
+impl CanvasSlot {
+    fn to_value(&self) -> Value {
+        json!({ "canvas": self.canvas, "col": self.cell.col, "row": self.cell.row })
+    }
+
+    fn from_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            canvas: value.get("canvas")?.as_str()?.to_owned(),
+            cell: Cell {
+                col: value.get("col")?.as_i64()?,
+                row: value.get("row")?.as_i64()?,
+            },
+        })
     }
 }
 
-/// The strips of canvases `widths` columns wide (see [`columns`]), side
-/// by side: each border [`MARGIN_COLUMNS`] past one canvas's last column,
-/// and the next canvas's column 0 as far past the border.
-pub fn strips(widths: &[i64]) -> Vec<Strip> {
-    let mut out = Vec::with_capacity(widths.len());
-    let mut left = None;
-    for (i, width) in widths.iter().enumerate() {
-        let start = left.map_or(0, |l| l + MARGIN_COLUMNS);
-        let last = i + 1 == widths.len();
-        let right = (!last).then_some(start + width.max(&1) + MARGIN_COLUMNS);
-        out.push(Strip { start, left, right });
-        left = right;
+/// Every canvas's slot, bottom first: the order decides which canvas
+/// is on top. `layout` (the file's `canvasLayout`) is kept where it names
+/// this file (`""`) or one of `linked`, one slot each; this file, if
+/// missing, goes first at column 0 of row 0, or the first free column
+/// after it, and each linked canvas missing goes on top at the first free
+/// column of row 0, so new links are added on the right.
+pub fn slots(layout: &[CanvasSlot], linked: &[&str]) -> Vec<CanvasSlot> {
+    let mut out: Vec<CanvasSlot> = Vec::new();
+    for slot in layout {
+        let known = slot.canvas.is_empty() || linked.contains(&slot.canvas.as_str());
+        let seen = out
+            .iter()
+            .any(|s| s.canvas == slot.canvas || s.cell == slot.cell);
+        if known && !seen {
+            out.push(slot.clone());
+        }
+    }
+    let next_free = |out: &[CanvasSlot]| Cell {
+        col: out
+            .iter()
+            .filter(|s| s.cell.row == 0)
+            .map(|s| s.cell.col + 1)
+            .max()
+            .unwrap_or(0),
+        row: 0,
+    };
+    if !out.iter().any(|s| s.canvas.is_empty()) {
+        let home = Cell { col: 0, row: 0 };
+        let cell = match out.iter().any(|s| s.cell == home) {
+            true => next_free(&out),
+            false => home,
+        };
+        out.insert(
+            0,
+            CanvasSlot {
+                canvas: String::new(),
+                cell,
+            },
+        );
+    }
+    for id in linked {
+        if !out.iter().any(|s| s.canvas == *id) {
+            let cell = next_free(&out);
+            out.push(CanvasSlot {
+                canvas: (*id).to_owned(),
+                cell,
+            });
+        }
     }
     out
 }
 
-/// The strip holding column `col`, by index.
-pub fn strip_at(strips: &[Strip], col: i64) -> Option<usize> {
-    strips.iter().position(|s| s.holds(col))
+/// Where a canvas dragged onto another goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drop {
+    /// They change places.
+    Swap,
+    /// Into the slot above the other, the canvases there moving down.
+    Above,
+    /// Into the slot below the other, the canvases there moving down.
+    Below,
+}
+
+/// Moves canvas `moving` onto canvas `target` as `drop` says, and puts
+/// it on top of the others.
+pub fn place(slots: &mut Vec<CanvasSlot>, moving: &str, target: &str, drop: Drop) {
+    let (Some(from), Some(to)) = (
+        slots.iter().position(|s| s.canvas == moving),
+        slots.iter().position(|s| s.canvas == target),
+    ) else {
+        return;
+    };
+    if from == to {
+        return;
+    }
+    let there = slots[to].cell;
+    let want = match drop {
+        Drop::Swap => {
+            slots[to].cell = slots[from].cell;
+            there
+        }
+        Drop::Above => Cell {
+            row: there.row - 1,
+            ..there
+        },
+        Drop::Below => Cell {
+            row: there.row + 1,
+            ..there
+        },
+    };
+    let taken = slots
+        .iter()
+        .enumerate()
+        .any(|(i, s)| i != from && s.cell == want);
+    let want = match (drop, taken) {
+        (Drop::Swap, _) | (_, false) => want,
+        // Room is made by moving that slot and those below it down.
+        (Drop::Above, true) => there,
+        (Drop::Below, true) => want,
+    };
+    if taken && drop != Drop::Swap {
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if i != from && slot.cell.col == want.col && slot.cell.row >= want.row {
+                slot.cell.row += 1;
+            }
+        }
+    }
+    let mut moved = slots.remove(from);
+    moved.cell = want;
+    slots.push(moved);
+}
+
+/// The canvases laid out in a table of slots, in canvas units: each
+/// column of slots as wide as its widest canvas, each row as tall as
+/// its tallest, a canvas in the top left of its slot. Slots no canvas
+/// is in belong to the nearest canvas, counting slots across and down
+/// (the one on top where two are as near), and the outer slots go on
+/// for ever, so the canvases cover the whole plane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrangement {
+    /// The left edge of each column of slots, then the right edge of the
+    /// last.
+    pub xs: Vec<i64>,
+    /// The top of each row of slots, then the bottom of the last.
+    pub ys: Vec<i64>,
+    /// Each canvas's slot, as a column and a row of the table.
+    pub at: Vec<(usize, usize)>,
+    /// Which canvas each slot belongs to, row by row.
+    pub owners: Vec<Vec<usize>>,
+}
+
+/// A stretch of border between the slots of two canvases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Border {
+    /// Whether it runs down (between columns) rather than across.
+    pub vertical: bool,
+    /// Its x (a vertical border) or y, in canvas units.
+    pub at: i64,
+    /// Where it starts and ends along its length; `None` where it goes on
+    /// for ever.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// The canvases left of and right of it (above and below, across).
+    pub sides: (usize, usize),
+}
+
+/// Lays out canvases in slots `cells` (bottom first), each `sizes` wide
+/// and tall, in canvas units (see [`Arrangement`]).
+pub fn arrange(cells: &[Cell], sizes: &[(i64, i64)]) -> Arrangement {
+    let dense = |of: fn(&Cell) -> i64| {
+        let mut all: Vec<i64> = cells.iter().map(of).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let (cols, rows) = (dense(|c| c.col), dense(|c| c.row));
+    let at: Vec<(usize, usize)> = cells
+        .iter()
+        .map(|c| {
+            let col = cols.binary_search(&c.col).unwrap_or(0);
+            let row = rows.binary_search(&c.row).unwrap_or(0);
+            (col, row)
+        })
+        .collect();
+    let edges = |count: usize, size: &dyn Fn(usize) -> i64| {
+        let mut edges = vec![0];
+        for i in 0..count {
+            edges.push(edges[i] + size(i));
+        }
+        edges
+    };
+    let widest = |col: usize| {
+        at.iter()
+            .zip(sizes)
+            .filter(|((c, _), _)| *c == col)
+            .map(|(_, (w, _))| *w)
+            .max()
+            .unwrap_or(0)
+    };
+    let tallest = |row: usize| {
+        at.iter()
+            .zip(sizes)
+            .filter(|((_, r), _)| *r == row)
+            .map(|(_, (_, h))| *h)
+            .max()
+            .unwrap_or(0)
+    };
+    let xs = edges(cols.len(), &widest);
+    let ys = edges(rows.len(), &tallest);
+    let owners = (0..rows.len())
+        .map(|row| {
+            (0..cols.len())
+                .map(|col| {
+                    let distance = |&(c, r): &(usize, usize)| c.abs_diff(col) + r.abs_diff(row);
+                    // The nearest, and the later (on top) where as near.
+                    (0..at.len())
+                        .min_by_key(|&i| (distance(&at[i]), std::cmp::Reverse(i)))
+                        .unwrap_or(0)
+                })
+                .collect()
+        })
+        .collect();
+    Arrangement { xs, ys, at, owners }
+}
+
+impl Arrangement {
+    /// The top left corner of canvas `canvas`'s slot.
+    pub fn origin(&self, canvas: usize) -> (i64, i64) {
+        let (col, row) = self.at[canvas];
+        (self.xs[col], self.ys[row])
+    }
+
+    /// The canvas whose part of the plane holds (`x`, `y`).
+    pub fn owner_at(&self, x: f64, y: f64) -> usize {
+        let index = |edges: &[i64], v: f64| {
+            let inner = &edges[1..edges.len().saturating_sub(1)];
+            inner.iter().take_while(|&&e| v >= e as f64).count()
+        };
+        let (col, row) = (index(&self.xs, x), index(&self.ys, y));
+        self.owners
+            .get(row)
+            .and_then(|r| r.get(col))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The borders between slots of different canvases, each run along
+    /// one line between the same two canvases as one.
+    pub fn borders(&self) -> Vec<Border> {
+        let (ncols, nrows) = (self.xs.len() - 1, self.ys.len() - 1);
+        let mut out = Vec::new();
+        // Down the lines between columns, then across those between rows.
+        for (vertical, lines, along) in [(true, ncols, nrows), (false, nrows, ncols)] {
+            for line in 1..lines {
+                let mut run: Option<Border> = None;
+                for i in 0..along {
+                    let (a, b) = match vertical {
+                        true => (self.owners[i][line - 1], self.owners[i][line]),
+                        false => (self.owners[line - 1][i], self.owners[line][i]),
+                    };
+                    let cross = if vertical { &self.ys } else { &self.xs };
+                    let start = (i > 0).then_some(cross[i]);
+                    let end = (i + 1 < along).then_some(cross[i + 1]);
+                    match &mut run {
+                        Some(r) if a != b && r.sides == (a, b) => r.to = end,
+                        _ => {
+                            out.extend(run.take());
+                            run = (a != b).then_some(Border {
+                                vertical,
+                                at: if vertical {
+                                    self.xs[line]
+                                } else {
+                                    self.ys[line]
+                                },
+                                from: start,
+                                to: end,
+                                sides: (a, b),
+                            });
+                        }
+                    }
+                }
+                out.extend(run);
+            }
+        }
+        out
+    }
 }
 
 /// What is moved from one canvas to another.
@@ -470,38 +744,88 @@ mod tests {
         Cell { col: 0, row: 0 }
     }
 
+    fn slot(canvas: &str, col: i64, row: i64) -> CanvasSlot {
+        CanvasSlot {
+            canvas: canvas.into(),
+            cell: Cell { col, row },
+        }
+    }
+
     #[test]
-    fn strips_leave_three_free_columns_each_side_of_a_border() {
-        let s = strips(&[2, 1, 4]);
-        assert_eq!(
-            s[0],
-            Strip {
-                start: 0,
-                left: None,
-                right: Some(5)
-            }
+    fn canvases_without_a_layout_go_in_a_row_newest_on_top() {
+        let s = slots(&[], &["b", "c"]);
+        assert_eq!(s, vec![slot("", 0, 0), slot("b", 1, 0), slot("c", 2, 0)]);
+        // A layout keeps its slots; a canvas linked since goes on the right.
+        let s = slots(
+            &[slot("b", 0, 1), slot("", 0, 0), slot("gone", 5, 5)],
+            &["b", "c"],
         );
+        assert_eq!(s, vec![slot("b", 0, 1), slot("", 0, 0), slot("c", 1, 0)]);
+    }
+
+    #[test]
+    fn a_canvas_dropped_on_another_swaps_or_goes_above_or_below_it() {
+        let row = || slots(&[], &["b", "c"]);
+        let mut s = row();
+        place(&mut s, "c", "", Drop::Swap);
+        assert_eq!(s, vec![slot("", 2, 0), slot("b", 1, 0), slot("c", 0, 0)]);
+        let mut s = row();
+        place(&mut s, "c", "b", Drop::Below);
+        assert_eq!(s.last(), Some(&slot("c", 1, 1)), "on top, below b");
+        place(&mut s, "", "b", Drop::Above);
+        assert_eq!(s.last(), Some(&slot("", 1, -1)), "into the free slot above");
+        // Above a canvas with one above it already: the column moves down.
+        place(&mut s, "c", "b", Drop::Above);
+        let at = |id: &str| s.iter().find(|x| x.canvas == id).unwrap().cell;
+        assert_eq!(at("c"), Cell { col: 1, row: 0 });
+        assert_eq!(at("b"), Cell { col: 1, row: 1 });
+        assert_eq!(at(""), Cell { col: 1, row: -1 });
+    }
+
+    #[test]
+    fn slots_are_as_wide_and_tall_as_their_largest_canvas() {
+        let cells = [
+            Cell { col: 0, row: 0 },
+            Cell { col: 1, row: 0 },
+            Cell { col: 0, row: 1 },
+        ];
+        let a = arrange(&cells, &[(10, 5), (4, 7), (12, 3)]);
+        assert_eq!(a.xs, vec![0, 12, 16]);
+        assert_eq!(a.ys, vec![0, 7, 10]);
+        assert_eq!(a.origin(2), (0, 7));
+        // The empty slot below the second canvas: as near to it as to the
+        // third, which is on top.
+        assert_eq!(a.owners, vec![vec![0, 1], vec![2, 2]]);
         assert_eq!(
-            s[1],
-            Strip {
-                start: 8,
-                left: Some(5),
-                right: Some(12)
-            }
+            a.owner_at(-100.0, -100.0),
+            0,
+            "the outer slots go on for ever"
         );
+        assert_eq!(a.owner_at(500.0, 2.0), 1);
+        assert_eq!(a.owner_at(13.0, 500.0), 2);
+    }
+
+    #[test]
+    fn borders_run_between_the_slots_of_different_canvases() {
+        let cells = [
+            Cell { col: 0, row: 0 },
+            Cell { col: 1, row: 0 },
+            Cell { col: 0, row: 1 },
+        ];
+        let a = arrange(&cells, &[(10, 5), (4, 7), (12, 3)]);
+        let borders = a.borders();
+        let down: Vec<_> = borders.iter().filter(|b| b.vertical).collect();
+        assert_eq!(down.len(), 1, "only beside the first row: {borders:?}");
+        assert_eq!((down[0].at, down[0].from, down[0].to), (12, None, Some(7)));
+        assert_eq!(down[0].sides, (0, 1));
+        let across: Vec<_> = borders.iter().filter(|b| !b.vertical).collect();
+        assert_eq!(across.len(), 2);
         assert_eq!(
-            s[2],
-            Strip {
-                start: 15,
-                left: Some(12),
-                right: None
-            }
+            (across[0].at, across[0].from, across[0].to),
+            (7, None, Some(12))
         );
-        assert_eq!(strip_at(&s, -40), Some(0), "the first goes on to the left");
-        assert_eq!(strip_at(&s, 4), Some(0));
-        assert_eq!(strip_at(&s, 5), Some(1));
-        assert_eq!(strip_at(&s, 11), Some(1));
-        assert_eq!(strip_at(&s, 400), Some(2), "the last goes on to the right");
+        assert_eq!(across[1].sides, (1, 2));
+        assert_eq!(across[1].to, None, "on for ever to the right");
     }
 
     #[test]

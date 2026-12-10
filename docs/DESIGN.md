@@ -61,7 +61,7 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `multicanvas` (linked
-  canvas files, their strips side by side, inter-canvas links, moving
+  canvas files, the grid of canvases, inter-canvas links, moving
   notes and groups between files), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
@@ -95,8 +95,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     keep at most the 10 most recent ids and are written on a single line
     each, so the volatile recency lists diff as one line.
   - top-level `canvases`: `{"id", "file"}` entries linking other canvas
-    files (paths relative to this file's), shown beside it on the map
+    files (paths relative to this file's), shown round it on the map
     (see *Linked canvases*).
+  - top-level `canvasLayout`: `{"canvas", "col", "row"}` entries, each
+    canvas's slot in the grid of canvases (`canvas` a linked canvas's
+    id, `""` for this file), bottom first, so the last is on top;
+    written once canvases are arranged by hand.
   - top-level `link_edges`: links that bridge two canvases, as
     `{"id", "from": {"file", "note", "line"}, "to": {…}, "label"}`,
     `file` being the full path of the canvas file the note is in (older
@@ -779,50 +783,67 @@ prompt, verbatim). This document summarizes the design derived from it.
     zoom*, 15%, the map is a *group overview*: groups become blocks,
     filled in their color with their name on the upper left edge of the
     block, outside it, and
-    only notes outside every group are shown, as in the overview.
-    *Linked canvases.* At every zoom the canvases are side by side,
-    each a strip of grid columns unbounded up and down: this file's,
-    on for ever to the left, then each canvas in its `canvases` array,
-    the last on for ever to the right (`notegraph_core::multicanvas`,
-    `GraphView::strips`). Each canvas keeps its own grid, notes, groups,
+    only notes outside every group are shown, as in the overview. Every
+    file goes through it, with groups or not.
+    Groups are moved only in the canvas overview (below).
+
+    *Linked canvases.* At every zoom the canvases linked in the
+    `canvases` array are shown round this file, in a grid of canvases
+    (`notegraph_core::multicanvas`, `GraphView::canvas_map`): each
+    canvas has a slot, a cell of that grid, kept in the file's
+    `canvasLayout` once arranged by hand; until then this file is first
+    in a row and each canvas linked goes on its right. A canvas takes
+    its notes and groups and one free grid space round them; each
+    column of slots is as wide as its widest canvas and each row as
+    tall as its tallest, a canvas in the top left of its slot. Slots
+    with no canvas, and the outer slots, which go on for ever, belong
+    to the nearest canvas (counting slots across and down; the one on
+    top, placed last, where two are as near), so there is no background
+    but the canvases'. Each canvas keeps its own grid, notes, groups,
     links and background, drawn as this file's are (without selection
-    or editing); the columns of all of them line up on one snap grid
-    and their rows start level. A canvas's border lies three free grid
-    columns past its last note or group, on the snap grid's line, and
-    the next canvas's notes start three columns past it, so moving a
-    note redraws the border and a note or group dropped on it pushes it
-    out. Each canvas's side of a border is three frame widths thick in
-    its own color (`info` for this file, `border` for the others), so
-    two canvases meet in a border six frames thick. Panning keeps a
-    note of any canvas in frame. In the overview, the group overview
-    and the canvas overview a linked canvas's notes and groups are
-    dragged as this file's are, and a note or group dropped with its
-    left edge over another canvas's strip moves to that file at the
-    cell it was dropped on (`multicanvas::move_between`): it keeps its
-    id and fields, a group takes the notes seated in it and the links
-    between them, and every other link of theirs is removed and
-    recorded in both files' `link_edges`. A note dropped on a taken
-    cell there goes to the first free one below it; a group whose cells
-    would cover another canvas's notes or groups is put back, so groups
-    never bridge canvases. An inter-canvas link whose two notes end up
-    in one canvas is an ordinary link again, and a third canvas linked
-    to a moved note has its copy of the link pointed at the new file.
-    Both files (and any such third one) are saved at once.
+    or editing); their columns and, in the overviews, rows line up on
+    one snap grid, and every slot's edges lie on its lines. Borders are
+    drawn wherever two canvases' slots meet, so moving a note redraws
+    them and a note or group dropped on one pushes it out. Each
+    canvas's side of a border is three frame widths thick in its own
+    color (`info` for this file, `border` for the others), so two
+    canvases meet in a border six frames thick. Each border has the
+    two canvases' file names, at full size, in boxes framed in each
+    side's color, against the border on either side of it, opposite
+    each other, slid along it from its middle to the first place clear
+    of every note. Panning keeps a note of any canvas in frame. In the
+    overviews a linked canvas's notes are dragged as this file's are,
+    and a note dropped with its top left corner over another canvas
+    moves to that file at the cell it was dropped on
+    (`multicanvas::move_between`): it keeps its id and fields, and
+    every link of it is removed and recorded in both files'
+    `link_edges`. A note dropped on a taken cell there goes to the first
+    free one below it. An inter-canvas link whose two notes end up in
+    one canvas is an ordinary link again, and a third canvas linked to
+    a moved note has its copy of the link pointed at the new file. Both
+    files (and any such third one) are saved at once.
 
     Below the *canvas overview zoom*, 10%, the map is the *canvas
-    overview*; a file without groups skips the group overview and goes
-    there below 15% instead. The strips are drawn as at other zooms,
-    each with its own background and the borders between them, and
-    every note and group is a solid box of its color with no text. Each
-    canvas's file name sits in the middle of its notes in a box drawn
-    like a group's label. The map menu's "Canvas: New" makes a new
-    canvas file, links it, and zooms out to here. Right-clicking a
-    linked canvas's strip offers "Unlink canvas", which unlinks it and
-    opens it in a window of its own.
-    Dragging a block rearranges it: on release the group and every note
-    seated in its rectangle move by the same cells
-    (`grid::move_group`); dragging an ungrouped note moves it as in the
-    overview.
+    overview*. The canvases are drawn as at other zooms, each with its
+    own background and the borders and names between them, and every
+    note and group is a solid box of its color with no text; groups'
+    names sit over their upper left corners, at full size at 10% and
+    shrinking with the map to half that. Here groups are dragged, by
+    their block or by any note in them, the notes seated in them moving
+    with them (`grid::move_group`), into any canvas: a group goes to
+    the canvas under its top left corner, taking the links between its
+    notes, and one whose cells there would cover another canvas's notes
+    or groups is put back, so groups never bridge canvases. Dragging
+    anywhere else in a canvas moves the whole canvas (the middle button
+    pans): dropped over the middle third of another canvas the two
+    change places, over its top or bottom third (or past it) it goes
+    into the slot above or below that canvas, the canvases there moving
+    down if it is taken. The canvas dropped goes on top. While it is
+    dragged the map shows every canvas where the drop would leave it,
+    so dropping changes nothing on screen. The map menu's "Canvas: New"
+    makes a new canvas file, links it, and zooms out to here.
+    Right-clicking a linked canvas offers "Unlink canvas", which unlinks
+    it and opens it in a window of its own.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;

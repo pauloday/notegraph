@@ -142,9 +142,8 @@ impl App {
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
-        self.menu_canvas = (view.stage_in(&self.scene()) == crate::graph::Stage::CanvasOverview)
-            .then(|| view.canvas_at(&self.scene(), x))
-            .flatten();
+        self.menu_canvas = (view.stage() == crate::graph::Stage::CanvasOverview)
+            .then(|| view.canvas_at(&self.scene(), x, y));
         colors.unlink = self
             .menu_canvas
             .as_ref()

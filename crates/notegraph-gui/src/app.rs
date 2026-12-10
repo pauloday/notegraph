@@ -202,6 +202,9 @@ enum Target {
     /// Moves the scrollbar thumb of the note selected in the canvas
     /// view, held this far below its top.
     MapThumb(f32),
+    /// Moves a whole canvas in the canvas overview (see
+    /// `App::canvas_drag`).
+    MoveCanvas,
 }
 
 pub struct App {
@@ -281,8 +284,13 @@ pub struct App {
     /// The linked canvas the note selected on the map, or the group
     /// being dragged, is in; `None` for the open file.
     map_canvas: Option<NodeId>,
-    /// The canvas strip the map menu was opened on, in the canvas
-    /// overview.
+    /// The canvas dragged in the canvas overview, and where every canvas
+    /// was when the drag began.
+    canvas_drag: Option<(NodeId, Vec<multicanvas::CanvasSlot>)>,
+    /// Where every canvas goes if the canvas dragged is dropped now: the
+    /// map shows it so.
+    canvas_preview: Option<Vec<multicanvas::CanvasSlot>>,
+    /// The canvas the map menu was opened on, in the canvas overview.
     menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
@@ -383,6 +391,8 @@ impl App {
                 .unwrap_or_default(),
             others: Vec::new(),
             map_canvas: None,
+            canvas_drag: None,
+            canvas_preview: None,
             menu_canvas: None,
             map_last_click: None,
             note_last_click: None,
@@ -491,6 +501,10 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
+            canvas_slots: self
+                .canvas_preview
+                .as_deref()
+                .unwrap_or(&self.file.canvas_layout),
         })
     }
 
@@ -574,6 +588,10 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
+            canvas_slots: self
+                .canvas_preview
+                .as_deref()
+                .unwrap_or(&self.file.canvas_layout),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -1004,6 +1022,7 @@ impl App {
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
+            Some(Target::MoveCanvas) => self.drag_canvas(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
             Some(Target::Pan(..)) => self.request_redraw(),
@@ -1522,6 +1541,9 @@ impl App {
             return;
         };
         let link = self.file.canvases.remove(at);
+        self.file
+            .canvas_layout
+            .retain(|s| s.canvas != link.id.as_str());
         self.menu_canvas = None;
         self.changed(now);
         self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
@@ -1741,8 +1763,7 @@ impl App {
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
         if self.grouping.is_some() {
-            self.grouping =
-                (view.stage_in(&self.scene()) == Stage::Overview).then_some(Some((x, y)));
+            self.grouping = (view.stage() == Stage::Overview).then_some(Some((x, y)));
             return;
         }
         // Groups' labels are over everything: a click edits one.
@@ -1831,52 +1852,105 @@ impl App {
                 // pans either way.
                 self.map_note = None;
                 self.map_group = None;
+                self.map_canvas = None;
                 self.leave_label();
                 self.drag = Some(Target::Pan(x, y));
-                self.map_canvas = None;
-                let blocks = matches!(
-                    view.stage_in(&self.scene()),
-                    Stage::GroupOverview | Stage::CanvasOverview
-                );
-                if blocks {
-                    // In the group and canvas overviews, dragging a
-                    // group's block rearranges it.
-                    if let Some(id) = view.group_at(&self.scene(), x, y) {
-                        self.map_group = Some(id);
-                        self.drag = Some(Target::MoveGroup(x, y));
-                    }
-                }
-                // In an overview, the linked canvases' notes and groups
-                // beside this one are dragged as its own are, into any
-                // canvas.
-                let scene = self.scene();
-                if clicked.is_none() && self.map_group.is_none() {
-                    if let Some((canvas, id)) = view.neighbour_note_at(&scene, x, y) {
-                        self.map_canvas = Some(canvas);
-                        self.map_note = Some(id);
-                        self.map_typing = false;
-                        self.drag = Some(Target::MoveNote(x, y));
-                    } else if let Some((canvas, id)) = view.neighbour_group_at(&scene, x, y) {
-                        self.map_canvas = Some(canvas);
-                        self.map_group = Some(id);
-                        self.drag = Some(Target::MoveGroup(x, y));
-                    }
-                }
-                if let Some(id) = clicked.filter(|_| view.reflowed()) {
-                    if self.workspace.primary() != Some(&id) {
-                        self.open_page(&id, now);
-                    }
-                    self.map_group = None;
-                    self.map_note = Some(id);
-                    self.map_typing = false;
-                    // In an overview, dragging a note moves it.
-                    if view.reflowed() {
-                        self.drag = Some(Target::MoveNote(x, y));
-                    }
+                if view.reflowed() {
+                    self.overview_press(view, clicked, (x, y), now);
                 }
             }
         }
         self.after_input(now);
+    }
+
+    /// A press in an overview, on this file's note `clicked` or elsewhere:
+    /// dragging a note moves it, this file's or a linked canvas's; in the
+    /// canvas overview a group is dragged by its block or any note in it,
+    /// and a canvas by the rest of its part of the map.
+    fn overview_press(
+        &mut self,
+        view: &GraphView,
+        clicked: Option<NodeId>,
+        (x, y): (f32, f32),
+        now: Instant,
+    ) {
+        let here = NodeId::from("");
+        let (note, group, canvas) = {
+            let scene = self.scene();
+            let note = match clicked {
+                Some(id) => Some((here.clone(), id)),
+                None => view.neighbour_note_at(&scene, x, y),
+            };
+            let in_canvases = view.stage() == Stage::CanvasOverview;
+            let document = |canvas: &NodeId| match self.others.iter().find(|c| c.id == *canvas) {
+                Some(other) => &other.canvas.document,
+                None => &self.file.document,
+            };
+            let group = match &note {
+                Some((canvas, id)) => {
+                    grid::group_of(document(canvas), id).map(|g| (canvas.clone(), g))
+                }
+                None => view
+                    .group_at(&scene, x, y)
+                    .map(|g| (here.clone(), g))
+                    .or_else(|| view.neighbour_group_at(&scene, x, y)),
+            }
+            .filter(|_| in_canvases);
+            let canvas = in_canvases.then(|| view.canvas_at(&scene, x, y));
+            (note, group, canvas)
+        };
+        let linked = |canvas: NodeId| (!canvas.as_str().is_empty()).then_some(canvas);
+        if let Some((canvas, group)) = group {
+            self.map_canvas = linked(canvas);
+            self.map_group = Some(group);
+            self.drag = Some(Target::MoveGroup(x, y));
+        } else if let Some((canvas, id)) = note {
+            if canvas == here && self.workspace.primary() != Some(&id) {
+                self.open_page(&id, now);
+            }
+            self.map_canvas = linked(canvas);
+            self.map_note = Some(id);
+            self.map_typing = false;
+            self.drag = Some(Target::MoveNote(x, y));
+        } else if let Some(canvas) = canvas {
+            let ids: Vec<&str> = self.others.iter().map(|c| c.id.as_str()).collect();
+            let slots = multicanvas::slots(&self.file.canvas_layout, &ids);
+            self.canvas_drag = Some((canvas, slots));
+            self.drag = Some(Target::MoveCanvas);
+        }
+    }
+
+    /// Shows where the canvas being dragged would go, judged against
+    /// where every canvas was when the drag began.
+    fn drag_canvas(&mut self) {
+        let (Some((moving, start)), Mode::Graph(view)) = (self.canvas_drag.clone(), &self.mode)
+        else {
+            return;
+        };
+        let view = view.clone();
+        let (x, y) = self.pointer_xy();
+        self.canvas_preview = Some(start.clone());
+        let target = view.canvas_drop(&self.scene(), &moving, x, y);
+        let mut slots = start;
+        if let Some((target, drop)) = target {
+            multicanvas::place(&mut slots, moving.as_str(), target.as_str(), drop);
+        }
+        self.canvas_preview = Some(slots);
+        self.request_redraw();
+    }
+
+    /// Leaves the canvas dragged where it is shown: the file keeps every
+    /// canvas's slot from now on.
+    fn drop_canvas(&mut self, now: Instant) {
+        self.drag = None;
+        let start = self.canvas_drag.take().map(|(_, slots)| slots);
+        match self.canvas_preview.take() {
+            Some(slots) if Some(&slots) != start.as_ref() => {
+                self.file.canvas_layout = slots;
+                self.changed(now);
+            }
+            _ => self.request_redraw(),
+        }
     }
 
     /// A key press while typing into note `id` in the canvas view, whose
@@ -2386,6 +2460,8 @@ struct SceneParts<'a> {
     current_file: &'a str,
     /// The canvas files linked to the open one.
     canvases: &'a [crate::graph::LoadedCanvas],
+    /// Where each canvas sits in the grid of canvases.
+    canvas_slots: &'a [multicanvas::CanvasSlot],
 }
 
 /// Loads the canvas files `file` links, their paths relative to `path`'s
@@ -2473,6 +2549,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         pins: parts.pins,
         current_file: parts.current_file,
         canvases: parts.canvases,
+        canvas_slots: parts.canvas_slots,
     }
 }
 
@@ -2749,6 +2826,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if let Some(Target::MoveGroup(..)) = self.drag {
                     self.drop_group(now);
+                }
+                if let Some(Target::MoveCanvas) = self.drag {
+                    self.drop_canvas(now);
                 }
                 if let Some(Some(start)) = self.grouping {
                     self.finish_group(start, now);

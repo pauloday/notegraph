@@ -127,6 +127,13 @@ pub fn normalize(document: &mut Document) -> Cell {
     shift
 }
 
+/// The group note `page` is seated in, the last (topmost) if several.
+pub fn group_of(document: &Document, page: &NodeId) -> Option<NodeId> {
+    let cell = *cells(document).get(page)?;
+    let group = document.groups().iter().rev().find(|g| g.contains(cell))?;
+    Some(group.id.clone())
+}
+
 /// Whether notes have been arranged by hand: any note has a cell of its
 /// own.
 pub fn arranged(document: &Document) -> bool {
@@ -168,7 +175,9 @@ pub fn move_group(document: &mut Document, id: &NodeId, to: Cell) -> Option<Cell
     if delta.col == 0 && delta.row == 0 {
         return None;
     }
-    // The notes seated in the group's rectangle move with it.
+    // The notes seated in the group's rectangle move with it, those still
+    // in their tree cells too: every note keeps its cell from now on.
+    pin(document);
     let cells = cells(document);
     let seated: Vec<NodeId> = cells
         .iter()
@@ -381,6 +390,22 @@ mod tests {
             None,
             "no move"
         );
+    }
+
+    #[test]
+    fn a_group_takes_along_notes_made_in_it_since() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(0, 0), cell(1, 3));
+        // A note made later, still in its tree cell, inside the group.
+        let late = doc.create_linked_page(&ids[0], 1).unwrap();
+        doc.page_mut(&late).unwrap().insert("Late");
+        let before = cells(&doc)[&late];
+        assert!(doc.group(&group).unwrap().contains(before));
+        let shift = move_group(&mut doc, &group, cell(3, 1)).unwrap();
+        let from = doc.group(&group).unwrap().from;
+        assert_eq!(from, cell(3 + shift.col, 1 + shift.row));
+        let after = cells(&doc)[&late];
+        assert_eq!(after, cell(before.col + from.col, before.row + from.row));
     }
 
     #[test]
