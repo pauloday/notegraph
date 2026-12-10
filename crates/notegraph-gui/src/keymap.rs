@@ -148,6 +148,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the map, and back",
     },
     CommandKey {
+        key: "Ctrl+G",
+        action: MenuAction::SelectGroup,
+        does: "select every note in the group under the pointer (on the map)",
+    },
+    CommandKey {
         key: "Ctrl+O",
         action: MenuAction::Open,
         does: "open another file",
@@ -204,6 +209,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Index => Some("index"),
             MenuAction::LastEdited => Some("last_edited"),
             MenuAction::Map => Some("map"),
+            MenuAction::SelectGroup => Some("select_group"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             _ => None,

@@ -338,6 +338,7 @@ impl GraphView {
         let view = GraphView {
             origin: (0.0, 0.0),
             scroll: HashMap::new(),
+            selected: self.selected.clone(),
             ..*self
         };
         let (nodes, groups) = view.layout(scene);
@@ -365,6 +366,7 @@ impl GraphView {
         let view = GraphView {
             origin: shown.content,
             scroll: self.scroll.clone(),
+            selected: Selection::default(),
             ..*self
         };
         let sub = canvas_scene(scene, shown.document, shown.wallpaper, shown.file);

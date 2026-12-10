@@ -350,6 +350,7 @@ impl App {
                 self.enter_mode(Mode::Graph(GraphView::new(&self.scene())));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
+            MenuAction::SelectGroup => self.select_group_at_pointer(now),
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
@@ -399,7 +400,7 @@ impl App {
             }
             MenuAction::DeleteNote => {
                 if let Some(page) = page {
-                    self.ask_delete(page);
+                    self.ask_delete(vec![page]);
                 }
             }
             MenuAction::Open => self.choose_file(),

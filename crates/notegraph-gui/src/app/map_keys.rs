@@ -162,7 +162,7 @@ impl App {
     }
 
     /// Runs `f` on the map's view, if the map is showing.
-    fn with_view(&mut self, f: impl FnOnce(&mut GraphView, &Scene)) {
+    pub(super) fn with_view(&mut self, f: impl FnOnce(&mut GraphView, &Scene)) {
         let Mode::Graph(view) = &self.mode else {
             return;
         };
@@ -402,15 +402,23 @@ impl App {
                 }
             }
             MapAction::Delete => {
-                if let Some(id) = selected {
+                let notes: Vec<NodeId> = view.selected.iter().cloned().collect();
+                if !notes.is_empty() {
+                    // The whole selection is deleted, after asking.
                     self.map = Some(view);
-                    self.ask_delete(id);
+                    self.ask_delete(notes);
+                } else if let Some(id) = selected {
+                    self.map = Some(view);
+                    self.ask_delete(vec![id]);
                 }
             }
             MapAction::Palette => self.open_keyboard_menu(true),
             MapAction::Undo => self.undo_map_move(now),
             MapAction::Escape => {
-                if selected.is_some() {
+                // Esc clears the selection first, then steps out as before.
+                if !view.selected.is_empty() {
+                    self.with_view(|view, _| view.selected.clear());
+                } else if selected.is_some() {
                     self.map_note = None;
                     self.map_hub = None;
                 } else {
@@ -452,17 +460,30 @@ impl App {
     }
 
     /// Moves `id` one cell `dir` on the grid, swapping with the note
-    /// there; the screen follows the grid's shift.
+    /// there; the screen follows the grid's shift. When `id` is in a
+    /// selection of several, every selected note moves with it.
     fn move_on_grid(&mut self, id: &NodeId, dir: Dir, now: Instant) {
-        let Some(from) = grid::cells(&self.file.document).get(id).copied() else {
-            return;
-        };
+        let mut moving = vec![id.clone()];
+        if let Some(view) = self.shown_view() {
+            if view.selected.len() > 1 && view.selected.contains(id) {
+                moving = view.selected.iter().cloned().collect();
+            }
+        }
         let (dx, dy) = dir.step();
-        let to = Cell {
-            col: from.col + dx,
-            row: from.row + dy,
-        };
-        let Some(shift) = grid::move_note(&mut self.file.document, id, to) else {
+        let mut shift = None;
+        for note in &moving {
+            let Some(from) = grid::cells(&self.file.document).get(note).copied() else {
+                continue;
+            };
+            let to = Cell {
+                col: from.col + dx,
+                row: from.row + dy,
+            };
+            if let Some(found) = grid::move_note(&mut self.file.document, note, to) {
+                shift.get_or_insert(found);
+            }
+        }
+        let Some(shift) = shift else {
             return;
         };
         let id = id.clone();
@@ -471,6 +492,51 @@ impl App {
             view.reveal(scene, &id);
         });
         self.changed(now);
+    }
+
+    /// The map's view whether it is showing or kept aside under an
+    /// overlay, if either.
+    pub(super) fn map_view_any(&self) -> Option<GraphView> {
+        match &self.mode {
+            Mode::Graph(view) => Some(view.clone()),
+            _ => self.map.clone(),
+        }
+    }
+
+    /// Runs `f` on the map's view whether it is showing or kept aside
+    /// under an overlay, if either.
+    fn with_map_view(&mut self, f: impl FnOnce(&mut GraphView, &Scene)) {
+        if matches!(self.mode, Mode::Graph(_)) {
+            return self.with_view(f);
+        }
+        let Some(mut view) = self.map.clone() else {
+            return;
+        };
+        let scene = self.scene();
+        f(&mut view, &scene);
+        self.map = Some(view);
+    }
+
+    /// Selects every note in the group under the pointer (else the
+    /// selected note's group) on the map: the "select all in group"
+    /// command.
+    pub(super) fn select_group_at_pointer(&mut self, now: Instant) {
+        let Some(view) = self.map_view_any() else {
+            return;
+        };
+        let scene = self.scene();
+        let (x, y) = self.pointer_xy();
+        let group = view.group_at(&scene, x, y).or_else(|| {
+            self.map_note
+                .as_ref()
+                .and_then(|id| grid::group_of(&self.file.document, id))
+        });
+        let Some(group) = group else {
+            self.set_status("No group under the pointer");
+            return;
+        };
+        self.with_map_view(|view, scene| view.select_group(scene, &group));
+        self.after_input(now);
     }
 
     /// `o`: a new note, in the first free cell right of `beside` in its

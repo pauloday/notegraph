@@ -59,7 +59,11 @@ file, created if missing), by default
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Zoomed out past 15%, a group overview:
+  file keeps the arrangement). Shift-click adds or removes a note from a
+  multi-selection, Shift-drag from empty space selects a rubber-band area,
+  Ctrl+G selects every note in the group under the pointer, and Esc clears
+  it; dragging, moving or deleting acts on all selected notes. Zoomed out
+  past 15%, a group overview:
   each group is a block, filled in its color with its name on its upper
   left edge, every note a solid box of its color (as in the canvas
   overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a

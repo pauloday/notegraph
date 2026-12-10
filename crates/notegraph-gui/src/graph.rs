@@ -218,6 +218,11 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
+    /// The notes selected on the map, drawn with a highlight frame.
+    pub selected: &'a [NodeId],
+    /// While a rubber-band drag selects notes: the rectangle dragged so
+    /// far, on screen, drawn over the notes.
+    pub band: Option<Rect>,
     /// The linked canvas the selected note, or the group being dragged,
     /// is in; `None` for the open file.
     pub canvas: Option<&'a NodeId>,
@@ -258,6 +263,83 @@ pub enum MapHit {
     Nothing,
 }
 
+/// The notes selected on the map, as a set: shift-click adds or removes
+/// one, a rubber-band drag selects an area, a command a whole group.
+/// Esc clears it. Kept in the order the notes were added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    notes: Vec<NodeId>,
+}
+
+impl Selection {
+    /// Whether `page` is in the set.
+    pub fn contains(&self, page: &NodeId) -> bool {
+        self.notes.contains(page)
+    }
+
+    /// Whether nothing is selected.
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    /// How many notes are selected.
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    /// The selected notes, in the order they were added.
+    pub fn iter(&self) -> impl Iterator<Item = &NodeId> {
+        self.notes.iter()
+    }
+
+    /// Adds `page` if it is not in the set, removes it if it is.
+    pub fn toggle(&mut self, page: &NodeId) {
+        if let Some(at) = self.notes.iter().position(|n| n == page) {
+            self.notes.remove(at);
+        } else {
+            self.notes.push(page.clone());
+        }
+    }
+
+    /// Keeps only `page` in the set.
+    pub fn collapse(&mut self, page: NodeId) {
+        self.notes.clear();
+        self.notes.push(page);
+    }
+
+    /// Replaces the set with `notes`, dropping any that repeat.
+    pub fn set(&mut self, notes: impl IntoIterator<Item = NodeId>) {
+        self.notes.clear();
+        for note in notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+
+    /// Removes `page` from the set, if it is in.
+    pub fn remove(&mut self, page: &NodeId) {
+        self.notes.retain(|n| n != page);
+    }
+
+    /// Empties the set.
+    pub fn clear(&mut self) {
+        self.notes.clear();
+    }
+}
+
+/// The notes whose frame intersects `rect`: a rubber-band drag's catch.
+pub fn notes_within(nodes: &[Node], rect: &Rect) -> Vec<NodeId> {
+    nodes
+        .iter()
+        .filter(|n| {
+            let overlap = n.rect.intersect(rect);
+            overlap.w > 0.0 && overlap.h > 0.0
+        })
+        .map(|n| n.page.clone())
+        .collect()
+}
+
 /// Where the canvas view is looking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphView {
@@ -269,6 +351,8 @@ pub struct GraphView {
     pub seed: u64,
     /// How far each scrolled note is scrolled, in canvas units.
     pub scroll: HashMap<NodeId, f32>,
+    /// The notes selected on the map (shift-click, rubber-band, group).
+    pub selected: Selection,
 }
 
 impl GraphView {
@@ -279,6 +363,7 @@ impl GraphView {
             zoom: 1.0,
             seed: fresh_seed(),
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -1257,6 +1342,32 @@ impl GraphView {
         Some(node.page)
     }
 
+    /// Adds `page` to the selection if it is not in, removes it if it is
+    /// (shift-click).
+    pub fn toggle_selected(&mut self, page: &NodeId) {
+        self.selected.toggle(page);
+    }
+
+    /// Keeps only `page` selected (a plain click on it).
+    pub fn collapse_selected(&mut self, page: NodeId) {
+        self.selected.collapse(page);
+    }
+
+    /// Selects every note whose frame intersects `rect` (a rubber-band
+    /// drag released over it).
+    pub fn select_within(&mut self, scene: &Scene, rect: &Rect) {
+        self.selected.set(notes_within(&self.nodes(scene), rect));
+    }
+
+    /// Selects every note seated in `group` (select all in group).
+    pub fn select_group(&mut self, scene: &Scene, group: &NodeId) {
+        let Some(group) = scene.document.group(group) else {
+            return;
+        };
+        self.selected
+            .set(grid::notes_in_group(scene.document, group));
+    }
+
     /// Pans so paragraph `line` of `page` is centred on `at`: the note's
     /// middle across, the paragraph's middle down.
     pub fn align(&mut self, scene: &Scene, page: &NodeId, line: usize, at: (f32, f32)) {
@@ -1586,6 +1697,7 @@ impl GraphView {
                 continue;
             };
             let edited = editing.note == Some(&node.page);
+            let chosen = editing.selected.contains(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
             match grounds.get(&node.page) {
@@ -1595,7 +1707,7 @@ impl GraphView {
             if group_overview {
                 // A solid box of its color, as in the canvas overview;
                 // selected, its frame dashed as in the overview.
-                if edited {
+                if edited || chosen {
                     let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
                     let off = colored.map_or(theme.info.0, |c| c.0);
                     canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
@@ -1634,7 +1746,7 @@ impl GraphView {
                 frame,
                 &visible,
             );
-            if edited && self.reflowed() {
+            if (edited || chosen) && self.reflowed() {
                 // Selected in the overview: its whole frame dashed in the
                 // selection between its own color, like its links; a
                 // note with no color, pale itself, between info's.
@@ -1652,6 +1764,31 @@ impl GraphView {
                     let band = (band, one_row(&area, line));
                     draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
                 }
+            } else if chosen {
+                // In the selection at full size: the frame dashed in the
+                // selection between its own color, as in the overview.
+                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let off = colored.map_or(theme.info.0, |c| c.0);
+                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+            }
+        }
+        // The rubber-band being dragged, over the notes.
+        if let Some(band) = editing.band {
+            let shown = band.intersect(&window);
+            if shown.w > 0.0 && shown.h > 0.0 {
+                let outline = (
+                    shown.x as i32,
+                    shown.y as i32,
+                    shown.w as i32,
+                    shown.h as i32,
+                );
+                canvas.dashed_rect(
+                    outline,
+                    bw as i32,
+                    dash as i32,
+                    theme.selection.0,
+                    theme.border.0,
+                );
             }
         }
         // Over the notes too, outlined just outside them.
@@ -2668,6 +2805,8 @@ fn luminance(rgb: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::{Focus, Pane};
+    use notegraph_core::{Document, Workspace};
 
     #[test]
     fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
@@ -2706,6 +2845,7 @@ mod tests {
             zoom,
             seed: 0,
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -2729,6 +2869,7 @@ mod tests {
             zoom: 1.0,
             seed,
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
@@ -2851,5 +2992,189 @@ mod tests {
         assert_eq!(luminance(0x000000), 0.0);
         assert!((luminance(0xffffff) - 1.0).abs() < 1e-6);
         assert!(luminance(0xc0392b) < luminance(0xd9d6cc), "red stands out");
+    }
+
+    /// A document of four notes on a grid: "Root" at (0,0), "Alpha" at
+    /// (0,1), "Beta" at (1,1), "Gamma" far away at (5,5).
+    fn gridded_document() -> (Document, Vec<NodeId>, NodeId) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let alpha = doc.create_page();
+        doc.page_mut(&alpha).unwrap().insert("Alpha");
+        let beta = doc.create_page();
+        doc.page_mut(&beta).unwrap().insert("Beta");
+        let gamma = doc.create_page();
+        doc.page_mut(&gamma).unwrap().insert("Gamma");
+        for (id, col, row) in [(&root, 0, 0), (&alpha, 0, 1), (&beta, 1, 1), (&gamma, 5, 5)] {
+            doc.page_mut(id).unwrap().set_cell(Some(Cell { col, row }));
+        }
+        (doc, vec![root, alpha, beta, gamma.clone()], gamma)
+    }
+
+    fn scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            vim: None,
+            wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn a_selection_toggles_collapses_and_clears() {
+        let mut sel = Selection::default();
+        assert!(sel.is_empty());
+        sel.toggle(&NodeId::from("a"));
+        sel.toggle(&NodeId::from("b"));
+        assert_eq!(sel.len(), 2);
+        assert!(sel.contains(&NodeId::from("a")));
+        sel.toggle(&NodeId::from("a"));
+        assert!(!sel.contains(&NodeId::from("a")));
+        assert_eq!(sel.len(), 1);
+        sel.collapse(NodeId::from("c"));
+        assert_eq!(sel.iter().collect::<Vec<_>>(), [&NodeId::from("c")]);
+        sel.set([NodeId::from("x"), NodeId::from("x"), NodeId::from("y")]);
+        assert_eq!(sel.len(), 2, "repeats drop out");
+        sel.remove(&NodeId::from("x"));
+        assert_eq!(sel.iter().collect::<Vec<_>>(), [&NodeId::from("y")]);
+        sel.clear();
+        assert!(sel.is_empty());
+    }
+
+    #[test]
+    fn a_rubber_band_catches_exactly_the_frames_it_intersects() {
+        let node = |id: &str, x: f32, y: f32| Node {
+            page: NodeId::from(id),
+            rect: Rect {
+                x,
+                y,
+                w: 100.0,
+                h: 50.0,
+            },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
+        };
+        let nodes = [
+            node("a", 0.0, 0.0),
+            node("b", 200.0, 0.0),
+            node("c", 0.0, 200.0),
+        ];
+        let band = Rect {
+            x: -10.0,
+            y: -10.0,
+            w: 150.0,
+            h: 100.0,
+        };
+        assert_eq!(
+            notes_within(&nodes, &band),
+            [NodeId::from("a")],
+            "only the intersecting frame"
+        );
+        // Touching an edge exactly catches nothing.
+        let edge = Rect {
+            x: 100.0,
+            y: 0.0,
+            w: 100.0,
+            h: 50.0,
+        };
+        assert!(notes_within(&nodes, &edge).is_empty());
+        let all = Rect {
+            x: -100.0,
+            y: -100.0,
+            w: 1000.0,
+            h: 1000.0,
+        };
+        assert_eq!(notes_within(&nodes, &all).len(), 3);
+    }
+
+    #[test]
+    fn a_rubber_band_on_the_map_selects_the_notes_it_touches() {
+        let (doc, ids, _) = gridded_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        assert_eq!(nodes.len(), 4);
+        // A band over the first note's frame alone.
+        let rect = nodes[0].rect;
+        view.select_within(&scene, &rect);
+        assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&nodes[0].page]);
+        // A band over everything selects all.
+        let all = Rect {
+            x: -10_000.0,
+            y: -10_000.0,
+            w: 20_000.0,
+            h: 20_000.0,
+        };
+        view.select_within(&scene, &all);
+        assert_eq!(view.selected.len(), 4);
+        // Shift-click toggles one out of, then back into, the selection.
+        view.toggle_selected(&ids[1]);
+        assert!(!view.selected.contains(&ids[1]));
+        view.toggle_selected(&ids[1]);
+        assert!(view.selected.contains(&ids[1]));
+        view.collapse_selected(ids[2].clone());
+        assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&ids[2]]);
+    }
+
+    #[test]
+    fn select_all_in_group_selects_every_note_seated_in_it() {
+        let (mut doc, ids, _) = gridded_document();
+        // A group over cells (0,0) to (1,2): Root, Alpha and Beta in it.
+        let (group, _) =
+            grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 2 });
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.select_group(&scene, &group);
+        let mut selected: Vec<&NodeId> = view.selected.iter().collect();
+        selected.sort_by_key(|id| id.as_str().to_owned());
+        let mut want: Vec<NodeId> = ids[..3].to_vec();
+        want.sort_by_key(|id| id.as_str().to_owned());
+        assert_eq!(
+            selected,
+            want.iter().collect::<Vec<_>>(),
+            "every note in the group, and not the one outside it"
+        );
+        // A group id that is not one does nothing.
+        let before = view.selected.clone();
+        view.select_group(&scene, &ids[3]);
+        assert_eq!(view.selected, before);
     }
 }

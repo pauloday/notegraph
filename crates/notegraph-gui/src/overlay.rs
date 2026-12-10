@@ -31,6 +31,8 @@ pub enum MenuAction {
     Paste,
     /// Show every note on the 2D canvas.
     Map,
+    /// Select every note in the group under the pointer, on the map.
+    SelectGroup,
     /// Make an empty note and open it.
     NewNote,
     /// Make an empty log note and open it.
