@@ -450,14 +450,15 @@ impl GraphView {
 
     /// The labels of groups that have one, and of `editing` (a group and
     /// its label as typed so far, shown even empty), placed in the order
-    /// the groups are drawn, each clear of the notes and of those before
-    /// it where it can be.
+    /// the groups are drawn. Each is anchored to its group's box — across
+    /// the top edge, two paddings in from the left corner — so it stays
+    /// on the same edge while the map pans and zooms, and follows the box
+    /// while the group is dragged.
     pub fn group_tags(&self, scene: &Scene, editing: Option<(&NodeId, &str)>) -> Vec<GroupTag> {
-        let (nodes, groups) = self.layout(scene);
+        let (_, groups) = self.layout(scene);
         let m = scene.metrics;
         let grid = m.info_grid();
         let pad = m.px(MAP_LABEL_PAD);
-        let mut taken: Vec<Rect> = nodes.iter().map(|n| n.rect).collect();
         let mut tags = Vec::new();
         for (id, rect) in groups {
             let typed = editing.filter(|(g, _)| **g == id).map(|(_, t)| t);
@@ -474,26 +475,27 @@ impl GraphView {
                 grid.line_height() + 2.0 * pad,
             );
             // In the group overview the label is an editable area on the
-            // upper left edge of the block, outside it, not a tag on an
-            // edge or centred in it.
-            let (r, edge) = if self.stage() == Stage::GroupOverview {
-                (
-                    Rect {
-                        x: rect.x,
-                        y: rect.y - size.1,
-                        w: size.0,
-                        h: size.1,
-                    },
-                    BoxEdge::Top,
-                )
+            // upper left edge of the block, outside it, not a tag across
+            // the edge. Elsewhere it always goes across the top edge, two
+            // paddings in from the left corner, whatever covers it there.
+            let r = if self.stage() == Stage::GroupOverview {
+                Rect {
+                    x: rect.x,
+                    y: rect.y - size.1,
+                    w: size.0,
+                    h: size.1,
+                }
             } else {
-                place_tag(&rect, size, 2.0 * pad, &taken)
+                Rect {
+                    x: rect.x + 2.0 * pad,
+                    y: rect.y - size.1 / 2.0,
+                    w: size.0,
+                    h: size.1,
+                }
             };
-            taken.push(r);
             tags.push(GroupTag {
                 group: id,
                 rect: r,
-                edge,
                 text,
             });
         }
@@ -1806,62 +1808,13 @@ pub fn nearest(nodes: &[Node], from: &Rect, dir: Dir) -> Option<NodeId> {
         .map(|(_, page)| page.clone())
 }
 
-/// Which edge of its group's box a label sits across.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoxEdge {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
-/// A group's label as shown: its box on screen, at full size, and text.
+/// A group's label as shown: its box on screen, across the top edge of
+/// its group's box, at full size, and text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupTag {
     pub group: NodeId,
     pub rect: Rect,
-    pub edge: BoxEdge,
     pub text: String,
-}
-
-/// Where a label `size` (width, height) goes across an edge of `rect`,
-/// `inset` from its corners: the top edge, else the bottom, the left or
-/// the right, the first it fits along that covers none of `taken`; else
-/// the first it fits along; else the top.
-pub fn place_tag(rect: &Rect, size: (f32, f32), inset: f32, taken: &[Rect]) -> (Rect, BoxEdge) {
-    let (w, h) = size;
-    let across = w + 2.0 * inset <= rect.w;
-    let down = h + 2.0 * inset <= rect.h;
-    let at = |edge| {
-        let (x, y) = match edge {
-            BoxEdge::Top => (rect.x + inset, rect.y - h / 2.0),
-            BoxEdge::Bottom => (rect.x + inset, rect.bottom() - h / 2.0),
-            BoxEdge::Left => (rect.x - w / 2.0, rect.y + inset),
-            BoxEdge::Right => (rect.right() - w / 2.0, rect.y + inset),
-        };
-        (Rect { x, y, w, h }, edge)
-    };
-    let edges = [BoxEdge::Top, BoxEdge::Bottom, BoxEdge::Left, BoxEdge::Right];
-    let fitting: Vec<_> = edges
-        .into_iter()
-        .filter(|e| match e {
-            BoxEdge::Top | BoxEdge::Bottom => across,
-            BoxEdge::Left | BoxEdge::Right => down,
-        })
-        .map(at)
-        .collect();
-    let clear = |r: &Rect| {
-        taken.iter().all(|t| {
-            let i = r.intersect(t);
-            i.w <= 0.0 || i.h <= 0.0
-        })
-    };
-    fitting
-        .iter()
-        .find(|(r, _)| clear(r))
-        .or(fitting.first())
-        .copied()
-        .unwrap_or_else(|| at(BoxEdge::Top))
 }
 
 /// A label as one line: one from another app may have line breaks or
@@ -2668,6 +2621,140 @@ fn luminance(rgb: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::{Focus, Pane};
+    use notegraph_core::{Document, Workspace};
+
+    /// A document whose root links a child, with a short-labelled group
+    /// round both cells; the group's id and the root's.
+    fn grouped_document() -> (Document, NodeId, NodeId) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let child = doc.create_linked_page(&root, 1).unwrap();
+        doc.page_mut(&child).unwrap().insert("Child\nbody");
+        let cells = grid::cells(&doc);
+        let (group, _) = grid::add_group(&mut doc, cells[&root], cells[&child]);
+        doc.set_group_label(&group, Some("A".into()));
+        (doc, group, root)
+    }
+
+    /// A scene of `doc` like the view tests' one: a 1000x600 window.
+    fn grouped_scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            vim: None,
+            wallpaper: Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn a_group_label_stays_anchored_to_the_top_left_of_its_box_across_pan_and_zoom() {
+        let (doc, group, root) = grouped_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = grouped_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let pad = m.px(MAP_LABEL_PAD);
+        let zooms = [1.0, 0.7, 0.45, 0.3, 0.25, 0.2, GROUP_OVERVIEW_ZOOM * 0.8];
+        for zoom in zooms {
+            // The wheel's zoom and the keys' pan, as `app/map_keys.rs`
+            // drives them.
+            view.zoom_at(&scene, zoom / view.zoom, (500.0, 300.0));
+            assert_eq!(view.zoom, zoom);
+            for (dx, dy) in [(0.0, 0.0), (173.0, -87.0), (-241.0, 129.0)] {
+                view.pan(&scene, dx, dy);
+                let origin = view.origin;
+                let tags = view.group_tags(&scene, None);
+                assert_eq!(tags.len(), 1, "one label at zoom {zoom}");
+                let tag = &tags[0];
+                assert_eq!(tag.group, group);
+                let grect = view
+                    .groups(&scene)
+                    .into_iter()
+                    .find(|(id, _)| *id == group)
+                    .unwrap()
+                    .1;
+                if view.stage() == Stage::GroupOverview {
+                    // On the block's upper left edge, outside it.
+                    assert!(
+                        (tag.rect.x - grect.x).abs() <= 1.0,
+                        "left aligned at zoom {zoom}, origin {origin:?}"
+                    );
+                    assert!(
+                        (tag.rect.bottom() - grect.y).abs() <= 1.0,
+                        "above the top edge at zoom {zoom}, origin {origin:?}"
+                    );
+                } else {
+                    // Across the top edge, two paddings in from the left
+                    // corner, whatever the zoom and wherever the map pans.
+                    assert!(
+                        (tag.rect.x - (grect.x + 2.0 * pad)).abs() <= 1.0,
+                        "two paddings in from the left corner at zoom {zoom}, origin {origin:?}"
+                    );
+                    assert!(
+                        (tag.rect.y + tag.rect.h / 2.0 - grect.y).abs() <= 1.0,
+                        "across the top edge at zoom {zoom}, origin {origin:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn group_tag_at_finds_the_label_where_group_tags_puts_it() {
+        let (doc, group, root) = grouped_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = grouped_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        for zoom in [1.0, 0.45, 0.25, GROUP_OVERVIEW_ZOOM * 0.8] {
+            view.zoom = zoom;
+            let tag = &view.group_tags(&scene, None)[0];
+            // The drawn box hits the group, at the column of the point.
+            assert_eq!(
+                view.group_tag_at(&scene, None, tag.rect.x + 1.0, tag.rect.y + 1.0),
+                Some((group.clone(), 0)),
+                "top left of the drawn label at zoom {zoom}"
+            );
+            let col = 1;
+            let x = tag.rect.x + m.px(MAP_LABEL_PAD) + col as f32 * m.info_grid().advance();
+            assert_eq!(
+                view.group_tag_at(&scene, None, x, tag.rect.y + 1.0),
+                Some((group.clone(), col)),
+                "column {col} of the drawn label at zoom {zoom}"
+            );
+        }
+    }
 
     #[test]
     fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
@@ -2733,57 +2820,6 @@ mod tests {
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
         assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
-    }
-
-    #[test]
-    fn a_group_label_goes_on_the_top_edge_unless_it_covers_something() {
-        let rect = Rect {
-            x: 0.0,
-            y: 100.0,
-            w: 400.0,
-            h: 300.0,
-        };
-        let size = (100.0, 20.0);
-        let (r, edge) = place_tag(&rect, size, 10.0, &[]);
-        assert_eq!(edge, BoxEdge::Top);
-        assert_eq!((r.x, r.y), (10.0, 90.0), "across the top edge");
-        // A note under the top: the bottom edge.
-        let note = Rect {
-            x: 0.0,
-            y: 80.0,
-            w: 200.0,
-            h: 40.0,
-        };
-        assert_eq!(place_tag(&rect, size, 10.0, &[note]).1, BoxEdge::Bottom);
-        // Notes under the top and the bottom: the left edge.
-        let high = Rect {
-            x: 60.0,
-            y: 80.0,
-            w: 200.0,
-            h: 40.0,
-        };
-        let low = Rect { y: 380.0, ..high };
-        assert_eq!(place_tag(&rect, size, 10.0, &[high, low]).1, BoxEdge::Left);
-        // And one at the left's corner: the right edge.
-        let left = Rect {
-            x: -20.0,
-            y: 100.0,
-            w: 30.0,
-            h: 30.0,
-        };
-        let all = [high, low, left];
-        assert_eq!(place_tag(&rect, size, 10.0, &all).1, BoxEdge::Right);
-        // Too narrow a box for it across: down a side.
-        let narrow = Rect { w: 90.0, ..rect };
-        assert_eq!(place_tag(&narrow, size, 10.0, &[]).1, BoxEdge::Left);
-        // Everything covered: still the first edge it fits along.
-        let all = Rect {
-            x: -100.0,
-            y: 0.0,
-            w: 600.0,
-            h: 600.0,
-        };
-        assert_eq!(place_tag(&rect, size, 10.0, &[all]).1, BoxEdge::Top);
     }
 
     #[test]
