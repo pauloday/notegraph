@@ -208,6 +208,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   it. A page never links to itself (an edge from a node to itself in the
   file is kept as is but is not a link). A link can carry a short text
   **label**.
+- A non-list paragraph directly above a list is the list's **parent
+  paragraph**: as a link end it covers the whole list (nested and
+  checkbox items included; a blank line breaks the list), while each list
+  entry stays its own paragraph — a link end on an entry covers that
+  entry (and its own nested items) only. See
+  `notegraph_core::page::Page::paragraph_range`.
 - A page that is only a title works like a tag (what earlier versions
   called a subject): it is listed first among a paragraph's links.
 - Node `x`/`y` coordinates are computed on every save: pages form a
