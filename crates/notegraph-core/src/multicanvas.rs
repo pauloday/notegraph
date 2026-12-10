@@ -1,6 +1,6 @@
-//! Several canvas files side by side: a canvas links other canvas files,
-//! and the map lays them out as vertical strips next to each other, from
-//! which notes and groups can be dragged from one canvas into another.
+//! Several canvas files on one map: a canvas links other canvas files,
+//! the map lays them out in a grid of canvases round it, and notes and
+//! groups can be dragged from one canvas into another.
 //!
 //! The file format additions, all optional:
 //! - top-level `"canvases"`: `{"id": ..., "file": ...}` entries, the linked
@@ -493,6 +493,30 @@ pub enum Moving<'a> {
     Group(&'a NodeId),
 }
 
+/// Why [`move_between`] moved nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveError {
+    /// There is no such note or group.
+    Missing,
+    /// It is, or a group holds, a log or file note.
+    LogNote,
+    /// The target already has a note with a moved note's id.
+    IdTaken,
+    /// A group would cover notes or groups of the target.
+    Occupied,
+}
+
+impl std::fmt::Display for MoveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "There is nothing to move",
+            Self::LogNote => "Log and file notes stay in their own file",
+            Self::IdTaken => "That canvas already has a note with the same id",
+            Self::Occupied => "There is no room for the group there",
+        })
+    }
+}
+
 /// What [`move_between`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
@@ -521,9 +545,12 @@ pub struct Moved {
 /// one that followed a moved note to `dst` is moved to `dst`'s list. A
 /// note dropped on a taken cell goes to the first free one below it.
 ///
-/// Returns `None`, changing nothing, if there is no such note or group,
-/// `dst` already has a note with a moved id, or a group's cells in `dst`
-/// would cover a note or another group there.
+/// Log and file notes stay in their canvas: their input files are named
+/// from its folder and kept open by it.
+///
+/// Fails, changing nothing, if there is no such note or group, it is or
+/// holds a log or file note, `dst` already has a note with a moved id, or
+/// a group's cells in `dst` would cover a note or another group there.
 pub fn move_between(
     src: &mut Canvas,
     src_file: &str,
@@ -531,13 +558,15 @@ pub fn move_between(
     dst_file: &str,
     what: Moving,
     to: Cell,
-) -> Option<Moved> {
-    grid::pin(&mut src.document);
+) -> Result<Moved, MoveError> {
     let cells = grid::cells(&src.document);
     let (pages, group, anchor) = match what {
-        Moving::Note(page) => (vec![page.clone()], None, *cells.get(page)?),
+        Moving::Note(page) => {
+            let cell = *cells.get(page).ok_or(MoveError::Missing)?;
+            (vec![page.clone()], None, cell)
+        }
         Moving::Group(id) => {
-            let group = src.document.group(id)?.clone();
+            let group = src.document.group(id).ok_or(MoveError::Missing)?.clone();
             let seated: Vec<NodeId> = src
                 .document
                 .pages()
@@ -549,8 +578,15 @@ pub fn move_between(
             (seated, Some(group), anchor)
         }
     };
+    if pages.iter().any(|p| {
+        src.document
+            .page(p)
+            .is_some_and(|page| page.log().is_some())
+    }) {
+        return Err(MoveError::LogNote);
+    }
     if pages.iter().any(|p| dst.document.page(p).is_some()) {
-        return None;
+        return Err(MoveError::IdTaken);
     }
     let shift = |cell: Cell| Cell {
         col: to.col + cell.col - anchor.col,
@@ -570,9 +606,11 @@ pub fn move_between(
                 && placed.from.row <= g.to.row
         };
         if covers_note || dst.document.groups().iter().any(overlaps) {
-            return None;
+            return Err(MoveError::Occupied);
         }
     }
+    // The notes left behind keep their cells.
+    grid::pin(&mut src.document);
 
     // The links that touch the moved notes: those between two of them
     // move along; the rest bridge the two canvases from now on.
@@ -679,7 +717,7 @@ pub fn move_between(
     src.link_edges = kept_in(&edges, src_file, &src.link_edges, [src_file, dst_file]);
     dst.link_edges = kept_in(&edges, dst_file, &dst.link_edges, [src_file, dst_file]);
 
-    Some(Moved {
+    Ok(Moved {
         notes,
         bridged,
         restored,
@@ -970,9 +1008,26 @@ mod tests {
         let (group, _) = grid::add_group(&mut a.document, cells[&root], cells[&child]);
         let (mut b, ..) = canvas_with_note();
         let before = a.clone();
-        assert!(move_between(&mut a, A, &mut b, B, Moving::Group(&group), origin()).is_none());
+        let refused = move_between(&mut a, A, &mut b, B, Moving::Group(&group), origin());
+        assert_eq!(refused.err(), Some(MoveError::Occupied));
         assert!(a.document.group(&group).is_some());
         assert_eq!(a.document.pages().len(), before.document.pages().len());
+    }
+
+    #[test]
+    fn log_and_file_notes_stay_in_their_canvas() {
+        let (mut a, root, _) = canvas_with_note();
+        let log = a.document.create_log_page();
+        let (mut b, ..) = canvas_with_note();
+        let before = a.clone();
+        let refused = move_between(&mut a, A, &mut b, B, Moving::Note(&log), origin());
+        assert_eq!(refused.err(), Some(MoveError::LogNote));
+        assert!(
+            !grid::arranged(&a.document),
+            "nothing changed, cells included"
+        );
+        assert_eq!(a.document.pages().len(), before.document.pages().len());
+        let _ = root;
     }
 
     #[test]

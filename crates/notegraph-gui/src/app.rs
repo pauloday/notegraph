@@ -3,6 +3,8 @@
 //! Links, labels and the menu are in [`links`]; the settings editor's
 //! handling is in [`settings_mode`].
 
+mod canvases;
+use canvases::load_linked_canvases;
 mod links;
 mod log_notes;
 mod map_keys;
@@ -501,10 +503,11 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
-            canvas_slots: self
-                .canvas_preview
-                .as_deref()
-                .unwrap_or(&self.file.canvas_layout),
+            canvas_slots: canvases::shown_slots(
+                &self.drag,
+                &self.canvas_preview,
+                &self.file.canvas_layout,
+            ),
         })
     }
 
@@ -588,10 +591,11 @@ impl App {
             section_stack: &self.section_stack,
             current_file: &self.file_name,
             canvases: &self.others,
-            canvas_slots: self
-                .canvas_preview
-                .as_deref()
-                .unwrap_or(&self.file.canvas_layout),
+            canvas_slots: canvases::shown_slots(
+                &self.drag,
+                &self.canvas_preview,
+                &self.file.canvas_layout,
+            ),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -1057,26 +1061,6 @@ impl App {
         Some((x - x0, y - y0))
     }
 
-    /// Drops the group being dragged in the group or canvas overview into
-    /// the cell under it: the group and the notes seated in it move
-    /// there, into another canvas's file if the cell is in its strip.
-    fn drop_group(&mut self, now: Instant) {
-        let (Mode::Graph(view), Some(id), Some(offset)) =
-            (&self.mode, self.map_group.clone(), self.moving_offset())
-        else {
-            return;
-        };
-        let view = view.clone();
-        let from = self.map_canvas.take().unwrap_or_else(|| NodeId::from(""));
-        let target = view.drop_target(&self.scene(), &from, Dragged::Group(&id), offset);
-        self.drag = None;
-        self.map_group = None;
-        let Some((to, cell)) = target else {
-            return self.request_redraw();
-        };
-        self.drop_into(view, (&from, &to), Moving::Group(&id), cell, now);
-    }
-
     /// Drops the note being moved in the canvas view into the cell under
     /// it, swapping with the note there; the file keeps the new places.
     /// A pinned note moves its pin instead, leaving the file alone.
@@ -1120,7 +1104,7 @@ impl App {
         let target = view.drop_target(&self.scene(), &here, Dragged::Note(&id), offset);
         self.drag = None;
         if let Some((to, cell)) = target.clone().filter(|(to, _)| *to != here) {
-            // Over a linked canvas's strip: the note moves files.
+            // Over a linked canvas: the note moves files.
             self.map_note = None;
             return self.drop_into(view, (&here, &to), Moving::Note(&id), cell, now);
         }
@@ -1444,257 +1428,6 @@ impl App {
         });
     }
 
-    /// Shows the desktop's save dialog, for where to put a new canvas
-    /// file to link to this one, on a background thread.
-    fn choose_add_canvas(&mut self) {
-        if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
-            return;
-        }
-        self.dialog_open = true;
-        let dir = self.dialog_dir();
-        let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            let chosen = dialog::choose_new_canvas_file(&dir);
-            let _ = proxy.send_event(UserEvent::AddCanvasPath(chosen));
-        });
-    }
-
-    /// Shows the desktop's open dialog, for an existing canvas file to
-    /// link to this one, on a background thread.
-    fn choose_link_canvas(&mut self) {
-        if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
-            return;
-        }
-        self.dialog_open = true;
-        let dir = self.dialog_dir();
-        let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            let chosen = dialog::choose_canvas_file(&dir);
-            let _ = proxy.send_event(UserEvent::LinkCanvasPath(chosen));
-        });
-    }
-
-    /// Makes a fresh canvas file at `path` unless one is there already,
-    /// links it to this file, and zooms out to the canvas overview.
-    fn add_canvas_link(&mut self, path: PathBuf, now: Instant) {
-        if let Err(err) = storage::create(&path) {
-            self.set_status(format!("Could not create {}: {err}", path.display()));
-            return;
-        }
-        let dir = self.dialog_dir();
-        let file = path
-            .strip_prefix(&dir)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        self.file
-            .canvases
-            .push(notegraph_core::multicanvas::CanvasLink {
-                id: NodeId::generate(),
-                file,
-            });
-        self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
-        if let Mode::Graph(view) = &mut self.mode {
-            view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
-        } else if let Some(view) = self.map.clone() {
-            let mut view = view;
-            view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
-            self.mode = Mode::Graph(view);
-        }
-        self.request_redraw();
-    }
-
-    /// Links the existing canvas file at `path` to this file. It is not
-    /// copied or opened here.
-    fn link_canvas(&mut self, path: PathBuf, now: Instant) {
-        let dir = self.dialog_dir();
-        let file = path
-            .strip_prefix(&dir)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        if self.file.canvases.iter().any(|link| link.file == file) {
-            self.set_status(format!("{} is already linked", path.display()));
-            return;
-        }
-        self.file
-            .canvases
-            .push(notegraph_core::multicanvas::CanvasLink {
-                id: NodeId::generate(),
-                file,
-            });
-        self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
-        self.request_redraw();
-    }
-
-    /// Removes the linked canvas the menu was opened on, then opens that
-    /// file in another window.
-    fn unlink_canvas(&mut self, now: Instant) {
-        let Some(id) = self.menu_canvas.clone() else {
-            return;
-        };
-        let Some(at) = self.file.canvases.iter().position(|link| link.id == id) else {
-            return;
-        };
-        let link = self.file.canvases.remove(at);
-        self.file
-            .canvas_layout
-            .retain(|s| s.canvas != link.id.as_str());
-        self.menu_canvas = None;
-        self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
-        self.save();
-        let path = self.dialog_dir().join(&link.file);
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg(&path).spawn();
-        } else {
-            self.open_file(path);
-        }
-    }
-
-    /// Puts a note or group dragged on the map from canvas `from` into
-    /// cell `cell` of canvas `to` (each `""` for the open file): moved
-    /// on its grid when they are the same canvas, else moved between
-    /// the two files (see [`multicanvas::move_between`]), which are both
-    /// saved.
-    fn drop_into(
-        &mut self,
-        mut view: GraphView,
-        (from, to): (&NodeId, &NodeId),
-        what: Moving,
-        cell: grid::Cell,
-        now: Instant,
-    ) {
-        if from == to {
-            let document = match self.others.iter_mut().find(|c| c.id == *from) {
-                Some(other) => &mut other.canvas.document,
-                None => &mut self.file.document,
-            };
-            let shift = match what {
-                Moving::Note(page) => grid::move_note(document, page, cell),
-                Moving::Group(group) => grid::move_group(document, group, cell),
-            };
-            let Some(shift) = shift else {
-                return self.request_redraw();
-            };
-            if from.as_str().is_empty() {
-                view.follow_shift(&self.scene(), shift);
-                self.mode = Mode::Graph(view);
-                return self.changed(now);
-            }
-            self.save_linked(&[from]);
-            return self.request_redraw();
-        }
-        let (src_path, dst_path) = (self.canvas_path(from), self.canvas_path(to));
-        let moved = {
-            let (src, dst) = self.two_canvases(from, to);
-            let (Some(src), Some(dst)) = (src, dst) else {
-                return self.request_redraw();
-            };
-            multicanvas::move_between(src, &src_path, dst, &dst_path, what, cell)
-        };
-        let Some(moved) = moved else {
-            self.set_status("There is no room for the group there");
-            return self.request_redraw();
-        };
-        // Any other canvas linked to a moved note follows it.
-        let mut followed = Vec::new();
-        for other in &mut self.others {
-            if other.id != *from
-                && other.id != *to
-                && multicanvas::retarget(
-                    &mut other.canvas.link_edges,
-                    &moved.notes,
-                    &src_path,
-                    &dst_path,
-                )
-            {
-                followed.push(other.id.clone());
-            }
-        }
-        let here = from.as_str().is_empty() || to.as_str().is_empty();
-        if !here {
-            multicanvas::retarget(
-                &mut self.file.link_edges,
-                &moved.notes,
-                &src_path,
-                &dst_path,
-            );
-        }
-        // Nothing in the open file jumps when its grid shifts.
-        let scene = self.scene();
-        if from.as_str().is_empty() {
-            view.follow_shift(&scene, moved.src_shift);
-        } else if to.as_str().is_empty() {
-            view.follow_shift(&scene, moved.dst_shift);
-        }
-        self.mode = Mode::Graph(view);
-        if self.file.document.pages().is_empty() {
-            self.file.document = Document::new();
-        }
-        self.workspace.sync(&self.file.document);
-        self.settle();
-        let mut saved: Vec<&NodeId> = vec![from, to];
-        saved.extend(followed.iter());
-        self.save_linked(&saved);
-        self.changed(now);
-        self.save();
-    }
-
-    /// Mutable access to two different canvases, the open file's (`""`)
-    /// or linked ones, in the order asked.
-    fn two_canvases(
-        &mut self,
-        a: &NodeId,
-        b: &NodeId,
-    ) -> (Option<&mut CanvasFile>, Option<&mut CanvasFile>) {
-        let mut own = Some(&mut self.file);
-        let mut first = None;
-        let mut second = None;
-        if a.as_str().is_empty() {
-            first = own.take();
-        } else if b.as_str().is_empty() {
-            second = own.take();
-        }
-        for other in &mut self.others {
-            if other.id == *a && first.is_none() {
-                first = Some(&mut other.canvas);
-            } else if other.id == *b && second.is_none() {
-                second = Some(&mut other.canvas);
-            }
-        }
-        (first, second)
-    }
-
-    /// The full path of canvas `id`'s file (`""`: the open file), which
-    /// names it in inter-canvas links.
-    fn canvas_path(&self, id: &NodeId) -> String {
-        match self.others.iter().find(|c| c.id == *id) {
-            Some(other) => other.path.clone(),
-            None => full_path(&self.path),
-        }
-    }
-
-    /// Writes the linked canvases `ids` to their files; the open file
-    /// (`""`) is saved as usual.
-    fn save_linked(&mut self, ids: &[&NodeId]) {
-        let mut failed = None;
-        for other in self.others.iter().filter(|o| ids.contains(&&o.id)) {
-            if let Err(err) = storage::save(Path::new(&other.path), &other.canvas) {
-                let message = format!("Could not save {}: {err}", other.file);
-                eprintln!("notegraph: {message}");
-                failed = Some(message);
-            }
-        }
-        if let Some(message) = failed {
-            self.set_status(message);
-        }
-    }
-
     /// Switches to the notes file at `path`, saving the current one first.
     fn open_file(&mut self, path: PathBuf) {
         self.keep_session();
@@ -1861,96 +1594,6 @@ impl App {
             }
         }
         self.after_input(now);
-    }
-
-    /// A press in an overview, on this file's note `clicked` or elsewhere:
-    /// dragging a note moves it, this file's or a linked canvas's; in the
-    /// canvas overview a group is dragged by its block or any note in it,
-    /// and a canvas by the rest of its part of the map.
-    fn overview_press(
-        &mut self,
-        view: &GraphView,
-        clicked: Option<NodeId>,
-        (x, y): (f32, f32),
-        now: Instant,
-    ) {
-        let here = NodeId::from("");
-        let (note, group, canvas) = {
-            let scene = self.scene();
-            let note = match clicked {
-                Some(id) => Some((here.clone(), id)),
-                None => view.neighbour_note_at(&scene, x, y),
-            };
-            let in_canvases = view.stage() == Stage::CanvasOverview;
-            let document = |canvas: &NodeId| match self.others.iter().find(|c| c.id == *canvas) {
-                Some(other) => &other.canvas.document,
-                None => &self.file.document,
-            };
-            let group = match &note {
-                Some((canvas, id)) => {
-                    grid::group_of(document(canvas), id).map(|g| (canvas.clone(), g))
-                }
-                None => view
-                    .group_at(&scene, x, y)
-                    .map(|g| (here.clone(), g))
-                    .or_else(|| view.neighbour_group_at(&scene, x, y)),
-            }
-            .filter(|_| in_canvases);
-            let canvas = in_canvases.then(|| view.canvas_at(&scene, x, y));
-            (note, group, canvas)
-        };
-        let linked = |canvas: NodeId| (!canvas.as_str().is_empty()).then_some(canvas);
-        if let Some((canvas, group)) = group {
-            self.map_canvas = linked(canvas);
-            self.map_group = Some(group);
-            self.drag = Some(Target::MoveGroup(x, y));
-        } else if let Some((canvas, id)) = note {
-            if canvas == here && self.workspace.primary() != Some(&id) {
-                self.open_page(&id, now);
-            }
-            self.map_canvas = linked(canvas);
-            self.map_note = Some(id);
-            self.map_typing = false;
-            self.drag = Some(Target::MoveNote(x, y));
-        } else if let Some(canvas) = canvas {
-            let ids: Vec<&str> = self.others.iter().map(|c| c.id.as_str()).collect();
-            let slots = multicanvas::slots(&self.file.canvas_layout, &ids);
-            self.canvas_drag = Some((canvas, slots));
-            self.drag = Some(Target::MoveCanvas);
-        }
-    }
-
-    /// Shows where the canvas being dragged would go, judged against
-    /// where every canvas was when the drag began.
-    fn drag_canvas(&mut self) {
-        let (Some((moving, start)), Mode::Graph(view)) = (self.canvas_drag.clone(), &self.mode)
-        else {
-            return;
-        };
-        let view = view.clone();
-        let (x, y) = self.pointer_xy();
-        self.canvas_preview = Some(start.clone());
-        let target = view.canvas_drop(&self.scene(), &moving, x, y);
-        let mut slots = start;
-        if let Some((target, drop)) = target {
-            multicanvas::place(&mut slots, moving.as_str(), target.as_str(), drop);
-        }
-        self.canvas_preview = Some(slots);
-        self.request_redraw();
-    }
-
-    /// Leaves the canvas dragged where it is shown: the file keeps every
-    /// canvas's slot from now on.
-    fn drop_canvas(&mut self, now: Instant) {
-        self.drag = None;
-        let start = self.canvas_drag.take().map(|(_, slots)| slots);
-        match self.canvas_preview.take() {
-            Some(slots) if Some(&slots) != start.as_ref() => {
-                self.file.canvas_layout = slots;
-                self.changed(now);
-            }
-            _ => self.request_redraw(),
-        }
     }
 
     /// A key press while typing into note `id` in the canvas view, whose
@@ -2462,41 +2105,6 @@ struct SceneParts<'a> {
     canvases: &'a [crate::graph::LoadedCanvas],
     /// Where each canvas sits in the grid of canvases.
     canvas_slots: &'a [multicanvas::CanvasSlot],
-}
-
-/// Loads the canvas files `file` links, their paths relative to `path`'s
-/// directory, each with its background (`defaults` where it has none of
-/// its own). A file that fails to load stands in empty.
-fn load_linked_canvases(
-    path: &Path,
-    file: &notegraph_core::jsoncanvas::Canvas,
-    defaults: &Values,
-) -> Vec<crate::graph::LoadedCanvas> {
-    let dir = path.parent().unwrap_or_else(|| Path::new(""));
-    file.canvases
-        .iter()
-        .map(|link| {
-            let at = dir.join(&link.file);
-            let canvas = storage::load(&at)
-                .unwrap_or_else(|_| notegraph_core::jsoncanvas::Canvas::default());
-            crate::graph::LoadedCanvas {
-                id: link.id.clone(),
-                file: link.file.clone(),
-                path: full_path(&at),
-                wallpaper: Settings::from_values(&canvas.settings, defaults).wallpaper,
-                canvas,
-            }
-        })
-        .collect()
-}
-
-/// `path` in full, symbolic links resolved where it exists, as
-/// inter-canvas links name canvas files.
-fn full_path(path: &Path) -> String {
-    let full = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path));
-    full.unwrap_or_else(|_| path.to_owned())
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// The rectangle with corners `a` and `b`.

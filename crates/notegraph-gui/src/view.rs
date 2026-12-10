@@ -4536,7 +4536,13 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
+        // A plain background: the stipple's dots could pass for a label.
+        let scene = Scene {
+            wallpaper: notegraph_core::settings::Wallpaper::Solid(
+                notegraph_core::settings::Fill::Named("surface"),
+            ),
+            ..scene(&doc, &ws, &m, &theme)
+        };
         let draw = |zoom: f32, fonts: &mut Fonts| {
             let mut view = GraphView::new(&scene);
             view.zoom = zoom;
@@ -4593,7 +4599,7 @@ mod tests {
 
     #[test]
     fn the_group_overview_shows_groups_as_blocks_and_every_note_over_them() {
-        use notegraph_core::grid::{self, Cell};
+        use notegraph_core::grid;
         use notegraph_core::jsoncanvas::COLUMN_GAP;
         let (mut doc, root, child) = linked_document(&["first"]);
         let alone = doc.create_page();
@@ -4617,22 +4623,7 @@ mod tests {
         );
         assert!(nodes.iter().any(|n| n.page == alone));
         assert_eq!(view.groups(&scene).len(), 1);
-        // Dropping the block where it is keeps its cells; one column
-        // pitch to the right moves it one column.
         let group = doc.group(&group_id).unwrap();
-        assert_eq!(
-            view.drop_group_cell(&scene, &group_id, (0.0, 0.0)),
-            Some(group.from)
-        );
-        let scale = m.px(1000.0) / 1000.0 * view.zoom;
-        let pitch = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
-        assert_eq!(
-            view.drop_group_cell(&scene, &group_id, (pitch, 0.0)),
-            Some(Cell {
-                col: group.from.col + 1,
-                row: group.from.row,
-            })
-        );
         // The group's label is an editable tag on the block's upper left
         // edge, outside the box.
         let tags = view.group_tags(&scene, None);
@@ -5565,7 +5556,7 @@ mod tests {
     }
 
     /// The borders between canvases, wherever they are.
-    fn all_borders(view: &GraphView, scene: &Scene) -> Vec<crate::graph::ShownBorder> {
+    fn all_borders(view: &GraphView, scene: &Scene) -> Vec<crate::graph::canvases::ShownBorder> {
         let everywhere = Rect {
             x: -1e7,
             y: -1e7,
@@ -7152,15 +7143,31 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        for wallpaper in [
-            Wallpaper::Stipple,
-            Wallpaper::Starfield,
-            Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface")),
-        ] {
+        // The same notes again in a linked canvas, beside them.
+        let mut copy = notegraph_core::jsoncanvas::Canvas::new(doc.clone());
+        copy.document = doc.clone();
+        let linked = [crate::graph::LoadedCanvas {
+            id: NodeId::from("linked"),
+            file: "linked.canvas".into(),
+            path: "/linked.canvas".into(),
+            wallpaper: Wallpaper::Stipple,
+            canvas: copy,
+        }];
+        let cases = [
+            (Wallpaper::Stipple, 0),
+            (Wallpaper::Starfield, 0),
+            (
+                Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface")),
+                0,
+            ),
+            (Wallpaper::Stipple, 1),
+        ];
+        for (wallpaper, canvases) in cases {
             let scene = Scene {
                 width: 2560.0,
                 height: 1440.0,
                 wallpaper,
+                canvases: &linked[..canvases],
                 ..scene(&doc, &ws, &m, &theme)
             };
             let (w, h) = (2560, 1440);
@@ -7208,7 +7215,7 @@ mod tests {
             }
             let ms = |t: f64| t * 1000.0 / frames as f64;
             println!(
-                "{wallpaper:?}: pointer move {:.2} ms, CPU frame {:.2} ms, GPU recording {:.2} ms ({} ops, atlas {} rows, {} tiles)",
+                "{wallpaper:?}, {canvases} linked: pointer move {:.2} ms, CPU frame {:.2} ms, GPU recording {:.2} ms ({} ops, atlas {} rows, {} tiles)",
                 ms(moves),
                 ms(cpu),
                 ms(gpu),

@@ -49,15 +49,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   and hit testing; no winit types), `outline` (the surface's outline),
   `link` (text links), `overlay` (right-click menu, pickers, dialogs),
   `help`, `settings_view`, `present` (frames to the compositor), `graph`
-  (the map), `backdrop` (the map's
+  (the map; `graph/canvases` the linked canvases on it), `backdrop` (the map's
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
   OpenGL replay), `keymap` (winit keys → commands, and the table of
   command keys the help and menus are made from), `blink`, `dialog` (the
   desktop's file chooser), `logfiles` (log and file notes' input files,
   polled), `storage` (file location, atomic saves) and
   `app` (event loop, input routing, menus, autosave; split into
-  `app/*` by area: links and menus, log notes, map keys, vim keys, the
-  settings editor and the saved view state).
+  `app/*` by area: links and menus, linked canvases, log notes, map
+  keys, vim keys, the settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
   (pages and undirected, labelled paragraph links), `multicanvas` (linked
@@ -822,7 +822,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     free one below it. An inter-canvas link whose two notes end up in
     one canvas is an ordinary link again, and a third canvas linked to
     a moved note has its copy of the link pointed at the new file. Both
-    files (and any such third one) are saved at once.
+    files (and any such third one) are saved at once, each linked file
+    read again from disk first, so changes made to it elsewhere since it
+    was opened are not lost. Log and file notes, and groups holding one,
+    stay in their file: their input files are named from its folder and
+    kept open by it. A refused move says why in the status box, and a
+    move to another file is not undone by undo; drag it back instead.
 
     Below the *canvas overview zoom*, 10%, the map is the *canvas
     overview*. The canvases are drawn as at other zooms, each with its

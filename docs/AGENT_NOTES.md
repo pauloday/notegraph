@@ -180,8 +180,9 @@ notes may share one. Older sessions are kept in the note:
 Keep `settings`, `notegraph.state`, nodes of other types (log and file
 notes included), unknown fields and edges you did not write exactly as
 they are. That includes the top-level `canvases` (other canvas files
-shown beside this one) and `link_edges` (links between a note here and
-a note in another canvas file, which you cannot see). The one top-level field
+shown beside this one), `canvasLayout` (where each of them sits) and
+`link_edges` (links between a note here and a note in another canvas
+file, which you cannot see). The one top-level field
 you should change is `notegraph.open`: see *Talking to the user*.
 
 ## 2. How big a note should be

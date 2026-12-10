@@ -1,0 +1,836 @@
+//! Linked canvases on the map: the canvases laid out in their grid
+//! (see [`notegraph_core::multicanvas`]), their backgrounds, the borders
+//! and names between them, the canvas overview, and where a note, group
+//! or canvas dragged across them lands.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use notegraph_core::grid::{self, Cell};
+use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
+use notegraph_core::log::display_path;
+use notegraph_core::multicanvas::{self, Arrangement, Drop};
+use notegraph_core::settings::Wallpaper;
+use notegraph_core::{Document, NodeId, Theme};
+
+use super::*;
+use crate::backdrop::Backdrop;
+use crate::canvas::{Canvas, Rgb};
+use crate::editor::Face;
+use crate::view::{draw_chars, Fonts, Metrics, Rect, Scene};
+
+/// A canvas file linked to the one open, loaded to be shown beside it.
+#[derive(Debug, Clone)]
+pub struct LoadedCanvas {
+    /// The link's id.
+    pub id: NodeId,
+    /// The canvas file's path as the link gives it, relative to the
+    /// current file's.
+    pub file: String,
+    /// Its full path, which names it in inter-canvas links.
+    pub path: String,
+    /// Its background: its own `settings_bg`, else the default.
+    pub wallpaper: Wallpaper,
+    pub canvas: notegraph_core::jsoncanvas::Canvas,
+}
+
+/// A canvas on the map, the open file's (id `""`) or a linked canvas's,
+/// and where it is on screen.
+#[derive(Debug, Clone)]
+pub struct ShownCanvas<'a> {
+    /// The link's id; `""` for the open file.
+    pub id: NodeId,
+    /// Its file's name, as listed.
+    pub file: &'a str,
+    pub document: &'a Document,
+    pub wallpaper: Wallpaper,
+    /// Where its notes' column 0 and row 0 are on screen.
+    pub content: (f32, f32),
+    /// Its notes and groups and the free margin round them, on screen.
+    pub core: Rect,
+}
+
+impl ShownCanvas<'_> {
+    /// Whether it is the open file's.
+    pub fn is_current(&self) -> bool {
+        self.id.as_str().is_empty()
+    }
+}
+
+/// A border between two canvases on screen, cut to the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShownBorder {
+    /// Whether it runs down rather than across.
+    pub vertical: bool,
+    /// Its x (running down) or y.
+    pub at: f32,
+    /// Where it starts and ends along its length.
+    pub from: f32,
+    pub to: f32,
+    /// The canvases left of and right of it (above and below), as
+    /// indices into [`CanvasMap::canvases`].
+    pub sides: (usize, usize),
+}
+
+/// Every canvas laid out on screen, in the grid of canvases (see
+/// [`multicanvas::Arrangement`]).
+#[derive(Debug, Clone)]
+pub struct CanvasMap<'a> {
+    /// The canvases, bottom first.
+    pub canvases: Vec<ShownCanvas<'a>>,
+    arrangement: Arrangement,
+    /// Where the arrangement's (0, 0) is on screen, and its scale.
+    zero: (f32, f32),
+    scale: f32,
+}
+
+impl CanvasMap<'_> {
+    fn x(&self, units: i64) -> f32 {
+        (self.zero.0 + units as f32 * self.scale).round()
+    }
+
+    fn y(&self, units: i64) -> f32 {
+        (self.zero.1 + units as f32 * self.scale).round()
+    }
+
+    /// The canvas whose part of the plane holds screen point (`x`, `y`),
+    /// as an index into [`Self::canvases`].
+    pub fn owner_at(&self, x: f32, y: f32) -> usize {
+        let to_units = |v: f32, zero: f32| f64::from((v - zero) / self.scale);
+        let (ux, uy) = (to_units(x, self.zero.0), to_units(y, self.zero.1));
+        self.arrangement.owner_at(ux, uy)
+    }
+
+    /// Each slot of the grid of canvases on screen, the outer ones
+    /// reaching the window's edges, with the canvas it belongs to.
+    fn slots(&self, window: &Rect) -> Vec<(Rect, usize)> {
+        let a = &self.arrangement;
+        let span = |edges: &[i64], i: usize, to: &dyn Fn(i64) -> f32, lo: f32, hi: f32| {
+            let start = if i == 0 {
+                lo.min(to(edges[0]))
+            } else {
+                to(edges[i])
+            };
+            let last = i + 2 == edges.len();
+            let end = if last {
+                hi.max(to(edges[i + 1]))
+            } else {
+                to(edges[i + 1])
+            };
+            (start, end)
+        };
+        let mut out = Vec::new();
+        for (row, owners) in a.owners.iter().enumerate() {
+            let (top, bottom) = span(&a.ys, row, &|u| self.y(u), window.y, window.bottom());
+            for (col, owner) in owners.iter().enumerate() {
+                let (left, right) = span(&a.xs, col, &|u| self.x(u), window.x, window.right());
+                let rect = Rect {
+                    x: left,
+                    y: top,
+                    w: right - left,
+                    h: bottom - top,
+                };
+                let seen = rect.intersect(window);
+                if seen.w > 0.0 && seen.h > 0.0 {
+                    out.push((seen, *owner));
+                }
+            }
+        }
+        out
+    }
+
+    /// The borders between canvases in sight, cut to `window`.
+    pub fn borders(&self, window: &Rect) -> Vec<ShownBorder> {
+        self.arrangement
+            .borders()
+            .into_iter()
+            .filter_map(|b| {
+                let along = |u: i64| if b.vertical { self.y(u) } else { self.x(u) };
+                let (at, lo, hi) = match b.vertical {
+                    true => (self.x(b.at), window.y, window.bottom()),
+                    false => (self.y(b.at), window.x, window.right()),
+                };
+                let from = b.from.map_or(lo, along).max(lo);
+                let to = b.to.map_or(hi, along).min(hi);
+                let across = match b.vertical {
+                    true => (window.x..window.right()).contains(&at),
+                    false => (window.y..window.bottom()).contains(&at),
+                };
+                (across && to > from).then_some(ShownBorder {
+                    vertical: b.vertical,
+                    at,
+                    from,
+                    to,
+                    sides: b.sides,
+                })
+            })
+            .collect()
+    }
+}
+
+/// What is dragged from one place on the map to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dragged<'a> {
+    Note(&'a NodeId),
+    Group(&'a NodeId),
+}
+
+/// `scene` showing linked canvas `document` instead, with its own
+/// background and file name, and none of the open file's selection,
+/// pins, previews or linked canvases.
+pub(super) fn canvas_scene<'a>(
+    scene: &Scene<'a>,
+    document: &'a Document,
+    wallpaper: Wallpaper,
+    file: &'a str,
+) -> Scene<'a> {
+    if std::ptr::eq(document, scene.document) {
+        return *scene;
+    }
+    Scene {
+        document,
+        wallpaper,
+        current_file: file,
+        canvases: &[],
+        canvas_slots: &[],
+        pins: &[],
+        recolor: None,
+        group_background: None,
+        highlight: None,
+        label_edit: None,
+        ..*scene
+    }
+}
+
+/// How thick each canvas's side of a border between canvases is: one
+/// border width, so a border is two.
+pub(super) fn canvas_border(m: &Metrics) -> f32 {
+    border_width(m).round().max(1.0)
+}
+
+/// The color of the frame round `shown`'s name: `info` for the open
+/// file, `border` for the others.
+pub(super) fn canvas_color(theme: &Theme, shown: &ShownCanvas) -> Rgb {
+    match shown.is_current() {
+        true => theme.info.0,
+        false => theme.border.0,
+    }
+}
+
+impl GraphView {
+    /// Every canvas laid out on screen: the open file and the canvases
+    /// linked to it in their slots of the grid of canvases, each taking
+    /// its notes and groups and [`multicanvas::MARGIN`] free grid spaces
+    /// round them, its slot's edges on the snap grid's lines.
+    pub fn canvas_map<'a>(&self, scene: &Scene<'a>) -> CanvasMap<'a> {
+        let ids: Vec<&str> = scene.canvases.iter().map(|c| c.id.as_str()).collect();
+        let slots = multicanvas::slots(scene.canvas_slots, &ids);
+        let scale = unit(scene.metrics) * self.zoom;
+        let (cp, rp) = (
+            node_units(scene) + COLUMN_GAP,
+            overview_slot(scene) + ROW_GAP,
+        );
+        let margin = multicanvas::MARGIN;
+        let entries: Vec<_> = slots
+            .iter()
+            .filter_map(|slot| {
+                if slot.canvas.is_empty() {
+                    let file = scene.current_file;
+                    return Some((NodeId::from(""), file, scene.document, scene.wallpaper));
+                }
+                let loaded = scene
+                    .canvases
+                    .iter()
+                    .find(|c| c.id.as_str() == slot.canvas)?;
+                let document = &loaded.canvas.document;
+                Some((
+                    loaded.id.clone(),
+                    &loaded.file[..],
+                    document,
+                    loaded.wallpaper,
+                ))
+            })
+            .collect();
+        let sizes: Vec<(i64, i64)> = entries
+            .iter()
+            .map(|(_, file, document, wallpaper)| {
+                // Alone, a canvas's height matters to nothing: no layout.
+                let rows = match slots.len() {
+                    1 => 1,
+                    _ => self.content_rows(&canvas_scene(scene, document, *wallpaper, file), rp),
+                };
+                let cols = multicanvas::columns(document);
+                ((cols + 2 * margin) * cp, (rows + 2 * margin) * rp)
+            })
+            .collect();
+        let cells: Vec<Cell> = slots.iter().map(|s| s.cell).collect();
+        let arrangement = multicanvas::arrange(&cells, &sizes);
+        // A canvas's notes start a margin and half a gap into its slot, so
+        // the slot's edges are snap grid lines.
+        let offset = |i: usize| {
+            let (x, y) = arrangement.origin(i);
+            (
+                x + margin * cp + COLUMN_GAP / 2,
+                y + margin * rp + ROW_GAP / 2,
+            )
+        };
+        let current = entries
+            .iter()
+            .position(|e| e.0.as_str().is_empty())
+            .unwrap_or(0);
+        let (cx, cy) = offset(current);
+        let zero = (
+            self.origin.0 - cx as f32 * scale,
+            self.origin.1 - cy as f32 * scale,
+        );
+        let canvases = entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, file, document, wallpaper))| {
+                let (ox, oy) = offset(i);
+                let (sx, sy) = arrangement.origin(i);
+                let (w, h) = sizes[i];
+                ShownCanvas {
+                    id,
+                    file,
+                    document,
+                    wallpaper,
+                    content: (
+                        (zero.0 + ox as f32 * scale).round(),
+                        (zero.1 + oy as f32 * scale).round(),
+                    ),
+                    core: Rect {
+                        x: zero.0 + sx as f32 * scale,
+                        y: zero.1 + sy as f32 * scale,
+                        w: w as f32 * scale,
+                        h: h as f32 * scale,
+                    },
+                }
+            })
+            .collect();
+        CanvasMap {
+            canvases,
+            arrangement,
+            zero,
+            scale,
+        }
+    }
+
+    /// How many snap grid rows, `pitch` canvas units apart, `scene`'s
+    /// notes and groups take at this zoom: in the overviews their rows;
+    /// at full size, as many as their height fills.
+    pub(super) fn content_rows(&self, scene: &Scene, pitch: i64) -> i64 {
+        if self.reflowed() {
+            return multicanvas::rows(scene.document);
+        }
+        let view = GraphView {
+            origin: (0.0, 0.0),
+            scroll: HashMap::new(),
+            ..*self
+        };
+        let (nodes, groups) = view.layout(scene);
+        let margin = grid::GROUP_MARGIN.1 as f32;
+        let scale = unit(scene.metrics) * self.zoom;
+        let bottoms = nodes.iter().map(|n| n.rect.bottom() / scale);
+        let groups = groups.iter().map(|(_, r)| r.bottom() / scale - margin);
+        let bottom = bottoms.chain(groups).fold(0.0f32, f32::max);
+        (((bottom + ROW_GAP as f32) / pitch as f32).ceil() as i64).max(1)
+    }
+
+    /// The view and scene that show `shown`'s canvas the way the open
+    /// file is shown: panned to its notes, without the open file's
+    /// selection, pins or previews.
+    pub(super) fn canvas_view<'a>(
+        &self,
+        scene: &Scene<'a>,
+        shown: &ShownCanvas<'a>,
+    ) -> (GraphView, Scene<'a>) {
+        if shown.is_current() {
+            return (self.clone(), *scene);
+        }
+        let view = GraphView {
+            origin: shown.content,
+            scroll: HashMap::new(),
+            ..*self
+        };
+        let sub = canvas_scene(scene, shown.document, shown.wallpaper, shown.file);
+        (view, sub)
+    }
+
+    /// The linked canvases' notes on screen, as they are drawn.
+    pub(super) fn neighbour_nodes(&self, scene: &Scene) -> Vec<Node> {
+        let map = self.canvas_map(scene);
+        let mut nodes = Vec::new();
+        for shown in map.canvases.iter().filter(|s| !s.is_current()) {
+            let (view, sub) = self.canvas_view(scene, shown);
+            nodes.extend(view.nodes(&sub));
+        }
+        nodes
+    }
+
+    /// The canvas whose part of the map holds (`x`, `y`): its link's id,
+    /// `""` for the open file.
+    pub fn canvas_at(&self, scene: &Scene, x: f32, y: f32) -> NodeId {
+        let map = self.canvas_map(scene);
+        map.canvases[map.owner_at(x, y)].id.clone()
+    }
+
+    /// A linked canvas's note at (`x`, `y`), in an overview: its canvas's
+    /// id and its own.
+    pub fn neighbour_note_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        if !self.reflowed() {
+            return None;
+        }
+        let map = self.canvas_map(scene);
+        let shown = &map.canvases[map.owner_at(x, y)];
+        if shown.is_current() {
+            return None;
+        }
+        let (view, sub) = self.canvas_view(scene, shown);
+        Some((shown.id.clone(), view.note_at(&sub, x, y)?))
+    }
+
+    /// A linked canvas's group at (`x`, `y`), in the canvas overview:
+    /// its canvas's id and its own.
+    pub fn neighbour_group_at(&self, scene: &Scene, x: f32, y: f32) -> Option<(NodeId, NodeId)> {
+        if self.stage() != Stage::CanvasOverview {
+            return None;
+        }
+        let map = self.canvas_map(scene);
+        let shown = &map.canvases[map.owner_at(x, y)];
+        if shown.is_current() {
+            return None;
+        }
+        let (view, sub) = self.canvas_view(scene, shown);
+        Some((shown.id.clone(), view.group_at(&sub, x, y)?))
+    }
+
+    /// Where `item` of canvas `canvas` (`""` for the open file), dragged
+    /// `offset` on screen, would land, in an overview: the canvas whose
+    /// part of the map its top left corner is in, and its top left cell
+    /// in that canvas's grid.
+    pub fn drop_target(
+        &self,
+        scene: &Scene,
+        canvas: &NodeId,
+        item: Dragged,
+        offset: (f32, f32),
+    ) -> Option<(NodeId, Cell)> {
+        if !self.reflowed() {
+            return None;
+        }
+        let map = self.canvas_map(scene);
+        let from = map.canvases.iter().find(|s| s.id == *canvas)?;
+        let (view, sub) = self.canvas_view(scene, from);
+        let (nodes, groups) = view.layout(&sub);
+        let rect = match item {
+            Dragged::Note(page) => nodes.into_iter().find(|n| n.page == *page)?.rect,
+            Dragged::Group(group) => groups.into_iter().find(|(g, _)| g == group)?.1,
+        };
+        let (x, y) = (rect.x + offset.0, rect.y + offset.1);
+        // Just inside the corner, which a group's box puts on a border.
+        let to = &map.canvases[map.owner_at(x + 1.0, y + 1.0)];
+        let (view, sub) = self.canvas_view(scene, to);
+        Some((to.id.clone(), view.cell_at(&sub, x, y)))
+    }
+
+    /// Where canvas `moving` dragged to screen point (`x`, `y`) in the
+    /// canvas overview would go: the canvas under the point, and whether
+    /// it swaps with it (over its middle) or goes above or below it (over
+    /// its top or bottom third, or past them).
+    pub fn canvas_drop(
+        &self,
+        scene: &Scene,
+        moving: &NodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<(NodeId, Drop)> {
+        let map = self.canvas_map(scene);
+        let target = &map.canvases[map.owner_at(x, y)];
+        if target.id == *moving {
+            return None;
+        }
+        let core = target.core;
+        let drop = if y < core.y + core.h / 3.0 {
+            Drop::Above
+        } else if y > core.y + core.h * 2.0 / 3.0 {
+            Drop::Below
+        } else {
+            Drop::Swap
+        };
+        Some((target.id.clone(), drop))
+    }
+
+    /// Fills each linked canvas's part of the map whose background is not
+    /// the open file's with its own, from tiles kept in `kept` between
+    /// frames.
+    pub(super) fn draw_canvas_backdrops(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        map: &CanvasMap,
+        kept: Option<&RefCell<MapBackdrop>>,
+    ) {
+        let (width, height) = canvas.size();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width as f32,
+            h: height as f32,
+        };
+        let mut kept = kept.map(RefCell::borrow_mut);
+        let mut spare = kept
+            .as_deref_mut()
+            .map(|k| std::mem::take(&mut k.canvases))
+            .unwrap_or_default();
+        let mut used: Vec<Backdrop<BackdropKey>> = Vec::new();
+        for (rect, owner) in map.slots(&window) {
+            let shown = &map.canvases[owner];
+            if shown.is_current() || shown.wallpaper == scene.wallpaper {
+                continue;
+            }
+            let area = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            if let Wallpaper::Solid(fill) = shown.wallpaper {
+                canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
+                continue;
+            }
+            let key = self.backdrop_key(scene, shown.wallpaper);
+            let same = |b: &Backdrop<BackdropKey>| b.key() == Some(&key);
+            let at = match used.iter().position(same) {
+                Some(at) => at,
+                None => {
+                    let reused = spare.iter().position(same).map(|at| spare.swap_remove(at));
+                    used.push(reused.unwrap_or_default());
+                    used.len() - 1
+                }
+            };
+            // Tiles are drawn whole: the clip keeps them to the slot.
+            canvas.set_clip(area.0, area.1, area.2, area.3);
+            self.draw_wallpaper(canvas, scene, shown.wallpaper, &mut used[at], area);
+            canvas.reset_clip();
+        }
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.canvases = used;
+        }
+    }
+
+    /// The borders between canvases with the same background (where the
+    /// backgrounds differ, they part the canvases already): a band one
+    /// border width thick each side of the line, inverting what is under
+    /// it, so it shows on any background. Where two borders meet, their
+    /// bands are trimmed so no pixel is inverted twice.
+    pub(super) fn draw_canvas_borders(&self, canvas: &mut Canvas, scene: &Scene, map: &CanvasMap) {
+        let t = canvas_border(scene.metrics);
+        let (width, height) = canvas.size();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width as f32,
+            h: height as f32,
+        };
+        let same = |b: &ShownBorder| {
+            map.canvases[b.sides.0].wallpaper == map.canvases[b.sides.1].wallpaper
+        };
+        let band = |b: &ShownBorder| match b.vertical {
+            true => Rect {
+                x: b.at - t,
+                y: b.from,
+                w: 2.0 * t,
+                h: b.to - b.from,
+            },
+            false => Rect {
+                x: b.from,
+                y: b.at - t,
+                w: b.to - b.from,
+                h: 2.0 * t,
+            },
+        };
+        let borders: Vec<ShownBorder> = map.borders(&window).into_iter().filter(same).collect();
+        let across: Vec<Rect> = borders.iter().filter(|b| !b.vertical).map(band).collect();
+        let mut bands = across.clone();
+        for b in borders.iter().filter(|b| b.vertical) {
+            let mut r = band(b);
+            // A border running down stops where it meets one across.
+            for h in &across {
+                let meet = r.intersect(h);
+                if meet.w <= 0.0 || meet.h <= 0.0 {
+                    continue;
+                }
+                if h.y <= r.y {
+                    let bottom = r.bottom();
+                    r.y = h.bottom();
+                    r.h = bottom - r.y;
+                } else {
+                    r.h = h.y - r.y;
+                }
+            }
+            if r.h > 0.0 {
+                bands.push(r);
+            }
+        }
+        for r in bands {
+            canvas.invert_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        }
+    }
+
+    /// Each border's two canvases' file names, at full size, in boxes
+    /// against the border on either side of it, opposite each other,
+    /// slid along it to the first place clear of every note.
+    pub(super) fn draw_canvas_labels(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        map: &CanvasMap,
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let borders = map.borders(&window);
+        if borders.is_empty() {
+            return;
+        }
+        let mut notes: Vec<Rect> = Vec::new();
+        for shown in &map.canvases {
+            let (view, sub) = self.canvas_view(scene, shown);
+            notes.extend(view.nodes(&sub).into_iter().map(|n| n.rect));
+        }
+        fonts.zoom(1.0);
+        let grid = m.info_grid();
+        let pad = m.px(MAP_LABEL_PAD);
+        let t = canvas_border(m);
+        let paths: Vec<&str> = map.canvases.iter().map(|s| s.file).collect();
+        let size = |name: &str| {
+            (
+                name.chars().count() as f32 * grid.advance() + 2.0 * pad,
+                grid.line_height() + 2.0 * pad,
+            )
+        };
+        for b in borders {
+            let names = [b.sides.0, b.sides.1].map(|i| display_path(map.canvases[i].file, &paths));
+            let sizes = [size(&names[0]), size(&names[1])];
+            // The two boxes with their near edges `along` the border.
+            let boxes = |along: f32| -> [Rect; 2] {
+                if b.vertical {
+                    let h = sizes[0].1;
+                    [
+                        Rect {
+                            x: b.at - t - sizes[0].0,
+                            y: along,
+                            w: sizes[0].0,
+                            h,
+                        },
+                        Rect {
+                            x: b.at + t,
+                            y: along,
+                            w: sizes[1].0,
+                            h,
+                        },
+                    ]
+                } else {
+                    let w = sizes[0].0.max(sizes[1].0);
+                    [
+                        Rect {
+                            x: along,
+                            y: b.at - t - sizes[0].1,
+                            w,
+                            h: sizes[0].1,
+                        },
+                        Rect {
+                            x: along,
+                            y: b.at + t,
+                            w,
+                            h: sizes[1].1,
+                        },
+                    ]
+                }
+            };
+            let length = if b.vertical {
+                sizes[0].1
+            } else {
+                sizes[0].0.max(sizes[1].0)
+            };
+            let middle = (b.from + b.to - length) / 2.0;
+            let step = length + pad;
+            let clear = |along: f32| {
+                along >= b.from
+                    && along + length <= b.to
+                    && boxes(along).iter().all(|r| {
+                        !notes
+                            .iter()
+                            .any(|n| n.intersect(r).w > 0.0 && n.intersect(r).h > 0.0)
+                    })
+            };
+            let tries = (0..64)
+                .map(|k| middle + step * if k % 2 == 0 { k / 2 } else { -(k / 2) - 1 } as f32);
+            let along = tries.into_iter().find(|&a| clear(a)).unwrap_or(middle);
+            for (i, r) in boxes(along).into_iter().enumerate() {
+                let r = Rect {
+                    x: r.x.round(),
+                    y: r.y.round(),
+                    ..r
+                };
+                let frame = canvas_color(theme, &map.canvases[[b.sides.0, b.sides.1][i]]);
+                r.fill(canvas, frame);
+                let bw = frame_width(m).max(1.0);
+                let inner = Rect {
+                    x: r.x + bw,
+                    y: r.y + bw,
+                    w: r.w - 2.0 * bw,
+                    h: r.h - 2.0 * bw,
+                };
+                inner.fill(canvas, theme.background.0);
+                let face = fonts.face(Face::Info);
+                draw_chars(
+                    canvas,
+                    face,
+                    &grid,
+                    &names[i],
+                    r.x + pad,
+                    r.y + pad,
+                    theme.text.0,
+                );
+            }
+        }
+    }
+
+    /// The canvas overview: every canvas (backgrounds and borders already
+    /// drawn), its notes and groups solid boxes of their colors with no
+    /// text, the groups' names over their upper left corners, smaller as
+    /// the map zooms out. A group dragged takes its notes with it.
+    pub(super) fn draw_canvas_overview(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        map: &CanvasMap,
+        editing: &Editing,
+    ) {
+        let theme = scene.theme;
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let shown = |r: &Rect| {
+            let seen = r.intersect(&window);
+            seen.w > 0.0 && seen.h > 0.0
+        };
+        // What is being dragged, drawn last, over the rest.
+        let mut lifted: Vec<(Rect, Rgb)> = Vec::new();
+        let mut labels: Vec<(Rect, Rgb, String)> = Vec::new();
+        let s = self.group_label_scale(scene);
+        let small = scene.metrics.scaled(s);
+        let grid = small.info_grid();
+        let pad = small.px(MAP_LABEL_PAD);
+        for item in &map.canvases {
+            let (view, sub) = self.canvas_view(scene, item);
+            let (nodes, groups) = view.layout(&sub);
+            let mine = editing.canvas.map_or(item.is_current(), |c| *c == item.id);
+            let dragged = editing.moving_group.filter(|_| mine);
+            let cells = grid::cells(sub.document);
+            let carried = |page: &NodeId| {
+                let group = dragged.and_then(|(g, _)| sub.document.group(g));
+                group.is_some_and(|g| cells.get(page).is_some_and(|c| g.contains(*c)))
+            };
+            for (id, rect) in &groups {
+                let group = sub.document.group(id);
+                let color = group
+                    .and_then(|g| sub.group_color(g))
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                let moved = dragged.filter(|(g, _)| *g == id).map(|(_, (dx, dy))| Rect {
+                    x: rect.x + dx,
+                    y: rect.y + dy,
+                    ..*rect
+                });
+                let at = moved.unwrap_or(*rect);
+                match moved {
+                    Some(r) => lifted.push((r, color)),
+                    None if shown(rect) => rect.fill(canvas, color),
+                    None => {}
+                }
+                let label = group.and_then(|g| g.label.as_deref()).map(str::trim);
+                if let Some(label) = label.filter(|l| !l.is_empty()) {
+                    let text = one_line(label);
+                    let w = text.chars().count() as f32 * grid.advance() + 2.0 * pad;
+                    let h = grid.line_height() + 2.0 * pad;
+                    let r = Rect {
+                        x: at.x.round(),
+                        y: (at.y - h).round(),
+                        w,
+                        h,
+                    };
+                    labels.push((r, color, text));
+                }
+            }
+            for node in &nodes {
+                let color = sub
+                    .document
+                    .page(&node.page)
+                    .and_then(|p| sub.page_color(p))
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                let offset = match (dragged, editing.moving) {
+                    (Some((_, offset)), _) if carried(&node.page) => Some(offset),
+                    (_, Some(offset)) if mine && editing.note == Some(&node.page) => Some(offset),
+                    _ => None,
+                };
+                match offset {
+                    Some((dx, dy)) => {
+                        let moved = Rect {
+                            x: node.rect.x + dx,
+                            y: node.rect.y + dy,
+                            ..node.rect
+                        };
+                        lifted.push((moved, color));
+                    }
+                    None if shown(&node.rect) => node.rect.fill(canvas, color),
+                    None => {}
+                }
+            }
+        }
+        for (rect, color) in lifted {
+            rect.fill(canvas, color);
+        }
+        fonts.zoom(s);
+        let bw = frame_width(scene.metrics).max(1.0);
+        for (r, color, text) in labels {
+            if !shown(&r) {
+                continue;
+            }
+            r.fill(canvas, color);
+            let inner = Rect {
+                x: r.x + bw,
+                y: r.y + bw,
+                w: r.w - 2.0 * bw,
+                h: r.h - 2.0 * bw,
+            };
+            inner.fill(canvas, theme.background.0);
+            let face = fonts.face(Face::Info);
+            draw_chars(
+                canvas,
+                face,
+                &grid,
+                &text,
+                r.x + pad,
+                r.y + pad,
+                theme.text.0,
+            );
+        }
+    }
+
+    /// How big the canvas overview draws groups' names, against their
+    /// usual size: full size at the canvas overview zoom, shrinking with
+    /// the map to half that, in steps of half a pixel.
+    pub(super) fn group_label_scale(&self, scene: &Scene) -> f32 {
+        let t = (self.zoom / CANVAS_OVERVIEW_ZOOM).clamp(0.5, 1.0);
+        let px = scene.metrics.font_px();
+        ((px * t * 2.0).round() / 2.0).max(0.5) / px
+    }
+}

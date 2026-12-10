@@ -85,6 +85,7 @@ with a `//!` comment saying what it holds; read it first.
 | Settings, their text view and defaults | core `settings.rs` |
 | Markdown, tables, word wrap | core `markdown.rs`, `table.rs`, `wrap.rs` |
 | Vim keys | core `vim.rs` (editors), `map_keys.rs` (the map); GUI `app/vim_keys.rs`, `app/map_keys.rs` |
+| Linked canvases (several files on one map) | core `multicanvas.rs` (file format, the grid of canvases, moving notes between files); GUI `graph/canvases.rs` (layout, borders, canvas overview) and `app/canvases.rs` (linking, dragging, saving) |
 | Log and file notes | core `log.rs` and the log section of `page.rs`; GUI `logfiles.rs` (the files) and `app/log_notes.rs` |
 | Which note is open, recent notes | core `workspace.rs` |
 | Layout, painting and hit testing of the editors | GUI `view.rs` (no winit types; tests at the bottom), `editor.rs` (the shared text area), `outline.rs` |
