@@ -885,6 +885,59 @@ impl GraphView {
             .map(|placed| (placed.canvas, placed.group))
     }
 
+    /// The canvas that holds `page` in the seamless layout, if any.
+    #[allow(dead_code)]
+    pub fn canvas_for_note(&self, scene: &Scene, page: &NodeId) -> Option<NodeId> {
+        self.multi_layout(scene)
+            .nodes
+            .into_iter()
+            .find(|placed| placed.node.page == *page)
+            .map(|placed| placed.canvas)
+    }
+
+    /// Pans the seamless view so the canvas `id` is centred in the
+    /// window.
+    #[allow(dead_code)]
+    pub fn centre_on_canvas(&mut self, scene: &Scene, id: &NodeId) {
+        let layout = self.multi_layout(scene);
+        let Some(placed) = layout.canvases.iter().find(|c| c.id == *id) else {
+            return;
+        };
+        let bounds = placed.bounds;
+        self.origin.0 += scene.width / 2.0 - (bounds.x + bounds.w / 2.0);
+        self.origin.1 += scene.height / 2.0 - (bounds.y + bounds.h / 2.0);
+    }
+
+    /// Keeps some seamless-layout note in frame, using the same minimum
+    /// visibility as [`Self::keep_in_frame`].
+    #[allow(dead_code)]
+    pub fn keep_multi_in_frame(&mut self, scene: &Scene) {
+        let nodes: Vec<Node> = self
+            .multi_layout(scene)
+            .nodes
+            .into_iter()
+            .map(|placed| placed.node)
+            .collect();
+        let least = scene.metrics.px(MIN_VISIBLE_PX);
+        let range = |start: f32, size: f32, window: f32| {
+            let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
+            (min - start - size, window - min - start)
+        };
+        let best = nodes
+            .iter()
+            .map(|n| {
+                let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
+                let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
+                (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
+            })
+            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+        if let Some((dx, dy)) = best {
+            self.origin.0 += dx;
+            self.origin.1 += dy;
+        }
+        self.origin = (self.origin.0.round(), self.origin.1.round());
+    }
+
     /// The canvas whose seamless bounds contain (`x`, `y`), if any.
     #[allow(dead_code)]
     pub fn canvas_at_any(&self, scene: &Scene, x: f32, y: f32) -> Option<NodeId> {

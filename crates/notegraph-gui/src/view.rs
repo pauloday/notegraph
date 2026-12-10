@@ -5565,6 +5565,53 @@ mod tests {
             Some("c1".to_owned())
         );
 
+        // Phase 4/5 groundwork: canvas lookup, centring, and framing.
+        let linked_page = linked_note.node.page.clone();
+        assert_eq!(
+            view.canvas_for_note(&scene, &linked_page)
+                .map(|id| id.as_str().to_owned()),
+            Some("c1".to_owned())
+        );
+        let mut centred = view.clone();
+        centred.centre_on_canvas(&scene, &NodeId::from("c1"));
+        let layout = centred.multi_layout(&scene);
+        let placed = layout
+            .canvases
+            .iter()
+            .find(|c| c.id.as_str() == "c1")
+            .unwrap();
+        let centre = (
+            placed.bounds.x + placed.bounds.w / 2.0,
+            placed.bounds.y + placed.bounds.h / 2.0,
+        );
+        assert!(
+            (centre.0 - scene.width / 2.0).abs() <= 1.0,
+            "centred horizontally"
+        );
+        assert!(
+            (centre.1 - scene.height / 2.0).abs() <= 1.0,
+            "centred vertically"
+        );
+        let mut framed = view.clone();
+        framed.origin = (10000.0, 10000.0);
+        framed.keep_multi_in_frame(&scene);
+        let layout = framed.multi_layout(&scene);
+        assert!(
+            layout.nodes.iter().any(|n| {
+                n.node
+                    .rect
+                    .intersect(&Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: scene.width,
+                        h: scene.height,
+                    })
+                    .w
+                    > 0.0
+            }),
+            "a seamless note is kept in frame"
+        );
+
         // Phase 2 groundwork: seamless borders draw without panicking.
         let window = Rect {
             x: 0.0,
