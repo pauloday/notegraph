@@ -227,8 +227,22 @@ impl Document {
         })
     }
 
+    /// Whether `end` names `line` of `page` as a paragraph: a link end on a
+    /// list's parent line covers the whole list (see
+    /// [`Page::paragraph_range`]), one on a list item covers that item and
+    /// its nested list, one anywhere else covers its line alone.
     fn resolves_to(&self, end: &End, page: &NodeId, line: usize) -> bool {
-        end.page == *page && self.line_of(end) == Some(line)
+        if end.page != *page {
+            return false;
+        }
+        let Some(anchor) = self.line_of(end) else {
+            return false;
+        };
+        let Some(p) = self.page(page) else {
+            return false;
+        };
+        let (first, last) = p.paragraph_range(anchor);
+        (first..=last).contains(&line)
     }
 
     /// The link joining `a` and `b` (page, line pairs), in either order.
@@ -603,6 +617,43 @@ mod tests {
         assert!(doc.remove_link(link).is_some());
         assert!(doc.links().is_empty());
         assert!(doc.remove_link(link).is_none());
+    }
+
+    #[test]
+    fn a_link_to_a_lists_parent_covers_the_whole_list() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nPlan\n- milk\n  - [ ] oat\n- eggs\nafter");
+        let other = titled(&mut doc, "Other\nbody");
+        // The link ends on the parent line (1); it covers every list line.
+        let link = doc.add_link((&root, 1), (&other, 0), "").unwrap();
+        for line in [1, 2, 3, 4] {
+            assert!(
+                doc.links_at(&root, line).any(|l| l.id == link),
+                "the parent's link is at line {line}"
+            );
+        }
+        assert!(doc.links_at(&root, 5).next().is_none(), "not past the list");
+        assert_eq!(doc.linked_lines(&root), vec![1], "the end stays on line 1");
+        // Seen from any list line, the link is the parent's.
+        assert_eq!(
+            pages(&doc.connections(&root, 3)),
+            [(&other, 0)],
+            "the nested item shows the parent's link"
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_list_item_covers_only_that_item() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nPlan\n- milk\n  - oat\n- eggs");
+        let other = titled(&mut doc, "Other\nbody");
+        let link = doc.add_link((&root, 2), (&other, 0), "").unwrap();
+        assert!(doc.links_at(&root, 2).any(|l| l.id == link));
+        // Its nested item, but not the parent or the sibling entry.
+        assert!(doc.links_at(&root, 3).any(|l| l.id == link));
+        assert!(doc.links_at(&root, 1).next().is_none());
+        assert!(doc.links_at(&root, 4).next().is_none());
+        assert_eq!(doc.linked_lines(&root), vec![2]);
     }
 
     #[test]

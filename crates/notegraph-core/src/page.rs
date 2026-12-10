@@ -825,6 +825,57 @@ impl Page {
         index + self.body_start()
     }
 
+    /// Whether `line` is a list item (a bullet or a number).
+    fn is_list_item(&self, line: usize) -> bool {
+        matches!(
+            markdown::parse(self.buffer.line(line)).block,
+            markdown::Block::Bullet { .. } | markdown::Block::Numbered
+        )
+    }
+
+    /// The leading spaces of `line`.
+    fn indent_of(&self, line: usize) -> usize {
+        self.buffer
+            .line(line)
+            .chars()
+            .take_while(|&c| c == ' ')
+            .count()
+    }
+
+    /// The lines paragraph `line` covers, as `(first, last)`: a non-list
+    /// line directly above a list is the list's parent and covers the
+    /// whole list (nested and checkbox items included, a blank line
+    /// breaking it); a list item covers itself and its own nested list
+    /// (items indented deeper); any other line, the title and a log
+    /// note's header cover themselves alone.
+    pub fn paragraph_range(&self, line: usize) -> (usize, usize) {
+        let count = self.buffer.line_count();
+        if line >= count || line < self.body_start() {
+            return (line, line);
+        }
+        if self.is_list_item(line) {
+            let indent = self.indent_of(line);
+            let mut end = line;
+            while end + 1 < count && self.is_list_item(end + 1) && self.indent_of(end + 1) > indent
+            {
+                end += 1;
+            }
+            (line, end)
+        } else if !self.buffer.line(line).trim().is_empty()
+            && !self.is_table_row(line)
+            && line + 1 < count
+            && self.is_list_item(line + 1)
+        {
+            let mut end = line + 1;
+            while end + 1 < count && self.is_list_item(end + 1) {
+                end += 1;
+            }
+            (line, end)
+        } else {
+            (line, line)
+        }
+    }
+
     /// The links on header line `line`: the columns of each label, and
     /// what it does.
     pub fn log_links(&self, line: usize) -> Vec<(Range<usize>, LogLink)> {
@@ -1730,6 +1781,78 @@ mod tests {
         assert_eq!(p.live_text(), None);
         assert!(!p.toggle_check(3));
         assert_eq!(p.buffer().line(3), "- [ ] eggs");
+    }
+
+    #[test]
+    fn a_paragraph_covers_the_list_below_it() {
+        // Line 1 is the parent of the list: it covers the whole list,
+        // nested and checkbox items included, but the blank line and the
+        // plain line after the list break it.
+        let p = page(
+            "T",
+            &[
+                "Plan",        // 1
+                "- milk",      // 2
+                "  - [ ] oat", // 3
+                "- eggs",      // 4
+                "",            // 5
+                "- bread",     // 6
+                "after",       // 7
+            ],
+        );
+        assert_eq!(p.paragraph_range(0), (0, 0), "the title alone");
+        assert_eq!(p.paragraph_range(1), (1, 4), "the parent covers the list");
+        assert_eq!(
+            p.paragraph_range(2),
+            (2, 3),
+            "an item covers its nested list"
+        );
+        assert_eq!(p.paragraph_range(3), (3, 3), "a nested item alone");
+        assert_eq!(p.paragraph_range(4), (4, 4), "a blank line alone");
+        assert_eq!(p.paragraph_range(5), (5, 5), "a list after a blank line");
+        assert_eq!(
+            p.paragraph_range(6),
+            (6, 6),
+            "a plain line not above a list"
+        );
+        assert_eq!(p.paragraph_range(7), (7, 7));
+        assert_eq!(p.paragraph_range(99), (99, 99), "past the end");
+    }
+
+    #[test]
+    fn paragraph_ranges_over_all_the_list_shapes() {
+        // A list at the top of the page: every entry is its own paragraph.
+        let p = page("T", &["- one", "- two", "1. three"]);
+        assert_eq!(p.paragraph_range(1), (1, 1));
+        assert_eq!(p.paragraph_range(2), (2, 2));
+        assert_eq!(p.paragraph_range(3), (3, 3));
+        // List, then a plain line: the list's last entry covers itself.
+        let p = page("T", &["- one", "- two", "plain"]);
+        assert_eq!(p.paragraph_range(2), (2, 2));
+        assert_eq!(p.paragraph_range(3), (3, 3), "plain after a list");
+        // Nested lists: an item covers its deeper items only.
+        let p = page("T", &["- a", "  - b", "    - c", "  - d", "- e"]);
+        assert_eq!(p.paragraph_range(1), (1, 4));
+        assert_eq!(p.paragraph_range(2), (2, 3));
+        assert_eq!(p.paragraph_range(3), (3, 3));
+        assert_eq!(p.paragraph_range(4), (4, 4));
+        assert_eq!(p.paragraph_range(5), (5, 5));
+        // Checkbox items are list entries like any other.
+        let p = page("T", &["Tasks", "- [ ] milk", "- [x] eggs", "done"]);
+        assert_eq!(p.paragraph_range(1), (1, 3));
+        assert_eq!(p.paragraph_range(2), (2, 2));
+        assert_eq!(p.paragraph_range(3), (3, 3));
+        // A heading above a list is a parent too; a table row is not.
+        let p = page("T", &["## Shop", "- milk", "| a | b |", "- eggs"]);
+        assert_eq!(p.paragraph_range(1), (1, 2));
+        assert_eq!(p.paragraph_range(3), (3, 3), "a table row");
+        assert_eq!(p.paragraph_range(4), (4, 4), "no list directly below it");
+        // A log note's header lines stand alone.
+        let p = log_page();
+        assert_eq!(p.paragraph_range(1), (1, 1));
+        assert_eq!(p.paragraph_range(2), (2, 2));
+        assert_eq!(p.paragraph_range(3), (3, 3));
+        assert_eq!(p.paragraph_range(4), (4, 4));
     }
 
     #[test]
