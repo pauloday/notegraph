@@ -340,9 +340,9 @@ impl TextBuffer {
             return Some(char_slice(&self.lines[start.line], start.col, end.col).to_owned());
         }
         let mut text = char_slice(&self.lines[start.line], start.col, usize::MAX).to_owned();
-        for line in start.line + 1..end.line {
+        for line in &self.lines[start.line + 1..end.line] {
             text.push('\n');
-            text.push_str(&self.lines[line]);
+            text.push_str(line);
         }
         text.push('\n');
         text.push_str(char_slice(&self.lines[end.line], 0, end.col));

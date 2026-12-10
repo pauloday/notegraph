@@ -147,9 +147,7 @@ impl Document {
     /// path as tells it apart from the other log and file notes: `log: `
     /// and the path, or just the path.
     pub fn title_hint<'a>(&'a self, page: &'a Page) -> Option<String> {
-        let Some(log) = page.log().filter(|_| page.title().trim().is_empty()) else {
-            return None;
-        };
+        let log = page.log().filter(|_| page.title().trim().is_empty())?;
         let input = log.input.trim().trim_end_matches('/');
         if input.is_empty() {
             return None;
