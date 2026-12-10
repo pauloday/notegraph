@@ -1,5 +1,6 @@
 //! What is drawn over (or instead of) the editors: the right-click menu,
-//! the searchable picker, the settings editor and the status message.
+//! the searchable pickers (the menu-shaped [`Picker`] and the reusable
+//! fuzzy list [`ListPicker`]), the settings editor and the status message.
 
 use notegraph_core::fuzzy;
 use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
@@ -1897,6 +1898,390 @@ impl Picker {
     }
 }
 
+/// One item in a [`ListPicker`]: what is listed and what choosing or
+/// acting on it gives.
+// Delivered ahead of its users (#26, #38): nothing constructs it yet.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListItem<T> {
+    pub label: String,
+    pub payload: T,
+}
+
+#[allow(dead_code)]
+impl<T> ListItem<T> {
+    /// An item listed as `label`, carrying `payload`.
+    pub fn new(label: impl Into<String>, payload: T) -> Self {
+        Self {
+            label: label.into(),
+            payload,
+        }
+    }
+}
+
+/// A key press in a [`ListPicker`], as the app translates the window's.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListKey {
+    /// Enter: choose the highlighted item.
+    Enter,
+    /// Escape: close without choosing.
+    Escape,
+    /// The per-item action key, when the picker has one (see
+    /// [`ListPicker::with_action`]): act on the highlighted item.
+    Action,
+    /// Any other key, as an editing command: into the filter field, or
+    /// Up/Down to move the highlight.
+    Edit(EditCommand),
+}
+
+/// What a key press did in a [`ListPicker`].
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListOutcome<T> {
+    /// Enter chose the highlighted item.
+    Chosen(T),
+    /// The action key acted on the highlighted item, keeping the list open.
+    Action(T),
+    /// Escape closed the picker.
+    Closed,
+    /// The key went into the filter or moved the highlight.
+    Stay,
+}
+
+/// A reusable fuzzy-filtered list over the editors, for views that list
+/// things (the index switcher, the global checklist): a filter field at
+/// the top of the window over a scrollable single-column list. Typing
+/// filters the list fuzzily ([`fuzzy`]), Up/Down move the highlight with
+/// wrap-around, Enter chooses the highlighted item, Escape closes, and
+/// the optional action key acts on it without closing. The items are
+/// built when the picker opens and dropped when it closes: no cached
+/// global list.
+// Delivered ahead of its users (#26, #38): nothing constructs it yet.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct ListPicker<T> {
+    /// What to type, in italics in the empty field.
+    hint: &'static str,
+    /// What the action key does, shown at the right of the field; `None`
+    /// when the picker has no action key.
+    action_hint: Option<&'static str>,
+    input: TextBuffer,
+    /// The items, built on open and dropped on close.
+    items: Vec<ListItem<T>>,
+    /// Indices into `items` that match the input, best first.
+    matches: Vec<usize>,
+    /// Position in `matches` of the highlighted item.
+    selected: usize,
+    /// First position of `matches` shown.
+    scroll: usize,
+}
+
+#[allow(dead_code)]
+impl<T: Clone> ListPicker<T> {
+    /// A picker listing `items`, with `hint` in the empty field.
+    pub fn new(hint: &'static str, items: Vec<ListItem<T>>) -> Self {
+        let mut picker = Self {
+            hint,
+            action_hint: None,
+            input: TextBuffer::new(),
+            items,
+            matches: Vec::new(),
+            selected: 0,
+            scroll: 0,
+        };
+        picker.refilter();
+        picker
+    }
+
+    /// This picker with a per-item action key, labelled `hint` at the
+    /// right of the field (e.g. "Space toggles").
+    pub fn with_action(mut self, hint: &'static str) -> Self {
+        self.action_hint = Some(hint);
+        self
+    }
+
+    /// The filter field's text.
+    pub fn text(&self) -> &str {
+        self.input.line(0)
+    }
+
+    /// The labels listed, best first.
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<&str> {
+        self.matches
+            .iter()
+            .map(|&i| self.items[i].label.as_str())
+            .collect()
+    }
+
+    /// The highlighted item's label and payload.
+    pub fn selected(&self) -> Option<(&str, &T)> {
+        let &item = self.matches.get(self.selected)?;
+        Some((&self.items[item].label, &self.items[item].payload))
+    }
+
+    fn refilter(&mut self) {
+        let labels: Vec<&str> = self.items.iter().map(|i| i.label.as_str()).collect();
+        self.matches = fuzzy::rank(self.text(), &labels);
+        self.selected = 0;
+        self.scroll = 0;
+    }
+
+    /// Handles one key: Enter chooses the highlighted item, Escape closes,
+    /// the action key (if any) acts on it, Up/Down move the highlight with
+    /// wrap-around, and any other editing command goes to the filter field.
+    pub fn key(&mut self, key: ListKey) -> ListOutcome<T> {
+        match key {
+            ListKey::Escape => ListOutcome::Closed,
+            ListKey::Enter => self
+                .matches
+                .get(self.selected)
+                .map(|&i| ListOutcome::Chosen(self.items[i].payload.clone()))
+                .unwrap_or(ListOutcome::Stay),
+            ListKey::Action => {
+                if self.action_hint.is_some() {
+                    self.matches
+                        .get(self.selected)
+                        .map(|&i| ListOutcome::Action(self.items[i].payload.clone()))
+                        .unwrap_or(ListOutcome::Stay)
+                } else {
+                    ListOutcome::Stay
+                }
+            }
+            ListKey::Edit(EditCommand::Move(Motion::Up)) => {
+                self.move_selection(-1);
+                ListOutcome::Stay
+            }
+            ListKey::Edit(EditCommand::Move(Motion::Down)) => {
+                self.move_selection(1);
+                ListOutcome::Stay
+            }
+            ListKey::Edit(EditCommand::Newline) => ListOutcome::Stay,
+            ListKey::Edit(command) => {
+                let before = self.text().to_owned();
+                self.input.apply(command);
+                if self.text() != before {
+                    self.refilter();
+                }
+                ListOutcome::Stay
+            }
+        }
+    }
+
+    /// Inserts the first line of `text` into the field (a one-line field
+    /// keeps only the first line of a multi-line paste).
+    pub fn insert(&mut self, text: &str) {
+        self.input.insert(text.lines().next().unwrap_or(""));
+        self.refilter();
+    }
+
+    /// Moves the highlight by `delta` positions, wrapping at both ends.
+    fn move_selection(&mut self, delta: i32) {
+        if self.matches.is_empty() {
+            return;
+        }
+        let len = self.matches.len() as i64;
+        let next = (self.selected as i64 + i64::from(delta)).rem_euclid(len);
+        self.selected = next as usize;
+        let row = self.selected;
+        if row < self.scroll {
+            self.scroll = row;
+        } else if row >= self.scroll + PICKER_ROWS {
+            self.scroll = row + 1 - PICKER_ROWS;
+        }
+    }
+
+    /// Scrolls the list by `rows`.
+    pub fn scroll_by(&mut self, rows: i32) {
+        let max = self.matches.len().saturating_sub(PICKER_ROWS);
+        self.scroll = (self.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
+    }
+
+    fn row_height(m: &Metrics) -> f32 {
+        m.line_height() + 2.0 * m.px(MENU_PAD_Y)
+    }
+
+    /// The filter field and the list below it.
+    fn rects(&self, width: f32, height: f32, m: &Metrics) -> (Rect, Rect) {
+        let margin = m.px(PADDING);
+        let w = m.px(PICKER_WIDTH).min(width - 2.0 * margin).max(1.0);
+        let field = Rect {
+            x: ((width - w) / 2.0).floor(),
+            y: m.px(PICKER_TOP),
+            w,
+            h: m.line_height() + 2.0 * m.px(PICKER_PAD),
+        };
+        let rows = self.matches.len().clamp(1, PICKER_ROWS);
+        let list_top = field.y + field.h - 1.0;
+        let list_h = (rows as f32 * Self::row_height(m) + 2.0 * m.px(MENU_PAD_Y))
+            .min(height - list_top - margin)
+            .max(0.0);
+        let list = Rect {
+            y: list_top,
+            h: list_h,
+            ..field
+        };
+        (field, list)
+    }
+
+    /// Whether (`x`, `y`) is over the field or the list.
+    pub fn contains(&self, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> bool {
+        let (field, list) = self.rects(width, height, m);
+        field.contains(x, y) || list.contains(x, y)
+    }
+
+    /// The list position at (`x`, `y`), if it is over an entry.
+    pub fn item_at(&self, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Option<usize> {
+        let (_, list) = self.rects(width, height, m);
+        if !list.contains(x, y) {
+            return None;
+        }
+        let offset = y - list.y - m.px(MENU_PAD_Y);
+        if offset < 0.0 {
+            return None;
+        }
+        let row = (offset / Self::row_height(m)) as usize;
+        if row >= PICKER_ROWS {
+            return None;
+        }
+        self.matches.get(self.scroll + row).copied()
+    }
+
+    /// Highlights list entry `position`, as a click on it would.
+    pub fn select(&mut self, position: usize) {
+        if self.matches.get(position).is_some() {
+            self.selected = position;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        theme: &Theme,
+        width: f32,
+        height: f32,
+        cursor: bool,
+    ) {
+        let (field, list) = self.rects(width, height, m);
+        // The list first, so the field's border is drawn over its top.
+        let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
+        canvas.fill_rect(x, y, w, h, theme.background.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
+        let pad = m.px(PICKER_PAD);
+        let row_h = Self::row_height(m);
+        let max_chars = ((list.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
+        let list_top = list.y + m.px(MENU_PAD_Y);
+        if self.matches.is_empty() {
+            let message = truncate("No matches", max_chars);
+            draw_chars(
+                canvas,
+                &mut fonts.regular,
+                m,
+                &message,
+                list.x + pad,
+                list_top + m.px(MENU_PAD_Y),
+                theme.dim.0,
+            );
+        }
+        for (row, &index) in self
+            .matches
+            .iter()
+            .skip(self.scroll)
+            .take(PICKER_ROWS)
+            .enumerate()
+        {
+            let top = list_top + row as f32 * row_h;
+            if Some(row) == self.selected.checked_sub(self.scroll) {
+                canvas.fill_rect(x + 1, top as i32, w - 2, row_h as i32, theme.selection.0);
+            }
+            let label = truncate(&self.items[index].label, max_chars);
+            draw_chars(
+                canvas,
+                &mut fonts.regular,
+                m,
+                &label,
+                list.x + pad,
+                top + m.px(MENU_PAD_Y),
+                theme.text.0,
+            );
+        }
+        if self.matches.len() > PICKER_ROWS {
+            let track = PICKER_ROWS as f32 * row_h;
+            let thumb_h = (track * PICKER_ROWS as f32 / self.matches.len() as f32).max(m.px(8.0));
+            let max_scroll = (self.matches.len() - PICKER_ROWS) as f32;
+            let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
+            let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
+            let bar_x = list.x + list.w - bar_w - m.px(3.0);
+            canvas.fill_rect(
+                bar_x as i32,
+                thumb_y as i32,
+                bar_w as i32,
+                thumb_h as i32,
+                theme.border.0,
+            );
+        }
+        canvas.reset_clip();
+
+        let (x, y, w, h) = (
+            field.x as i32,
+            field.y as i32,
+            field.w as i32,
+            field.h as i32,
+        );
+        canvas.fill_rect(x, y, w, h, theme.background.0);
+        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.set_clip(x, y, w, h);
+        let text_top = field.y + pad;
+        let text_x = field.x + pad;
+        if !self.hint.is_empty() && self.text().is_empty() {
+            let max = ((field.right() - pad - text_x) / m.advance()).max(1.0) as usize;
+            // Just after the cursor, so the cursor stays visible.
+            draw_chars(
+                canvas,
+                fonts.face(Face::Italic),
+                m,
+                &truncate(self.hint, max),
+                text_x + m.px(3.0),
+                text_top,
+                theme.dim.0,
+            );
+        }
+        if let Some(hint) = self.action_hint {
+            let max = ((field.right() - pad - text_x) / m.advance()).max(1.0) as usize;
+            let hint = truncate(hint, max);
+            let hint_w = hint.chars().count() as f32 * m.advance();
+            draw_chars(
+                canvas,
+                fonts.face(Face::Italic),
+                m,
+                &hint,
+                (field.right() - pad - hint_w).max(text_x),
+                text_top,
+                theme.dim.0,
+            );
+        }
+        canvas.reset_clip();
+        // The field is a one-line editor: no wrapping.
+        let layout = TextLayout::new(&self.input, usize::MAX / 2, m, |_| Default::default());
+        let area = TextArea {
+            layout: &layout,
+            x: text_x,
+            origin: text_top,
+            clip: field,
+        };
+        let style = |_| LineStyle::plain(theme.text.0);
+        area.draw_text(canvas, fonts, m, &self.input, theme.selection.0, style);
+        if cursor {
+            area.draw_cursor(canvas, m, &self.input, theme.text.0);
+        }
+    }
+}
+
 /// The choices of a [`Confirm`] dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmButton {
@@ -3032,6 +3417,145 @@ mod tests {
         assert_eq!(picker.scroll, 12 + 1 - PICKER_ROWS);
     }
 
+    /// A list picker over three notes, payloads 1 to 3.
+    fn list_picker() -> ListPicker<u32> {
+        ListPicker::new(
+            "pick one",
+            vec![
+                ListItem::new("Rust notes", 1),
+                ListItem::new("Shopping list", 2),
+                ListItem::new("Rustaceans", 3),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_list_picker_filters_fuzzily_best_first_and_lists_all_when_empty() {
+        let mut picker = list_picker();
+        assert_eq!(
+            picker.labels(),
+            ["Rust notes", "Shopping list", "Rustaceans"]
+        );
+        assert_eq!(picker.text(), "");
+        assert_eq!(
+            picker.key(ListKey::Edit(EditCommand::Insert("rust".into()))),
+            ListOutcome::Stay
+        );
+        assert_eq!(picker.labels(), ["Rust notes", "Rustaceans"]);
+        assert_eq!(picker.selected(), Some(("Rust notes", &1)));
+        // Refined: only one left; nothing matching: Enter chooses nothing.
+        picker.key(ListKey::Edit(EditCommand::Insert("acean".into())));
+        assert_eq!(picker.labels(), ["Rustaceans"]);
+        picker.key(ListKey::Edit(EditCommand::Insert("zzz".into())));
+        assert_eq!(picker.labels(), Vec::<&str>::new());
+        assert_eq!(picker.key(ListKey::Enter), ListOutcome::Stay);
+        assert_eq!(picker.selected(), None);
+        // Clearing the field restores the list, highlight back at the top.
+        picker.key(ListKey::Edit(EditCommand::SelectAll));
+        picker.key(ListKey::Edit(EditCommand::Backspace));
+        assert_eq!(picker.text(), "");
+        assert_eq!(
+            picker.labels(),
+            ["Rust notes", "Shopping list", "Rustaceans"]
+        );
+        assert_eq!(picker.selected(), Some(("Rust notes", &1)));
+    }
+
+    #[test]
+    fn a_list_picker_paste_keeps_only_the_first_line() {
+        let mut picker = list_picker();
+        picker.insert("shop\nignored");
+        assert_eq!(picker.text(), "shop");
+        assert_eq!(picker.labels(), ["Shopping list"]);
+    }
+
+    #[test]
+    fn a_list_picker_highlight_wraps_at_both_ends() {
+        let mut picker = list_picker();
+        assert_eq!(picker.selected(), Some(("Rust notes", &1)));
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        assert_eq!(picker.selected(), Some(("Rustaceans", &3)));
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        assert_eq!(picker.selected(), Some(("Rust notes", &1)), "wraps down");
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Up)));
+        assert_eq!(picker.selected(), Some(("Rustaceans", &3)), "wraps up");
+        // With the list filtered to one entry, moving stays put.
+        picker.key(ListKey::Edit(EditCommand::Insert("shop".into())));
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        assert_eq!(picker.selected(), Some(("Shopping list", &2)));
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Up)));
+        assert_eq!(picker.selected(), Some(("Shopping list", &2)));
+    }
+
+    #[test]
+    fn a_list_picker_chooses_on_enter_and_closes_on_escape() {
+        let mut picker = list_picker();
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        assert_eq!(picker.key(ListKey::Enter), ListOutcome::Chosen(2));
+        assert_eq!(picker.key(ListKey::Escape), ListOutcome::Closed);
+        // Editing keys keep it open.
+        let mut picker = list_picker();
+        assert_eq!(
+            picker.key(ListKey::Edit(EditCommand::Insert("s".into()))),
+            ListOutcome::Stay
+        );
+        assert_eq!(
+            picker.key(ListKey::Edit(EditCommand::Newline)),
+            ListOutcome::Stay
+        );
+    }
+
+    #[test]
+    fn a_list_picker_action_key_acts_on_the_highlighted_item_without_closing() {
+        let mut picker = list_picker().with_action("Space toggles");
+        picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        assert_eq!(picker.key(ListKey::Action), ListOutcome::Action(2));
+        // Still open, still on the same entry.
+        assert_eq!(picker.selected(), Some(("Shopping list", &2)));
+        assert_eq!(picker.key(ListKey::Enter), ListOutcome::Chosen(2));
+        // Without an action key, the key does nothing.
+        let mut plain = list_picker();
+        assert_eq!(plain.key(ListKey::Action), ListOutcome::Stay);
+    }
+
+    #[test]
+    fn a_list_picker_lists_entries_are_clickable_and_scroll_with_the_highlight() {
+        let m = crate::view::test_metrics();
+        let items: Vec<_> = (0..30)
+            .map(|i| ListItem::new(format!("item {i:02}"), i))
+            .collect();
+        let mut picker = ListPicker::new("pick one", items);
+        let (w, h) = (800.0, 600.0);
+        let (_, list) = picker.rects(w, h, &m);
+        let first_row = list.y + m.px(MENU_PAD_Y) + 1.0;
+        let x = list.x + 10.0;
+        assert_eq!(picker.item_at(x, first_row, w, h, &m), Some(0));
+        picker.scroll_by(5);
+        assert_eq!(picker.item_at(x, first_row, w, h, &m), Some(5));
+        picker.scroll_by(100);
+        assert_eq!(
+            picker.item_at(x, first_row, w, h, &m),
+            Some(30 - PICKER_ROWS)
+        );
+        assert!(picker.contains(x, first_row, w, h, &m));
+        assert!(!picker.contains(1.0, 1.0, w, h, &m));
+        // Clicking an entry highlights it; moving the highlight keeps it in view.
+        let mut picker = ListPicker::new(
+            "pick one",
+            (0..30)
+                .map(|i| ListItem::new(format!("item {i:02}"), i))
+                .collect(),
+        );
+        picker.select(3);
+        assert_eq!(picker.selected(), Some(("item 03", &3)));
+        for _ in 0..12 {
+            picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+        }
+        assert_eq!(picker.selected(), Some(("item 15", &15)));
+        assert_eq!(picker.scroll, 15 + 1 - PICKER_ROWS);
+    }
+
     #[test]
     fn a_prefilled_picker_lists_everything_and_typing_replaces_the_value() {
         let mut picker = fonts_picker().with_value("Hack");
@@ -3084,6 +3608,15 @@ mod tests {
         let menu = Menu::new(&spec(), 50.0, 50.0, size.0, size.1, &m);
         menu.draw(&mut canvas, &mut fonts, &m, &theme);
         fonts_picker().draw(&mut canvas, &mut fonts, &m, &theme, size.0, size.1, true);
+        list_picker().with_action("Space toggles").draw(
+            &mut canvas,
+            &mut fonts,
+            &m,
+            &theme,
+            size.0,
+            size.1,
+            true,
+        );
         draw_status(
             &mut canvas,
             &mut fonts,
