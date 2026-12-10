@@ -17,6 +17,13 @@
 //! [`group_rects`] place them, and [`cell_at`], [`notes_in_group`] and
 //! [`bounds`] answer questions about the arrangement. All of it is pure:
 //! no windowing types, and the same document always lays out the same.
+//!
+//! It is also the one place that answers what a group is:
+//! [`notes_in_group`], [`group_at`], [`groups_of`] and the
+//! [`set_group_label`]/[`set_group_color`] operations, all pure, so every
+//! feature (select-all-in-group, group labels, group kinds) agrees. A
+//! group is exactly the notes whose cells its box holds; when two boxes
+//! overlap, the last added is the topmost (see [`group_at`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -195,11 +202,46 @@ pub fn restore(document: &mut Document, places: &Places) {
     }
 }
 
+/// The groups whose box holds `cell`, in the order added, so the last is
+/// the topmost.
+pub fn groups_at(document: &Document, cell: Cell) -> Vec<&Group> {
+    document
+        .groups()
+        .iter()
+        .filter(|g| g.contains(cell))
+        .collect()
+}
+
+/// The group whose box holds `cell`: the last (topmost) when several
+/// overlap, or `None` when none does.
+pub fn group_at(document: &Document, cell: Cell) -> Option<&Group> {
+    groups_at(document, cell).into_iter().last()
+}
+
+/// Every group note `page` is seated in, in the order added, so the last
+/// is the topmost. Empty when the note is in no group.
+pub fn groups_of<'a>(document: &'a Document, page: &NodeId) -> Vec<&'a Group> {
+    let Some(cell) = cells(document).get(page).copied() else {
+        return Vec::new();
+    };
+    groups_at(document, cell)
+}
+
 /// The group note `page` is seated in, the last (topmost) if several.
 pub fn group_of(document: &Document, page: &NodeId) -> Option<NodeId> {
-    let cell = *cells(document).get(page)?;
-    let group = document.groups().iter().rev().find(|g| g.contains(cell))?;
-    Some(group.id.clone())
+    groups_of(document, page).last().map(|g| g.id.clone())
+}
+
+/// Names group `id` (`None` or blank: no name), as
+/// [`Document::set_group_label`] does.
+pub fn set_group_label(document: &mut Document, id: &NodeId, label: Option<String>) {
+    document.set_group_label(id, label);
+}
+
+/// Gives group `id` `color`, or none, as [`Document::set_group_color`]
+/// does.
+pub fn set_group_color(document: &mut Document, id: &NodeId, color: Option<String>) {
+    document.set_group_color(id, color);
 }
 
 /// Whether notes have been arranged by hand: any note has a cell of its
@@ -846,5 +888,93 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn the_group_queries_pin_down_the_edge_cases() {
+        let (mut doc, ids) = document();
+        // A note in no group, an empty group and a single-note group.
+        let (empty, _) = add_group(&mut doc, cell(9, 9), cell(9, 9));
+        let (solo, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+        let cells = cells(&doc);
+        assert!(groups_of(&doc, &ids[1]).is_empty(), "a note in no group");
+        assert_eq!(group_at(&doc, cells[&ids[1]]), None);
+        assert!(notes_in_group(&doc, &doc.group(&empty).unwrap().clone()).is_empty());
+        assert_eq!(
+            group_at(&doc, cell(9, 9)).unwrap().id,
+            empty,
+            "an empty group is still a group"
+        );
+        assert_eq!(
+            notes_in_group(&doc, &doc.group(&solo).unwrap().clone()),
+            vec![ids[0].clone()]
+        );
+        assert_eq!(groups_of(&doc, &ids[0]).len(), 1);
+        assert_eq!(group_of(&doc, &ids[0]).as_ref(), Some(&solo));
+    }
+
+    #[test]
+    fn overlapping_groups_are_all_listed_but_the_last_is_the_topmost() {
+        let (mut doc, ids) = document();
+        let (first, _) = add_group(&mut doc, cell(0, 0), cell(2, 2));
+        let (second, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
+        let at = cell(1, 0);
+        let groups = groups_at(&doc, at);
+        assert_eq!(
+            groups.iter().map(|g| &g.id).collect::<Vec<_>>(),
+            [&first, &second],
+            "in the order added"
+        );
+        assert_eq!(
+            group_at(&doc, at).unwrap().id,
+            second,
+            "the last is the topmost"
+        );
+        assert_eq!(groups_of(&doc, &ids[1]).len(), 2, "the note is in both");
+        assert_eq!(group_of(&doc, &ids[1]).as_ref(), Some(&second));
+        assert_eq!(group_at(&doc, cell(5, 5)), None, "outside every group");
+        // notes_in_group agrees for each of the overlapping boxes.
+        let cells = cells(&doc);
+        for (group, expected) in [
+            (
+                &first,
+                vec![
+                    ids[0].clone(),
+                    ids[1].clone(),
+                    ids[2].clone(),
+                    ids[3].clone(),
+                ],
+            ),
+            (&second, vec![ids[1].clone(), ids[2].clone()]),
+        ] {
+            let group = doc.group(group).unwrap().clone();
+            let seated = notes_in_group(&doc, &group);
+            assert_eq!(seated, expected);
+            assert!(
+                seated.iter().all(|id| group.contains(cells[id])),
+                "each seated note is in the box"
+            );
+        }
+    }
+
+    #[test]
+    fn label_and_color_are_set_through_the_grid_api() {
+        let (mut doc, _ids) = document();
+        let (id, _) = add_group(&mut doc, cell(0, 0), cell(1, 1));
+        set_group_label(&mut doc, &id, Some("Plans".into()));
+        set_group_color(&mut doc, &id, Some("4".into()));
+        let group = doc.group(&id).unwrap();
+        assert_eq!(group.label.as_deref(), Some("Plans"));
+        assert_eq!(group.color.as_deref(), Some("4"));
+        set_group_label(&mut doc, &id, Some("  ".into()));
+        set_group_color(&mut doc, &id, None);
+        let group = doc.group(&id).unwrap();
+        assert_eq!(
+            (group.label.as_deref(), group.color.as_deref()),
+            (None, None)
+        );
+        // An unknown group is left alone.
+        set_group_label(&mut doc, &NodeId::from("nope"), Some("x".into()));
+        assert_eq!(doc.groups().len(), 1);
     }
 }

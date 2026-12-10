@@ -41,7 +41,10 @@
 //! keeping their other fields (`background`, ...). A
 //! group's `notegraphBackground` (string) is its own map background, a
 //! name `settings_bg` takes; the standard `background`, an image, is
-//! left alone.
+//! left alone. This module is the one mapping layer between those node
+//! fields and [`grid::Group`]'s, on top of the group queries in
+//! [`crate::grid`] (`notes_in_group`, `group_at`, `groups_of`,
+//! `set_group_label`, `set_group_color`).
 //!
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
@@ -918,6 +921,33 @@ mod tests {
         assert_eq!(again["nodes"][0]["label"], "Ideas");
         assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);
         assert_eq!(again["nodes"][0]["height"], value["nodes"][0]["height"]);
+    }
+
+    #[test]
+    fn group_fields_set_through_the_grid_api_round_trip() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 0, row: 0 });
+        grid::set_group_label(&mut doc, &id, Some("Solo".into()));
+        grid::set_group_color(&mut doc, &id, Some("2".into()));
+        let canvas = Canvas::new(doc);
+        let json = canvas.to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["nodes"][0]["type"], "group");
+        assert_eq!(value["nodes"][0]["label"], "Solo");
+        assert_eq!(value["nodes"][0]["color"], "2");
+        let loaded = Canvas::from_json(&json).unwrap();
+        let group = &loaded.document.groups()[0];
+        assert_eq!(group.label.as_deref(), Some("Solo"));
+        assert_eq!(group.color.as_deref(), Some("2"));
+        assert_eq!(grid::notes_in_group(&loaded.document, group), vec![root]);
+        // A blank label clears it through the same API, and saves clear.
+        let mut doc = loaded.document;
+        grid::set_group_label(&mut doc, &id, Some("  ".into()));
+        assert_eq!(doc.group(&id).unwrap().label, None);
+        let value: Value = serde_json::from_str(&Canvas::new(doc).to_json()).unwrap();
+        assert!(value["nodes"][0].get("label").is_none());
     }
 
     #[test]

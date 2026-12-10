@@ -128,7 +128,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     the box) are theirs, and so is `notegraphBackground`, a background
     of their own (a name `settings_bg` takes; absent: the map's); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
-    kept as they are and not shown.
+    kept as they are and not shown. A group is exactly the set of notes
+    whose cells its rectangle holds: all group queries and operations go
+    through `notegraph_core::grid` (`notes_in_group`, `group_at`,
+    `groups_of`, `set_group_label`, `set_group_color`), and when two
+    boxes overlap the last added is the topmost.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
