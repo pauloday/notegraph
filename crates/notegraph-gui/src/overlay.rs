@@ -233,7 +233,11 @@ fn color_row(current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Ent
         enabled,
         swatch,
     };
-    let none = if current.is_none() { "[none]" } else { "none" };
+    let none = if current.is_none() {
+        "[no color]"
+    } else {
+        "no color"
+    };
     let mut items = vec![item(none, action(None), true, None)];
     for preset in 1..=6u8 {
         let swatch = Swatch {
@@ -2654,7 +2658,7 @@ mod tests {
             current[2].current && !current[0].current,
             "preset 3 is marked"
         );
-        assert_eq!(items[0].label, "none", "the note has a color");
+        assert_eq!(items[0].label, "no color", "the note has a color");
         // "none" starts in the row's first column, lined up with the
         // commands of the other rows; then a swatch of two columns every
         // three, so the third swatch starts at column 11.
@@ -2665,7 +2669,7 @@ mod tests {
             Some(MenuAction::NoteColor(None)),
             "\"none\" is in the first column"
         );
-        let third = menu.item_at(at_col(12.0), entry_y(&menu, note, &m), &m);
+        let third = menu.item_at(at_col(15.0), entry_y(&menu, note, &m), &m);
         assert_eq!(
             third.and_then(|i| menu.action(i)),
             Some(MenuAction::NoteColor(Some(3)))
