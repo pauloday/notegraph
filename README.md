@@ -63,14 +63,15 @@ file, created if missing), by default
   each group is a block, filled in its color with its name on its upper
   left edge; notes outside every group are shown as in the overview and
   can be moved. Linked canvases sit round this file at every zoom, in a
-  grid of canvases, each with its own background behind a thick
-  two-colored border one grid space past its notes (it moves as they
-  do), with both canvases' names against it. In the overviews, drag a
+  grid of canvases, each with its own background, one grid space past
+  its notes (the edge moves as they do); canvases with the same
+  background are parted by an inverted border. In the overviews, drag a
   note across a border to move it into that canvas's file: links it had
   to notes left behind are kept as inter-canvas links in both files
   (other apps don't see them), and become ordinary links again if the
   notes meet in one file. Zoomed out past 10%, a canvas overview shows
-  every note and group as a solid box, with the groups' names. Drag a
+  every note and group as a solid box, with the groups' names and each
+  canvas's name against its borders. Drag a
   group (or any note in it) to move it with its notes, into any canvas;
   drag anywhere else in a canvas to move the whole canvas: onto another
   canvas's middle they change places, onto its top or bottom it goes

@@ -1138,10 +1138,11 @@ impl GraphView {
         }
     }
 
-    /// The borders between canvases: each canvas's side of a border is
-    /// three frame widths thick, in its own color (`info` for the open
-    /// file, `border` for the others), so two canvases meet in a border
-    /// six frames thick, of up to two colors.
+    /// The borders between canvases with the same background (where the
+    /// backgrounds differ, they part the canvases already): a band two
+    /// frame widths thick each side of the line, inverting what is under
+    /// it, so it shows on any background. Where two borders meet, their
+    /// bands are trimmed so no pixel is inverted twice.
     fn draw_canvas_borders(&self, canvas: &mut Canvas, scene: &Scene, map: &CanvasMap) {
         let t = canvas_border(scene.metrics);
         let (width, height) = canvas.size();
@@ -1151,17 +1152,48 @@ impl GraphView {
             w: width as f32,
             h: height as f32,
         };
-        for b in map.borders(&window) {
-            let color = |i: usize| canvas_color(scene.theme, &map.canvases[i]);
-            let (at, from, len) = (b.at as i32, b.from as i32, (b.to - b.from) as i32);
-            let t = t as i32;
-            if b.vertical {
-                canvas.fill_rect(at - t, from, t, len, color(b.sides.0));
-                canvas.fill_rect(at, from, t, len, color(b.sides.1));
-            } else {
-                canvas.fill_rect(from, at - t, len, t, color(b.sides.0));
-                canvas.fill_rect(from, at, len, t, color(b.sides.1));
+        let same = |b: &ShownBorder| {
+            map.canvases[b.sides.0].wallpaper == map.canvases[b.sides.1].wallpaper
+        };
+        let band = |b: &ShownBorder| match b.vertical {
+            true => Rect {
+                x: b.at - t,
+                y: b.from,
+                w: 2.0 * t,
+                h: b.to - b.from,
+            },
+            false => Rect {
+                x: b.from,
+                y: b.at - t,
+                w: b.to - b.from,
+                h: 2.0 * t,
+            },
+        };
+        let borders: Vec<ShownBorder> = map.borders(&window).into_iter().filter(same).collect();
+        let across: Vec<Rect> = borders.iter().filter(|b| !b.vertical).map(band).collect();
+        let mut bands = across.clone();
+        for b in borders.iter().filter(|b| b.vertical) {
+            let mut r = band(b);
+            // A border running down stops where it meets one across.
+            for h in &across {
+                let meet = r.intersect(h);
+                if meet.w <= 0.0 || meet.h <= 0.0 {
+                    continue;
+                }
+                if h.y <= r.y {
+                    let bottom = r.bottom();
+                    r.y = h.bottom();
+                    r.h = bottom - r.y;
+                } else {
+                    r.h = h.y - r.y;
+                }
             }
+            if r.h > 0.0 {
+                bands.push(r);
+            }
+        }
+        for r in bands {
+            canvas.invert_rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
         }
     }
 
@@ -2079,9 +2111,9 @@ impl GraphView {
     }
 
     /// Paints the map over the whole window: each canvas's part of it
-    /// with its background, the borders between them, each canvas's
-    /// groups, links and notes (see [`Self::draw_contents`]), then the
-    /// canvases' names against the borders.
+    /// with its background, the borders between them, and each canvas's
+    /// groups, links and notes (see [`Self::draw_contents`]); in the
+    /// canvas overview, the canvases' names against the borders.
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
         let window = Rect {
             x: 0.0,
@@ -2131,7 +2163,6 @@ impl GraphView {
             let (view, sub) = self.canvas_view(scene, shown);
             view.draw_contents(canvas, fonts, &sub, &theirs);
         }
-        self.draw_canvas_labels(canvas, fonts, scene, &map);
     }
 
     /// Paints the canvas over the whole window: the stippled surface, the
@@ -2685,14 +2716,14 @@ fn canvas_scene<'a>(
     }
 }
 
-/// How thick each canvas's side of a border between canvases is: three
+/// How thick each canvas's side of a border between canvases is: two
 /// frame widths.
 fn canvas_border(m: &Metrics) -> f32 {
-    (frame_width(m) * 3.0).round().max(1.0)
+    (frame_width(m) * 2.0).round().max(1.0)
 }
 
-/// The color of `shown`'s side of its borders: `info` for the open file,
-/// `border` for the others.
+/// The color of the frame round `shown`'s name: `info` for the open
+/// file, `border` for the others.
 fn canvas_color(theme: &Theme, shown: &ShownCanvas) -> Rgb {
     match shown.is_current() {
         true => theme.info.0,

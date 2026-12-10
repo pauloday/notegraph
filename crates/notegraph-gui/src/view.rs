@@ -5698,57 +5698,77 @@ mod tests {
     }
 
     #[test]
-    fn linked_canvases_are_drawn_beside_this_one_named_at_the_border() {
+    fn linked_canvases_are_drawn_beside_this_one_behind_an_inverted_border() {
+        use notegraph_core::settings::{Fill, Wallpaper};
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let others = [linked_canvas("2")];
-        let scene = Scene {
-            canvases: &others,
-            ..scene(&doc, &ws, &m, &theme)
-        };
-        for zoom in [
-            OVERVIEW_ZOOM * 0.5,
-            crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
-        ] {
-            let mut view = GraphView::new(&scene);
-            view.origin = (0.0, 0.0);
-            view.zoom = zoom;
-            // The border near the window's left edge.
-            view.origin.0 -= border_x(&view, &scene) - 200.0;
-            let border = border_x(&view, &scene);
-            let (w, h) = (scene.width as usize, scene.height as usize);
-            let mut pixels = vec![0; w * h];
-            view.draw(
-                &mut Canvas::new(&mut pixels, w, h),
-                &mut fonts,
-                &scene,
-                &Editing::default(),
-            );
-            let beyond = Rect {
-                x: border + 1.0,
-                y: 0.0,
-                w: scene.width - border - 1.0,
-                h: scene.height,
+        let plain = Wallpaper::Solid(Fill::Named("surface"));
+        let ground = theme.surface.0;
+        for other_bg in [plain, Wallpaper::Solid(Fill::Named("background"))] {
+            let others = [crate::graph::LoadedCanvas {
+                wallpaper: other_bg,
+                ..linked_canvas("2")
+            }];
+            let scene = Scene {
+                canvases: &others,
+                wallpaper: plain,
+                ..scene(&doc, &ws, &m, &theme)
             };
-            assert!(
-                any_in(&pixels, scene.width, beyond, theme.canvas[1].0),
-                "the linked canvas's colored note shows past the border at zoom {zoom}"
-            );
-            let row = |y: usize, x: f32| pixels[y * w + x as usize];
-            let middle = h / 2;
-            let t = (crate::graph::frame_width(&m) * 3.0).round();
-            assert_eq!(row(middle, border - 1.0), theme.info.0, "this file's side");
-            assert_eq!(
-                row(middle, border),
-                theme.border.0,
-                "the linked canvas's side"
-            );
-            // Its name against the border, framed in its side's color.
-            let framed = (0..h).any(|y| row(y, border - t - 2.0) == theme.info.0);
-            assert!(framed, "this file's name beside the border at zoom {zoom}");
+            let same = other_bg == plain;
+            for zoom in [
+                OVERVIEW_ZOOM * 0.5,
+                crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
+            ] {
+                let mut view = GraphView::new(&scene);
+                view.origin = (0.0, 0.0);
+                view.zoom = zoom;
+                // The border near the window's left edge.
+                view.origin.0 -= border_x(&view, &scene) - 200.0;
+                let border = border_x(&view, &scene);
+                let (w, h) = (scene.width as usize, scene.height as usize);
+                let mut pixels = vec![0; w * h];
+                view.draw(
+                    &mut Canvas::new(&mut pixels, w, h),
+                    &mut fonts,
+                    &scene,
+                    &Editing::default(),
+                );
+                let beyond = Rect {
+                    x: border + 1.0,
+                    y: 0.0,
+                    w: scene.width - border - 1.0,
+                    h: scene.height,
+                };
+                assert!(
+                    any_in(&pixels, scene.width, beyond, theme.canvas[1].0),
+                    "the linked canvas's colored note shows past the border at zoom {zoom}"
+                );
+                let row = |y: usize, x: f32| pixels[y * w + x as usize];
+                let inverted = !ground & 0xff_ffff;
+                let t = (crate::graph::frame_width(&m) * 2.0).round();
+                let top = 2;
+                if same {
+                    assert_eq!(row(top, border - 1.0), inverted, "an inverted band");
+                    assert_eq!(row(top, border + t - 1.0), inverted);
+                    assert_eq!(row(top, border - t - 1.0), ground, "two frames each side");
+                } else {
+                    assert_eq!(
+                        row(top, border - 1.0),
+                        ground,
+                        "no band: the backgrounds part them"
+                    );
+                }
+                // The names against the border, only in the canvas overview.
+                let framed = (0..h).any(|y| row(y, border - t - 2.0) == theme.info.0);
+                let canvases = zoom < crate::graph::CANVAS_OVERVIEW_ZOOM;
+                assert_eq!(
+                    framed, canvases,
+                    "this file's name beside the border at zoom {zoom}"
+                );
+            }
         }
     }
 
