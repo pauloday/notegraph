@@ -418,6 +418,14 @@ impl App {
         }
         let system_font =
             crate::fonts::locate("").map_or_else(|| fonts.family.clone(), |f| f.family);
+        if status.is_none() {
+            if let Some((winner, loser, chord)) = crate::keymap::conflicts(&settings.keys).first() {
+                status = Some((
+                    format!("Key conflict: {chord} runs both {winner} and {loser}; {winner} wins"),
+                    Instant::now(),
+                ));
+            }
+        }
         let workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let gpu_at_start = settings.gpu_rendering;
         let mut app = Self {
@@ -533,6 +541,11 @@ impl App {
         }
         // The renderer cannot be swapped under a live window: start again.
         self.restart = settings.gpu_rendering != self.gpu_at_start;
+        if let Some((winner, loser, chord)) = crate::keymap::conflicts(&settings.keys).first() {
+            self.set_status(format!(
+                "Key conflict: {chord} runs both {winner} and {loser}; {winner} wins"
+            ));
+        }
         self.settings = settings;
         self.set_scale(self.scale);
         self.screen.follow_cursor = true;
@@ -1474,7 +1487,8 @@ impl App {
         Mods {
             ctrl: m.control_key(),
             shift: m.shift_key(),
-            other: m.alt_key() || m.super_key(),
+            alt: m.alt_key(),
+            meta: m.super_key(),
         }
     }
 
@@ -2037,7 +2051,8 @@ impl App {
             self.open_keyboard_menu(false);
             return true;
         }
-        let Some(action) = crate::keymap::command_key(&event.logical_key, mods) else {
+        let Some(action) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
+        else {
             return false;
         };
         match action {
@@ -2079,6 +2094,8 @@ impl App {
             } else {
                 menu.select_first();
             }
+            let keys = self.settings.keys.clone();
+            menu.set_key_hints(&keys);
         }
     }
 
@@ -2123,7 +2140,7 @@ impl App {
             }
             _ if ctrl_letter("j") => menu.move_rows(1),
             _ if ctrl_letter("k") => menu.move_rows(-1),
-            _ if mods.ctrl || mods.other => {}
+            _ if mods.ctrl || mods.other() => {}
             _ => {
                 if let Some(text) = event.text.as_deref() {
                     menu.type_text(text, m);
@@ -2305,6 +2322,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         note_size: previewed_note_size(parts.mode, parts.settings)
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
+        keys: parts.settings.keys.clone(),
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,

@@ -67,7 +67,7 @@ impl App {
             return;
         }
         let mods = self.mods();
-        let actions = self.vim.key(vim_key(event, mods.ctrl, mods.other));
+        let actions = self.vim.key(vim_key(event, mods.ctrl, mods.other()));
         if actions == [Action::Pass] {
             return self.map_key(id, columns, event, now);
         }
@@ -147,8 +147,8 @@ impl App {
         }
         let mods = self.mods();
         let key = match arrow_letter(&event.logical_key, mods.shift) {
-            Some(c) if !mods.ctrl && !mods.other => vim::Key::Char(c),
-            _ if self.settings.vim => vim_key(event, mods.ctrl, mods.other),
+            Some(c) if !mods.ctrl && !mods.other() => vim::Key::Char(c),
+            _ if self.settings.vim => vim_key(event, mods.ctrl, mods.other()),
             _ => match &event.logical_key {
                 Key::Named(NamedKey::Enter) => vim::Key::Enter,
                 Key::Named(NamedKey::Escape) => vim::Key::Escape,

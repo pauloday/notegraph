@@ -2,9 +2,11 @@
 //! the same [`TextArea`] as the note editors. Comments and setting names
 //! are dim and cannot be edited; values are in the text color. Colors show
 //! a swatch at the start of their line. A font value is a link that opens a
-//! font picker, and the link style a link that opens a dialog of options.
-//! The header has links to reset everything to the defaults, to close
-//! without saving and to close.
+//! font picker, the link style a link that opens a dialog of options, and a
+//! `keys.<action>` value a link that starts capturing a chord: the next key
+//! press sets it, Esc cancels, Backspace restores the default. The header
+//! has links to reset everything to the defaults, to close without saving
+//! and to close.
 
 use notegraph_core::settings::{Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
@@ -36,6 +38,9 @@ pub enum SettingsHit {
     StyleLink,
     /// The line of a true/false setting, which a click switches.
     Toggle(&'static str),
+    /// A `keys.<action>` value, which a click starts capturing a new
+    /// chord for.
+    KeyLink(&'static str),
     Reset,
     /// Switches between the notes file's settings and the user's
     /// defaults.
@@ -78,6 +83,9 @@ pub struct SettingsEditor {
     pub confirm: Option<Confirm>,
     /// The link style dialog, while open.
     pub style_dialog: Option<StyleDialog>,
+    /// The `keys.<action>` whose chord is being captured: the next key
+    /// press sets it, Esc cancels, Backspace restores the default.
+    pub capturing: Option<&'static str>,
     pub hover: SettingsHit,
     drawn: Drawn,
 }
@@ -93,6 +101,7 @@ impl SettingsEditor {
             picker: None,
             confirm: None,
             style_dialog: None,
+            capturing: None,
             hover: SettingsHit::Nothing,
             drawn: Drawn::default(),
         }
@@ -329,7 +338,7 @@ impl SettingsEditor {
                         draw_swatch(canvas, m, theme, Color::parse(s.value), (x, row_top))
                     }
                     Kind::Font => value_links.push((
-                        SettingsHit::FontLink(s.name),
+                        SettingsHit::FontLink(s.known_name().unwrap_or_default()),
                         s.value.to_owned(),
                         value_x,
                         row_top,
@@ -341,11 +350,21 @@ impl SettingsEditor {
                         row_top,
                     )),
                     Kind::Bool | Kind::Choice(_) => value_links.push((
-                        SettingsHit::Toggle(s.name),
+                        SettingsHit::Toggle(s.known_name().unwrap_or_default()),
                         s.value.to_owned(),
                         value_x,
                         row_top,
                     )),
+                    Kind::Keybinding => {
+                        if let Some(action) = crate::keymap::action_of_key_setting(s.name) {
+                            value_links.push((
+                                SettingsHit::KeyLink(action),
+                                s.value.to_owned(),
+                                value_x,
+                                row_top,
+                            ))
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -356,10 +375,17 @@ impl SettingsEditor {
             }
         }
         for (hit, value, x, row_top) in value_links {
-            let label = match (value.trim().is_empty(), hit) {
-                (false, _) => value,
-                (true, SettingsHit::FontLink(name)) => font_default_label(name, system_font),
-                (true, _) => "plain".to_owned(),
+            // While capturing a chord, the line asks for it.
+            let capturing = matches!(hit, SettingsHit::KeyLink(a) if self.capturing == Some(a));
+            let (label, color) = if capturing {
+                ("press a chord (Esc cancels)".to_owned(), theme.important.0)
+            } else {
+                let label = match (value.trim().is_empty(), hit) {
+                    (false, _) => value,
+                    (true, SettingsHit::FontLink(name)) => font_default_label(name, system_font),
+                    (true, _) => "plain".to_owned(),
+                };
+                (label, theme.info.0)
             };
             // A font's link fits the room its column keeps for it.
             let label = match hit {
@@ -374,7 +400,7 @@ impl SettingsEditor {
                 &label,
                 x,
                 row_top,
-                theme.info.0,
+                color,
                 hovered,
             );
             // A true/false line is clickable along its whole width.
@@ -389,8 +415,10 @@ impl SettingsEditor {
             self.drawn.links.push((hit, rect));
         }
         canvas.reset_clip();
-        let editing =
-            self.picker.is_none() && self.confirm.is_none() && self.style_dialog.is_none();
+        let editing = self.picker.is_none()
+            && self.confirm.is_none()
+            && self.style_dialog.is_none()
+            && self.capturing.is_none();
         if cursor_visible && editing {
             area.draw_cursor(canvas, m, self.text.buffer(), theme.text.0);
         }
@@ -658,7 +686,9 @@ pub fn font_default_label(name: &str, system_font: &str) -> String {
 mod tests {
     use super::*;
     use crate::view::FONT_SIZE;
-    use notegraph_core::settings::{default_settings, DIM_OTHERS, FONT, INFO_SIZE};
+    use notegraph_core::settings::{
+        default_settings, default_settings_with_keys, DIM_OTHERS, FONT, INFO_SIZE,
+    };
 
     fn setup() -> (SettingsEditor, Fonts, Metrics) {
         let mut fonts = Fonts::load("", FONT_SIZE).expect("a monospace font");
@@ -842,6 +872,24 @@ mod tests {
             panic!("text expected");
         };
         assert!(!editor.move_to(comment, false));
+    }
+
+    #[test]
+    fn keybinding_lines_are_listed_and_captured() {
+        let keys = crate::keymap::key_settings();
+        let text = default_settings_with_keys(Scope::File, &keys);
+        assert!(text.contains("keys.help: F1"), "{text}");
+        assert!(text.contains("keys.settings: Ctrl+,"), "{text}");
+        let mut editor = SettingsEditor::new(&text, Scope::File);
+        assert_eq!(editor.value("keys.help"), "F1");
+        // A click on the line arms the capture (app::settings_mode);
+        // the pressed chord is then stored as the value.
+        editor.capturing = Some("help");
+        assert_eq!(editor.capturing, Some("help"));
+        editor.set_value("keys.help", "Ctrl+H");
+        assert_eq!(editor.value("keys.help"), "Ctrl+H");
+        editor.capturing = None;
+        assert_eq!(editor.capturing, None);
     }
 
     #[test]

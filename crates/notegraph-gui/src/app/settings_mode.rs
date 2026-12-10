@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{
-    default_settings, kind_of, store, view_text, Kind, Scope, Values, Wallpaper, INFO_FONT,
-    INFO_STYLE, SETTINGS_BG,
+    default_settings_with_keys, key_chord, kind_of, store_with_keys, view_text_with_keys, Kind,
+    Scope, Values, Wallpaper, INFO_FONT, INFO_STYLE, SETTINGS_BG,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -14,7 +14,7 @@ use winit::window::CursorIcon;
 
 use super::{App, Mode, PickerKey, Target, PAGE_FRACTION};
 use crate::fonts;
-use crate::keymap::Shortcut;
+use crate::keymap::{self, Shortcut};
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
 use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit, StyleChoice};
 use crate::storage;
@@ -31,9 +31,10 @@ impl App {
     /// A settings editor on the notes file's settings or on the user's
     /// defaults.
     pub(super) fn settings_editor(&self, scope: Scope) -> SettingsEditor {
+        let keys = keymap::key_settings();
         let text = match scope {
-            Scope::File => view_text(scope, &self.file.settings, &self.defaults),
-            Scope::Defaults => view_text(scope, &self.defaults, &Values::new()),
+            Scope::File => view_text_with_keys(scope, &self.file.settings, &self.defaults, &keys),
+            Scope::Defaults => view_text_with_keys(scope, &self.defaults, &Values::new(), &keys),
         };
         SettingsEditor::new(&text, scope)
     }
@@ -41,9 +42,10 @@ impl App {
     /// The text "Reset to defaults" puts in an editor on `scope`: the
     /// user's defaults for a file, the built-in ones for the defaults.
     fn reset_text(&self, scope: Scope) -> String {
+        let keys = keymap::key_settings();
         match scope {
-            Scope::File => view_text(scope, &Values::new(), &self.defaults),
-            Scope::Defaults => default_settings(scope),
+            Scope::File => view_text_with_keys(scope, &Values::new(), &self.defaults, &keys),
+            Scope::Defaults => default_settings_with_keys(scope, &keys),
         }
     }
 
@@ -51,10 +53,11 @@ impl App {
     /// it) or in the user's defaults file, and applies it, after every
     /// edit.
     pub(super) fn settings_changed(&mut self, scope: Scope, text: &str) {
+        let keys = keymap::key_settings();
         match scope {
             Scope::File => {
                 let before = self.file.settings.clone();
-                store(text, &mut self.file.settings, &self.defaults);
+                store_with_keys(text, &mut self.file.settings, &self.defaults, &keys);
                 if self.file.settings != before {
                     self.unsaved_since.get_or_insert(Instant::now());
                 }
@@ -62,7 +65,7 @@ impl App {
             }
             Scope::Defaults => {
                 let before = self.defaults.clone();
-                store(text, &mut self.defaults, &Values::new());
+                store_with_keys(text, &mut self.defaults, &Values::new(), &keys);
                 if self.defaults != before {
                     if let Err(err) = storage::save_defaults(&self.defaults_path, &self.defaults) {
                         let path = self.defaults_path.display();
@@ -79,6 +82,18 @@ impl App {
     fn set_setting(&mut self, editor: &mut SettingsEditor, name: &str, value: &str) {
         editor.set_value(name, value);
         self.settings_changed(editor.scope, &editor.text());
+    }
+
+    /// The chord `action` falls back to in an editor on `scope`: the
+    /// user's default for a file (else the built-in one), the built-in
+    /// one for the defaults.
+    fn default_key_chord(&self, action: &str, scope: Scope) -> String {
+        match scope {
+            Scope::File => key_chord(&self.defaults, action)
+                .or_else(|| keymap::default_key(action).map(str::to_owned))
+                .unwrap_or_default(),
+            Scope::Defaults => keymap::default_key(action).unwrap_or_default().to_owned(),
+        }
     }
 
     /// Makes wallpaper `name` the file's map background, as the
@@ -136,7 +151,24 @@ impl App {
         let key = &event.logical_key;
         let escape = *key == Key::Named(NamedKey::Escape);
         let enter = *key == Key::Named(NamedKey::Enter);
-        let keep_open = if let Some((name, mut picker)) = editor.picker.take() {
+        let keep_open = if let Some(action) = editor.capturing {
+            // Capturing a chord for a keys.<action> line: the next key
+            // press sets it, Esc cancels, Backspace restores the default.
+            match capture_action(key, self.mods()) {
+                Capture::Cancel => editor.capturing = None,
+                Capture::Clear => {
+                    let default = self.default_key_chord(action, editor.scope);
+                    self.set_setting(&mut editor, &keymap::key_setting_name(action), &default);
+                    editor.capturing = None;
+                }
+                Capture::Set(chord) => {
+                    self.set_setting(&mut editor, &keymap::key_setting_name(action), &chord);
+                    editor.capturing = None;
+                }
+                Capture::Ignore => {}
+            }
+            true
+        } else if let Some((name, mut picker)) = editor.picker.take() {
             match self.picker_key(&mut picker, event) {
                 PickerKey::Stay => editor.picker = Some((name, picker)),
                 PickerKey::Close => {}
@@ -266,6 +298,7 @@ impl App {
                     editor.picker = Some((name, self.font_picker(name, &current)));
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
+                SettingsHit::KeyLink(action) => editor.capturing = Some(action),
                 SettingsHit::Toggle(name) => match kind_of(name) {
                     // A choice opens the list of its values.
                     Some(Kind::Choice(choices)) => {
@@ -425,9 +458,76 @@ pub(super) fn background_picker(current: &str) -> Picker {
         .with_value(current)
 }
 
+/// What a key press does while a chord is being captured in the settings
+/// editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Capture {
+    /// Esc: keep the chord as it was.
+    Cancel,
+    /// Backspace: restore the default chord.
+    Clear,
+    /// A chord the key makes: set it.
+    Set(String),
+    /// Anything else (a plain key, a lone modifier): keep capturing.
+    Ignore,
+}
+
+/// The capture for a key press: Esc cancels, Backspace clears to the
+/// default, a chord the key makes is captured, anything else is ignored.
+fn capture_action(key: &Key, mods: keymap::Mods) -> Capture {
+    match key {
+        Key::Named(NamedKey::Escape) => Capture::Cancel,
+        Key::Named(NamedKey::Backspace) => Capture::Clear,
+        _ => keymap::chord_name(key, mods)
+            .filter(|chord| notegraph_core::settings::Chord::parse(chord).is_some())
+            .map(Capture::Set)
+            .unwrap_or(Capture::Ignore),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_mode_takes_a_chord_cancels_with_esc_and_clears_with_backspace() {
+        let none = keymap::Mods::default();
+        let ctrl = keymap::Mods { ctrl: true, ..none };
+        let ctrl_alt = keymap::Mods {
+            ctrl: true,
+            alt: true,
+            ..none
+        };
+        assert_eq!(
+            capture_action(&Key::Named(NamedKey::Escape), none),
+            Capture::Cancel
+        );
+        assert_eq!(
+            capture_action(&Key::Named(NamedKey::Backspace), none),
+            Capture::Clear
+        );
+        assert_eq!(
+            capture_action(&Key::Character("k".into()), ctrl),
+            Capture::Set("Ctrl+K".to_owned())
+        );
+        assert_eq!(
+            capture_action(&Key::Character("s".into()), ctrl_alt),
+            Capture::Set("Ctrl+Alt+S".to_owned())
+        );
+        assert_eq!(
+            capture_action(&Key::Named(NamedKey::F5), none),
+            Capture::Set("F5".to_owned())
+        );
+        assert_eq!(
+            capture_action(&Key::Character("a".into()), none),
+            Capture::Ignore,
+            "text"
+        );
+        assert_eq!(
+            capture_action(&Key::Named(NamedKey::Shift), none),
+            Capture::Ignore
+        );
+    }
 
     #[test]
     fn the_background_picker_has_a_column_per_kind_and_every_color() {

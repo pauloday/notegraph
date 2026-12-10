@@ -129,7 +129,7 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 fn canvas_row() -> Entry {
     let item = |label: &str, action, enabled| Item {
         label: label.to_owned(),
-        hint: "",
+        hint: String::new(),
         action,
         enabled,
         swatch: None,
@@ -144,7 +144,7 @@ fn canvas_row() -> Entry {
 fn size_row(label: &str, current: f32, choices: &[u8], action: fn(u8) -> MenuAction) -> Entry {
     let item = |label: String, action, enabled| Item {
         label,
-        hint: "",
+        hint: String::new(),
         action,
         enabled,
         swatch: None,
@@ -171,7 +171,7 @@ fn delete_item(title: Option<&str>) -> Entry {
     };
     Entry::Items(vec![Item {
         label,
-        hint: "",
+        hint: String::new(),
         action: MenuAction::DeleteNote,
         enabled: title.is_some(),
         swatch: None,
@@ -182,7 +182,7 @@ fn delete_item(title: Option<&str>) -> Entry {
 #[derive(Debug, Clone, PartialEq)]
 struct Item {
     label: String,
-    hint: &'static str,
+    hint: String,
     action: MenuAction,
     enabled: bool,
     /// Drawn as a swatch of canvas preset color `n` (`1` to `6`) instead
@@ -229,7 +229,7 @@ fn color_row(current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Ent
     let current = current.map(str::trim);
     let item = |label: &str, action, enabled, swatch| Item {
         label: label.to_owned(),
-        hint: "",
+        hint: String::new(),
         action,
         enabled,
         swatch,
@@ -264,7 +264,7 @@ fn is_submenu_row(items: &[Item]) -> bool {
 fn command(label: &str, action: MenuAction, enabled: bool) -> Item {
     Item {
         label: label.to_owned(),
-        hint: crate::keymap::key_for(&action),
+        hint: crate::keymap::key_for(&action).to_owned(),
         action,
         enabled,
         swatch: None,
@@ -546,6 +546,26 @@ impl Menu {
         palette
     }
 
+    /// Sets every command's key hint from the active keybindings, so the
+    /// menus say what the keys do.
+    pub fn set_key_hints(&mut self, keys: &notegraph_core::settings::KeyBindings) {
+        fn hints(entries: &mut [Entry], keys: &notegraph_core::settings::KeyBindings) {
+            for entry in entries.iter_mut() {
+                if let Entry::Items(items) = entry {
+                    for item in items.iter_mut() {
+                        item.hint = crate::keymap::key_for_keys(&item.action, keys);
+                    }
+                }
+            }
+        }
+        hints(&mut self.entries, keys);
+        hints(&mut self.offered, keys);
+        hints(&mut self.more, keys);
+        for sub in &mut self.subs {
+            sub.set_key_hints(keys);
+        }
+    }
+
     /// Shows the entries for what is typed, sized and placed to fit.
     fn lay_out(&mut self, m: &Metrics) {
         self.entries = self.shown();
@@ -620,7 +640,7 @@ impl Menu {
         for (i, (name, sub)) in subs.into_iter().enumerate() {
             self.offered.push(Entry::Items(vec![Item {
                 label: name.to_owned(),
-                hint: SUBMENU_HINT,
+                hint: SUBMENU_HINT.to_owned(),
                 action: MenuAction::Submenu(i),
                 enabled: true,
                 swatch: None,
@@ -727,7 +747,7 @@ impl Menu {
         let line = || {
             Entry::Items(vec![Item {
                 label: self.filter.clone(),
-                hint: "",
+                hint: String::new(),
                 action: MenuAction::Help,
                 enabled: false,
                 swatch: None,
@@ -1307,7 +1327,7 @@ impl Menu {
                     canvas,
                     &mut fonts.regular,
                     m,
-                    item.hint,
+                    &item.hint,
                     hint_x,
                     text_top,
                     color,
@@ -2913,11 +2933,14 @@ mod tests {
         let labels: Vec<_> = menu
             .commands()
             .filter(|(_, i, _)| matches!(i.action, MenuAction::Submenu(_)))
-            .map(|(_, i, _)| (i.label.clone(), i.hint))
+            .map(|(_, i, _)| (i.label.clone(), i.hint.clone()))
             .collect();
         assert_eq!(
             labels,
-            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}"),]
+            [
+                ("Group".to_owned(), "\u{203a}".to_owned()),
+                ("Map".to_owned(), "\u{203a}".to_owned()),
+            ]
         );
         // Hovering a submenu's row expands it beside the menu, at its row.
         let x = menu.rect.x + 20.0;

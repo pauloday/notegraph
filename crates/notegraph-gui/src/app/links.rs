@@ -177,7 +177,7 @@ impl App {
         // The notes' sizes; the overview has no use for their height.
         let note_height = (!view.reflowed()).then_some(self.settings.note_height);
         let sizes = Some((self.settings.note_width, note_height));
-        let menu = Menu::map(
+        let mut menu = Menu::map(
             &colors,
             note,
             sizes,
@@ -189,6 +189,7 @@ impl App {
             &self.metrics,
         )
         .with_pointer(self.pointer_xy());
+        menu.set_key_hints(&self.settings.keys);
         self.map = Some(view);
         self.enter_mode(Mode::Menu { menu, page, link });
         self.set_cursor_icon(CursorIcon::Default);
@@ -238,8 +239,9 @@ impl App {
         };
         self.hover = Hit::Nothing;
         let (width, height) = self.window_size();
-        let menu =
+        let mut menu =
             Menu::new(&spec, x, y, width, height, &self.metrics).with_pointer(self.pointer_xy());
+        menu.set_key_hints(&self.settings.keys);
         self.enter_mode(Mode::Menu { menu, page, link });
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
@@ -272,7 +274,9 @@ impl App {
         now: Instant,
     ) {
         match action {
-            MenuAction::Help => self.enter_mode(Mode::Help(crate::help::Help::default())),
+            MenuAction::Help => self.enter_mode(Mode::Help(
+                crate::help::Help::default().with_keys(self.settings.keys.clone()),
+            )),
             // Expanded by the menu itself.
             MenuAction::Submenu(_) => {}
             MenuAction::Palette => {

@@ -249,7 +249,7 @@ impl App {
     /// session's text. Returns whether `event` was that.
     pub(super) fn log_enter(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
-        if event.logical_key != Key::Named(NamedKey::Enter) || mods.ctrl || mods.other {
+        if event.logical_key != Key::Named(NamedKey::Enter) || mods.ctrl || mods.other() {
             return false;
         }
         let Some(id) = self.focused_page() else {
