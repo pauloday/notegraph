@@ -471,7 +471,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   note, Ctrl+P the index (on the map, the picker that centres a note),
   Ctrl+E the note edited most recently besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
-  Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
+  Ctrl+M the map (and, on it, back to the editor), Ctrl+= / Ctrl+- zoom
+  the map in and out about the window's centre (one wheel notch each,
+  through the same `zoom_at` path, so the overview thresholds behave
+  identically; elsewhere they do nothing), Ctrl+O open a file,
   Ctrl+, settings. Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
@@ -794,7 +797,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
     into, when it is taller than it shows, it scrolls the note instead);
-    dragging the background
+    the command keys Ctrl+= / Ctrl+- zoom one wheel notch in or out about
+    the window's centre, by the same `GraphView::zoom_at` call, so the
+    overview thresholds behave identically; dragging the background
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the

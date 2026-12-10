@@ -350,6 +350,13 @@ impl App {
                 self.enter_mode(Mode::Graph(GraphView::new(&self.scene())));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
+            MenuAction::ZoomIn | MenuAction::ZoomOut => {
+                // From the palette over the map: zoom it, and back to it.
+                if let Some(view) = self.map.take() {
+                    self.enter_mode(Mode::Graph(view));
+                    self.zoom_key(action == MenuAction::ZoomIn);
+                }
+            }
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
