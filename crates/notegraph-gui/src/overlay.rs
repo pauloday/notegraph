@@ -414,34 +414,20 @@ impl Menu {
                 command("Index", MenuAction::Index, true),
             ]),
             Entry::Separator,
+        ];
+        let colors = spec.colors.rows();
+        if !colors.is_empty() {
+            entries.extend(colors);
+            entries.push(Entry::Separator);
+        }
+        entries.extend([
             Entry::Items(vec![
                 command("+Note", MenuAction::NewNote, true),
                 command("+Log", MenuAction::NewLogNote, true),
                 command("+File", MenuAction::NewFileNote, true),
             ]),
             Entry::Separator,
-            item("Cut", MenuAction::Cut, spec.can_copy),
-            item("Copy", MenuAction::Copy, spec.can_copy),
-            item("Paste", MenuAction::Paste, spec.can_paste),
-            Entry::Separator,
-        ];
-        if spec.can_copy {
-            entries.extend([
-                Entry::Items(vec![
-                    command(
-                        "Create new note",
-                        MenuAction::NoteFromSelection { linked: false },
-                        true,
-                    ),
-                    command(
-                        "Create new linked note",
-                        MenuAction::NoteFromSelection { linked: true },
-                        true,
-                    ),
-                ]),
-                Entry::Separator,
-            ]);
-        }
+        ]);
         if let Some((_, columns)) = spec.table {
             entries.extend([
                 item("Add row", MenuAction::AddRow, true),
@@ -451,15 +437,30 @@ impl Menu {
                 Entry::Separator,
             ]);
         }
-        let colors = spec.colors.rows();
-        if !colors.is_empty() {
-            entries.extend(colors);
-            entries.push(Entry::Separator);
-        }
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             canvas_row(),
+            Entry::Separator,
+            item("Cut", MenuAction::Cut, spec.can_copy),
+            item("Copy", MenuAction::Copy, spec.can_copy),
+            item("Paste", MenuAction::Paste, spec.can_paste),
+        ]);
+        if spec.can_copy {
+            entries.extend([Entry::Items(vec![
+                command(
+                    "Create new note",
+                    MenuAction::NoteFromSelection { linked: false },
+                    true,
+                ),
+                command(
+                    "Create new linked note",
+                    MenuAction::NoteFromSelection { linked: true },
+                    true,
+                ),
+            ])]);
+        }
+        entries.extend([
             item("Open…", MenuAction::Open, true),
             item("Help", MenuAction::Help, true),
             item("Settings", MenuAction::Settings, true),
@@ -994,7 +995,6 @@ impl Menu {
                     MenuAction::NoteHeight,
                 ));
             }
-            background.push(Entry::Separator);
         }
         background.extend([
             item("Background…", MenuAction::Background),
@@ -1024,9 +1024,10 @@ impl Menu {
             first.extend([pin, delete_item(Some(note.title))]);
         }
         if !first.is_empty() {
+            first.push(Entry::Separator);
             first.push(canvas_row());
-        }
-        if !first.is_empty() {
+            first.push(Entry::Separator);
+            first.push(item("Settings", MenuAction::Settings));
             menus.push(("", first));
         }
         if let Some(color) = &colors.group {
@@ -1955,14 +1956,14 @@ mod tests {
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
+                MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
                 MenuAction::NoteFromSelection { linked: false },
                 MenuAction::NoteFromSelection { linked: true },
-                MenuAction::DeleteNote,
-                MenuAction::NewCanvas,
-                MenuAction::LinkCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -1981,8 +1982,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let table = actions(Some((0, 2)));
+        let start = table.iter().position(|a| *a == MenuAction::AddRow).unwrap();
         assert_eq!(
-            table[10..14],
+            table[start..start + 4],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -2004,14 +2006,21 @@ mod tests {
         };
         let menu = Menu::new(&spec, 0.0, 0.0, 800.0, 600.0, &m);
         let x = menu.rect.x + 20.0;
+        let copy = row_of(&menu, MenuAction::Copy);
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 5, &m), &m),
+            menu.item_at(x, entry_y(&menu, copy, &m), &m),
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 6, &m), &m), Some(7));
+        let paste = row_of(&menu, MenuAction::Paste);
+        assert!(menu.item_at(x, entry_y(&menu, paste, &m), &m).is_some());
+        let separator = menu
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Separator))
+            .unwrap();
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 7, &m), &m),
+            menu.item_at(x, entry_y(&menu, separator, &m), &m),
             None,
             "separator"
         );
@@ -2138,6 +2147,7 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::Settings,
                 MenuAction::Submenu(0)
             ],
             "only what is for the note, and the map menu beside it"
@@ -2217,7 +2227,7 @@ mod tests {
     fn typing_in_a_menu_finds_its_commands_and_those_of_the_background() {
         let m = metrics();
         let mut menu = note_menu(&m);
-        assert!(!shown_actions(&menu).contains(&MenuAction::Settings));
+        assert!(shown_actions(&menu).contains(&MenuAction::Settings));
         menu.type_text("set", &m);
         assert_eq!(
             menu.hovered(),
@@ -2284,8 +2294,8 @@ mod tests {
         menu.move_items(-1, true);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::LinkCanvas),
-            "wraps to the canvas row"
+            Some(MenuAction::Settings),
+            "wraps to the settings row"
         );
         // The pointer takes over once it moves, not before.
         let x = menu.rect.x + 20.0;
@@ -2349,6 +2359,7 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::Settings,
                 MenuAction::Submenu(0),
                 MenuAction::Submenu(1),
             ]
@@ -2397,7 +2408,7 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(4);
+        menu.move_rows(5);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
