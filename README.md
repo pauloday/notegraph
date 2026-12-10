@@ -144,7 +144,11 @@ file, created if missing), by default
   the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
   each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
-  Backspace restores the default).
+  Backspace restores the default). Settings' "+ Script shortcut" link
+  adds a chord that runs a script: press the chord, then type the
+  script's path; the chord (after the command keys above) runs
+  `sh -c <script> <notes-file-path>` in the background and reports on
+  the status line. Scripts run with your own permissions.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
@@ -176,7 +180,9 @@ file, created if missing), by default
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
-  settings side by side in columns. The header links edit your default settings (kept in
+  settings side by side in columns. `script.*` lines are script shortcuts
+  (`chord | command`, added with the header's "+ Script shortcut" link);
+  the header links also edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
   defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order

@@ -4,7 +4,7 @@
 //! [`resolve`]). The help page and the menus' key hints are made from
 //! the resolved keys, so they always say what the keys do.
 
-use notegraph_core::settings::KeyBindings;
+use notegraph_core::settings::{KeyBindings, ScriptShortcut, Scripts};
 use notegraph_core::{EditCommand, Motion};
 use winit::keyboard::{Key, NamedKey};
 
@@ -316,6 +316,15 @@ pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> 
         .iter()
         .find(|c| c.key == chord && action_name(&c.action).is_none_or(|a| keys.get(a).is_none()))
         .map(|c| c.action.clone())
+}
+
+/// The script shortcut `key` with `mods` runs, if any: the one whose
+/// chord the key makes. Script shortcuts resolve after the built-in
+/// command keys ([`resolve`]), so a command key always wins over a
+/// script chord, and before plain typing.
+pub fn script_for<'a>(key: &Key, mods: Mods, scripts: &'a Scripts) -> Option<&'a ScriptShortcut> {
+    let chord = chord_name(key, mods)?;
+    scripts.get_chord(&chord)
 }
 
 /// The command `key` with `mods` runs with no overrides, if any.
@@ -678,5 +687,41 @@ mod tests {
         // A non-chord override is not a binding at all.
         assert!(!keys.set("open", "banana"));
         assert_eq!(keys.get("open"), None);
+    }
+
+    #[test]
+    fn script_shortcuts_resolve_by_chord_after_the_builtin_commands() {
+        let mut scripts = Scripts::default();
+        scripts.set("backup", "Ctrl+Alt+B", "./b.sh").unwrap();
+        scripts.set("run", "F5", "./r.sh").unwrap();
+        assert_eq!(
+            script_for(&character("b"), CTRL_ALT, &scripts)
+                .unwrap()
+                .name,
+            "backup"
+        );
+        assert_eq!(
+            script_for(&Key::Named(NamedKey::F5), NONE, &scripts)
+                .unwrap()
+                .command,
+            "./r.sh"
+        );
+        // A plain character is text, never a script chord.
+        assert_eq!(script_for(&character("b"), NONE, &scripts), None);
+        assert_eq!(script_for(&character("q"), CTRL, &scripts), None);
+        // A script on a command key's chord does not shadow it: the app
+        // resolves the built-in command keys first.
+        let mut scripts = Scripts::default();
+        scripts.set("steal", "Ctrl+N", "./s.sh").unwrap();
+        assert_eq!(
+            resolve(&character("n"), CTRL, &KeyBindings::default()),
+            Some(MenuAction::NewNote),
+            "the built-in command still wins"
+        );
+        assert_eq!(
+            script_for(&character("n"), CTRL, &scripts).unwrap().name,
+            "steal",
+            "the chord matches the script, but command_key tries resolve first"
+        );
     }
 }

@@ -275,7 +275,9 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.enter_mode(Mode::Help(
-                crate::help::Help::default().with_keys(self.settings.keys.clone()),
+                crate::help::Help::default()
+                    .with_keys(self.settings.keys.clone())
+                    .with_scripts(self.settings.scripts.clone()),
             )),
             // Expanded by the menu itself.
             MenuAction::Submenu(_) => {}

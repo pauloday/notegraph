@@ -12,7 +12,10 @@
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
 //! instead of its default, which the app keeps in its own command key
-//! table.
+//! table. `script.<name>` lines hold script shortcuts ([`Scripts`],
+//! [`ScriptShortcut`]): a chord and a command line, run as
+//! `sh -c <command> <canvas-path>` when the chord is pressed, after the
+//! built-in command keys.
 
 use std::ops::Range;
 
@@ -44,6 +47,10 @@ pub const MAX_VISIBLE_SECTIONS: &str = "max_visible_sections";
 /// chord that runs `action`, overriding the default the app's command
 /// key table gives it.
 pub const KEYS_PREFIX: &str = "keys.";
+
+/// The prefix of the script shortcut settings: `script.<name>` holds
+/// `<chord> | <command>`, run when the chord is pressed.
+pub const SCRIPTS_PREFIX: &str = "script.";
 
 /// Spaces between the columns of settings on one line: room for a color
 /// swatch before a setting's name.
@@ -209,6 +216,12 @@ const KEYS_COMMENT: &str = "\
 The keys that run each command anywhere, as chords such as Ctrl+N or F1.\n\
 Click a key, then press the new chord; Esc cancels, Backspace restores the default.\n";
 
+const SCRIPTS_COMMENT: &str = "\
+Script shortcuts, as `chord | command`: the chord runs the command with sh,\n\
+with the notes file's path as its argument, after the command keys above.\n\
++ Script shortcut adds one (press the chord, then type the script's path).\n\
+Scripts run with your own permissions.\n";
+
 const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
 secondary text and comments. border: borders and rules. info: links
@@ -235,6 +248,8 @@ pub enum Kind {
     /// A key chord such as `Ctrl+Shift+P`, set by pressing the keys in
     /// the settings view rather than typed.
     Keybinding,
+    /// A script shortcut's `<chord> | <command>` value, typed as text.
+    Script,
 }
 
 impl Kind {
@@ -266,6 +281,16 @@ impl Kind {
 /// The action a `keys.<action>` setting name sets, if the name is one.
 pub fn key_action(name: &str) -> Option<&str> {
     let slug = name.strip_prefix(KEYS_PREFIX)?;
+    let valid = !slug.is_empty()
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    valid.then_some(slug)
+}
+
+/// The name a `script.<name>` setting holds, if the name is a valid slug.
+pub fn script_name(name: &str) -> Option<&str> {
+    let slug = name.strip_prefix(SCRIPTS_PREFIX)?;
     let valid = !slug.is_empty()
         && slug
             .chars()
@@ -453,6 +478,176 @@ pub fn key_chord(values: &Values, action: &str) -> Option<String> {
     Chord::canonical(&value_text(text)?)
 }
 
+/// One script shortcut, from a `script.<name>` setting: the chord that
+/// runs `command`, in canonical form. The value's text is
+/// `<chord> | <command>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptShortcut {
+    pub name: String,
+    pub chord: String,
+    pub command: String,
+}
+
+impl ScriptShortcut {
+    /// Parses a `script.<name>` value of `<chord> | <command>`:
+    /// `None` when the chord is not a chord or the command is empty.
+    pub fn parse(name: &str, value: &str) -> Option<Self> {
+        let (chord, command) = value.split_once('|')?;
+        let chord = Chord::canonical(chord)?;
+        let command = command.trim();
+        (!command.is_empty()).then(|| Self {
+            name: name.to_owned(),
+            chord,
+            command: command.to_owned(),
+        })
+    }
+
+    /// The setting value's text: `<chord> | <command>`.
+    pub fn to_value(&self) -> String {
+        format!("{} | {}", self.chord, self.command)
+    }
+}
+
+/// Why a script shortcut could not be set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptError {
+    /// The text is not a chord.
+    BadChord,
+    /// The command is empty.
+    EmptyCommand,
+    /// Another shortcut already uses the name.
+    NameTaken,
+    /// Another shortcut already uses the chord.
+    ChordTaken,
+}
+
+impl std::fmt::Display for ScriptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self {
+            Self::BadChord => "not a chord",
+            Self::EmptyCommand => "no command",
+            Self::NameTaken => "the name is taken",
+            Self::ChordTaken => "the chord is taken",
+        };
+        f.write_str(what)
+    }
+}
+
+/// The script shortcuts of `script.<name>` settings, in the order the
+/// settings object lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scripts {
+    list: Vec<ScriptShortcut>,
+}
+
+impl Scripts {
+    /// The shortcut named `name`, if there is one.
+    pub fn find(&self, name: &str) -> Option<&ScriptShortcut> {
+        self.list.iter().find(|s| s.name == name)
+    }
+
+    /// The shortcut the chord `chord` runs, if any (compared in
+    /// canonical form).
+    pub fn get_chord(&self, chord: &str) -> Option<&ScriptShortcut> {
+        let chord = Chord::canonical(chord)?;
+        self.list.iter().find(|s| s.chord == chord)
+    }
+
+    /// Sets the shortcut `name` to `chord` and `command`, replacing the
+    /// one of that name if there is one. Err on a text that is not a
+    /// chord, an empty command, or a chord another shortcut uses.
+    pub fn set(&mut self, name: &str, chord: &str, command: &str) -> Result<(), ScriptError> {
+        let chord = Chord::canonical(chord).ok_or(ScriptError::BadChord)?;
+        let command = command.trim();
+        if command.is_empty() {
+            return Err(ScriptError::EmptyCommand);
+        }
+        if self.list.iter().any(|s| s.name != name && s.chord == chord) {
+            return Err(ScriptError::ChordTaken);
+        }
+        let script = ScriptShortcut {
+            name: name.to_owned(),
+            chord,
+            command: command.to_owned(),
+        };
+        match self.list.iter_mut().find(|s| s.name == name) {
+            Some(entry) => *entry = script,
+            None => self.list.push(script),
+        }
+        Ok(())
+    }
+
+    /// Removes the shortcut `name`. Whether there was one.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let before = self.list.len();
+        self.list.retain(|s| s.name != name);
+        self.list.len() != before
+    }
+
+    /// Renames the shortcut `name` to `new_name`. Err when the new name
+    /// is taken (or not a slug).
+    pub fn rename(&mut self, name: &str, new_name: &str) -> Result<(), ScriptError> {
+        if new_name.is_empty()
+            || !new_name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        {
+            return Err(ScriptError::NameTaken);
+        }
+        if self.list.iter().any(|s| s.name == new_name) {
+            return Err(ScriptError::NameTaken);
+        }
+        let script = self
+            .list
+            .iter_mut()
+            .find(|s| s.name == name)
+            .ok_or(ScriptError::NameTaken)?;
+        script.name = new_name.to_owned();
+        Ok(())
+    }
+
+    /// Every shortcut, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &ScriptShortcut> {
+        self.list.iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The `script.*` settings of `values`, the valid ones only.
+    pub fn from_values(values: &Values) -> Self {
+        let mut scripts = Self::default();
+        for (name, value) in values {
+            if let (Some(name), Some(text)) = (script_name(name), value_text(value)) {
+                if let Some(script) = ScriptShortcut::parse(name, &text) {
+                    if scripts.find(&script.name).is_none() {
+                        scripts.list.push(script);
+                    }
+                }
+            }
+        }
+        scripts
+    }
+
+    /// The shortcuts of `values` over `defaults`: each `script.*` of
+    /// `values` wins over the same-named one of `defaults`.
+    pub fn over(values: &Values, defaults: &Values) -> Self {
+        let mut scripts = Self::from_values(defaults);
+        for script in Self::from_values(values).list {
+            match scripts.list.iter_mut().find(|s| s.name == script.name) {
+                Some(entry) => *entry = script,
+                None => scripts.list.push(script),
+            }
+        }
+        scripts
+    }
+}
+
 /// Every setting name and its kind.
 fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
     let fixed = [
@@ -538,6 +733,9 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     if key_action(name).is_some() {
         return Some(Kind::Keybinding);
     }
+    if script_name(name).is_some() {
+        return Some(Kind::Script);
+    }
     known_keys().find(|(n, _)| *n == name).map(|(_, kind)| kind)
 }
 
@@ -616,11 +814,14 @@ pub fn view_text_with_keys(
         let text = stored(values)
             .or_else(|| stored(defaults))
             .unwrap_or_else(|| default_value(name, keys));
-        // A key chord is shown in its canonical form.
-        if kind_of(name) == Some(Kind::Keybinding) {
-            Chord::canonical(&text).unwrap_or(text)
-        } else {
-            text
+        // A key chord is shown in its canonical form, a script
+        // shortcut's chord likewise.
+        match kind_of(name) {
+            Some(Kind::Keybinding) => Chord::canonical(&text).unwrap_or(text),
+            Some(Kind::Script) => ScriptShortcut::parse(name, &text)
+                .map(|script| script.to_value())
+                .unwrap_or(text),
+            _ => text,
         }
     };
     for (comment, rows) in groups() {
@@ -649,6 +850,23 @@ pub fn view_text_with_keys(
                 })
                 .collect();
             lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
+        }
+    }
+    // Script shortcuts, one line each, named by the settings themselves:
+    // every `script.*` of the values or the defaults, in name order.
+    let mut script_names: Vec<&str> = values
+        .keys()
+        .chain(defaults.keys())
+        .filter_map(|name| script_name(name))
+        .collect();
+    script_names.sort_unstable();
+    script_names.dedup();
+    if !script_names.is_empty() {
+        lines.push(String::new());
+        lines.extend(SCRIPTS_COMMENT.lines().map(str::to_owned));
+        for name in script_names {
+            let text = value(&format!("{SCRIPTS_PREFIX}{name}"));
+            lines.push(format!("{SCRIPTS_PREFIX}{name}: {text}"));
         }
     }
     let (mut lines, _) = align(&lines, None);
@@ -728,7 +946,16 @@ pub fn store(text: &str, values: &mut Values, defaults: &Values) {
 /// [`store`], with `keys` giving each `keys.<action>` line's default
 /// chord, so an override equal to it is left out.
 pub fn store_with_keys(text: &str, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
-    for line in classify(text.lines()) {
+    let lines = classify(text.lines());
+    // A script shortcut left out of the text is removed: the text lists
+    // every one of the values and defaults, so resetting clears them.
+    let listed: Vec<&str> = lines
+        .iter()
+        .flat_map(Line::settings)
+        .filter_map(|s| script_name(s.name))
+        .collect();
+    values.retain(|name, _| script_name(name).is_none_or(|slug| listed.contains(&slug)));
+    for line in &lines {
         for s in line.settings() {
             store_one(s, values, defaults, keys);
         }
@@ -739,12 +966,20 @@ fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values, keys: &[(&
     if s.name == SETTINGS_BG {
         values.remove(LEGACY_SETTINGS_BG);
     }
-    // A key chord is stored in its canonical form.
-    let value = if s.kind == Kind::Keybinding {
-        Chord::canonical(s.value).unwrap_or_else(|| s.value.to_owned())
-    } else {
-        s.value.to_owned()
+    // A key chord is stored in its canonical form, a script shortcut's
+    // chord likewise; an empty script shortcut is removed.
+    let value = match s.kind {
+        Kind::Keybinding => Chord::canonical(s.value).unwrap_or_else(|| s.value.to_owned()),
+        Kind::Script => match ScriptShortcut::parse(s.name, s.value) {
+            Some(script) => script.to_value(),
+            None => String::new(),
+        },
+        _ => s.value.to_owned(),
     };
+    if value.is_empty() && s.kind == Kind::Script {
+        values.remove(s.name);
+        return;
+    }
     if value == fallback(s.name, defaults, keys) {
         values.remove(s.name);
     } else {
@@ -817,6 +1052,9 @@ fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
                 let name = &rest[..colon];
                 if key_action(name).is_some() {
                     return Some((p, &rest[..name.len()], Kind::Keybinding));
+                }
+                if script_name(name).is_some() {
+                    return Some((p, &rest[..name.len()], Kind::Script));
                 }
             }
             known_keys()
@@ -1473,6 +1711,9 @@ pub struct Settings {
     /// Key chord overrides (`keys.<action>` settings): the chord that
     /// runs each command instead of its default.
     pub keys: KeyBindings,
+    /// Script shortcuts (`script.<name>` settings): the chord that runs
+    /// each command line, after the command keys.
+    pub scripts: Scripts,
     pub theme: Theme,
 }
 
@@ -1497,6 +1738,7 @@ impl Default for Settings {
             max_visible_sections: 3,
             gpu_rendering: false,
             keys: KeyBindings::default(),
+            scripts: Scripts::default(),
             theme: Theme::default(),
         }
     }
@@ -1510,13 +1752,14 @@ impl Settings {
             &view_text(Scope::File, values, defaults),
             &Settings::default(),
         );
-        // The keys lines are not part of that text; take them from the
-        // values directly, the file's over the user's defaults'.
+        // The keys and script lines are not part of that text; take them
+        // from the values directly, the file's over the user's defaults'.
         let mut keys = KeyBindings::from_values(defaults);
         for (action, chord) in KeyBindings::from_values(values).iter() {
             keys.set(action, chord);
         }
         settings.keys = keys;
+        settings.scripts = Scripts::over(values, defaults);
         settings
     }
 
@@ -2650,5 +2893,168 @@ mod tests {
         assert_eq!(settings.keys.get("help"), Some("F3"), "the file's own wins");
         assert_eq!(key_chord(&both, "help").as_deref(), Some("F3"));
         assert_eq!(key_chord(&both, "map"), None);
+    }
+
+    #[test]
+    fn script_shortcut_values_parse_and_write_canonically() {
+        let script = ScriptShortcut::parse("backup", "ctrl+alt+b | ./backup.sh").unwrap();
+        assert_eq!(
+            (
+                script.name.as_str(),
+                script.chord.as_str(),
+                script.command.as_str()
+            ),
+            ("backup", "Ctrl+Alt+B", "./backup.sh")
+        );
+        assert_eq!(script.to_value(), "Ctrl+Alt+B | ./backup.sh");
+        assert_eq!(
+            ScriptShortcut::parse("x", "ctrl+k |").map(|s| s.command),
+            None,
+            "no command"
+        );
+        assert_eq!(
+            ScriptShortcut::parse("x", "banana | ls"),
+            None,
+            "not a chord"
+        );
+        assert_eq!(ScriptShortcut::parse("x", "ls"), None, "no |");
+        assert_eq!(
+            ScriptShortcut::parse("x", "ctrl+k | "),
+            None,
+            "blank command"
+        );
+        // The command may hold a | itself.
+        let script = ScriptShortcut::parse("x", "F5 | echo a | b").unwrap();
+        assert_eq!(script.command, "echo a | b");
+        assert_eq!(ScriptShortcut::parse("x", "f5 | ls").unwrap().chord, "F5");
+    }
+
+    #[test]
+    fn scripts_set_remove_rename_and_flag_duplicates() {
+        let mut scripts = Scripts::default();
+        scripts.set("backup", "ctrl+b", "./b.sh").unwrap();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts.get_chord("Ctrl+B").unwrap().command, "./b.sh");
+        assert_eq!(scripts.get_chord("ctrl+shift+b"), None);
+        assert_eq!(scripts.set("x", "banana", "ls"), Err(ScriptError::BadChord));
+        assert_eq!(scripts.set("x", "F5", "  "), Err(ScriptError::EmptyCommand));
+        assert_eq!(
+            scripts.set("other", "ctrl+b", "ls"),
+            Err(ScriptError::ChordTaken)
+        );
+        assert_eq!(scripts.len(), 1, "nothing added on error");
+        // Setting the same name again replaces it, even on the same chord.
+        scripts.set("backup", "Ctrl+B", "./b2.sh").unwrap();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts.find("backup").unwrap().command, "./b2.sh");
+        scripts.set("other", "F5", "ls").unwrap();
+        assert_eq!(scripts.rename("other", "run"), Ok(()));
+        assert_eq!(scripts.find("run").unwrap().chord, "F5");
+        assert_eq!(scripts.rename("run", "backup"), Err(ScriptError::NameTaken));
+        assert_eq!(
+            scripts.rename("run", "Bad Name"),
+            Err(ScriptError::NameTaken)
+        );
+        assert_eq!(scripts.rename("missing", "x"), Err(ScriptError::NameTaken));
+        assert!(scripts.remove("run"));
+        assert!(!scripts.remove("run"));
+        assert_eq!(scripts.len(), 1);
+    }
+
+    #[test]
+    fn script_settings_are_recognized_on_lines() {
+        assert_eq!(script_name("script.backup"), Some("backup"));
+        assert_eq!(script_name("script."), None);
+        assert_eq!(script_name("script.A"), None, "the slug is lowercase");
+        assert_eq!(script_name("keys.help"), None);
+        assert_eq!(kind_of("script.backup"), Some(Kind::Script));
+        assert!(Kind::Script.is_typed(), "the value is typed text");
+        let lines = classify(["script.backup: Ctrl+B | ./b.sh", "unknown: 1"]);
+        let s = &lines[0].settings()[0];
+        assert_eq!(
+            (s.name, s.kind, s.value),
+            ("script.backup", Kind::Script, "Ctrl+B | ./b.sh")
+        );
+        assert_eq!(s.known_name(), None);
+        assert_eq!(lines[1], Line::Comment);
+    }
+
+    #[test]
+    fn script_lines_round_trip_through_the_settings_text_view() {
+        let mut values: Values = serde_json::from_value(serde_json::json!({
+            "script.backup": "ctrl+b | ./b.sh",
+            "script.run": "F5 | ls"
+        }))
+        .unwrap();
+        let keys = [("help", "F1")];
+        let text = view_text_with_keys(Scope::File, &values, &Values::new(), &keys);
+        assert!(text.contains("script.backup: Ctrl+B | ./b.sh"), "{text}");
+        assert!(text.contains("script.run: F5 | ls"), "{text}");
+        // Storing the untouched view keeps the entries, canonicalized.
+        let mut stored = Values::new();
+        store_with_keys(&text, &mut stored, &Values::new(), &keys);
+        assert_eq!(
+            stored.get("script.backup"),
+            Some(&Value::from("Ctrl+B | ./b.sh"))
+        );
+        assert_eq!(stored.get("script.run"), Some(&Value::from("F5 | ls")));
+        // Editing a line stores the edit.
+        let changed = text.replace("script.run: F5 | ls", "script.run: F6 | ls -l");
+        store_with_keys(&changed, &mut stored, &Values::new(), &keys);
+        assert_eq!(stored.get("script.run"), Some(&Value::from("F6 | ls -l")));
+        // An invalid value is not stored; an empty one removes the entry.
+        let junk = changed.replace("script.run: F6 | ls -l", "script.run: banana | ls");
+        store_with_keys(&junk, &mut stored, &Values::new(), &keys);
+        assert!(!stored.contains_key("script.run"), "{stored:?}");
+        let empty = changed.replace("script.run: F6 | ls -l", "script.run: ");
+        store_with_keys(&empty, &mut stored, &Values::new(), &keys);
+        assert!(!stored.contains_key("script.run"), "{stored:?}");
+        // A line left out of the text is removed (so reset clears them).
+        let dropped = text.replace("script.run: F5 | ls\n", "");
+        store_with_keys(&dropped, &mut stored, &Values::new(), &keys);
+        assert!(!stored.contains_key("script.run"), "{stored:?}");
+        assert_eq!(
+            stored.get("script.backup"),
+            Some(&Value::from("Ctrl+B | ./b.sh")),
+            "the other stays"
+        );
+        // A file's script equal to the user's default is not stored.
+        let defaults: Values =
+            serde_json::from_value(serde_json::json!({"script.run": "F5 | ls"})).unwrap();
+        store_with_keys(&text, &mut values, &defaults, &keys);
+        assert!(!values.contains_key("script.run"), "{values:?}");
+        assert_eq!(
+            values.get("script.backup"),
+            Some(&Value::from("Ctrl+B | ./b.sh"))
+        );
+    }
+
+    #[test]
+    fn from_values_takes_scripts_from_the_file_over_the_defaults() {
+        let defaults: Values =
+            serde_json::from_value(serde_json::json!({"script.run": "F5 | ls"})).unwrap();
+        let file: Values =
+            serde_json::from_value(serde_json::json!({"script.backup": "ctrl+b | ./b.sh"}))
+                .unwrap();
+        let settings = Settings::from_values(&file, &defaults);
+        assert_eq!(settings.scripts.len(), 2);
+        assert_eq!(settings.scripts.get_chord("F5").unwrap().name, "run");
+        assert_eq!(settings.scripts.get_chord("Ctrl+B").unwrap().name, "backup");
+        let both: Values =
+            serde_json::from_value(serde_json::json!({"script.run": "F6 | ls -l"})).unwrap();
+        let settings = Settings::from_values(&both, &defaults);
+        assert_eq!(
+            settings.scripts.get_chord("F6").unwrap().command,
+            "ls -l",
+            "the file's own wins"
+        );
+        assert_eq!(settings.scripts.get_chord("F5"), None);
+        // Invalid entries are ignored when read.
+        let junk: Values =
+            serde_json::from_value(serde_json::json!({"script.bad": "banana | ls"})).unwrap();
+        assert!(Scripts::from_values(&junk).is_empty());
+        assert!(Settings::from_values(&junk, &Values::new())
+            .scripts
+            .is_empty());
     }
 }

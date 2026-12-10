@@ -3,7 +3,7 @@
 //! active chords (a `keys.<action>` override if there is one), so the
 //! page always says what the keys do.
 
-use notegraph_core::settings::KeyBindings;
+use notegraph_core::settings::{KeyBindings, Scripts};
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
@@ -79,8 +79,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
 ];
 
 /// The help page's text: lines not indented are headings. The command
-/// keys are listed with their active chords, from `keys`.
-pub fn text(keys: &KeyBindings) -> String {
+/// keys are listed with their active chords, from `keys`, then the
+/// script shortcuts from `scripts`.
+pub fn text(keys: &KeyBindings, scripts: &Scripts) -> String {
     let mut lines = vec!["Keys anywhere:".to_owned()];
     for command in COMMAND_KEYS {
         lines.push(format!(
@@ -95,6 +96,17 @@ pub fn text(keys: &KeyBindings) -> String {
     lines.push(
         "  Remap any of them in Settings: click a keys.* line, press the new chord.".to_owned(),
     );
+    for script in scripts.iter() {
+        lines.push(format!(
+            "  {}: run {} with sh, the notes file's path as its argument.",
+            script.chord, script.command
+        ));
+    }
+    if !scripts.is_empty() {
+        lines.push(
+            "  Script shortcuts (Settings, + Script shortcut) run after the command keys above; scripts run with your own permissions.".to_owned(),
+        );
+    }
     for (heading, items) in SECTIONS {
         lines.push((*heading).to_owned());
         lines.extend(items.iter().map(|item| format!("  {item}")));
@@ -104,10 +116,10 @@ pub fn text(keys: &KeyBindings) -> String {
 
 /// The help text's rows wrapped at `columns`, each with whether it is a
 /// heading. A wrapped line's further rows hang under its text.
-pub fn wrapped(columns: usize, keys: &KeyBindings) -> Vec<(bool, String)> {
+pub fn wrapped(columns: usize, keys: &KeyBindings, scripts: &Scripts) -> Vec<(bool, String)> {
     let columns = columns.max(8);
     let mut rows = Vec::new();
-    for line in text(keys).lines() {
+    for line in text(keys, scripts).lines() {
         let heading = !line.starts_with(' ');
         if line.chars().count() <= columns {
             rows.push((heading, line.to_owned()));
@@ -135,11 +147,12 @@ pub fn wrapped(columns: usize, keys: &KeyBindings) -> Vec<(bool, String)> {
 }
 
 /// The help page, scrolled `scroll` lines down, listing the keys with
-/// their active chords.
+/// their active chords and the script shortcuts.
 #[derive(Debug, Clone, Default)]
 pub struct Help {
     scroll: usize,
     keys: KeyBindings,
+    scripts: Scripts,
 }
 
 impl Help {
@@ -149,10 +162,16 @@ impl Help {
         self
     }
 
+    /// The page with the script shortcuts `scripts`.
+    pub fn with_scripts(mut self, scripts: Scripts) -> Self {
+        self.scripts = scripts;
+        self
+    }
+
     /// The rows shown in a page as wide as the window allows.
     fn rows(&self, width: f32, m: &Metrics) -> Vec<(bool, String)> {
         let fit = ((width - 2.0 * m.px(PAD)) / m.advance()).max(1.0) as usize;
-        wrapped(fit.min(MAX_COLUMNS), &self.keys)
+        wrapped(fit.min(MAX_COLUMNS), &self.keys, &self.scripts)
     }
 
     /// The page's box in a `width`×`height` window: centred, as large as
@@ -234,9 +253,10 @@ mod tests {
     fn the_page_fits_its_text_or_the_window_and_scrolls_within_it() {
         let m = crate::view::test_metrics();
         let keys = KeyBindings::default();
+        let scripts = Scripts::default();
         let help = Help::default();
         let big = help.frame(2000.0, 2000.0, &m);
-        let rows = wrapped(MAX_COLUMNS, &keys).len() as f32;
+        let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
         let small = help.frame(300.0, 200.0, &m);
@@ -254,12 +274,13 @@ mod tests {
     #[test]
     fn the_text_wraps_to_a_narrow_panel_keeping_its_headings() {
         let keys = KeyBindings::default();
-        let rows = wrapped(30, &keys);
+        let scripts = Scripts::default();
+        let rows = wrapped(30, &keys, &scripts);
         assert!(
             rows.iter().all(|(_, r)| r.chars().count() <= 30),
             "{rows:?}"
         );
-        assert!(rows.len() > text(&keys).lines().count());
+        assert!(rows.len() > text(&keys, &scripts).lines().count());
         assert_eq!(rows[0], (true, "Keys anywhere:".to_owned()));
         assert!(rows[1].1.starts_with("  F1"));
         let long = rows
@@ -267,7 +288,7 @@ mod tests {
             .position(|(_, r)| r.starts_with("  Ctrl+Shift+P"))
             .unwrap();
         assert!(rows[long + 1].1.starts_with("    "), "hangs under its text");
-        assert!(wrapped(MAX_COLUMNS, &keys)
+        assert!(wrapped(MAX_COLUMNS, &keys, &scripts)
             .iter()
             .all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
         let words = |text: String| {
@@ -276,19 +297,30 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let all: Vec<_> = rows.into_iter().flat_map(|(_, r)| words(r)).collect();
-        assert_eq!(all, words(text(&keys)), "no word lost");
-        assert_eq!(wrapped(400, &keys).len(), text(&keys).lines().count());
+        assert_eq!(all, words(text(&keys, &scripts)), "no word lost");
+        assert_eq!(
+            wrapped(400, &keys, &scripts).len(),
+            text(&keys, &scripts).lines().count()
+        );
     }
 
     #[test]
-    fn the_page_lists_every_command_key_and_the_menu_keys() {
+    fn the_page_lists_every_command_key_the_menu_keys_and_the_scripts() {
         let keys = KeyBindings::default();
-        let page = text(&keys);
+        let mut scripts = Scripts::default();
+        scripts.set("backup", "Ctrl+Alt+B", "./b.sh").unwrap();
+        let page = text(&keys, &scripts);
         for command in COMMAND_KEYS {
             assert!(page.contains(&format!("{}: {}", command.key, command.does)));
         }
         assert!(page.contains(MENU_KEYS));
         assert!(page.contains("keys.*"), "mentions remapping");
+        assert!(
+            page.contains("  Ctrl+Alt+B: run ./b.sh with sh"),
+            "the script shortcut: {page}"
+        );
+        assert!(page.contains("after the command keys"), "the precedence");
+        assert!(page.contains("your own permissions"), "the security note");
         for (_, key) in crate::keymap::EDIT_KEYS.iter().take(3) {
             let letter = key.trim_start_matches("Ctrl+");
             assert!(page.contains(letter), "{key}");
@@ -296,8 +328,9 @@ mod tests {
         // An override is what the page shows.
         let mut keys = KeyBindings::default();
         assert!(keys.set("help", "ctrl+h"));
-        let page = text(&keys);
+        let page = text(&keys, &Scripts::default());
         assert!(page.contains("  Ctrl+H: this help."), "{page}");
         assert!(!page.contains("  F1: this help."), "{page}");
+        assert!(!page.contains("run "), "no scripts, no line");
     }
 }

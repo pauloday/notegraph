@@ -158,6 +158,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notegraph_core::settings::Scripts;
     use notegraph_core::Document;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -186,6 +187,31 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.document.pages()[0].title(), "Saved title");
         assert!(!path.with_extension("canvas.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn script_shortcut_settings_are_saved_into_the_canvas_file() {
+        let dir = temp_dir("scripts");
+        let path = dir.join("notes.canvas");
+        let mut document = Document::new();
+        let id = document.pages()[0].id().clone();
+        document.page_mut(&id).unwrap().insert("Saved title");
+        let mut canvas = Canvas::new(document);
+        canvas
+            .settings
+            .insert("script.backup".into(), "Ctrl+B | ./b.sh".into());
+        save(&path, &canvas).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("\"script.backup\": \"Ctrl+B | ./b.sh\""),
+            "the entry is in the file: {text}"
+        );
+        let loaded = load(&path).unwrap();
+        let scripts = Scripts::from_values(&loaded.settings);
+        assert_eq!(scripts.get_chord("Ctrl+B").unwrap().command, "./b.sh");
+        assert_eq!(scripts.get_chord("Ctrl+B").unwrap().name, "backup");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

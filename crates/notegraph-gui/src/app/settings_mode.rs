@@ -4,8 +4,9 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{
-    default_settings_with_keys, key_chord, kind_of, store_with_keys, view_text_with_keys, Kind,
-    Scope, Values, Wallpaper, INFO_FONT, INFO_STYLE, SETTINGS_BG,
+    classify, default_settings_with_keys, key_chord, kind_of, script_name, store_with_keys,
+    view_text_with_keys, Kind, Line, Scope, Scripts, Values, Wallpaper, INFO_FONT, INFO_STYLE,
+    SCRIPTS_PREFIX, SETTINGS_BG,
 };
 use notegraph_core::{EditCommand, Settings};
 use winit::event::KeyEvent;
@@ -16,7 +17,9 @@ use super::{App, Mode, PickerKey, Target, PAGE_FRACTION};
 use crate::fonts;
 use crate::keymap::{self, Shortcut};
 use crate::overlay::{Confirm, ConfirmButton, PickItem, Picker};
-use crate::settings_view::{font_default_label, SettingsEditor, SettingsHit, StyleChoice};
+use crate::settings_view::{
+    font_default_label, ScriptCapture, SettingsEditor, SettingsHit, StyleChoice,
+};
 use crate::storage;
 use crate::view::BarPart;
 
@@ -61,7 +64,9 @@ impl App {
                 if self.file.settings != before {
                     self.unsaved_since.get_or_insert(Instant::now());
                 }
-                self.apply_settings(Settings::parse(text, &self.settings));
+                let mut applied = Settings::parse(text, &self.settings);
+                applied.scripts = Scripts::over(&self.file.settings, &self.defaults);
+                self.apply_settings(applied);
             }
             Scope::Defaults => {
                 let before = self.defaults.clone();
@@ -151,7 +156,12 @@ impl App {
         let key = &event.logical_key;
         let escape = *key == Key::Named(NamedKey::Escape);
         let enter = *key == Key::Named(NamedKey::Enter);
-        let keep_open = if let Some(action) = editor.capturing {
+        let keep_open = if editor.script_capture.is_some() {
+            // Adding a script shortcut: capture the chord, then type the
+            // command into the new line.
+            self.script_capture_key(&mut editor, event);
+            true
+        } else if let Some(action) = editor.capturing {
             // Capturing a chord for a keys.<action> line: the next key
             // press sets it, Esc cancels, Backspace restores the default.
             match capture_action(key, self.mods()) {
@@ -201,6 +211,69 @@ impl App {
         };
         if keep_open {
             self.enter_mode(Mode::Settings(editor));
+        }
+    }
+
+    /// A key press while a script shortcut is being added. First the
+    /// chord is captured (like a `keys.<action>` one, Esc cancels); then
+    /// a `script.<name>: <chord> | ` line is in the text for the command
+    /// to be typed into it: Enter checks the script and finishes, Esc
+    /// cancels and takes the line out, anything else edits as usual.
+    fn script_capture_key(&mut self, editor: &mut SettingsEditor, event: &KeyEvent) {
+        let Some(mut capture) = editor.script_capture.take() else {
+            return;
+        };
+        let key = &event.logical_key;
+        if capture.chord.is_none() {
+            match capture_action(key, self.mods()) {
+                Capture::Set(chord) => {
+                    capture.chord = Some(chord.clone());
+                    editor.insert_script_line(&capture.name, &chord);
+                    self.settings_changed(editor.scope, &editor.text());
+                    self.set_status(format!(
+                        "Script {}: type the script's path, Enter when done (Esc cancels)",
+                        capture.name
+                    ));
+                    editor.script_capture = Some(capture);
+                }
+                Capture::Cancel | Capture::Clear => {
+                    self.set_status("Script shortcut cancelled");
+                }
+                Capture::Ignore => editor.script_capture = Some(capture),
+            }
+            return;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                editor.remove_script_line(&capture.name);
+                self.settings_changed(editor.scope, &editor.text());
+                self.set_status("Script shortcut cancelled");
+            }
+            Key::Named(NamedKey::Enter) => {
+                let name = format!("{SCRIPTS_PREFIX}{}", capture.name);
+                let value = editor.value(&name);
+                let command = value.split_once('|').map_or("", |(_, c)| c.trim());
+                match check_script_path(command) {
+                    Ok(()) => {
+                        self.settings_changed(editor.scope, &editor.text());
+                        self.set_status(format!(
+                            "Script shortcut {} added: {} runs {}",
+                            capture.name,
+                            capture.chord.as_deref().unwrap_or(""),
+                            command
+                        ));
+                    }
+                    Err(why) => {
+                        editor.remove_script_line(&capture.name);
+                        self.settings_changed(editor.scope, &editor.text());
+                        self.set_status(format!("Script shortcut not added: {why}"));
+                    }
+                }
+            }
+            _ => {
+                editor.script_capture = Some(capture);
+                self.settings_edit(editor, event);
+            }
         }
     }
 
@@ -299,6 +372,14 @@ impl App {
                 }
                 SettingsHit::StyleLink => editor.open_style_dialog(),
                 SettingsHit::KeyLink(action) => editor.capturing = Some(action),
+                SettingsHit::AddScript => {
+                    let name = next_script_name(&editor);
+                    editor.script_capture = Some(ScriptCapture {
+                        name: name.clone(),
+                        chord: None,
+                    });
+                    self.set_status(format!("Press the chord for script {name} (Esc cancels)"));
+                }
                 SettingsHit::Toggle(name) => match kind_of(name) {
                     // A choice opens the list of its values.
                     Some(Kind::Choice(choices)) => {
@@ -485,6 +566,47 @@ fn capture_action(key: &Key, mods: keymap::Mods) -> Capture {
     }
 }
 
+/// The first free `script` name in the editor's text: `script`, then
+/// `script-2`, `script-3`, ...
+fn next_script_name(editor: &SettingsEditor) -> String {
+    let text = editor.text();
+    let taken: Vec<&str> = classify(text.lines())
+        .iter()
+        .flat_map(Line::settings)
+        .filter_map(|s| script_name(s.name))
+        .collect();
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                "script".to_owned()
+            } else {
+                format!("script-{n}")
+            }
+        })
+        .find(|name| !taken.contains(&name.as_str()))
+        .expect("a name is always free")
+}
+
+/// Why `path` cannot be run as a script: it must be an existing file
+/// with an execute bit.
+fn check_script_path(path: &str) -> Result<(), String> {
+    if path.is_empty() {
+        return Err("no script given".to_owned());
+    }
+    let meta = std::fs::metadata(path).map_err(|err| format!("{path}: {err}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a file"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err(format!("{path}: not executable"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,6 +649,52 @@ mod tests {
             capture_action(&Key::Named(NamedKey::Shift), none),
             Capture::Ignore
         );
+    }
+
+    #[test]
+    fn script_names_are_the_first_free_slug() {
+        let mut editor = SettingsEditor::new("font_size: 16\n", Scope::File);
+        assert_eq!(next_script_name(&editor), "script");
+        editor = SettingsEditor::new(
+            "script.x: F5 | ls\nscript.script: Ctrl+B | b.sh\n",
+            Scope::File,
+        );
+        assert_eq!(next_script_name(&editor), "script-2");
+        editor = SettingsEditor::new(
+            "script.script: F5 | ls\nscript.script-2: F6 | ls\nscript.script-3: F7 | ls\n",
+            Scope::File,
+        );
+        assert_eq!(next_script_name(&editor), "script-4");
+    }
+
+    #[test]
+    fn script_paths_must_be_existing_executable_files() {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("plain.sh");
+        let exec = dir.join("exec.sh");
+        std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+        std::fs::write(&exec, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(check_script_path(""), Err("no script given".to_owned()));
+        assert!(check_script_path(&dir.join("missing.sh").display().to_string()).is_err());
+        assert!(
+            check_script_path(&dir.display().to_string()).is_err(),
+            "a folder"
+        );
+        assert_eq!(
+            check_script_path(&plain.display().to_string()).unwrap_err(),
+            format!("{}: not executable", plain.display()),
+            "no execute bit"
+        );
+        assert_eq!(check_script_path(&exec.display().to_string()), Ok(()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

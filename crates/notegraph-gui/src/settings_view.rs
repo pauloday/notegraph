@@ -5,10 +5,12 @@
 //! font picker, the link style a link that opens a dialog of options, and a
 //! `keys.<action>` value a link that starts capturing a chord: the next key
 //! press sets it, Esc cancels, Backspace restores the default. The header
-//! has links to reset everything to the defaults, to close without saving
-//! and to close.
+//! has links to add a script shortcut, to reset everything to the
+//! defaults, to close without saving and to close.
 
-use notegraph_core::settings::{Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE};
+use notegraph_core::settings::{
+    Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE, SCRIPTS_PREFIX,
+};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
@@ -41,6 +43,8 @@ pub enum SettingsHit {
     /// A `keys.<action>` value, which a click starts capturing a new
     /// chord for.
     KeyLink(&'static str),
+    /// Adds a script shortcut: a two-step capture, chord then command.
+    AddScript,
     Reset,
     /// Switches between the notes file's settings and the user's
     /// defaults.
@@ -86,8 +90,20 @@ pub struct SettingsEditor {
     /// The `keys.<action>` whose chord is being captured: the next key
     /// press sets it, Esc cancels, Backspace restores the default.
     pub capturing: Option<&'static str>,
+    /// A script shortcut being added (`+ Script shortcut`): first the
+    /// chord is captured, then the command is typed into the new
+    /// `script.<name>` line.
+    pub script_capture: Option<ScriptCapture>,
     pub hover: SettingsHit,
     drawn: Drawn,
+}
+
+/// A script shortcut being added: the `script.<name>` line's name, and
+/// the chord once captured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptCapture {
+    pub name: String,
+    pub chord: Option<String>,
 }
 
 impl SettingsEditor {
@@ -102,6 +118,7 @@ impl SettingsEditor {
             confirm: None,
             style_dialog: None,
             capturing: None,
+            script_capture: None,
             hover: SettingsHit::Nothing,
             drawn: Drawn::default(),
         }
@@ -151,6 +168,38 @@ impl SettingsEditor {
     pub fn reset(&mut self, text: &str) {
         self.text = SettingsText::new(text);
         self.follow_cursor = true;
+    }
+
+    /// Appends a `script.<name>: <chord> | ` line and puts the cursor
+    /// after the `| `, ready for the command to be typed.
+    pub fn insert_script_line(&mut self, name: &str, chord: &str) {
+        let mut text = self.text.text();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let line = format!("{SCRIPTS_PREFIX}{name}: {chord} | ");
+        text.push_str(&line);
+        self.text = SettingsText::new(&text);
+        let line = self.text.buffer().line_count() - 1;
+        let col = self.text.buffer().line_len(line);
+        self.text.move_to(Cursor { line, col }, false);
+        self.follow_cursor = true;
+    }
+
+    /// Removes the pending `script.<name>` line `insert_script_line`
+    /// added, if it is still the last line.
+    pub fn remove_script_line(&mut self, name: &str) {
+        let line = format!("{SCRIPTS_PREFIX}{name}: ");
+        let text = self.text.text();
+        if !text.ends_with('\n') && text.contains(&line) {
+            let at = text.rfind(&line).unwrap_or(0);
+            let mut kept = text[..at].to_owned();
+            if !kept.ends_with('\n') && !kept.is_empty() {
+                kept.push('\n');
+            }
+            self.text = SettingsText::new(&kept);
+            self.follow_cursor = true;
+        }
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -415,10 +464,17 @@ impl SettingsEditor {
             self.drawn.links.push((hit, rect));
         }
         canvas.reset_clip();
+        // While a script's chord is being captured there is nothing to
+        // edit yet; once the line is in, the command is typed into it.
+        let capturing_chord = self
+            .script_capture
+            .as_ref()
+            .is_some_and(|cap| cap.chord.is_none());
         let editing = self.picker.is_none()
             && self.confirm.is_none()
             && self.style_dialog.is_none()
-            && self.capturing.is_none();
+            && self.capturing.is_none()
+            && !capturing_chord;
         if cursor_visible && editing {
             area.draw_cursor(canvas, m, self.text.buffer(), theme.text.0);
         }
@@ -462,6 +518,7 @@ impl SettingsEditor {
                 scope_link(self.scope),
                 theme.info.0,
             ),
+            (SettingsHit::AddScript, "+ Script shortcut", theme.info.0),
         ];
         let mut right = width - pad;
         for (hit, label, color) in links {
@@ -890,6 +947,42 @@ mod tests {
         assert_eq!(editor.value("keys.help"), "Ctrl+H");
         editor.capturing = None;
         assert_eq!(editor.capturing, None);
+    }
+
+    #[test]
+    fn a_script_line_is_added_with_the_cursor_ready_and_removed_again() {
+        let text = default_settings(Scope::File);
+        let mut editor = SettingsEditor::new(&text, Scope::File);
+        editor.script_capture = Some(ScriptCapture {
+            name: "script".into(),
+            chord: None,
+        });
+        // The chord captured: the line appears, cursor after the `| `.
+        editor.script_capture.as_mut().unwrap().chord = Some("Ctrl+B".into());
+        editor.insert_script_line("script", "Ctrl+B");
+        let last = editor.text().lines().last().unwrap().to_owned();
+        assert_eq!(last, "script.script: Ctrl+B | ", "{last}");
+        assert_eq!(
+            editor.value("script.script"),
+            "Ctrl+B |",
+            "the pending value reads as the setting's"
+        );
+        let cursor = editor.cursor();
+        assert_eq!(cursor.line, editor.text().lines().count() - 1);
+        assert_eq!(cursor.col, last.chars().count(), "after the | ");
+        // Typing the command lands in the value.
+        editor.insert("./b.sh");
+        assert_eq!(editor.value("script.script"), "Ctrl+B | ./b.sh");
+        // Esc takes the line out again.
+        editor.remove_script_line("script");
+        assert!(
+            !editor.text().contains("script.script"),
+            "{}",
+            editor.text()
+        );
+        assert_eq!(editor.value("script.script"), "", "the entry is gone");
+        assert_eq!(editor.text().lines().count(), text.lines().count());
+        editor.script_capture = None;
     }
 
     #[test]

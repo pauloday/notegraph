@@ -483,7 +483,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     what the keys do. An action with an override no longer answers to
     its default chord. When two actions resolve to the same chord, the
     first in `COMMAND_KEYS` order wins (deterministically) and the app
-    says so in the status line.
+    says so in the status line. After all of them, a **script
+    shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
+    its command: `sh -c <command> <canvas-path>` on a background thread,
+    the notes file's path as the script's argument, the result on the
+    status line. Scripts run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -635,6 +639,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the value, Esc cancels, Backspace restores the default (an
     override equal to the default is not stored). Invalid chords are
     ignored. See **Command keys** above.
+  - `script.<name>` (a line per shortcut, after the keys): a script
+    shortcut, `<chord> | <command>`. The header's "+ Script shortcut"
+    link adds one in two steps: press the chord, then type the script's
+    path into the new line (Enter checks it exists and is executable,
+    Esc cancels; clearing a line's value removes the shortcut). The
+    chord is stored in canonical form; invalid chords and empty
+    commands are never stored. A shortcut whose chord a command key
+    also uses never fires: built-in commands resolve first (see
+    **Command keys**). Scripts run with the user's own permissions.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
 - **Markdown live preview** in every note editor (the main panel, the
