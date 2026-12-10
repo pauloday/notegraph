@@ -775,6 +775,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     filled in their color with their name on the upper left edge of the
     block, outside it, and
     only notes outside every group are shown, as in the overview.
+    In the full, overview and group overview modes, linked canvases are
+    laid out seamlessly beside the current file: each canvas keeps its
+    own notes and groups, and vertical borders separate adjacent
+    canvases. The seamless layout is computed by `GraphView::multi_layout`;
+    canvas borders are `3 * border_width` and sit three snap-grid squares
+    from each canvas's content.
+
     Below the *canvas overview zoom*, 10%, the map is the *canvas
     overview*; a file without groups skips the group overview and goes
     there below 15% instead. The surface is the background; this file

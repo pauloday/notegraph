@@ -3047,6 +3047,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canvas_bounds_add_three_grid_square_margins() {
+        let mut doc = Document::new();
+        doc.page_mut(&doc.pages()[0].id().clone())
+            .unwrap()
+            .insert("Root");
+        let width = 400;
+        let slot = 120;
+        let (w, h) = canvas_bounds(&doc, width, slot);
+        let margin_x = 3 * (width + COLUMN_GAP);
+        let margin_y = 3 * (slot + ROW_GAP);
+        assert!(w >= width + 2 * margin_x);
+        assert!(h >= slot + 2 * margin_y);
+    }
+
+    #[test]
     fn the_stage_follows_the_zoom() {
         let view = |zoom| GraphView {
             origin: (0.0, 0.0),

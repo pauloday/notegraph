@@ -68,7 +68,8 @@ file, created if missing), by default
   own wallpaper and framed in the normal border. Each box bounds its
   contents plus three grid squares, shows its file name like a group
   title, and draws every note and group inside as a solid color box.
-  Right-click there and choose +Group, then
+  Zoomed back in, linked canvases sit seamlessly beside the current file,
+  separated by vertical borders. Right-click there and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
   delete it (its notes stay). A group's name sits across its border at
