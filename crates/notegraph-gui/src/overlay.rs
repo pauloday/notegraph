@@ -310,7 +310,13 @@ fn row_bar(items: &[Item]) -> &'static str {
 /// `+Log`, ...), each given an equal share of the menu's width, its label
 /// centred in it.
 fn spread(items: &[Item]) -> bool {
-    items.len() > 1 && items.iter().all(|i| i.label.starts_with('+'))
+    if items.len() > 1 && items.iter().all(|i| i.label.starts_with('+')) {
+        return true;
+    }
+    items.len() == 2
+        && items
+            .iter()
+            .all(|i| matches!(i.action, MenuAction::Map | MenuAction::Index))
 }
 
 /// One row of the menu: commands side by side (most rows hold one), or a
@@ -447,18 +453,21 @@ impl Menu {
             item("Paste", MenuAction::Paste, spec.can_paste),
         ]);
         if spec.can_copy {
-            entries.extend([Entry::Items(vec![
-                command(
-                    "Create new note",
-                    MenuAction::NoteFromSelection { linked: false },
-                    true,
-                ),
-                command(
-                    "Create new linked note",
-                    MenuAction::NoteFromSelection { linked: true },
-                    true,
-                ),
-            ])]);
+            entries.extend([
+                Entry::Items(vec![
+                    command(
+                        "Create new note",
+                        MenuAction::NoteFromSelection { linked: false },
+                        true,
+                    ),
+                    command(
+                        "Create new linked note",
+                        MenuAction::NoteFromSelection { linked: true },
+                        true,
+                    ),
+                ]),
+                Entry::Separator,
+            ]);
         }
         entries.extend([
             item("Open…", MenuAction::Open, true),
@@ -2066,9 +2075,11 @@ mod tests {
             menu.item_at(at_col(col), entry_y(&menu, row, &m), &m)
                 .and_then(|i| menu.action(i))
         };
-        // "Map | Index": Index starts at column 6.
-        assert_eq!(action(0, 1.0), Some(MenuAction::Map));
-        assert_eq!(action(0, 7.0), Some(MenuAction::Index));
+        // "Map | Index" now share the row evenly, each centred in its
+        // half.
+        let share = menu.columns as f32 / 2.0;
+        assert_eq!(action(0, share * 0.5), Some(MenuAction::Map));
+        assert_eq!(action(0, share * 1.5), Some(MenuAction::Index));
         assert!(matches!(menu.entries[1], Entry::Separator));
         // Below, a section of its own: each new note command owns a third
         // of the menu's width, its label centred in it.
