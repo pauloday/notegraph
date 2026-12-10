@@ -24,7 +24,7 @@ impl App {
     /// Opens the settings editor on the notes file's settings, with the
     /// defaults for any it does not set.
     pub(super) fn open_settings(&mut self, now: Instant) {
-        self.mode = Mode::Settings(Box::new(self.settings_editor(Scope::File)));
+        self.enter_mode(Mode::Settings(Box::new(self.settings_editor(Scope::File))));
         self.blink.restart(now);
     }
 
@@ -168,7 +168,7 @@ impl App {
             true
         };
         if keep_open {
-            self.mode = Mode::Settings(editor);
+            self.enter_mode(Mode::Settings(editor));
         }
     }
 
@@ -311,7 +311,7 @@ impl App {
                 SettingsHit::Nothing => {}
             }
         }
-        self.mode = Mode::Settings(editor);
+        self.enter_mode(Mode::Settings(editor));
     }
 
     /// Extends the settings selection to the pointer, within one value.

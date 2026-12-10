@@ -190,7 +190,7 @@ impl App {
         )
         .with_pointer(self.pointer_xy());
         self.map = Some(view);
-        self.mode = Mode::Menu { menu, page, link };
+        self.enter_mode(Mode::Menu { menu, page, link });
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
@@ -240,7 +240,7 @@ impl App {
         let (width, height) = self.window_size();
         let menu =
             Menu::new(&spec, x, y, width, height, &self.metrics).with_pointer(self.pointer_xy());
-        self.mode = Mode::Menu { menu, page, link };
+        self.enter_mode(Mode::Menu { menu, page, link });
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
     }
@@ -272,13 +272,13 @@ impl App {
         now: Instant,
     ) {
         match action {
-            MenuAction::Help => self.mode = Mode::Help(crate::help::Help::default()),
+            MenuAction::Help => self.enter_mode(Mode::Help(crate::help::Help::default())),
             // Expanded by the menu itself.
             MenuAction::Submenu(_) => {}
             MenuAction::Palette => {
                 // From the map, the palette is for it.
                 if let Some(view) = self.map.take() {
-                    self.mode = Mode::Graph(view);
+                    self.enter_mode(Mode::Graph(view));
                 }
                 self.open_keyboard_menu(true);
             }
@@ -343,7 +343,7 @@ impl App {
                 self.open_picker(picker, Purpose::Centre, now);
             }
             MenuAction::Map => {
-                self.mode = Mode::Graph(GraphView::new(&self.scene()));
+                self.enter_mode(Mode::Graph(GraphView::new(&self.scene())));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
@@ -360,7 +360,7 @@ impl App {
                 if let Some(mut view) = map {
                     // In the canvas view: centred and selected.
                     view.centre_on(&self.scene(), &page);
-                    self.mode = Mode::Graph(view);
+                    self.enter_mode(Mode::Graph(view));
                     self.map_note = Some(page);
                     self.map_typing = true;
                     self.blink.restart(now);
@@ -380,7 +380,7 @@ impl App {
                         // In the main panel, leaving the map if open.
                         self.map = None;
                         self.map_note = None;
-                        self.mode = Mode::Normal;
+                        self.enter_mode(Mode::Normal);
                         self.open_page(&id, now);
                         self.focus = Focus::Pane(Pane::Primary);
                     }
@@ -489,10 +489,10 @@ impl App {
 
     /// Shows `picker` over the window, for `purpose`, its cursor visible.
     pub(super) fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
-        self.mode = Mode::PickNote {
+        self.enter_mode(Mode::PickNote {
             picker: Box::new(picker),
             purpose,
-        };
+        });
         self.blink.restart(now);
     }
 
@@ -697,7 +697,7 @@ impl App {
                 format!("Its label \u{201c}{label}\u{201d} goes too."),
             ];
             let dialog = Confirm::new(lines, "Remove");
-            self.mode = Mode::ConfirmUnlink { dialog, link };
+            self.enter_mode(Mode::ConfirmUnlink { dialog, link });
             self.request_redraw();
         }
     }

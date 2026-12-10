@@ -1,7 +1,10 @@
 //! The winit application: window, input routing, menus, autosave.
 //!
-//! Links, labels and the menu are in [`links`]; the settings editor's
-//! handling is in [`settings_mode`].
+//! The window's shown mode — the panels, the map, the settings, or an
+//! overlay on them — changes in one place, [`App::enter_mode`], and each
+//! mode's keys are one arm of `handle_key`, so a new view plugs in one
+//! transition and one key arm. Links, labels and the menu are in
+//! [`links`]; the settings editor's handling is in [`settings_mode`].
 
 mod canvases;
 use canvases::full_path;
@@ -176,6 +179,22 @@ enum PickerKey {
     Close,
     /// Enter chose this.
     Chosen(Choice),
+}
+
+impl Mode {
+    /// Whether this mode is an overlay on what is under it: a menu, a
+    /// picker, a dialog or the help page. A new overlay adds itself here.
+    fn is_overlay(&self) -> bool {
+        matches!(
+            self,
+            Mode::Menu { .. }
+                | Mode::PickNote { .. }
+                | Mode::Help(_)
+                | Mode::ConfirmDelete { .. }
+                | Mode::ConfirmUnlink { .. }
+                | Mode::ConfirmFileChanged { .. }
+        )
+    }
 }
 
 /// What a left-button drag acts on.
@@ -355,6 +374,21 @@ fn on_checkbox(text: &str, cursor: Cursor) -> bool {
 }
 
 impl App {
+    /// The one place the shown mode changes: every transition goes through
+    /// here instead of scattered assignments. Entering an overlay over the
+    /// canvas view keeps the canvas aside in `map`, so closing the overlay
+    /// goes back to it. A new mode plugs in one arm of [`Mode::is_overlay`]
+    /// (if it is one) here and one arm in `handle_key` for its keys.
+    fn enter_mode(&mut self, mode: Mode) {
+        if mode.is_overlay() && matches!(self.mode, Mode::Graph(_)) {
+            let Mode::Graph(view) = &self.mode else {
+                unreachable!("checked above")
+            };
+            self.map = Some(view.clone());
+        }
+        self.mode = mode;
+    }
+
     pub fn new(
         proxy: EventLoopProxy<UserEvent>,
         path: PathBuf,
@@ -768,7 +802,7 @@ impl App {
         }
         let mut view = view.clone();
         view.follow_cursor_in(&self.scene(), self.map_canvas.as_ref(), note);
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
     }
 
     /// Puts what the app shows in the notes file, to save with it; what
@@ -819,7 +853,7 @@ impl App {
             "Reload",
             Some("Keep mine"),
         );
-        self.mode = Mode::ConfirmFileChanged { dialog };
+        self.enter_mode(Mode::ConfirmFileChanged { dialog });
         self.set_status("The notes file changed on disk");
         self.request_redraw();
         true
@@ -965,7 +999,7 @@ impl App {
         };
         let lines = vec![question, "Its links are removed too.".to_owned()];
         let dialog = Confirm::new(lines, "Delete");
-        self.mode = Mode::ConfirmDelete { dialog, page };
+        self.enter_mode(Mode::ConfirmDelete { dialog, page });
     }
 
     /// Deletes `page`; the next most recently opened page takes its place.
@@ -1112,7 +1146,7 @@ impl App {
         if let Mode::Graph(view) = &self.mode {
             let mut view = view.clone();
             view.pan(&self.scene(), x - x0, y - y0);
-            self.mode = Mode::Graph(view);
+            self.enter_mode(Mode::Graph(view));
             self.drag = Some(Target::Pan(x, y));
         }
     }
@@ -1180,7 +1214,7 @@ impl App {
             Some(shift) => {
                 // The grid starts at 0 again: pan so nothing jumps.
                 view.follow_shift(&self.scene(), shift);
-                self.mode = Mode::Graph(view);
+                self.enter_mode(Mode::Graph(view));
                 self.changed(now);
             }
             None => self.request_redraw(),
@@ -1269,7 +1303,7 @@ impl App {
         };
         let mut view = view.clone();
         view.scroll_note(&scene, &note, dy);
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
         self.request_redraw();
         true
     }
@@ -1288,7 +1322,7 @@ impl App {
         let mut view = view.clone();
         let (_, shift) = grid::add_group(&mut self.file.document, a, b);
         view.follow_shift(&self.scene(), shift);
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
         self.changed(now);
     }
 
@@ -1301,7 +1335,7 @@ impl App {
         };
         let mut view = view.clone();
         view.drag_note_thumb(&self.scene(), note, y - grab);
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
         self.request_redraw();
     }
 
@@ -1426,7 +1460,7 @@ impl App {
         }
         let mut view = GraphView::new(&self.scene());
         view.align(&self.scene(), &page, line, (x, y));
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
         self.map_note = Some(page);
         self.map_typing = true;
         self.drag = Some(Target::Pan(x, y));
@@ -1557,13 +1591,13 @@ impl App {
         self.load_others();
         self.watch = storage::Watch::new(&self.path);
         self.screen = Screen::default();
-        self.mode = Mode::Normal;
+        self.enter_mode(Mode::Normal);
         self.collapse();
         self.map = None;
         self.map_note = None;
         self.label = None;
         if in_map {
-            self.mode = Mode::Graph(GraphView::new(&self.scene()));
+            self.enter_mode(Mode::Graph(GraphView::new(&self.scene())));
         }
         self.unsaved_since = None;
         self.pending_session = Some(self.file.session.clone());
@@ -1649,7 +1683,7 @@ impl App {
             self.leave_label();
             self.map = None;
             self.map_note = None;
-            self.mode = Mode::Normal;
+            self.enter_mode(Mode::Normal);
             self.open_page(&id, now);
             if let (MapHit::Note(hit_id, cursor), Some(page)) =
                 (&hit, self.file.document.page_mut(&id))
@@ -1765,7 +1799,7 @@ impl App {
     fn back_to_map(&mut self) {
         if matches!(self.mode, Mode::Normal) {
             if let Some(view) = self.map.take() {
-                self.mode = Mode::Graph(view);
+                self.enter_mode(Mode::Graph(view));
             }
         }
     }
@@ -1868,7 +1902,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|note| view.scroll_note_under(&scene, canvas, note, (x, y), dy));
             if scrolled {
-                self.mode = Mode::Graph(view);
+                self.enter_mode(Mode::Graph(view));
                 self.request_redraw();
                 return;
             }
@@ -1881,7 +1915,7 @@ impl App {
                 // text, no longer all shown, is not typed into.
                 self.leave_label();
             }
-            self.mode = Mode::Graph(view);
+            self.enter_mode(Mode::Graph(view));
             self.request_redraw();
             return;
         }
@@ -1942,19 +1976,19 @@ impl App {
                 // A click on a heading keeps the menu open, as does one
                 // expanding a submenu; any click outside closes it
                 // without doing anything else.
-                Click::Stay => self.mode = Mode::Menu { menu, page, link },
+                Click::Stay => self.enter_mode(Mode::Menu { menu, page, link }),
                 Click::Close => {}
             },
             Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
                 Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 // The dialog is modal: other clicks do nothing.
-                None => self.mode = Mode::ConfirmDelete { dialog, page },
+                None => self.enter_mode(Mode::ConfirmDelete { dialog, page }),
             },
             Mode::ConfirmUnlink { dialog, link } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.unlink(link, now),
                 Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
-                None => self.mode = Mode::ConfirmUnlink { dialog, link },
+                None => self.enter_mode(Mode::ConfirmUnlink { dialog, link }),
             },
             Mode::ConfirmFileChanged { dialog } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.reload_file(),
@@ -1966,7 +2000,7 @@ impl App {
                 }
                 Some(ConfirmButton::Cancel) => {}
                 // The dialog is modal: other clicks do nothing.
-                None => self.mode = Mode::ConfirmFileChanged { dialog },
+                None => self.enter_mode(Mode::ConfirmFileChanged { dialog }),
             },
             Mode::PickNote { picker, purpose } => {
                 let m = &self.metrics;
@@ -1977,7 +2011,7 @@ impl App {
                         }
                     }
                     None if picker.contains(x, y, width, height, m) => {
-                        self.mode = Mode::PickNote { picker, purpose };
+                        self.enter_mode(Mode::PickNote { picker, purpose });
                     }
                     // A click outside cancels the picker.
                     None => {}
@@ -1987,7 +2021,7 @@ impl App {
             // Any click closes the help.
             Mode::Help(_) => {}
             Mode::Graph(view) => {
-                self.mode = Mode::Graph(view.clone());
+                self.enter_mode(Mode::Graph(view.clone()));
                 self.map_click(&view, x, y, now);
             }
         }
@@ -2014,7 +2048,7 @@ impl App {
                 self.group_label = None;
                 self.grouping = None;
                 self.leave_label();
-                self.mode = Mode::Normal;
+                self.enter_mode(Mode::Normal);
                 self.after_input(now);
             }
             action => {
@@ -2096,7 +2130,7 @@ impl App {
                 }
             }
         }
-        self.mode = Mode::Menu { menu, page, link };
+        self.enter_mode(Mode::Menu { menu, page, link });
     }
 
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
@@ -2126,21 +2160,21 @@ impl App {
                 if enter {
                     self.delete_page(&page, now);
                 } else if !escape {
-                    self.mode = Mode::ConfirmDelete { dialog, page };
+                    self.enter_mode(Mode::ConfirmDelete { dialog, page });
                 }
             }
             Mode::ConfirmUnlink { dialog, link } => {
                 if enter {
                     self.unlink(link, now);
                 } else if !escape {
-                    self.mode = Mode::ConfirmUnlink { dialog, link };
+                    self.enter_mode(Mode::ConfirmUnlink { dialog, link });
                 }
             }
             Mode::ConfirmFileChanged { dialog } => {
                 if enter {
                     self.reload_file();
                 } else if !escape {
-                    self.mode = Mode::ConfirmFileChanged { dialog };
+                    self.enter_mode(Mode::ConfirmFileChanged { dialog });
                 }
             }
             Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
@@ -2148,7 +2182,7 @@ impl App {
                 mut picker,
                 purpose,
             } => match self.picker_key(&mut picker, event) {
-                PickerKey::Stay => self.mode = Mode::PickNote { picker, purpose },
+                PickerKey::Stay => self.enter_mode(Mode::PickNote { picker, purpose }),
                 PickerKey::Close => {}
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
@@ -2165,13 +2199,13 @@ impl App {
                 };
                 if rows != 0 {
                     help.scroll(rows, size, &self.metrics);
-                    self.mode = Mode::Help(help);
+                    self.enter_mode(Mode::Help(help));
                 }
             }
             Mode::Graph(view) => {
                 // Esc stops drawing a group or typing first, then leaves
                 // the canvas.
-                self.mode = Mode::Graph(view.clone());
+                self.enter_mode(Mode::Graph(view.clone()));
                 if self.command_key(event, now) {
                 } else if self.group_label.is_some() {
                     self.group_label_key(event, now);
@@ -2519,7 +2553,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::Resized(_) => {
                 if matches!(self.mode, Mode::Menu { .. }) {
-                    self.mode = Mode::Normal;
+                    self.enter_mode(Mode::Normal);
                 }
                 self.request_redraw();
             }
@@ -2589,7 +2623,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Menu { .. }) => {
                     // A right-click with a menu open only closes it.
-                    self.mode = Mode::Normal;
+                    self.enter_mode(Mode::Normal);
                     self.menu_group = None;
                     self.update_hover();
                 }

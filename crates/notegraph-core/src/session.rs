@@ -5,6 +5,12 @@
 //! Only what differs from a fresh start is written, so the object stays
 //! small: `{"view": "map", "map": {...}}` and the like. Anything missing
 //! or malformed reads as the fresh start's.
+//!
+//! A new view (focus mode, a checklist, ...) plugs in one place:
+//! a `View` variant with its name in `View::name` and `View::from_name`,
+//! and its own state as a `Session` field read in [`Session::from_value`]
+//! and written in [`Session::to_value`], each lenient so older files
+//! without it still open.
 
 use serde_json::{json, Map, Value};
 
@@ -22,6 +28,32 @@ pub enum View {
     Map,
     /// The settings view, on the file's settings or the user's defaults.
     Settings(Scope),
+}
+
+impl View {
+    /// The view's name in `notegraph.state`, or `None` for the editor,
+    /// the fresh start, which is written as no `view` at all. A new view
+    /// adds its name here.
+    fn name(&self) -> Option<&'static str> {
+        match self {
+            View::Editor => None,
+            View::Map => Some("map"),
+            View::Settings(Scope::File) => Some("settings"),
+            View::Settings(Scope::Defaults) => Some("default_settings"),
+        }
+    }
+
+    /// The view a saved name reads as. A name this build does not know —
+    /// from a newer file, or a view removed — reads as the editor, so an
+    /// old session still opens. A new view adds its name here.
+    fn from_name(name: &str) -> Self {
+        match name {
+            "map" => View::Map,
+            "settings" => View::Settings(Scope::File),
+            "default_settings" => View::Settings(Scope::Defaults),
+            _ => View::Editor,
+        }
+    }
 }
 
 /// The right panel's expanded section: a link from paragraph `main_line`
@@ -81,12 +113,9 @@ impl Session {
     /// understood takes the fresh start's value.
     pub fn from_value(value: &Value) -> Self {
         let get = |key: &str| value.get(key);
-        let view = match get("view").and_then(Value::as_str) {
-            Some("map") => View::Map,
-            Some("settings") => View::Settings(Scope::File),
-            Some("default_settings") => View::Settings(Scope::Defaults),
-            _ => View::Editor,
-        };
+        let view = get("view")
+            .and_then(Value::as_str)
+            .map_or(View::Editor, View::from_name);
         let expanded = get("expanded").and_then(|e| {
             Some(Expanded {
                 page: NodeId::from(e.get("page")?.as_str()?),
@@ -141,13 +170,7 @@ impl Session {
     /// The session as a JSON object, leaving out what a fresh start has.
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
-        let view = match self.view {
-            View::Editor => None,
-            View::Map => Some("map"),
-            View::Settings(Scope::File) => Some("settings"),
-            View::Settings(Scope::Defaults) => Some("default_settings"),
-        };
-        if let Some(view) = view {
+        if let Some(view) = self.view.name() {
             out.insert("view".into(), view.into());
         }
         if let Some(cursor) = self.cursor.filter(|c| *c != Cursor::default()) {
@@ -247,6 +270,50 @@ mod tests {
             let session = Session { view, ..full() };
             assert_eq!(Session::from_value(&session.to_value()), session);
         }
+    }
+
+    #[test]
+    fn every_view_round_trips_through_its_saved_name() {
+        for (view, name) in [
+            (View::Map, "map"),
+            (View::Settings(Scope::File), "settings"),
+            (View::Settings(Scope::Defaults), "default_settings"),
+        ] {
+            let session = Session {
+                view,
+                ..Session::default()
+            };
+            let value = session.to_value();
+            assert_eq!(value["view"], json!(name));
+            assert_eq!(Session::from_value(&value), session);
+        }
+        // The editor is the fresh start: no `view` written at all.
+        let value = Session::default().to_value();
+        assert!(value.get("view").is_none());
+        assert_eq!(Session::from_value(&value), Session::default());
+    }
+
+    #[test]
+    fn an_unknown_view_name_reads_as_the_editor_and_is_not_written_back() {
+        // A view from a newer (or removed) build: the session still opens.
+        for odd in [
+            json!({"view": "focus", "focus": {"note": "a"}}),
+            json!({"view": "checklist", "checklist": [1, 2]}),
+        ] {
+            let session = Session::from_value(&odd);
+            assert_eq!(session.view, View::Editor, "{odd}");
+        }
+        // A known view without its state (or with a malformed one) reads
+        // with the fresh start's state.
+        for odd in [json!({"view": "map"}), json!({"view": "map", "map": null})] {
+            let session = Session::from_value(&odd);
+            assert_eq!(session.view, View::Map, "{odd}");
+            assert_eq!(session.map, None);
+        }
+        assert_eq!(
+            Session::from_value(&json!({"view": "map"})).to_value(),
+            json!({"view": "map"})
+        );
     }
 
     #[test]

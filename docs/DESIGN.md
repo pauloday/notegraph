@@ -138,7 +138,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     what differs from a fresh start is written, e.g.
     `{"view": "map", "map": {"x": 500, "y": 120, "zoom": 0.8, "note": "a"}}`:
     `view` (`map`, `settings` or `default_settings`; absent for the
-    editor), the main note's `cursor` (`[line, col]`), the `expanded`
+    editor; a name a build does not know reads as the editor, so files
+    from newer or older builds still open — a new view adds its name in
+    one place, `session::View`), the main note's `cursor` (`[line, col]`),
+    the `expanded`
     section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
     scrolled note's `scroll`), the settings view's `settings_cursor`,
@@ -456,6 +459,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   in the menu get one each; color and size rows stay whole), centred at
   the top of the window as wide as a picker, below a line to type into.
   It finds commands as menus do.
+- **Views.** The window shows one mode at a time: the panels, the map,
+  the settings view, or an overlay on them (a menu, picker, dialog or
+  the help page). The mode changes in one place — `App::enter_mode` in
+  `app.rs`, where an overlay opened over the map keeps the map aside to
+  close back to — and each mode's keys are one arm of the input routing
+  there, so a new view plugs in one transition and one key arm. What was
+  shown is kept in `notegraph.state` (above).
 - **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),

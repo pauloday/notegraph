@@ -100,11 +100,11 @@ impl App {
                 if let Some(cursor) = session.settings_cursor {
                     editor.place_cursor(cursor);
                 }
-                self.mode = Mode::Settings(Box::new(editor));
+                self.enter_mode(Mode::Settings(Box::new(editor)));
                 // Closing the settings goes back to the map, if it was open.
                 self.map = map;
             }
-            (_, Some(view)) => self.mode = Mode::Graph(view),
+            (_, Some(view)) => self.enter_mode(Mode::Graph(view)),
             (_, None) => {}
         }
     }

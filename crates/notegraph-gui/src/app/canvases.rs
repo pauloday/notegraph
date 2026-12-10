@@ -107,7 +107,7 @@ impl App {
         } else if let Some(view) = self.map.clone() {
             let mut view = view;
             view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
-            self.mode = Mode::Graph(view);
+            self.enter_mode(Mode::Graph(view));
         }
         self.request_redraw();
     }
@@ -206,7 +206,7 @@ impl App {
             self.record_undo(MapUndo::Places(vec![(path, before)]));
             if from.as_str().is_empty() {
                 view.follow_shift(&self.scene(), shift);
-                self.mode = Mode::Graph(view);
+                self.enter_mode(Mode::Graph(view));
                 return self.changed(now);
             }
             self.save_linked(&[from]);
@@ -226,7 +226,7 @@ impl App {
         } else if to.as_str().is_empty() {
             view.follow_shift(&scene, moved.dst_shift);
         }
-        self.mode = Mode::Graph(view);
+        self.enter_mode(Mode::Graph(view));
         let name = match to.as_str() {
             "" => self.file_name.clone(),
             _ => self
