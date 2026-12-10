@@ -70,6 +70,8 @@ A **group** is a labelled box round a rectangle of grid cells, for a set of note
 
 Groups go **before** the notes in `nodes`. To add the first group to a file without a grid, add `"grid": {"width": 640, "height": 400}` to the `notegraph` object and give **every** note a cell, keeping the left-to-right shape the links already have (a note, then what it links to in the next column). The app recomputes `W` and `H` on its next save; the cells stay.
 
+A group's members are exactly the notes in its cells: a note whose cell is inside the box is in the group, one outside is not, and a note moved out of the box leaves the group (the app reads membership from the cells, never from a list on the group). If two groups' boxes overlap, a note in both belongs to each, and the one added later is the topmost.
+
 ### Log notes and file notes: use sparingly
 
 Two other note types show text that lives **in a file outside the notes file**, which the app reads and writes while it runs. They are for:
