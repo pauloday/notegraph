@@ -67,7 +67,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
   format and node layout), `grid` (the hand-arranged grid of cells and
-  groups), `session` (the view state kept in the file), `settings` (user
+  groups; the one pure layout engine — `arrange`, `cells`,
+  `table_layout`/`group_rects`, `cell_at`, `notes_in_group`, `bounds` —
+  that the map, a board view, a CLI and note-under-cursor all call, so
+  they cannot disagree), `session` (the view state kept in the file), `settings` (user
   settings and their text view), `log` (log and file notes), `vim`
   (modal keys to editing actions, and the search patterns), `map_keys`
   (vim keys on the map), `fuzzy` (pick-list matching), `viewport`
