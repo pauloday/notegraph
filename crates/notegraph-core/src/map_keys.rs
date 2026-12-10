@@ -97,6 +97,8 @@ pub enum MapAction {
     Delete,
     /// Open the command palette.
     Palette,
+    /// Undo the last move on the map at this zoom.
+    Undo,
     /// Esc: drop the selection, or leave the map.
     Escape,
     /// Not a map key: handle it as without these keys.
@@ -191,6 +193,7 @@ impl MapKeys {
                 vec![A::StartMove]
             }
             Key::Char(':') => vec![A::Palette],
+            Key::Char('u') => vec![A::Undo],
             Key::Char(c @ ('g' | 'z' | 'd')) => {
                 self.pending = Some(c);
                 Vec::new()
@@ -324,6 +327,12 @@ mod tests {
 
     fn run(text: &str) -> Vec<MapAction> {
         typed(&mut MapKeys::default(), text)
+    }
+
+    #[test]
+    fn u_undoes_the_last_move() {
+        let mut keys = MapKeys::default();
+        assert_eq!(keys.key(Key::Char('u')), vec![MapAction::Undo]);
     }
 
     #[test]

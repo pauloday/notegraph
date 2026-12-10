@@ -475,8 +475,10 @@ impl App {
         let Some(primary) = self.workspace.primary().cloned() else {
             return;
         };
-        let picker = self
-            .note_picker(ADD_LINK_HINT, Some(&primary), true)
+        // Notes of the linked canvases are offered too.
+        let mut items = self.note_items(Some(&primary));
+        items.extend(self.linked_note_items());
+        let picker = Picker::new(ADD_LINK_HINT, items, true, "No matching notes")
             .with_new_text("Enter makes a new note");
         self.open_picker(picker, Purpose::Link((primary, line)), now);
         self.request_redraw();
@@ -509,6 +511,9 @@ impl App {
             }
             (Purpose::Centre, Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
                 self.centre_linked_note(&id);
+            }
+            (Purpose::Link(from), Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
+                self.link_across(from, &id, now);
             }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());

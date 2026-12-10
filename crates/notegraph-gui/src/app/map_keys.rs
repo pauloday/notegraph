@@ -140,6 +140,11 @@ impl App {
     /// A key on the map with nothing typed into: vim's map keys, or
     /// without vim the arrows, Enter and Esc.
     pub(super) fn map_nav_key(&mut self, event: &KeyEvent, now: Instant) {
+        // Ctrl+Z undoes the last move at this zoom.
+        if self.command(event) == Some(EditCommand::Undo) {
+            self.undo_map_move(now);
+            return self.request_redraw();
+        }
         let mods = self.mods();
         let key = match arrow_letter(&event.logical_key, mods.shift) {
             Some(c) if !mods.ctrl && !mods.other => vim::Key::Char(c),
@@ -403,6 +408,7 @@ impl App {
                 }
             }
             MapAction::Palette => self.open_keyboard_menu(true),
+            MapAction::Undo => self.undo_map_move(now),
             MapAction::Escape => {
                 if selected.is_some() {
                     self.map_note = None;

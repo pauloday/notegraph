@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use notegraph_core::grid;
-use notegraph_core::multicanvas::{self, CanvasSlot, Moving};
+use notegraph_core::multicanvas::{self, CanvasSlot, MoveError, Moving};
 use notegraph_core::settings::Values;
 use notegraph_core::{Canvas as CanvasFile, Document, NodeId, Page, Settings, Workspace};
 
+use super::map_undo::MapUndo;
 use super::{App, Mode, Target, UserEvent};
 use crate::dialog;
 use crate::graph::{Dragged, GraphView, LoadedCanvas, Stage};
@@ -188,10 +189,12 @@ impl App {
             }
         }
         if from == to {
+            let path = self.canvas_path(from);
             let document = match self.others.iter_mut().find(|c| c.id == *from) {
                 Some(other) => &mut other.canvas.document,
                 None => &mut self.file.document,
             };
+            let before = grid::places(document);
             let shift = match what {
                 Moving::Note(page) => grid::move_note(document, page, cell),
                 Moving::Group(group) => grid::move_group(document, group, cell),
@@ -199,6 +202,7 @@ impl App {
             let Some(shift) = shift else {
                 return self.request_redraw();
             };
+            self.record_undo(MapUndo::Places(vec![(path, before)]));
             if from.as_str().is_empty() {
                 view.follow_shift(&self.scene(), shift);
                 self.mode = Mode::Graph(view);
@@ -207,21 +211,78 @@ impl App {
             self.save_linked(&[from]);
             return self.request_redraw();
         }
-        let (src_path, dst_path) = (self.canvas_path(from), self.canvas_path(to));
-        let moved = {
-            let (src, dst) = self.two_canvases(from, to);
-            let (Some(src), Some(dst)) = (src, dst) else {
-                return self.request_redraw();
-            };
-            multicanvas::move_between(src, &src_path, dst, &dst_path, what, cell)
-        };
-        let moved = match moved {
+        let moved = match self.move_files(from, to, what, cell, true) {
             Ok(moved) => moved,
             Err(err) => {
                 self.set_status(err.to_string());
                 return self.request_redraw();
             }
         };
+        // Nothing in the open file jumps when its grid shifts.
+        let scene = self.scene();
+        if from.as_str().is_empty() {
+            view.follow_shift(&scene, moved.src_shift);
+        } else if to.as_str().is_empty() {
+            view.follow_shift(&scene, moved.dst_shift);
+        }
+        self.mode = Mode::Graph(view);
+        let name = match to.as_str() {
+            "" => self.file_name.clone(),
+            _ => self
+                .others
+                .iter()
+                .find(|c| c.id == *to)
+                .map_or_else(String::new, |c| c.file.clone()),
+        };
+        let what = match what {
+            Moving::Note(_) => "the note",
+            Moving::Group(_) => "the group",
+        };
+        self.set_status(format!("Moved {what} to {name}"));
+        self.changed(now);
+        self.save();
+    }
+
+    /// Moves a note or a group from canvas `from` into cell `cell` of
+    /// canvas `to` (each named as when the file opened is the active one,
+    /// which it must be), as [`multicanvas::move_between`] does: log and
+    /// file notes' paths named anew, a third canvas linked to a moved note
+    /// following it, and the files changed saved. With `record`, the move
+    /// can be undone.
+    pub(super) fn move_files(
+        &mut self,
+        from: &NodeId,
+        to: &NodeId,
+        what: Moving,
+        cell: grid::Cell,
+        record: bool,
+    ) -> Result<multicanvas::Moved, MoveError> {
+        let (src_path, dst_path) = (self.canvas_path(from), self.canvas_path(to));
+        let moved = {
+            let (src, dst) = self.two_canvases(from, to);
+            let (Some(src), Some(dst)) = (src, dst) else {
+                return Err(MoveError::Missing);
+            };
+            let before = [
+                (src_path.clone(), grid::places(&src.document)),
+                (dst_path.clone(), grid::places(&dst.document)),
+            ];
+            let moved = multicanvas::move_between(src, &src_path, dst, &dst_path, what, cell);
+            if let (Ok(moved), true) = (&moved, record) {
+                self.record_undo(MapUndo::Moved {
+                    notes: moved.notes.clone(),
+                    group: match what {
+                        Moving::Group(group) => Some(group.clone()),
+                        Moving::Note(_) => None,
+                    },
+                    from: src_path.clone(),
+                    to: dst_path.clone(),
+                    before: before.to_vec(),
+                });
+            }
+            moved
+        };
+        let moved = moved?;
         // Log and file notes name their files from their new folder.
         let rewrite = |input: &str| match input.trim().starts_with("./") {
             true => {
@@ -259,14 +320,6 @@ impl App {
                 &dst_path,
             );
         }
-        // Nothing in the open file jumps when its grid shifts.
-        let scene = self.scene();
-        if from.as_str().is_empty() {
-            view.follow_shift(&scene, moved.src_shift);
-        } else if to.as_str().is_empty() {
-            view.follow_shift(&scene, moved.dst_shift);
-        }
-        self.mode = Mode::Graph(view);
         if self.file.document.pages().is_empty() {
             self.file.document = Document::new();
         }
@@ -275,21 +328,7 @@ impl App {
         let mut saved: Vec<&NodeId> = vec![from, to];
         saved.extend(followed.iter());
         self.save_linked(&saved);
-        let name = match to.as_str() {
-            "" => self.file_name.clone(),
-            _ => self
-                .others
-                .iter()
-                .find(|c| c.id == *to)
-                .map_or_else(String::new, |c| c.file.clone()),
-        };
-        let what = match what {
-            Moving::Note(_) => "the note",
-            Moving::Group(_) => "the group",
-        };
-        self.set_status(format!("Moved {what} to {name}"));
-        self.changed(now);
-        self.save();
+        Ok(moved)
     }
 
     /// Mutable access to two different canvases, the open file's (`""`)
@@ -536,6 +575,9 @@ impl App {
         let start = self.canvas_drag.take().map(|(_, slots)| slots);
         match self.canvas_preview.take() {
             Some(slots) if Some(&slots) != start.as_ref() => {
+                if let Some(start) = start {
+                    self.record_undo(MapUndo::Layout(start));
+                }
                 self.file.canvas_layout = slots;
                 self.changed(now);
             }
@@ -549,6 +591,14 @@ impl App {
     pub(super) fn map_index_picker(&self) -> Picker {
         let hint = "type a title to find a note on the map";
         let mut items = self.note_items(None);
+        items.extend(self.linked_note_items());
+        Picker::new(hint, items, false, "No matching notes")
+    }
+
+    /// Every linked canvas's notes as pick-list items, each named with its
+    /// file, their values its canvas's id and its own, [`LINKED`] between.
+    pub(super) fn linked_note_items(&self) -> Vec<PickItem> {
+        let mut items = Vec::new();
         for other in &self.others {
             for page in other.canvas.document.pages() {
                 let title = other.canvas.document.shown_title(page);
@@ -562,7 +612,41 @@ impl App {
                 });
             }
         }
-        Picker::new(hint, items, false, "No matching notes")
+        items
+    }
+
+    /// Links paragraph `from` (a note and its line) of the active file to
+    /// the whole of a linked canvas's note, named as the pick-lists name
+    /// it: an inter-canvas link, kept in both files' `link_edges`.
+    pub(super) fn link_across(&mut self, (page, line): (NodeId, usize), value: &str, now: Instant) {
+        let Some((canvas, note)) = value.split_once(LINKED) else {
+            return;
+        };
+        let (canvas, note) = (NodeId::from(canvas), NodeId::from(note));
+        let Some(other) = self.others.iter_mut().find(|o| o.id == canvas) else {
+            return;
+        };
+        let edge = multicanvas::LinkEdge {
+            id: format!("x{}", NodeId::generate().as_str()),
+            from: multicanvas::LinkEnd {
+                file: self.full_path.clone(),
+                note: page,
+                line,
+            },
+            to: multicanvas::LinkEnd {
+                file: other.path.clone(),
+                note,
+                line: 0,
+            },
+            label: String::new(),
+        };
+        other.canvas.link_edges.push(edge.clone());
+        self.file.link_edges.push(edge);
+        if !self.linked_dirty.contains(&canvas) {
+            self.linked_dirty.push(canvas);
+        }
+        self.set_status("Linked to a note of another file: the map shows it");
+        self.changed(now);
     }
 
     /// Centres a linked canvas's note on the map, as the map's index

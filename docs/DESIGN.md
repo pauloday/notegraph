@@ -824,10 +824,43 @@ prompt, verbatim). This document summarizes the design derived from it.
     a moved note has its copy of the link pointed at the new file. Both
     files (and any such third one) are saved at once, each linked file
     read again from disk first, so changes made to it elsewhere since it
-    was opened are not lost. Log and file notes, and groups holding one,
-    stay in their file: their input files are named from its folder and
-    kept open by it. A refused move says why in the status box, and a
-    move to another file is not undone by undo; drag it back instead.
+    was opened are not lost. Log and file notes move too, their `./`
+    input paths written anew from the new file's folder (`./` where the
+    file is in it or below). A refused move says why in the status box.
+
+    *The active file.* notegraph edits several files at once: one at a
+    time is the *active* one, which the editor, the menus and every
+    command work on, as on a file opened alone, and the others stay
+    loaded. A click or right-click on a linked canvas's note (or, but in
+    the canvas overview, anywhere in it), or a double-click opening one,
+    makes its file the active one first, so linked notes open in the
+    editor, have the same menus, keep their own undo and their file its
+    own recent lists, and are saved to their own file. The map keeps the
+    arrangement of the file opened, which keeps the map's state and the
+    canvas links, and stays where it is when the active file changes;
+    linking, unlinking and arranging canvases, and moving between files,
+    make the file opened the active one again first. Live log notes keep
+    going whichever file is active.
+
+    *Undo on the map.* Each zoom past full size has its own chain of
+    moves to undo, with `u` (vim) or Ctrl+Z while no note is typed into:
+    the overview its notes moved, the group overview what was moved in
+    it, the canvas overview its groups and canvases moved. An entry
+    names each canvas it changed by its file's path, so it goes back to
+    the right file whichever is active; undoing a move between files
+    moves the note or group back. Only places are undone, never text:
+    each note keeps its own undo (`map_undo`).
+
+    *Linking across files.* Linking a paragraph to a note (the gutter's
+    +) also offers the linked canvases' notes, named with their files;
+    choosing one makes an inter-canvas link, kept in both files.
+
+    *Changed elsewhere.* A linked file changed on disk after its notes
+    were edited here is not saved over: a box over its canvas on the map
+    asks whether to read it again (Reload), keep these edits (Keep mine,
+    saving them over it) or put the question off (Cancel), without
+    stopping anything; it is asked again at the next save or when the
+    window is focused.
 
     Every file's `link_edges` are drawn between the two notes they join
     when both canvases are on the map, as links within a canvas are
@@ -1053,6 +1086,8 @@ prompt, verbatim). This document summarizes the design derived from it.
       the grid, swapping as dragging does (the map goes to the overview
       first); Enter, Esc or `m` again finish. The status box says so
       meanwhile. A pinned note is not moved.
+    - `u` undoes the last move made at this zoom (see *Undo on the
+      map*).
     - `gp` pins or unpins the selected note, `dd` deletes it (asking
       first), `:` opens the command palette.
     Without vim, only the arrows (select), Shift+arrows (pan), Enter

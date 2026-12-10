@@ -69,9 +69,12 @@ file, created if missing), by default
   note across a border to move it into that canvas's file: links it had
   to notes left behind are kept as inter-canvas links in both files
   (other apps don't see them, but the map draws them), and become
-  ordinary links again if the notes meet in one file. At full size you
-  can type into a linked canvas's notes as into this file's (saved to
-  their own file), and the map's Index lists them too. Zoomed out past 10%, a canvas overview shows
+  ordinary links again if the notes meet in one file. notegraph edits all
+  these files at once: click a linked canvas's note and its file becomes
+  the active one, with the same editor, menus and undo, saved to itself;
+  the map's Index lists their notes too. Link a paragraph to a note of
+  another file from the same list as any note. On the map, `u` or
+  Ctrl+Z undoes the last move made at that zoom, between files too. Zoomed out past 10%, a canvas overview shows
   every note and group as a solid box, with the groups' names and each
   canvas's name against its borders. Drag a
   group (or any note in it) to move it with its notes, into any canvas;

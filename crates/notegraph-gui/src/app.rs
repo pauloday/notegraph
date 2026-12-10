@@ -8,6 +8,7 @@ use canvases::full_path;
 mod links;
 mod log_notes;
 mod map_keys;
+mod map_undo;
 mod session;
 mod settings_mode;
 mod vim_keys;
@@ -294,6 +295,9 @@ pub struct App {
     layout_view: Option<Vec<multicanvas::CanvasSlot>>,
     /// While a linked canvas is the active one: its background.
     active_wallpaper: Option<Wallpaper>,
+    /// What was moved on the map, to undo: a chain for each zoom past
+    /// full size (see `map_undo`).
+    map_undo: [Vec<map_undo::MapUndo>; 3],
     /// The linked canvases whose notes were edited on the map since they
     /// were saved.
     linked_dirty: Vec<NodeId>,
@@ -419,6 +423,7 @@ impl App {
             layout_view: None,
             active_wallpaper: None,
             linked_dirty: Vec::new(),
+            map_undo: Default::default(),
             linked_stale: Vec::new(),
             linked_prompts: Vec::new(),
             linked_watches: Vec::new(),
@@ -1162,7 +1167,12 @@ impl App {
             return self.drop_into(view, (&here, &to), Moving::Note(&id), cell, now);
         }
         let cell = target.map(|(_, cell)| cell);
+        let before = grid::places(&self.file.document);
         let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
+        if shift.is_some() {
+            let path = self.full_path.clone();
+            self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
+        }
         match shift {
             Some(shift) => {
                 // The grid starts at 0 again: pan so nothing jumps.
