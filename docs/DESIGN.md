@@ -785,7 +785,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     block, outside it, and
     every note is a solid box of its color, as in the canvas overview,
     those in groups over their block (the selected one framed in dashes
-    as in the overview). Links are drawn, but not their labels. Every
+    as in the overview); a note the color of its group's block is drawn
+    `dim` on it, and so is a link the color of the block one of its
+    notes is on. Links are drawn, but not their labels. Every
     file goes through it, with groups or not.
     Groups are moved only in the canvas overview (below).
 
@@ -881,7 +883,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     Below the *canvas overview zoom*, 10%, the map is the *canvas
     overview*. The canvases are drawn as at other zooms, each with its
     own background and the borders between them, and every
-    note and group is a solid box of its color with no text; groups'
+    note and group is a solid box of its color with no text; a note
+    the color of its group's block is drawn `dim` on it; groups'
     names sit over their upper left corners, at full size at 10% and
     shrinking with the map to half that. Each canvas's file name is shown here once, at full
     size, in a box framed in `info` (this file) or `border`, against one

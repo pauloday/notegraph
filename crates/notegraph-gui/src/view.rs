@@ -6008,6 +6008,62 @@ mod tests {
     }
 
     #[test]
+    fn notes_the_color_of_their_group_block_are_drawn_dim_on_it() {
+        use notegraph_core::grid;
+        let (mut doc, root, child, _) = grid_document();
+        let cells = grid::cells(&doc);
+        grid::add_group(&mut doc, cells[&root], cells[&child]);
+        // The child keeps a color of its own; the root has none, as the
+        // group has none: both are drawn in `border`.
+        doc.page_mut(&child).unwrap().set_color(Some("2".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = Scene {
+            wallpaper: notegraph_core::settings::Wallpaper::Solid(
+                notegraph_core::settings::Fill::Named("surface"),
+            ),
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        for zoom in [
+            GROUP_OVERVIEW_ZOOM * 0.8,
+            crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
+        ] {
+            let mut view = GraphView::new(&scene);
+            view.zoom = zoom;
+            view.origin = (40.0, 40.0);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &Editing::default(),
+            );
+            let middle = |id: &NodeId| {
+                let r = view
+                    .nodes(&scene)
+                    .into_iter()
+                    .find(|n| n.page == *id)
+                    .unwrap()
+                    .rect;
+                pixels[(r.y + r.h / 2.0) as usize * w + (r.x + r.w / 2.0) as usize]
+            };
+            assert_eq!(
+                middle(&root),
+                theme.dim.0,
+                "on its group's block, dim at {zoom}"
+            );
+            assert_eq!(
+                middle(&child),
+                theme.canvas[1].0,
+                "a color of its own stays at {zoom}"
+            );
+        }
+    }
+
+    #[test]
     fn panning_keeps_a_linked_canvas_note_in_frame_as_well() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);

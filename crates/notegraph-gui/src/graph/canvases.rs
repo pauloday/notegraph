@@ -808,6 +808,8 @@ impl GraphView {
                     labels.push((r, color, text));
                 }
             }
+            // A note the color of its group's block is drawn dim on it.
+            let grounds = block_grounds(&sub);
             for node in &nodes {
                 let color = sub
                     .document
@@ -815,6 +817,10 @@ impl GraphView {
                     .and_then(|p| sub.page_color(p))
                     .and_then(|c| theme.canvas_color(c))
                     .map_or(theme.border.0, |c| c.0);
+                let color = match grounds.get(&node.page) {
+                    Some(ground) if *ground == color => theme.dim.0,
+                    _ => color,
+                };
                 let offset = match (dragged, editing.moving) {
                     (Some((_, offset)), _) if carried(&node.page) => Some(offset),
                     (_, Some(offset)) if mine && editing.note == Some(&node.page) => Some(offset),

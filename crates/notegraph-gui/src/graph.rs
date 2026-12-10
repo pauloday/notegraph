@@ -1453,13 +1453,25 @@ impl GraphView {
             theme.canvas_color(color)
         };
         let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
+        // In the group overview, what is the color of the block under it
+        // is drawn dim instead, so it shows.
+        let grounds = match self.stage() {
+            Stage::GroupOverview => block_grounds(scene),
+            _ => HashMap::new(),
+        };
         let edge_color = |e: &Edge| {
-            if let Some(color) = link_color(e) {
+            let color = if let Some(color) = link_color(e) {
                 color.0
             } else if e.primary {
                 theme.info.0
             } else {
                 theme.dim.0
+            };
+            let on = |page: &NodeId| grounds.get(page) == Some(&color);
+            if e.pages.iter().any(on) {
+                theme.dim.0
+            } else {
+                color
             }
         };
         let overview = self.reflowed();
@@ -1556,7 +1568,10 @@ impl GraphView {
             let edited = editing.note == Some(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
-            rect.fill(canvas, frame);
+            match grounds.get(&node.page) {
+                Some(ground) if *ground == frame => rect.fill(canvas, theme.dim.0),
+                _ => rect.fill(canvas, frame),
+            }
             if group_overview {
                 // A solid box of its color, as in the canvas overview;
                 // selected, its frame dashed as in the overview.
@@ -2161,6 +2176,27 @@ fn place_labels(
         placed.push(Label { rect, ..first });
     }
     placed
+}
+
+/// For each of `scene`'s notes in a group, the color of the group's
+/// block it is drawn on in the group and canvas overviews.
+fn block_grounds(scene: &Scene) -> HashMap<NodeId, Rgb> {
+    let document = scene.document;
+    if document.groups().is_empty() {
+        return HashMap::new();
+    }
+    let theme = scene.theme;
+    grid::cells(document)
+        .into_iter()
+        .filter_map(|(page, cell)| {
+            let group = document.groups().iter().rev().find(|g| g.contains(cell))?;
+            let color = scene
+                .group_color(group)
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            Some((page, color))
+        })
+        .collect()
 }
 
 /// The point `t` (0 to 1) along the curve with control points `points`.
