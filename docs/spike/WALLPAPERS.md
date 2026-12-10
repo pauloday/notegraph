@@ -78,5 +78,16 @@ Four intricate floral ornate ones:
 | posy | light | scattered double-petalled blossoms with leaf pairs |
 | mandala | dark | radial medallion per tile: petal rings, dots, heart |
 
+And lightning and color:
+
+| name | kind | idea |
+|---|---|---|
+| storm | dark, info | fractal midpoint-displacement bolts glowing on a night sky |
+| fulgurite | light | the same fractal bolts as dark cracks in a pale surface |
+| mosaic | light, every color | voronoi tiles in all eight base theme colors, in dark grout |
+
+`briar`'s leaves grew more varied: per-leaf size, angle and lean, a vein,
+tendril curls and buds along the stem.
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.

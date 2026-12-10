@@ -800,10 +800,16 @@ pub enum Wallpaper {
     Posy,
     /// An ornate radial medallion per tile.
     Mandala,
+    /// Fractal lightning bolts glowing in the info tint on a night sky.
+    Storm,
+    /// Fractal lightning branches as dark cracks in a pale surface.
+    Fulgurite,
+    /// Mosaic tiles in every one of the theme's base colors.
+    Mosaic,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 48] = [
+    pub const ALL: [Wallpaper; 51] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -852,9 +858,12 @@ impl Wallpaper {
         Wallpaper::Briar,
         Wallpaper::Posy,
         Wallpaper::Mandala,
+        Wallpaper::Storm,
+        Wallpaper::Fulgurite,
+        Wallpaper::Mosaic,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 48] = [
+    const TEXTURES: [&'static str; 51] = [
         "stipple",
         "weave",
         "bubbles",
@@ -903,6 +912,9 @@ impl Wallpaper {
         "briar",
         "posy",
         "mandala",
+        "storm",
+        "fulgurite",
+        "mosaic",
     ];
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
@@ -956,6 +968,9 @@ impl Wallpaper {
         "briar",
         "posy",
         "mandala",
+        "storm",
+        "fulgurite",
+        "mosaic",
         "background",
         "surface",
         "text",
@@ -1674,7 +1689,7 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("mandala").as_deref(), Some("background"));
+        assert_eq!(kind.next("mosaic").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

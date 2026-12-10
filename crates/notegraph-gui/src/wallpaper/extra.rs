@@ -58,6 +58,9 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Briar => briar,
         Wallpaper::Posy => posy,
         Wallpaper::Mandala => mandala,
+        Wallpaper::Storm => storm,
+        Wallpaper::Fulgurite => fulgurite,
+        Wallpaper::Mosaic => mosaic,
         _ => return None,
     })
 }
@@ -1665,23 +1668,59 @@ fn briar(x: i64, y: i64, t: &Tones) -> u8 {
     if (fy - stem_y(fx)).abs() < 0.9 {
         return t.dark;
     }
-    // Leaves every 16 texels, alternating sides.
-    let li = (fx / 16.0).round() as i64;
+    // Leaves every 12 texels, alternating sides, each its own size,
+    // angle and lean, with a vein and the odd curling tendril.
+    let li = (fx / 12.0).round() as i64;
     for k in li - 1..=li + 1 {
         let lh = hash(k ^ 0xb31b, row);
-        if unit(lh) > 0.8 {
+        if unit(lh) > 0.72 {
             continue;
         }
-        let lx = k as f32 * 16.0 + (unit(lh >> 8) - 0.5) * 6.0;
+        let lx = k as f32 * 12.0 + (unit(lh >> 8) - 0.5) * 5.0;
         let side = if (lh >> 16) & 1 == 0 { 1.0 } else { -1.0 };
-        let ly = stem_y(lx) + side * 5.5;
+        let len = 3.5 + 2.5 * unit(lh >> 24);
+        let wid = 1.3 + 1.1 * unit(lh >> 32);
+        let rot = side * (0.45 + 0.45 * unit(lh >> 40));
+        let ly = stem_y(lx) + side * (len * 0.55 + 1.5);
         let (dx, dy) = (fx - lx, fy - ly);
-        let rot = side * 0.7;
         let (ca, sa) = (rot.cos(), rot.sin());
         let (ru, rv) = (dx * ca - dy * sa, dx * sa + dy * ca);
-        let shape = (ru / 4.5).powi(2) + (rv / 1.8).powi(2);
+        let shape = (ru / len).powi(2) + (rv / wid).powi(2);
         if shape < 1.0 {
-            return if shape > 0.45 { t.mid } else { t.dark };
+            // The vein along the leaf's spine.
+            return if rv.abs() < 0.5 && ru < len * 0.8 {
+                t.dark
+            } else if shape > 0.45 {
+                t.mid
+            } else {
+                t.dark
+            };
+        }
+        // A curling tendril at some leaf tips.
+        if unit(lh >> 48) < 0.35 {
+            let tipx = lx + (rot.sin()) * len;
+            let tipy = ly - (rot.cos()) * len * side;
+            let cr = ((fx - tipx).powi(2) + (fy - tipy).powi(2)).sqrt();
+            if (cr - 2.2).abs() < 0.6 {
+                return t.dark;
+            }
+        }
+    }
+    // Buds along the stem every 24 texels.
+    let bi2 = (fx / 24.0).round() as i64;
+    for k in bi2 - 1..=bi2 + 1 {
+        let bh2 = hash(k ^ 0xb31d, row);
+        if unit(bh2) > 0.6 {
+            continue;
+        }
+        let bx = k as f32 * 24.0 + (unit(bh2 >> 8) - 0.5) * 8.0;
+        let by = stem_y(bx) + if (bh2 >> 16) & 1 == 0 { 2.5 } else { -2.5 };
+        let d = ((fx - bx).powi(2) + (fy - by).powi(2)).sqrt();
+        if d < 1.4 {
+            return t.dark;
+        }
+        if d < 2.1 {
+            return t.mid;
         }
     }
     // A five-petal blossom every 64 texels.
@@ -1830,6 +1869,139 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     t.ink
 }
 
+// ------------------------------------------------- fractal lightning and more
+
+/// One segment of a fractal bolt: (`x0`, `y0`) to (`x1`, `y1`).
+type Seg = (f32, f32, f32, f32);
+
+/// A fractal lightning bolt from (`x0`, `y0`) to (`x1`, `y1`) by midpoint
+/// displacement, `depth` levels deep; `salt` picks its randomness.
+fn bolt(x0: f32, y0: f32, x1: f32, y1: f32, depth: u32, salt: i64) -> Vec<Seg> {
+    let mut segs = vec![(x0, y0, x1, y1)];
+    let mut n = 0i64;
+    let full = (x1 - x0).hypot(y1 - y0);
+    for level in 0..depth {
+        let scale = 0.5f32.powi(level as i32) * full * 0.16;
+        let mut next = Vec::with_capacity(segs.len() * 2);
+        for (ax, ay, bx, by) in segs {
+            let (mx, my) = ((ax + bx) / 2.0, (ay + by) / 2.0);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            n += 1;
+            let off = (unit(hash(salt + n, level as i64)) - 0.5) * 2.0 * scale;
+            let (px, py) = (mx - dy / len * off, my + dx / len * off);
+            next.push((ax, ay, px, py));
+            next.push((px, py, bx, by));
+        }
+        segs = next;
+    }
+    segs
+}
+
+/// The distance from (`px`, `py`) to segment `s`.
+fn seg_dist(px: f32, py: f32, s: Seg) -> f32 {
+    let (ax, ay, bx, by) = s;
+    let (dx, dy) = (bx - ax, by - ay);
+    let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+    ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt()
+}
+
+/// Side of a storm cell, in texels: each holds at most one bolt.
+const BOLT_CELL: f32 = 170.0;
+
+/// Storm (dark, info): fractal lightning bolts running down through the
+/// night sky, a bright info-tinted core in a soft glow.
+fn storm(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = (
+        (p.0 / BOLT_CELL).floor() as i64,
+        (p.1 / BOLT_CELL).floor() as i64,
+    );
+    let mut dmin = f32::MAX;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x57a, j);
+            if unit(h) > 0.3 {
+                continue;
+            }
+            let x0 = (i as f32 + unit(h >> 8)) * BOLT_CELL;
+            let y0 = (j as f32 + unit(h >> 16) * 0.5) * BOLT_CELL;
+            let x1 = x0 + (unit(h >> 24) - 0.5) * 60.0;
+            let y1 = y0 + BOLT_CELL * (0.7 + 0.4 * unit(h >> 32));
+            for s in bolt(x0, y0, x1, y1, 5, i.wrapping_mul(131) ^ j) {
+                dmin = dmin.min(seg_dist(p.0, p.1, s));
+            }
+        }
+    }
+    if dmin < 0.8 {
+        t.ink_info2
+    } else if dmin < 1.8 {
+        t.ink_info
+    } else if dmin < 3.5 {
+        pick(x, y, (3.5 - dmin) / 1.7, &[t.ink, t.ink1])
+    } else if unit(hash(x ^ 0x57b1, y)) < 0.015 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Fulgurite (light): the same fractal bolts as dark branching cracks in
+/// a pale surface, like lightning frozen in sand.
+fn fulgurite(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 120.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut dmin = f32::MAX;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xf06, j);
+            if unit(h) > 0.55 {
+                continue;
+            }
+            let x0 = (i as f32 + unit(h >> 8)) * CELL;
+            let y0 = (j as f32 + unit(h >> 16)) * CELL;
+            let x1 = x0 + (unit(h >> 24) - 0.5) * CELL * 0.9;
+            let y1 = y0 + (unit(h >> 32) - 0.5) * CELL * 0.9;
+            for s in bolt(x0, y0, x1, y1, 5, i.wrapping_mul(97) ^ j ^ 0xf06) {
+                dmin = dmin.min(seg_dist(p.0, p.1, s));
+            }
+        }
+    }
+    if dmin < 0.8 {
+        t.dark
+    } else if dmin < 1.9 || unit(hash(x ^ 0xf061, y)) < 0.04 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Mosaic (light): stone tiles in every one of the theme's base colors,
+/// set in dark grout.
+fn mosaic(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (d1, d2, cell) = voronoi(p, 16.0, 0x1605);
+    if d2 - d1 < 0.9 {
+        return t.deep;
+    }
+    // The surface color leads, then every other base color.
+    let palette = [
+        t.base,
+        t.base,
+        t.base,
+        t.base,
+        t.light,
+        t.dark,
+        t.faint,
+        t.mid,
+        t.info,
+        t.selection,
+        t.important,
+    ];
+    palette[(hash(cell.0 ^ 0x1606, cell.1) % palette.len() as u64) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -1865,12 +2037,36 @@ mod tests {
     }
 
     #[test]
-    fn forty_one_new_textures() {
+    fn forty_four_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 41);
+        assert_eq!(count, 44);
+    }
+
+    /// The mosaic really does use every one of the theme's base colors.
+    #[test]
+    fn the_mosaic_uses_every_base_theme_color() {
+        let shade = shade(Wallpaper::Mosaic).unwrap();
+        let size = 240;
+        let mut counts = [0usize; 32];
+        for y in -size / 2..size / 2 {
+            for x in -size / 2..size / 2 {
+                counts[shade(x, y, &TONES) as usize] += 1;
+            }
+        }
+        for tone in [
+            TONES.light,
+            TONES.base,
+            TONES.dark,
+            TONES.faint,
+            TONES.info,
+            TONES.selection,
+            TONES.important,
+        ] {
+            assert!(counts[tone as usize] > 0, "tone {tone} never used");
+        }
     }
 
     /// The accent wallpapers keep their info and important colors subtle:
