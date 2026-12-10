@@ -1882,7 +1882,16 @@ impl GraphView {
                 None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
             }
             let marks = (&rect, &inner);
-            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
+            draw_link_marks(
+                canvas,
+                scene,
+                page,
+                &area,
+                marks,
+                (bw, dash),
+                frame,
+                &visible,
+            );
             if edited && self.reflowed() {
                 // Selected in the overview: its whole frame dashed in the
                 // selection between its own color, like its links; a
@@ -2263,6 +2272,7 @@ fn paragraph_bands(area: &TextArea) -> Vec<(usize, f32, f32)> {
 /// above and below it, and the note's `frame` (its edges `thickness`
 /// wide) beside it in dashes of that color between the note's own,
 /// `note`.
+#[allow(clippy::too_many_arguments)]
 fn draw_link_marks(
     canvas: &mut Canvas,
     scene: &Scene,
@@ -2271,6 +2281,7 @@ fn draw_link_marks(
     (frame, inside): (&Rect, &Rect),
     (thickness, dash): (f32, f32),
     note: Rgb,
+    visible: &Rect,
 ) {
     let linked = scene.document.linked_lines(page.id());
     let (x0, x1) = (inside.x as i32, inside.right() as i32);
@@ -2287,8 +2298,30 @@ fn draw_link_marks(
         let (y0, y1) = (top as i32, bottom as i32);
         let solid = one_row(area, line);
         for x in [frame.x as i32, (frame.right() - thickness) as i32] {
-            canvas.fill_rect(x, y0, t, y1 - y0, note);
-            side_mark(canvas, (x, y0, y1), (t, dash), color, solid);
+            let mark = Rect {
+                x: x as f32,
+                y: y0 as f32,
+                w: t as f32,
+                h: (y1 - y0) as f32,
+            }
+            .intersect(visible);
+            if mark.w <= 0.0 || mark.h <= 0.0 {
+                continue;
+            }
+            canvas.fill_rect(
+                mark.x as i32,
+                mark.y as i32,
+                mark.w as i32,
+                mark.h as i32,
+                note,
+            );
+            side_mark(
+                canvas,
+                (mark.x as i32, mark.y as i32, mark.bottom() as i32),
+                (t, dash),
+                color,
+                solid,
+            );
         }
     }
 }
