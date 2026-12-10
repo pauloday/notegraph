@@ -415,7 +415,7 @@ impl App {
                     self.map_hub = None;
                 } else {
                     self.map_keys.reset();
-                    self.mode = Mode::Normal;
+                    self.enter_mode(Mode::Normal);
                 }
             }
             MapAction::Pass => {}
@@ -480,7 +480,7 @@ impl App {
             return;
         };
         self.map = Some(view);
-        self.mode = Mode::Normal;
+        self.enter_mode(Mode::Normal);
         self.run_menu_action(MenuAction::NewNote, None, None, now);
         let Some(page) = self.map_note.clone() else {
             return;
@@ -506,7 +506,7 @@ impl App {
         self.map = None;
         self.map_note = None;
         self.map_keys.reset();
-        self.mode = Mode::Normal;
+        self.enter_mode(Mode::Normal);
         self.open_page(id, now);
         self.focus = crate::view::Focus::Pane(crate::view::Pane::Primary);
         self.after_input(now);
