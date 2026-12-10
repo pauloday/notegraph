@@ -137,6 +137,150 @@
       "toSide": "left"
     },
     {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p2-24f48569ad1f62e8-p1",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p3-24f48569ad1f62e8-p2",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p4-24f48569ad1f62e8-p3",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p5-24f48569ad1f62e8-p4",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p6-24f48569ad1f62e8-p5",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p7-a439bd940454f7b2-p1",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 7,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p8-a439bd940454f7b2-p2",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 8,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p9-a439bd940454f7b2-p3",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 9,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p10-a439bd940454f7b2-p4",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 10,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p11-a439bd940454f7b2-p5",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 11,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p12-a439bd940454f7b2-p6",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 12,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p13-cf5e34fac163f8ba-p0",
+      "label": "details",
+      "toNode": "cf5e34fac163f8ba",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p0-e6d9e660a054ed74-p0",
+      "label": "then",
+      "toNode": "e6d9e660a054ed74",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "cf5e34fac163f8ba",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "cf5e34fac163f8ba-p1-a439bd940454f7b2-p4",
+      "label": "reads",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "cf5e34fac163f8ba",
+      "fromSide": "right",
+      "id": "cf5e34fac163f8ba-p0-9a7595c6a4847a14-p0",
+      "toNode": "9a7595c6a4847a14",
+      "toSide": "left"
+    },
+    {
       "fromNode": "f7a9c1e3b5d7f9a1",
       "fromParagraph": 0,
       "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
@@ -157,9 +301,9 @@
       "toNode": "c9e1a3b5d7f9c1e3"
     },
     {
-      "id": "e6d9e660a054ed74-p2-24f48569ad1f62e8-p1",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "24f48569ad1f62e8",
+      "id": "b9668582336d433e-p2-9a7595c6a4847a14-p1",
+      "fromNode": "b9668582336d433e",
+      "toNode": "9a7595c6a4847a14",
       "fromSide": "right",
       "toSide": "left",
       "fromParagraph": 1,
@@ -167,9 +311,9 @@
       "label": "done"
     },
     {
-      "id": "e6d9e660a054ed74-p3-24f48569ad1f62e8-p2",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "24f48569ad1f62e8",
+      "id": "b9668582336d433e-p3-9a7595c6a4847a14-p2",
+      "fromNode": "b9668582336d433e",
+      "toNode": "9a7595c6a4847a14",
       "fromSide": "right",
       "toSide": "left",
       "fromParagraph": 2,
@@ -177,9 +321,9 @@
       "label": "done"
     },
     {
-      "id": "e6d9e660a054ed74-p4-24f48569ad1f62e8-p3",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "24f48569ad1f62e8",
+      "id": "b9668582336d433e-p4-9a7595c6a4847a14-p3",
+      "fromNode": "b9668582336d433e",
+      "toNode": "9a7595c6a4847a14",
       "fromSide": "right",
       "toSide": "left",
       "fromParagraph": 3,
@@ -187,111 +331,12 @@
       "label": "done"
     },
     {
-      "id": "e6d9e660a054ed74-p5-24f48569ad1f62e8-p4",
+      "id": "e6d9e660a054ed74-p0-b9668582336d433e-p0",
       "fromNode": "e6d9e660a054ed74",
-      "toNode": "24f48569ad1f62e8",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 4,
-      "toParagraph": 3,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p6-24f48569ad1f62e8-p5",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "24f48569ad1f62e8",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 5,
-      "toParagraph": 4,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p7-a439bd940454f7b2-p1",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 6,
-      "toParagraph": 0,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p8-a439bd940454f7b2-p2",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 7,
-      "toParagraph": 1,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p9-a439bd940454f7b2-p3",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 8,
-      "toParagraph": 2,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p10-a439bd940454f7b2-p4",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 9,
-      "toParagraph": 3,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p11-a439bd940454f7b2-p5",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 10,
-      "toParagraph": 4,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p12-a439bd940454f7b2-p6",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 11,
-      "toParagraph": 5,
-      "label": "done"
-    },
-    {
-      "id": "e6d9e660a054ed74-p13-cf5e34fac163f8ba-p0",
-      "fromNode": "e6d9e660a054ed74",
-      "toNode": "cf5e34fac163f8ba",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 12,
-      "label": "details"
-    },
-    {
-      "id": "21e6aed05eb9173b-p0-e6d9e660a054ed74-p0",
-      "fromNode": "21e6aed05eb9173b",
-      "toNode": "e6d9e660a054ed74",
+      "toNode": "b9668582336d433e",
       "fromSide": "right",
       "toSide": "left",
       "label": "then"
-    },
-    {
-      "id": "cf5e34fac163f8ba-p1-a439bd940454f7b2-p4",
-      "fromNode": "cf5e34fac163f8ba",
-      "toNode": "a439bd940454f7b2",
-      "fromSide": "right",
-      "toSide": "left",
-      "fromParagraph": 0,
-      "toParagraph": 3,
-      "label": "reads"
     }
   ],
   "nodes": [
@@ -314,7 +359,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 2088
+      "y": 2376
     },
     {
       "color": "3",
@@ -325,7 +370,7 @@
       "type": "text",
       "width": 400,
       "x": 0,
-      "y": 3132
+      "y": 3564
     },
     {
       "color": "3",
@@ -336,7 +381,7 @@
       "type": "text",
       "width": 400,
       "x": 1280,
-      "y": 1044
+      "y": 1188
     },
     {
       "color": "3",
@@ -347,7 +392,7 @@
       "type": "text",
       "width": 400,
       "x": 640,
-      "y": 2088
+      "y": 2376
     },
     {
       "color": "3",
@@ -369,7 +414,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 1044
+      "y": 1188
     },
     {
       "height": 420,
@@ -379,7 +424,7 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 2088
+      "y": 2376
     },
     {
       "height": 468,
@@ -389,45 +434,67 @@
       "type": "text",
       "width": 400,
       "x": 1920,
-      "y": 3132
+      "y": 3564
     },
     {
+      "color": "3",
+      "height": 1068,
       "id": "e6d9e660a054ed74",
-      "type": "text",
-      "title": "Reply 20: fixes and the grid of canvases",
       "text": "Both notes are built and committed on vibe/multicanvas-8d5be6; fmt, clippy, the 466 tests and the docs build pass.\nBorders now sit one free grid space past a canvas's notes, on all four sides.\nEach border shows both canvases' names against it, one on each side, opposite each other, slid along it to the first place clear of notes, at every zoom.\nThe canvas overview shows group names over each group's top left corner, full size at 10% and shrinking to half as you zoom out.\nGroups move only in the canvas overview, by their block or any note in them, and every note in the group moves along, including notes made in it later, which used to be left behind.\nEvery file now passes through the group overview at 15%, groups or not; the canvas overview always starts at 10%.\nCanvases sit in a grid: each column as wide as its widest canvas, each row as tall as its tallest, and empty slots and the outer edges belong to the nearest canvas.\nIn the canvas overview, dragging empty space in a canvas drags the whole canvas; dropped on another's middle third, the two swap.\nDropped on another's top or bottom third, it goes into the slot above or below, moving that column down if the slot is taken.\nThe dropped canvas goes on top: an empty slot equally near two canvases goes to the top one, and newly linked canvases are added on the right, on top.\nTop and bottom borders use the same one-space rule as left and right.\nThere is no background but the canvases, and while a canvas is dragged the map already shows where every canvas ends up, so releasing changes nothing on screen.\nDecisions and what is left.",
-      "color": "3",
+      "title": "Reply 20: fixes and the grid of canvases",
+      "type": "text",
+      "width": 400,
       "x": 2560,
-      "y": 2088,
-      "width": 400
+      "y": 2376
     },
     {
-      "id": "cf5e34fac163f8ba",
-      "type": "text",
-      "title": "Reply 20: decisions and open points",
-      "text": "Being on top only decides who gets an empty slot equally near two canvases: canvases never overlap, because each slot is as large as its largest canvas.\nA canvas smaller than its slot keeps the rest of the slot, so that border sits more than one space from its notes.\nSince empty space drags a canvas, the left button no longer pans in the canvas overview; the middle button does.\nNames show only where canvases meet, so a file with no linked canvases shows no name.\nStill not done: links between canvases are not drawn, and a linked canvas's notes can be dragged but not typed into.\nStill not checked live: sway, grim and wtype are missing here, so three real canvases were rendered through the drawing code and checked instead.",
       "color": "3",
+      "height": 540,
+      "id": "cf5e34fac163f8ba",
+      "text": "Being on top only decides who gets an empty slot equally near two canvases: canvases never overlap, because each slot is as large as its largest canvas.\nA canvas smaller than its slot keeps the rest of the slot, so that border sits more than one space from its notes.\nSince empty space drags a canvas, the left button no longer pans in the canvas overview; the middle button does.\nNames show only where canvases meet, so a file with no linked canvases shows no name.\nStill not done: links between canvases are not drawn, and a linked canvas's notes can be dragged but not typed into.\nStill not checked live: sway, grim and wtype are missing here, so three real canvases were rendered through the drawing code and checked instead.",
+      "title": "Reply 20: decisions and open points",
+      "type": "text",
+      "width": 400,
       "x": 2560,
-      "y": 3132,
+      "y": 3564
+    },
+    {
+      "height": 252,
+      "id": "9a7595c6a4847a14",
+      "text": "the 3x thick borders are too thick, bring it to 2x and only draw it between canvases with the same bg.\nthe border should be invert colored.\nonly show the canvas labels in canvas overview not group or note.\n",
+      "title": "minor fixes",
+      "type": "text",
+      "width": 400,
+      "x": 3840,
+      "y": 1188
+    },
+    {
+      "id": "b9668582336d433e",
+      "type": "text",
+      "title": "Reply 21: minor fixes done",
+      "text": "All three are done and committed; fmt, clippy, the 466 tests and the docs build pass.\nBorders are now two frame widths each side of the line instead of three, and drawn only between canvases with the same background.\nA border inverts whatever is under it; where two meet, the bands are trimmed so nothing is inverted twice.\nCanvas names against the borders now show only in the canvas overview.",
+      "color": "3",
+      "x": 4480,
+      "y": 1188,
       "width": 400
     }
   ],
   "notegraph": {
-    "edited": [ "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5", "a9b1d3f5c7e9a1b3", "f7a9c1e3b5d7f9a1"],
+    "edited": [ "b9668582336d433e", "9a7595c6a4847a14", "e6d9e660a054ed74", "cf5e34fac163f8ba", "24f48569ad1f62e8", "a439bd940454f7b2", "21e6aed05eb9173b", "2f051f42c12e8179", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5"],
     "grid": {
-      "height": 1044,
+      "height": 1188,
       "width": 640
     },
-    "open": [ "e6d9e660a054ed74", "cf5e34fac163f8ba", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179", "f9b1d3a5c7e9f1b3", "7eb81c3cddfc65b0", "a1c3e5f7b9d1a3c5", "a9b1d3f5c7e9a1b3"],
+    "open": [ "b9668582336d433e", "9a7595c6a4847a14", "cf5e34fac163f8ba", "e6d9e660a054ed74", "21e6aed05eb9173b", "a439bd940454f7b2", "24f48569ad1f62e8", "2f051f42c12e8179", "f9b1d3a5c7e9f1b3", "7eb81c3cddfc65b0"],
     "state": {
       "cursor": [
         10,
         35
       ],
       "map": {
-        "x": 1177.8,
-        "y": 532.9,
-        "zoom": 0.2843
+        "x": 735.8,
+        "y": -2192.6,
+        "zoom": 0.05
       },
       "view": "map"
     }
