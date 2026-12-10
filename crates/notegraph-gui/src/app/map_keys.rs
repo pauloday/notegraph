@@ -72,8 +72,7 @@ impl App {
             return self.map_key(id, columns, event, now);
         }
         let Some(before) = self
-            .file
-            .document
+            .map_document()
             .page(id)
             .map(|p| p.buffer().lines().to_vec())
         else {
@@ -83,13 +82,11 @@ impl App {
             self.map_vim_action(id, columns, action);
         }
         let edited = self
-            .file
-            .document
+            .map_document()
             .page(id)
             .is_some_and(|p| p.buffer().lines() != before.as_slice());
         if edited {
-            self.workspace.touch(id);
-            self.changed(now);
+            self.map_note_edited(id, now);
         } else {
             self.after_input(now);
         }
@@ -100,7 +97,7 @@ impl App {
             Action::Paste => self.clipboard_text(),
             _ => None,
         };
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some(page) = self.map_document_mut().page_mut(id) else {
             return;
         };
         match action {

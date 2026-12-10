@@ -5908,6 +5908,40 @@ mod tests {
     }
 
     #[test]
+    fn a_click_at_full_size_lands_in_a_linked_canvas_note_too() {
+        use crate::graph::MapHit;
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = 1.0;
+        view.origin = (0.0, 0.0);
+        // Pan so the linked canvas's first note is in the window.
+        let border = border_x(&view, &scene);
+        view.origin.0 -= border;
+        let map = view.canvas_map(&scene);
+        let (x, y) = (
+            map.canvases[1].content.0 + 10.0,
+            map.canvases[1].content.1 + 10.0,
+        );
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, Some(NodeId::from("c1")));
+        assert!(matches!(hit, MapHit::Note(id, _) if id == other_root));
+        // This file's notes are hit as before, with no canvas.
+        let (x, y) = (view.origin.0 + 10.0, view.origin.1 + 10.0);
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, None);
+        assert!(matches!(hit, MapHit::Note(id, _) if id == root));
+    }
+
+    #[test]
     fn panning_keeps_a_linked_canvas_note_in_frame_as_well() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);

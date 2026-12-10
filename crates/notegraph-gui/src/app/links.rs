@@ -322,8 +322,7 @@ impl App {
                 self.open_picker(picker, Purpose::Wallpaper, now);
             }
             MenuAction::Index if self.map.is_some() => {
-                let picker =
-                    self.note_picker("type a title to find a note on the map", None, false);
+                let picker = self.map_index_picker();
                 self.open_picker(picker, Purpose::Centre, now);
             }
             MenuAction::Map => {
@@ -423,9 +422,20 @@ impl App {
 
     /// A picker of every note but `except`, most recently edited first;
     /// with `free_text`, Enter may also take a new title.
-    fn note_picker(&self, hint: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
-        let items = self
-            .workspace
+    pub(super) fn note_picker(
+        &self,
+        hint: &'static str,
+        except: Option<&NodeId>,
+        free_text: bool,
+    ) -> Picker {
+        let items = self.note_items(except);
+        Picker::new(hint, items, free_text, "No matching notes")
+    }
+
+    /// This file's notes but `except`, in [`Self::note_picker`]'s order,
+    /// as pick-list items whose values are their ids.
+    pub(super) fn note_items(&self, except: Option<&NodeId>) -> Vec<PickItem> {
+        self.workspace
             .recent()
             .into_iter()
             .filter(|id| Some(id) != except)
@@ -441,8 +451,7 @@ impl App {
                     value: id.as_str().to_owned(),
                 })
             })
-            .collect();
-        Picker::new(hint, items, free_text, "No matching notes")
+            .collect()
     }
 
     /// A click on the gutter beside main paragraph `line`: asks which note
@@ -482,6 +491,9 @@ impl App {
             }
             (Purpose::LogSession(page), Choice::Item(key)) => {
                 self.log_session_chosen(&page, &key, now)
+            }
+            (Purpose::Centre, Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
+                self.centre_linked_note(&id);
             }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());

@@ -829,6 +829,20 @@ prompt, verbatim). This document summarizes the design derived from it.
     kept open by it. A refused move says why in the status box, and a
     move to another file is not undone by undo; drag it back instead.
 
+    Every file's `link_edges` are drawn between the two notes they join
+    when both canvases are on the map, as links within a canvas are
+    (`info` touching the main note, else `dim`, dashed in `selection`
+    touching the selected note), with their labels; not in the canvas
+    overview, and without labels in the group overview. At full size a
+    click in a linked canvas's note types into it as into this file's
+    (selection, vim, its own undo, the cursor kept in sight); the edited
+    file is saved with this one, by autosave. Linked files are watched
+    as this one is: one changed elsewhere is read again, unless its
+    notes were edited here since, when the status box says so and the
+    next save keeps these edits. The map's Index lists the linked
+    canvases' notes after this file's, each with its file's name, and
+    centres the one chosen.
+
     Below the *canvas overview zoom*, 10%, the map is the *canvas
     overview*. The canvases are drawn as at other zooms, each with its
     own background and the borders between them, and every
@@ -900,7 +914,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     face and `text`. A label keeps 16 logical pixels clear of every note:
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
-    steps, to the nearest place clear of them all.
+    steps, to the nearest place clear of them all. A label that would
+    then be out of the window, or on an earlier label, slides along its
+    curve, out from the middle, to the first place wholly in the window
+    clear of notes and other labels, so a link in sight shows its label
+    when it can (`graph::place_labels`).
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,

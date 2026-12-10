@@ -11,7 +11,7 @@ use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::log::display_path;
 use notegraph_core::multicanvas::{self, Arrangement, Drop, LinkEdge};
 use notegraph_core::settings::Wallpaper;
-use notegraph_core::{Document, NodeId, Theme};
+use notegraph_core::{Document, LinkId, NodeId, Theme};
 
 use super::*;
 use crate::backdrop::Backdrop;
@@ -359,9 +359,11 @@ impl GraphView {
         if shown.is_current() {
             return (self.clone(), *scene);
         }
+        // Notes keep their ids across files: one map of how far each is
+        // scrolled serves every canvas.
         let view = GraphView {
             origin: shown.content,
-            scroll: HashMap::new(),
+            scroll: self.scroll.clone(),
             ..*self
         };
         let sub = canvas_scene(scene, shown.document, shown.wallpaper, shown.file);
@@ -978,5 +980,74 @@ impl GraphView {
                 draw_chars(canvas, face, &grid, &text, r.x + pad, top, theme.text.0);
             }
         }
+    }
+
+    /// What a click at (`x`, `y`) lands on: this file's labels and notes
+    /// as [`Self::hit`] finds them, else, at full size, a linked
+    /// canvas's note, with that canvas's id. `selected` is the note
+    /// selected and the linked canvas it is in, if not this file.
+    pub fn hit_any(
+        &self,
+        scene: &Scene,
+        (x, y): (f32, f32),
+        editing: Option<LinkId>,
+        selected: Option<(Option<&NodeId>, &NodeId)>,
+    ) -> (Option<NodeId>, MapHit) {
+        let mine = selected.filter(|(c, _)| c.is_none()).map(|(_, n)| n);
+        let hit = self.hit(scene, x, y, editing, mine);
+        if hit != MapHit::Nothing || self.reflowed() || scene.canvases.is_empty() {
+            return (None, hit);
+        }
+        let map = self.canvas_map(scene);
+        let shown = &map.canvases[map.owner_at(x, y)];
+        if shown.is_current() {
+            return (None, hit);
+        }
+        let theirs = selected
+            .filter(|(c, _)| *c == Some(&shown.id))
+            .map(|(_, n)| n);
+        let (view, sub) = self.canvas_view(scene, shown);
+        match view.hit(&sub, x, y, None, theirs) {
+            hit @ MapHit::Note(..) => (Some(shown.id.clone()), hit),
+            _ => (None, MapHit::Nothing),
+        }
+    }
+
+    /// [`Self::follow_cursor`] for `note` of linked canvas `canvas`
+    /// (`None`: this file).
+    pub fn follow_cursor_in(&mut self, scene: &Scene, canvas: Option<&NodeId>, note: &NodeId) {
+        let Some(canvas) = canvas else {
+            return self.follow_cursor(scene, note);
+        };
+        let map = self.canvas_map(scene);
+        let Some(shown) = map.canvases.iter().find(|c| c.id == *canvas) else {
+            return;
+        };
+        let (mut view, sub) = self.canvas_view(scene, shown);
+        let before = view.origin;
+        view.follow_cursor(&sub, note);
+        self.origin.0 += view.origin.0 - before.0;
+        self.origin.1 += view.origin.1 - before.1;
+        if let Some(scrolled) = view.scroll.get(note) {
+            self.scroll.insert(note.clone(), *scrolled);
+        }
+    }
+
+    /// [`Self::centre_on`] for `note` of linked canvas `canvas` (`None`:
+    /// this file).
+    pub fn centre_on_in(&mut self, scene: &Scene, canvas: Option<&NodeId>, note: &NodeId) {
+        let Some(canvas) = canvas else {
+            return self.centre_on(scene, note);
+        };
+        let map = self.canvas_map(scene);
+        let Some(shown) = map.canvases.iter().find(|c| c.id == *canvas) else {
+            return;
+        };
+        let (mut view, sub) = self.canvas_view(scene, shown);
+        let before = view.origin;
+        view.centre_on(&sub, note);
+        self.origin.0 += view.origin.0 - before.0;
+        self.origin.1 += view.origin.1 - before.1;
+        self.keep_in_frame(scene);
     }
 }

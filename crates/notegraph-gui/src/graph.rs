@@ -1330,8 +1330,11 @@ impl GraphView {
         // The linked canvases first, then the open file, then the canvas
         // a note or group is dragged from, so it is drawn over the rest.
         let source = editing.canvas;
+        // A linked canvas's note is selected, typed into or moved.
         let theirs = Editing {
             note: editing.note,
+            typing: editing.typing,
+            cursor: editing.cursor,
             moving: editing.moving,
             moving_group: editing.moving_group,
             ..Editing::default()
@@ -1349,6 +1352,7 @@ impl GraphView {
         let own = match source {
             Some(_) => Editing {
                 note: None,
+                typing: false,
                 moving: None,
                 moving_group: None,
                 ..*editing

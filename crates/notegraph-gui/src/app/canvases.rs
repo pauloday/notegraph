@@ -12,7 +12,11 @@ use notegraph_core::{Canvas as CanvasFile, Document, NodeId, Settings};
 use super::{App, Mode, Target, UserEvent};
 use crate::dialog;
 use crate::graph::{Dragged, GraphView, Stage};
+use crate::overlay::{PickItem, Picker};
 use crate::storage;
+
+/// Between a linked canvas's id and a note's in the map index's values.
+pub(super) const LINKED: char = '\u{1f}';
 
 impl App {
     /// Drops the group being dragged in the group or canvas overview into
@@ -88,7 +92,7 @@ impl App {
                 file,
             });
         self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        self.load_others();
         if let Mode::Graph(view) = &mut self.mode {
             view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
         } else if let Some(view) = self.map.clone() {
@@ -119,7 +123,7 @@ impl App {
                 file,
             });
         self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        self.load_others();
         self.request_redraw();
     }
 
@@ -138,7 +142,7 @@ impl App {
             .retain(|s| s.canvas != link.id.as_str());
         self.menu_canvas = None;
         self.changed(now);
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        self.load_others();
         self.save();
         let path = self.dialog_dir().join(&link.file);
         if let Ok(exe) = std::env::current_exe() {
@@ -164,7 +168,7 @@ impl App {
         // A linked file may have changed since it was read: start from
         // what is on disk, so saving it loses nothing.
         if !from.as_str().is_empty() || !to.as_str().is_empty() {
-            self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+            self.load_others();
         }
         if from == to {
             let document = match self.others.iter_mut().find(|c| c.id == *from) {
@@ -297,15 +301,103 @@ impl App {
     pub(super) fn save_linked(&mut self, ids: &[&NodeId]) {
         let mut failed = None;
         for other in self.others.iter().filter(|o| ids.contains(&&o.id)) {
-            if let Err(err) = storage::save(Path::new(&other.path), &other.canvas) {
-                let message = format!("Could not save {}: {err}", other.file);
-                eprintln!("notegraph: {message}");
-                failed = Some(message);
+            match storage::save(Path::new(&other.path), &other.canvas) {
+                Ok(()) => {
+                    self.linked_dirty.retain(|id| *id != other.id);
+                    let watch = self
+                        .linked_watches
+                        .iter_mut()
+                        .find(|(id, _)| *id == other.id);
+                    if let Some((_, watch)) = watch {
+                        watch.note_current();
+                    }
+                }
+                Err(err) => {
+                    let message = format!("Could not save {}: {err}", other.file);
+                    eprintln!("notegraph: {message}");
+                    failed = Some(message);
+                }
             }
         }
         if let Some(message) = failed {
             self.set_status(message);
         }
+    }
+
+    /// Saves the linked canvases whose notes were edited on the map.
+    pub(super) fn save_edited_linked(&mut self) {
+        let ids = self.linked_dirty.clone();
+        self.save_linked(&ids.iter().collect::<Vec<_>>());
+    }
+
+    /// Reads every canvas linked to the open file again, after saving
+    /// the edits made to any of them, and watches their files.
+    pub(super) fn load_others(&mut self) {
+        self.save_edited_linked();
+        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        self.linked_watches = self
+            .others
+            .iter()
+            .map(|o| (o.id.clone(), storage::Watch::new(Path::new(&o.path))))
+            .collect();
+    }
+
+    /// Reads again each linked canvas another program changed on disk
+    /// since it was read or saved here, unless its notes were edited here
+    /// since: then it says so, and the next save keeps these edits.
+    pub(super) fn poll_linked_changes(&mut self) {
+        let changed: Vec<NodeId> = self
+            .linked_watches
+            .iter_mut()
+            .filter_map(|(id, watch)| watch.poll().then(|| id.clone()))
+            .collect();
+        for id in changed {
+            let Some(at) = self.others.iter().position(|o| o.id == id) else {
+                continue;
+            };
+            if self.linked_dirty.contains(&id) {
+                let file = &self.others[at].file;
+                self.set_status(format!("{file} changed on disk: saving here replaces it"));
+                continue;
+            }
+            if let Ok(canvas) = storage::load(Path::new(&self.others[at].path)) {
+                let wallpaper = Settings::from_values(&canvas.settings, &self.defaults).wallpaper;
+                let other = &mut self.others[at];
+                other.canvas = canvas;
+                other.wallpaper = wallpaper;
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// The document of the canvas the note selected on the map is in.
+    pub(super) fn map_document(&self) -> &Document {
+        let linked = self.map_canvas.as_ref();
+        match linked.and_then(|c| self.others.iter().find(|o| o.id == *c)) {
+            Some(other) => &other.canvas.document,
+            None => &self.file.document,
+        }
+    }
+
+    /// [`Self::map_document`], to change.
+    pub(super) fn map_document_mut(&mut self) -> &mut Document {
+        let linked = self.map_canvas.clone();
+        match linked.and_then(|c| self.others.iter_mut().find(|o| o.id == c)) {
+            Some(other) => &mut other.canvas.document,
+            None => &mut self.file.document,
+        }
+    }
+
+    /// After note `id`, selected on the map, was edited: the open file's
+    /// note counts as edited; a linked canvas's is saved with the open
+    /// file.
+    pub(super) fn map_note_edited(&mut self, id: &NodeId, now: Instant) {
+        match self.map_canvas.clone() {
+            Some(canvas) if !self.linked_dirty.contains(&canvas) => self.linked_dirty.push(canvas),
+            Some(_) => {}
+            None => self.workspace.touch(id),
+        }
+        self.changed(now);
     }
 
     /// A press in an overview, on this file's note `clicked` or elsewhere:
@@ -395,6 +487,42 @@ impl App {
                 self.changed(now);
             }
             _ => self.request_redraw(),
+        }
+    }
+
+    /// The map's index: this file's notes, as the editor's index lists
+    /// them, then each linked canvas's, named with its file; choosing one
+    /// centres it on the map.
+    pub(super) fn map_index_picker(&self) -> Picker {
+        let hint = "type a title to find a note on the map";
+        let mut items = self.note_items(None);
+        for other in &self.others {
+            for page in other.canvas.document.pages() {
+                let title = other.canvas.document.shown_title(page);
+                let title = match title.trim() {
+                    "" => "Untitled",
+                    title => title,
+                };
+                items.push(PickItem {
+                    label: format!("{title} ({})", other.file),
+                    value: format!("{}{LINKED}{}", other.id.as_str(), page.id().as_str()),
+                });
+            }
+        }
+        Picker::new(hint, items, false, "No matching notes")
+    }
+
+    /// Centres a linked canvas's note on the map, as the map's index
+    /// names it: the canvas's id and the note's, [`LINKED`] between.
+    pub(super) fn centre_linked_note(&mut self, value: &str) {
+        let Some((canvas, page)) = value.split_once(LINKED) else {
+            return;
+        };
+        let (canvas, page) = (NodeId::from(canvas), NodeId::from(page));
+        let scene = self.scene();
+        if let Some(mut view) = self.map.clone() {
+            view.centre_on_in(&scene, Some(&canvas), &page);
+            self.map = Some(view);
         }
     }
 }

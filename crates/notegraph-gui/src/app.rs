@@ -4,7 +4,7 @@
 //! handling is in [`settings_mode`].
 
 mod canvases;
-use canvases::{full_path, load_linked_canvases};
+use canvases::full_path;
 mod links;
 mod log_notes;
 mod map_keys;
@@ -285,6 +285,11 @@ pub struct App {
     /// The canvas files linked to the open one, loaded for the canvas
     /// overview.
     others: Vec<crate::graph::LoadedCanvas>,
+    /// The linked canvases whose notes were edited on the map since they
+    /// were saved.
+    linked_dirty: Vec<NodeId>,
+    /// Watches the linked canvases' files for changes made elsewhere.
+    linked_watches: Vec<(NodeId, storage::Watch)>,
     /// The linked canvas the note selected on the map, or the group
     /// being dragged, is in; `None` for the open file.
     map_canvas: Option<NodeId>,
@@ -396,6 +401,8 @@ impl App {
                 .unwrap_or_default(),
             others: Vec::new(),
             map_canvas: None,
+            linked_dirty: Vec::new(),
+            linked_watches: Vec::new(),
             canvas_drag: None,
             canvas_preview: None,
             menu_canvas: None,
@@ -428,7 +435,7 @@ impl App {
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
         app.open_log_files();
-        app.others = load_linked_canvases(&app.path, &app.file, &app.defaults);
+        app.load_others();
         Ok(app)
     }
 
@@ -725,7 +732,7 @@ impl App {
             return;
         }
         let mut view = view.clone();
-        view.follow_cursor(&self.scene(), note);
+        view.follow_cursor_in(&self.scene(), self.map_canvas.as_ref(), note);
         self.mode = Mode::Graph(view);
     }
 
@@ -748,6 +755,7 @@ impl App {
             }
             Err(err) => self.set_status(format!("Could not save {}: {err}", self.path.display())),
         }
+        self.save_edited_linked();
     }
 
     /// Whether the open notes file changed on disk since it was last
@@ -1135,15 +1143,16 @@ impl App {
         let (Mode::Graph(view), Some(id)) = (&self.mode, &self.map_note) else {
             return;
         };
-        let MapHit::Note(over, cursor) =
-            view.hit(&self.scene(), x, y, None, self.map_note.as_ref())
+        let selected = Some((self.map_canvas.as_ref(), id));
+        let (canvas, MapHit::Note(over, cursor)) =
+            view.hit_any(&self.scene(), (x, y), None, selected)
         else {
             return;
         };
-        if over != *id {
+        if over != *id || canvas != self.map_canvas {
             return;
         }
-        if let Some(page) = self.file.document.page_mut(&over) {
+        if let Some(page) = self.map_document_mut().page_mut(&over) {
             if page.cursor() != cursor {
                 page.move_to(cursor, true);
                 self.blink.restart(Instant::now());
@@ -1471,7 +1480,7 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.others = load_linked_canvases(&self.path, &self.file, &self.defaults);
+        self.load_others();
         self.watch = storage::Watch::new(&self.path);
         self.screen = Screen::default();
         self.mode = Mode::Normal;
@@ -1522,12 +1531,14 @@ impl App {
             return;
         }
         let editing = self.label.as_ref().map(|(link, _)| *link);
-        let (hit, clicked) = {
+        let (hit_canvas, hit, clicked) = {
             let scene = self.scene();
-            (
-                view.hit(&scene, x, y, editing, self.map_note.as_ref()),
-                view.note_at(&scene, x, y),
-            )
+            let selected = self
+                .map_note
+                .as_ref()
+                .map(|n| (self.map_canvas.as_ref(), n));
+            let (canvas, hit) = view.hit_any(&scene, (x, y), editing, selected);
+            (canvas, hit, view.note_at(&scene, x, y))
         };
         let first = self
             .map_last_click
@@ -1560,13 +1571,14 @@ impl App {
         match hit {
             MapHit::Note(id, cursor) => {
                 self.leave_label();
-                if let Some(page) = self.file.document.page_mut(&id) {
-                    page.move_to(
-                        cursor,
-                        self.modifiers.shift_key() && self.map_note == Some(id.clone()),
-                    );
+                let same = self.map_note == Some(id.clone()) && self.map_canvas == hit_canvas;
+                let extend = self.modifiers.shift_key() && same;
+                // A linked canvas's note is typed into where it is.
+                self.map_canvas = hit_canvas;
+                if let Some(page) = self.map_document_mut().page_mut(&id) {
+                    page.move_to(cursor, extend);
                 }
-                if self.workspace.primary() != Some(&id) {
+                if self.map_canvas.is_none() && self.workspace.primary() != Some(&id) {
                     self.open_page(&id, now);
                 }
                 if self.vim.mode() == VimMode::Visual {
@@ -1578,6 +1590,7 @@ impl App {
             }
             MapHit::Label(link, col) => {
                 self.map_note = None;
+                self.map_canvas = None;
                 if editing != Some(link) {
                     self.leave_label();
                     let text = self.file.document.link(link).map_or("", |l| &l.label);
@@ -1613,7 +1626,7 @@ impl App {
             Some(Shortcut::Paste) => self.clipboard_text(),
             _ => None,
         };
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some(page) = self.map_document_mut().page_mut(id) else {
             return;
         };
         let before = page.buffer().lines().to_vec();
@@ -1635,7 +1648,7 @@ impl App {
             (None, Some(command)) => page.apply(command, columns),
             (None, None) => {}
         }
-        let Some(page) = self.file.document.page(id) else {
+        let Some(page) = self.map_document().page(id) else {
             return;
         };
         let edited = page.buffer().lines() != before.as_slice();
@@ -1643,8 +1656,7 @@ impl App {
             self.copy(&text);
         }
         if edited {
-            self.workspace.touch(id);
-            self.changed(now);
+            self.map_note_edited(id, now);
         } else {
             self.after_input(now);
         }
@@ -2416,6 +2428,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.blink.set_active(focused, now);
                 if focused {
                     self.poll_file_change();
+                    self.poll_linked_changes();
                 }
                 self.request_redraw();
             }
@@ -2500,6 +2513,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.tick_log_files(now);
         let file_changed = self.poll_file_change();
+        self.poll_linked_changes();
         let autosave_at = self.unsaved_since.map(|since| since + AUTOSAVE_DELAY);
         if autosave_at.is_some_and(|at| at <= now) && !file_changed {
             self.save();
