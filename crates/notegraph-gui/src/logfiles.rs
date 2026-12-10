@@ -68,6 +68,11 @@ pub struct LogFiles {
 }
 
 impl LogFiles {
+    /// The notes whose files are open.
+    pub fn ids(&self) -> Vec<NodeId> {
+        self.files.keys().cloned().collect()
+    }
+
     /// Creates `path` for note `id`, empty, replacing any file it had.
     /// Returns when it was created: the new session's start.
     pub fn create(&mut self, id: &NodeId, path: PathBuf) -> Result<SystemTime, OpenError> {

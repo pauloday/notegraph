@@ -98,7 +98,7 @@ pub fn add_group(document: &mut Document, a: Cell, b: Cell) -> (NodeId, Cell) {
 
 /// Shifts every note's cell and every group so the first column and row
 /// used are 0. Returns the shift.
-fn normalize(document: &mut Document) -> Cell {
+pub fn normalize(document: &mut Document) -> Cell {
     let pages = document.pages().iter().filter_map(|p| p.cell());
     let corners: Vec<Cell> = pages
         .chain(document.groups().iter().map(|g| g.from))
@@ -125,6 +125,74 @@ fn normalize(document: &mut Document) -> Cell {
         group.shift(shift);
     }
     shift
+}
+
+/// Where notes and groups sit on the grid: what moving them changes, to
+/// put back (see [`places`] and [`restore`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Places {
+    /// Each note's own cell, if it has one.
+    cells: Vec<(NodeId, Option<Cell>)>,
+    /// Each group's corners.
+    groups: Vec<(NodeId, Cell, Cell)>,
+}
+
+impl Places {
+    /// The cell note `page` had of its own.
+    pub fn cell_of(&self, page: &NodeId) -> Option<Cell> {
+        self.cells
+            .iter()
+            .find(|(id, _)| id == page)
+            .and_then(|(_, c)| *c)
+    }
+
+    /// The top left cell group `group` had.
+    pub fn group_from(&self, group: &NodeId) -> Option<Cell> {
+        self.groups
+            .iter()
+            .find(|(id, ..)| id == group)
+            .map(|(_, from, _)| *from)
+    }
+}
+
+/// Where `document`'s notes and groups sit now.
+pub fn places(document: &Document) -> Places {
+    Places {
+        cells: document
+            .pages()
+            .iter()
+            .map(|p| (p.id().clone(), p.cell()))
+            .collect(),
+        groups: document
+            .groups()
+            .iter()
+            .map(|g| (g.id.clone(), g.from, g.to))
+            .collect(),
+    }
+}
+
+/// Puts `document`'s notes and groups back where `places` has them;
+/// notes and groups it does not name stay where they are. Text and
+/// everything else are left alone.
+pub fn restore(document: &mut Document, places: &Places) {
+    for (id, cell) in &places.cells {
+        if let Some(page) = document.page_mut(id) {
+            page.set_cell(*cell);
+        }
+    }
+    for group in document.groups_mut() {
+        if let Some((_, from, to)) = places.groups.iter().find(|(id, ..)| *id == group.id) {
+            group.from = *from;
+            group.to = *to;
+        }
+    }
+}
+
+/// The group note `page` is seated in, the last (topmost) if several.
+pub fn group_of(document: &Document, page: &NodeId) -> Option<NodeId> {
+    let cell = *cells(document).get(page)?;
+    let group = document.groups().iter().rev().find(|g| g.contains(cell))?;
+    Some(group.id.clone())
 }
 
 /// Whether notes have been arranged by hand: any note has a cell of its
@@ -168,7 +236,9 @@ pub fn move_group(document: &mut Document, id: &NodeId, to: Cell) -> Option<Cell
     if delta.col == 0 && delta.row == 0 {
         return None;
     }
-    // The notes seated in the group's rectangle move with it.
+    // The notes seated in the group's rectangle move with it, those still
+    // in their tree cells too: every note keeps its cell from now on.
+    pin(document);
     let cells = cells(document);
     let seated: Vec<NodeId> = cells
         .iter()
@@ -381,6 +451,38 @@ mod tests {
             None,
             "no move"
         );
+    }
+
+    #[test]
+    fn places_put_back_notes_and_groups_but_not_text() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
+        let before = places(&doc);
+        let cells = cells(&doc);
+        move_note(&mut doc, &ids[3], cell(4, 4));
+        move_group(&mut doc, &group, cell(3, 0));
+        doc.page_mut(&ids[0]).unwrap().insert("more");
+        restore(&mut doc, &before);
+        assert_eq!(super::cells(&doc), cells);
+        assert_eq!(doc.group(&group).unwrap().from, cell(1, 0));
+        let text = doc.page(&ids[0]).unwrap().buffer().lines().join("\n");
+        assert!(text.contains("more"), "text kept");
+    }
+
+    #[test]
+    fn a_group_takes_along_notes_made_in_it_since() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(0, 0), cell(1, 3));
+        // A note made later, still in its tree cell, inside the group.
+        let late = doc.create_linked_page(&ids[0], 1).unwrap();
+        doc.page_mut(&late).unwrap().insert("Late");
+        let before = cells(&doc)[&late];
+        assert!(doc.group(&group).unwrap().contains(before));
+        let shift = move_group(&mut doc, &group, cell(3, 1)).unwrap();
+        let from = doc.group(&group).unwrap().from;
+        assert_eq!(from, cell(3 + shift.col, 1 + shift.row));
+        let after = cells(&doc)[&late];
+        assert_eq!(after, cell(before.col + from.col, before.row + from.row));
     }
 
     #[test]

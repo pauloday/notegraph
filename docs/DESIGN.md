@@ -49,18 +49,20 @@ prompt, verbatim). This document summarizes the design derived from it.
   and hit testing; no winit types), `outline` (the surface's outline),
   `link` (text links), `overlay` (right-click menu, pickers, dialogs),
   `help`, `settings_view`, `present` (frames to the compositor), `graph`
-  (the map), `backdrop` (the map's
+  (the map; `graph/canvases` the linked canvases on it), `backdrop` (the map's
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
   OpenGL replay), `keymap` (winit keys → commands, and the table of
   command keys the help and menus are made from), `blink`, `dialog` (the
   desktop's file chooser), `logfiles` (log and file notes' input files,
   polled), `storage` (file location, atomic saves) and
   `app` (event loop, input routing, menus, autosave; split into
-  `app/*` by area: links and menus, log notes, map keys, vim keys, the
-  settings editor and the saved view state).
+  `app/*` by area: links and menus, linked canvases, log notes, map
+  keys, vim keys, the settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
-  (pages and undirected, labelled paragraph links), `workspace`
+  (pages and undirected, labelled paragraph links), `multicanvas` (linked
+  canvas files, the grid of canvases, inter-canvas links, moving
+  notes and groups between files), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
@@ -92,6 +94,21 @@ prompt, verbatim). This document summarizes the design derived from it.
     most-recently-opened and most-recently-edited order. The saved lists
     keep at most the 10 most recent ids and are written on a single line
     each, so the volatile recency lists diff as one line.
+  - top-level `canvases`: `{"id", "file"}` entries linking other canvas
+    files (paths relative to this file's), shown round it on the map
+    (see *Linked canvases*).
+  - top-level `canvasLayout`: `{"canvas", "col", "row"}` entries, each
+    canvas's slot in the grid of canvases (`canvas` a linked canvas's
+    id, `""` for this file), bottom first, so the last is on top;
+    written once canvases are arranged by hand.
+  - top-level `link_edges`: links that bridge two canvases, as
+    `{"id", "from": {"file", "note", "line"}, "to": {…}, "label"}`,
+    `file` being the full path of the canvas file the note is in (older
+    files named it by the canvas link's id in `canvas`, read the same)
+    and `line` the paragraph counted from 1 after the title (0: the
+    whole note). Both files keep the link, in their own array so other
+    programs never see it as an ordinary edge: to them a bridged link
+    simply disappeared with the moved note.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
@@ -380,7 +397,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   the selection's words on one line, opened in the main panel ready to
   type; the second also links it as a whole to the paragraph the
   selection starts in; the selection is dropped, its text kept), Delete
-  "title"…, New canvas…, Open…,
+  "title"…, the "Canvas:" row (New | Link), Open…,
   Help, Settings (Settings is last in
   every right-click menu). Above Delete, a row
   "none ■ ■ ■ ■ ■ ■" recolors the note under the pointer (a canvas
@@ -449,11 +466,13 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
-- **New canvas…** (above Open… in every right-click menu) shows the desktop's
-  save dialog (zenity asks before overwriting; kdialog's
-  `--confirm-overwrite` is not portable), makes a fresh empty `.canvas` file
-  at the chosen path (an existing file is never clobbered), and switches to
-  it after saving the current one.
+- **Canvas: New | Link** (a row in every right-click menu, after Delete)
+  links another canvas file to this one (see *Linked canvases*). New shows
+  the desktop's save dialog (zenity asks before overwriting; kdialog's
+  `--confirm-overwrite` is not portable), makes a fresh empty `.canvas`
+  file at the chosen path (an existing file is never clobbered), links it
+  and, on the map, zooms out to the canvas overview. Link shows the open
+  dialog and links the chosen file (once).
 - **File changed on disk.** The open notes file is stat-ed (mtime and size)
   on window focus, about once a second while running, and before autosaving.
   A change the app did not make — its own atomic saves record the mtime they
@@ -755,19 +774,144 @@ prompt, verbatim). This document summarizes the design derived from it.
     into it. Crossing either way keeps the note nearest the pointer
     where it was against the pointer, as a share of its frame, so
     zooming out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
-    while zooming within it, down to 4 logical pixels, which caps the zoom
-    out; full size caps the zoom in. Smaller
+    while zooming within it, down to 4 logical pixels; in the canvas
+    overview no note text is drawn, so zooming out stops at half the
+    canvas overview zoom. Full size caps the zoom in. Smaller
     text loads no other font: the faces are resized in place
     (`Fonts::zoom`), so only their glyph caches start over, and they
     return to full size when the view closes. Below the *group overview
     zoom*, 15%, the map is a *group overview*: groups become blocks,
     filled in their color with their name on the upper left edge of the
     block, outside it, and
-    only notes outside every group are shown, as in the overview.
-    Dragging a block rearranges it: on release the group and every note
-    seated in its rectangle move by the same cells
-    (`grid::move_group`); dragging an ungrouped note moves it as in the
-    overview.
+    every note is a solid box of its color, as in the canvas overview,
+    those in groups over their block (the selected one framed in dashes
+    as in the overview); a note the color of its group's block is drawn
+    `dim` on it, and so is a link the color of the block one of its
+    notes is on. Links are drawn, but not their labels. Every
+    file goes through it, with groups or not.
+    Groups are moved only in the canvas overview (below).
+
+    *Linked canvases.* At every zoom the canvases linked in the
+    `canvases` array are shown round this file, in a grid of canvases
+    (`notegraph_core::multicanvas`, `GraphView::canvas_map`): each
+    canvas has a slot, a cell of that grid, kept in the file's
+    `canvasLayout` once arranged by hand; until then this file is first
+    in a row and each canvas linked goes on its right. A canvas takes
+    its notes and groups and one free grid space round them; each
+    column of slots is as wide as its widest canvas and each row as
+    tall as its tallest, a canvas in the top left of its slot. Slots
+    with no canvas, and the outer slots, which go on for ever, belong
+    to the nearest canvas (counting slots across and down; the one on
+    top, placed last, where two are as near), so there is no background
+    but the canvases'. Each canvas keeps its own grid, notes, groups,
+    links and background, drawn as this file's are (without selection
+    or editing); their columns and, in the overviews, rows line up on
+    one snap grid, and every slot's edges lie on its lines. Borders are
+    drawn wherever two canvases' slots meet, so moving a note redraws
+    them and a note or group dropped on one pushes it out. A border is
+    a band one `border_width` thick each side of the line (two in all)
+    that inverts
+    what is under it, so it shows on any background; it is drawn only
+    between canvases with the same background (different backgrounds
+    part them already), and where two borders meet no pixel is
+    inverted twice. Panning keeps a note of any canvas in frame. In the
+    overviews a linked canvas's notes are dragged as this file's are,
+    and a note dropped with its top left corner over another canvas
+    moves to that file at the cell it was dropped on
+    (`multicanvas::move_between`): it keeps its id and fields, and
+    every link of it is removed and recorded in both files'
+    `link_edges`. A note dropped on a taken cell there goes to the first
+    free one below it. An inter-canvas link whose two notes end up in
+    one canvas is an ordinary link again, and a third canvas linked to
+    a moved note has its copy of the link pointed at the new file.
+    Inter-canvas links also appear as sections in the right panel of a
+    note they touch, and clicking one makes its canvas the active file
+    and opens the note in the editor; their labels are edited like any
+    link's, on the map or in the panel, and written to every file that
+    keeps the link at once. Both
+    files (and any such third one) are saved at once, each linked file
+    read again from disk first, so changes made to it elsewhere since it
+    was opened are not lost. Log and file notes move too, their `./`
+    input paths written anew from the new file's folder (`./` where the
+    file is in it or below). A refused move says why in the status box.
+
+    *The active file.* notegraph edits several files at once: one at a
+    time is the *active* one, which the editor, the menus and every
+    command work on, as on a file opened alone, and the others stay
+    loaded. A click or right-click on a linked canvas's note (or, but in
+    the canvas overview, anywhere in it), or a double-click opening one,
+    makes its file the active one first, so linked notes open in the
+    editor, have the same menus, keep their own undo and their file its
+    own recent lists, and are saved to their own file. The map keeps the
+    arrangement of the file opened, which keeps the map's state and the
+    canvas links, and stays where it is when the active file changes;
+    linking, unlinking and arranging canvases, and moving between files,
+    make the file opened the active one again first. The log notes of
+    every loaded canvas run, and its file notes have their files open,
+    each `./` path from its own file's folder, whichever file is active;
+    a linked file read again keeps its notes' live sessions.
+
+    *Undo on the map.* Each zoom past full size has its own chain of
+    moves to undo, with `u` (vim) or Ctrl+Z while no note is typed into:
+    the overview its notes moved, the group overview what was moved in
+    it, the canvas overview its groups and canvases moved. An entry
+    names each canvas it changed by its file's path, so it goes back to
+    the right file whichever is active; undoing a move between files
+    moves the note or group back. Only places are undone, never text:
+    each note keeps its own undo (`map_undo`).
+
+    *Linking across files.* Linking a paragraph to a note (the gutter's
+    +) also offers the linked canvases' notes, named with their files;
+    choosing one makes an inter-canvas link, kept in both files.
+
+    *Changed elsewhere.* A linked file changed on disk after its notes
+    were edited here is not saved over: a box over its canvas on the map
+    asks whether to read it again (Reload), keep these edits (Keep mine,
+    saving them over it) or put the question off (Cancel), without
+    stopping anything; it is asked again at the next save or when the
+    window is focused.
+
+    Every file's `link_edges` are drawn between the two notes they join
+    when both canvases are on the map, as links within a canvas are
+    (`info` touching the main note, else `dim`, dashed in `selection`
+    touching the selected note), with their labels; not in the canvas
+    overview, and without labels in the group overview. At full size a
+    click in a linked canvas's note types into it as into this file's
+    (selection, vim, its own undo, the cursor kept in sight); the edited
+    file is saved with this one, by autosave. Linked files are watched
+    as this one is: one changed elsewhere is read again, unless its
+    notes were edited here since, when the status box says so and the
+    next save keeps these edits. The map's Index lists the linked
+    canvases' notes after this file's, each with its file's name, and
+    centres the one chosen.
+
+    Below the *canvas overview zoom*, 10%, the map is the *canvas
+    overview*. The canvases are drawn as at other zooms, each with its
+    own background and the borders between them, and every
+    note and group is a solid box of its color with no text; a note
+    the color of its group's block is drawn `dim` on it; groups'
+    names sit over their upper left corners, at full size at 10% and
+    shrinking with the map to half that. Each canvas's file name is shown here once, at full
+    size, in a box framed in `info` (this file) or `border`, against one
+    of its borders and inside it: the longest border in sight first,
+    two canvases named at the same border opposite each other, slid
+    along it from its middle to the first place clear of every note and
+    name (`GraphView::canvas_labels`). Here groups are dragged, by
+    their block or by any note in them, the notes seated in them moving
+    with them (`grid::move_group`), into any canvas: a group goes to
+    the canvas under its top left corner, taking the links between its
+    notes, and one whose cells there would cover another canvas's notes
+    or groups is put back, so groups never bridge canvases. Dragging
+    anywhere else in a canvas moves the whole canvas (the middle button
+    pans): dropped over the middle third of another canvas the two
+    change places, over its top or bottom third (or past it) it goes
+    into the slot above or below that canvas, the canvases there moving
+    down if it is taken. The canvas dropped goes on top. While it is
+    dragged the map shows every canvas where the drop would leave it,
+    so dropping changes nothing on screen. The map menu's "Canvas: New"
+    makes a new canvas file, links it, and zooms out to here.
+    Right-clicking a linked canvas offers "Unlink canvas", which unlinks
+    it and opens it in a window of its own.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
@@ -814,7 +958,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     face and `text`. A label keeps 16 logical pixels clear of every note:
     it wraps (at 8 to 40 columns) to the room between the notes it joins,
     and should it still touch a note it moves up or down, in half-box
-    steps, to the nearest place clear of them all.
+    steps, to the nearest place clear of them all. A label that would
+    then be out of the window, or on an earlier label, slides along its
+    curve, out from the middle, to the first place wholly in the window
+    clear of notes and other labels, so a link in sight shows its label
+    when it can (`graph::place_labels`).
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,
@@ -844,7 +992,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
     behind the menu, and choosing it sets the file's `note_width` or
-    `note_height`; then "Background…", "New canvas…", "Open…" (the file opens in the canvas view), "Help"
+    `note_height`; then "Background…", the "Canvas:" row (New | Link), "Open…" (the file opens in the canvas view), "Help"
     and "Settings". "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's
@@ -859,6 +1007,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     notes in frame, not it. Its `x` and `y` in the file never change:
     dragging it in the overview moves its pin, not its cell. Pins last
     until unpinned (in the session state), and a note deleted loses its pin.
+    Pins are the map's, kept in the file opened: a note of any canvas
+    can be pinned, and pinned notes are drawn over every canvas.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
     zoom, 60 canvas units outside their notes across and 40 down (rows
@@ -949,6 +1099,8 @@ prompt, verbatim). This document summarizes the design derived from it.
       the grid, swapping as dragging does (the map goes to the overview
       first); Enter, Esc or `m` again finish. The status box says so
       meanwhile. A pinned note is not moved.
+    - `u` undoes the last move made at this zoom (see *Undo on the
+      map*).
     - `gp` pins or unpins the selected note, `dd` deletes it (asking
       first), `:` opens the command palette.
     Without vim, only the arrows (select), Shift+arrows (pan), Enter

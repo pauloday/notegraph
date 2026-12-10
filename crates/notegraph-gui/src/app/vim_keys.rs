@@ -82,7 +82,7 @@ impl App {
         let count = scene.shown().len();
         let primary = scene.primary().map(|p| p.id().clone());
         let line = scene.current_line();
-        match (self.focus, expanded) {
+        match (&self.focus, expanded) {
             (Focus::Pane(Pane::Section), Some(index)) => {
                 let index = if next {
                     (index + 1).min(count.saturating_sub(1))

@@ -85,6 +85,39 @@ pub fn file(input: String) -> Log {
     }
 }
 
+/// The shortest suffix of `path` that tells it apart from `others`: its
+/// file name, and, while that is shared, parent directories until the
+/// paths differ. Empty components and `.` are ignored.
+pub fn display_path(path: &str, others: &[&str]) -> String {
+    let components: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if components.is_empty() {
+        return path.to_owned();
+    }
+    let others: Vec<Vec<&str>> = others
+        .iter()
+        .filter(|other| ***other != *path)
+        .map(|other| {
+            other
+                .split('/')
+                .filter(|part| !part.is_empty() && *part != ".")
+                .collect()
+        })
+        .collect();
+    for len in 1..=components.len() {
+        let start = components.len() - len;
+        let suffix = &components[start..];
+        if !others.iter().any(|other| {
+            other.len() >= suffix.len() && &other[other.len() - suffix.len()..] == suffix
+        }) {
+            return suffix.join("/");
+        }
+    }
+    path.to_owned()
+}
+
 /// `time` as a session key: RFC 3339 in UTC to the second, such as
 /// `2026-12-08T09:30:00Z`. Keys sort in time order.
 pub fn timestamp(time: SystemTime) -> String {
@@ -146,5 +179,14 @@ mod tests {
         let log = Log::new("./in.txt".into(), sessions);
         assert_eq!(log.shown.as_deref(), Some("2026-01-02T00:00:00Z"));
         assert_eq!(log.live, None);
+    }
+
+    #[test]
+    fn display_path_uses_the_filename_and_then_parents_until_unique() {
+        let paths = ["a/notes.canvas", "b/notes.canvas", "c/todo.md"];
+        assert_eq!(display_path("a/notes.canvas", &paths), "a/notes.canvas");
+        assert_eq!(display_path("b/notes.canvas", &paths), "b/notes.canvas");
+        assert_eq!(display_path("c/todo.md", &paths), "todo.md");
+        assert_eq!(display_path("", &paths), "");
     }
 }

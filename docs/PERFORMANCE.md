@@ -53,6 +53,22 @@ largest part, and they scale with the window: at 3840×2160 one is
   libbrotli that it pulls in (~0.9 MB), and its caches (~0.35 MB).
   They are shared with every other program that maps them.
 
+## Linked canvases
+
+- **Memory.** Each canvas file linked to the open one is read whole and
+  kept while the file is open, to be drawn beside it: about as much heap
+  as the open file's own document for each. A linked canvas whose
+  background differs from the open file's keeps its own background
+  tiles while it is in view.
+- **Time.** `cargo test --release -p notegraph-gui bench_map_pan --
+  --ignored --nocapture` (a quick pan at 2560×1440 over 81 notes) also runs
+  with a copy of its notes linked beside them: a CPU frame takes about
+  5.0 ms against 3.8 ms without, the extra being the full-size layout
+  that sizes each canvas's slot. A pointer move stays at 1.2 ms: the
+  linked canvases' notes are laid out to keep the view in frame only
+  when none of the open file's is in frame already. With no linked
+  canvas, the map does no extra layout at all.
+
 ## What was changed
 
 - **Tiles are kept in their palette as they are painted.** Each painting

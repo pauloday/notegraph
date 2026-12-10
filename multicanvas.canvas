@@ -1,19 +1,913 @@
 {
-  "edges": [],
+  "canvases": [
+    {
+      "file": "/var/mnt/home/paul/Code/notegraph/agent-worklog.canvas",
+      "id": "62a9cf14d316b8e4"
+    }
+  ],
+  "edges": [
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p2-7eb81c3cddfc65b0-p3",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p3-7eb81c3cddfc65b0-p4",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p4-7eb81c3cddfc65b0-p5",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p5-7eb81c3cddfc65b0-p6",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p6-7eb81c3cddfc65b0-p7",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 6,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p7-7eb81c3cddfc65b0-p8",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 7,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 7,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p8-7eb81c3cddfc65b0-p9",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 8,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 8,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p9-7eb81c3cddfc65b0-p10",
+      "label": "done",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 9,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromParagraph": 9,
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p10-2f051f42c12e8179-p0",
+      "label": "details",
+      "toNode": "2f051f42c12e8179",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "a1c3e5f7b9d1a3c5",
+      "fromSide": "right",
+      "id": "a1c3e5f7b9d1a3c5-p0-21e6aed05eb9173b-p0",
+      "label": "then",
+      "toNode": "21e6aed05eb9173b",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "2f051f42c12e8179",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "2f051f42c12e8179-p2-7eb81c3cddfc65b0-p6",
+      "label": "reads",
+      "toNode": "7eb81c3cddfc65b0",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "f9b1d3a5c7e9f1b3",
+      "fromSide": "right",
+      "id": "f9b1d3a5c7e9f1b3-p0-a1c3e5f7b9d1a3c5-p0",
+      "label": "then",
+      "toNode": "a1c3e5f7b9d1a3c5",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p0-24f48569ad1f62e8-p0",
+      "toNode": "24f48569ad1f62e8",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "2f051f42c12e8179",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "2f051f42c12e8179-p1-a439bd940454f7b2-p0",
+      "toNode": "a439bd940454f7b2",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p2-24f48569ad1f62e8-p1",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p3-24f48569ad1f62e8-p2",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p4-24f48569ad1f62e8-p3",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p5-24f48569ad1f62e8-p4",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p6-24f48569ad1f62e8-p5",
+      "label": "done",
+      "toNode": "24f48569ad1f62e8",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p7-a439bd940454f7b2-p1",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 7,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p8-a439bd940454f7b2-p2",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 8,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p9-a439bd940454f7b2-p3",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 9,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p10-a439bd940454f7b2-p4",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 10,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p11-a439bd940454f7b2-p5",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 11,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p12-a439bd940454f7b2-p6",
+      "label": "done",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromParagraph": 12,
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p13-cf5e34fac163f8ba-p0",
+      "label": "details",
+      "toNode": "cf5e34fac163f8ba",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "21e6aed05eb9173b",
+      "fromSide": "right",
+      "id": "21e6aed05eb9173b-p0-e6d9e660a054ed74-p0",
+      "label": "then",
+      "toNode": "e6d9e660a054ed74",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "cf5e34fac163f8ba",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "cf5e34fac163f8ba-p1-a439bd940454f7b2-p4",
+      "label": "reads",
+      "toNode": "a439bd940454f7b2",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "cf5e34fac163f8ba",
+      "fromSide": "right",
+      "id": "cf5e34fac163f8ba-p0-9a7595c6a4847a14-p0",
+      "toNode": "9a7595c6a4847a14",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p2-9a7595c6a4847a14-p1",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p3-9a7595c6a4847a14-p2",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "b9668582336d433e-p4-9a7595c6a4847a14-p3",
+      "label": "done",
+      "toNode": "9a7595c6a4847a14",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e6d9e660a054ed74",
+      "fromSide": "right",
+      "id": "e6d9e660a054ed74-p0-b9668582336d433e-p0",
+      "label": "then",
+      "toNode": "b9668582336d433e",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b9668582336d433e",
+      "fromSide": "right",
+      "id": "b9668582336d433e-p0-f8846fa951e39955-p0",
+      "label": "then",
+      "toNode": "f8846fa951e39955",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "f8846fa951e39955",
+      "fromSide": "right",
+      "id": "f8846fa951e39955-p0-e7d2b9fbaf7876fe-p0",
+      "label": "then",
+      "toNode": "e7d2b9fbaf7876fe",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e7d2b9fbaf7876fe",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "e7d2b9fbaf7876fe-p6-acfdbe6cef899d49-p0",
+      "label": "test",
+      "toNode": "acfdbe6cef899d49",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p2-acfdbe6cef899d49-p2",
+      "label": "done",
+      "toNode": "acfdbe6cef899d49",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p3-e7d2b9fbaf7876fe-p6",
+      "label": "done",
+      "toNode": "e7d2b9fbaf7876fe",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p5-acfdbe6cef899d49-p3",
+      "label": "done",
+      "toNode": "acfdbe6cef899d49",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p6-acfdbe6cef899d49-p4",
+      "label": "done",
+      "toNode": "acfdbe6cef899d49",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p7-0a5e20fa73384ce8-p0",
+      "label": "questions",
+      "toNode": "0a5e20fa73384ce8",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "e7d2b9fbaf7876fe",
+      "fromSide": "right",
+      "id": "e7d2b9fbaf7876fe-p0-baece9fc1308c357-p0",
+      "label": "then",
+      "toNode": "baece9fc1308c357",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "0a5e20fa73384ce8",
+      "fromSide": "right",
+      "id": "0a5e20fa73384ce8-p0-95e08b3368701f67-p0",
+      "toNode": "95e08b3368701f67",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p2-95e08b3368701f67-p1",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 2,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p3-95e08b3368701f67-p2",
+      "label": "partly",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p4-95e08b3368701f67-p3",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 4,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p5-95e08b3368701f67-p4",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 3,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 5,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p6-95e08b3368701f67-p5",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 4,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 6,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p7-95e08b3368701f67-p6",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 5,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "7903ad4c9345009d",
+      "fromParagraph": 7,
+      "fromSide": "right",
+      "id": "7903ad4c9345009d-p8-95e08b3368701f67-p7",
+      "label": "done",
+      "toNode": "95e08b3368701f67",
+      "toParagraph": 6,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "baece9fc1308c357",
+      "fromSide": "right",
+      "id": "baece9fc1308c357-p0-7903ad4c9345009d-p0",
+      "label": "then",
+      "toNode": "7903ad4c9345009d",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "964d60698189ea30",
+      "fromSide": "right",
+      "id": "964d60698189ea30-p0-7903ad4c9345009d-p9",
+      "label": "open",
+      "toNode": "7903ad4c9345009d",
+      "toParagraph": 8,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromSide": "right",
+      "id": "e19",
+      "label": "then",
+      "toNode": "7903ad4c9345009d",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromParagraph": 1,
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p1-964d60698189ea30-p0",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p2-964d60698189ea30-p1",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 1,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "b1d3f5a7c9e1b3d5",
+      "fromParagraph": 3,
+      "fromSide": "right",
+      "id": "b1d3f5a7c9e1b3d5-p3-964d60698189ea30-p2",
+      "label": "updates",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 2,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "d5f7a9c1e3b5d7f9",
+      "fromSide": "right",
+      "id": "e20",
+      "label": "then",
+      "toNode": "b1d3f5a7c9e1b3d5",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "d5f7a9c1e3b5d7f9",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "d5f7a9c1e3b5d7f9-p0-964d60698189ea30-p0",
+      "label": "blocked",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "f1b3d5f7a9c1e3b5",
+      "fromParagraph": 0,
+      "fromSide": "right",
+      "id": "f1b3d5f7a9c1e3b5-p0-964d60698189ea30-p0",
+      "label": "plan",
+      "toNode": "964d60698189ea30",
+      "toParagraph": 0,
+      "toSide": "left"
+    },
+    {
+      "fromNode": "f7a9c1e3b5d7f9a1",
+      "fromParagraph": 0,
+      "id": "f7a9c1e3b5d7f9a1-p0-d1f3a5c7e9b1d3f5",
+      "label": "implements",
+      "toNode": "d1f3a5c7e9b1d3f5"
+    },
+    {
+      "fromNode": "a9b1d3f5c7e9a1b3",
+      "fromParagraph": 0,
+      "id": "a9b1d3f5c7e9a1b3-p0-d1f3a5c7e9b1d3f5",
+      "label": "implements",
+      "toNode": "d1f3a5c7e9b1d3f5"
+    },
+    {
+      "fromNode": "f9b1d3a5c7e9f1b3",
+      "id": "e17",
+      "label": "then",
+      "toNode": "c9e1a3b5d7f9c1e3"
+    },
+    {
+      "fromNode": "964d60698189ea30",
+      "fromSide": "right",
+      "id": "e28",
+      "label": "partly",
+      "toNode": "c28a1f3e5b7d9a1c",
+      "toSide": "left"
+    }
+  ],
   "nodes": [
     {
-      "height": 876,
+      "height": 900,
       "id": "7eb81c3cddfc65b0",
-      "text": "you can link canvases with a right click menu \"add canvas\" option. new canvas links a new canvas to this file.\nwhen a canvas is added switch to a new zoom level above group overview mode.\nthis canvas overview shows the canvases as boxes with their filename in the middle.\nthe bg in this mode is the canvas bg, but each canvas has its own bg displayed.\nso any canvases that have bg that matches the current file's have a empty border with a text box (reuse the group label) in the center with the name.\ncanvas json file can now have a color. right clicking on a canvas in the overview allows you to pick it. this is just for the border, not the bg. only add it to the canvas overview right click as it's only used there.\ncanvases sit seamlessly next to each other. the border between them is a triple thick border for each right next to each othe. so a 6x thick border potentially of two colors. separates files.\ngroups and nodes can be dragged seamlesly between canvases. this moves the node, deleting it from one file and adding it to the other. if a link bridges a canvas it's removed, and a special inter-canvas link object is added. this is in its own link_edges array to avoid messing with other programs. to other programs the link just disapears like the node.\ngroups cannot bridge canvases. if a group is dropped across two canvases it's put back.",
+      "text": "- [x] you can link canvases with a right click menu \"add canvas\" option. new canvas links a new canvas to this file.\n- [x] when a canvas is added switch to a new zoom level above group overview mode.\n- [x] this canvas overview should show as infinite spaces bounded only by other canvases.\n- [x] canvases sit seamlessly next to each other. the border between them is a triple thick border for each right next to each othe. so a 6x thick border potentially of two colors. separates files.\n- [x] groups and nodes can be dragged seamlesly between canvases. this moves the node, deleting it from one file and adding it to the other. if a link bridges a canvas it's removed, and a special inter-canvas link object is added to both. this is in its own link_edges array to avoid messing with other programs. it contains the full path of both canvases. \n- [x] groups cannot bridge canvases. if a group is dropped across two canvases it's put back.\n- [x] in group and note overviews, the user can see adjacent canvases. this is how they are able to drag things seamlessly between them.\n- [x] the border between canvases is drawn 3 grid snap spaces away from the nearest node.\n- [x] when nodes/groups are moved the border is redrawn if needed.\n- [x] if a group or note is placed on the border, the border is extended to include it (plus the standard 3 spaces)",
       "title": "multicanvas",
       "type": "text",
       "width": 400,
       "x": 0,
       "y": 0
+    },
+    {
+      "color": "3",
+      "height": 156,
+      "id": "f7a9c1e3b5d7f9a1",
+      "text": "Added a canvas_bounds unit test plus the existing multi-layout, border, hit-test, centring and framing tests. All GUI tests pass.",
+      "title": "Phase 6 done",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 3240
+    },
+    {
+      "color": "3",
+      "height": 156,
+      "id": "a9b1d3f5c7e9a1b3",
+      "text": "Updated DESIGN, README and help text to describe the seamless multi-canvas layout and its borders.",
+      "title": "Phase 7 done",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 4860
+    },
+    {
+      "color": "3",
+      "height": 132,
+      "id": "a1c3e5f7b9d1a3c5",
+      "text": "Default canvas boxes now touch exactly; only explicitly dragged boxes use snap-grid cells.",
+      "title": "Reply 18: canvases touch",
+      "type": "text",
+      "width": 400,
+      "x": 1280,
+      "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 924,
+      "id": "21e6aed05eb9173b",
+      "text": "All eight open checklist items are built on vibe/multicanvas-8d5be6 and ticked; fmt, clippy, the 461 tests and the docs build pass.\nEvery canvas is now an endless vertical strip beside the next, the canvas overview included; its notes and groups show as solid boxes with the file name in the middle.\nA border is three frame widths per side, each side in its own canvas's color (blue for this file), so six thick where two canvases meet.\nDragging a note or group across a border moves it into that file and saves both; bridged links go to link_edges in both files, now with both full paths, and turn back into normal links if the notes meet again.\nA group always lands whole in the canvas under its left edge; one whose cells would cover the other canvas's notes or groups is put back.\nNeighbouring canvases are drawn at every zoom, not just the overviews, and panning can reach them; their notes and groups are dragged like this file's.\nEach border sits three free grid columns past its canvas's last note or group, on a snap grid line, and the next canvas starts three columns past it.\nBorders are worked out from the notes every frame, so they follow any move.\nA note or group dropped on a border belongs to the strip under its left edge, and that canvas's border moves out to keep three free columns.\nDecisions and what is not done yet.",
+      "title": "Reply 19: multicanvas checklist done",
+      "type": "text",
+      "width": 400,
+      "x": 640,
+      "y": 3240
+    },
+    {
+      "color": "3",
+      "height": 564,
+      "id": "2f051f42c12e8179",
+      "text": "Dragging whole canvas boxes in the canvas overview is gone: strips sit in the order of the canvases list, this file first, which the endless-strip layout needs.\nThe two group rules are read together: a group dropped on a border extends it, as the last item asks, and is only put back when it would overlap the other canvas's contents.\nNot done: inter-canvas links are not drawn on the map yet, and a linked canvas's notes can be dragged but not selected or typed into.\nNot checked live: the headless UI script needs sway, grim and wtype, which are not installed here, so frames were rendered through the drawing code in a test instead; that caught and fixed a neighbour wallpaper spilling past its border.\nThe branch has diverged from origin by one remote commit whose fix is already here; nothing was pushed.",
+      "title": "Multicanvas: decisions and open points",
+      "type": "text",
+      "width": 400,
+      "x": 1280,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 156,
+      "id": "f9b1d3a5c7e9f1b3",
+      "text": "Canvas boxes in the overview can no longer be dragged onto another canvas; the drop cell is checked for overlap first.",
+      "title": "Reply 17: canvas overlap fixed",
+      "type": "text",
+      "width": 400,
+      "x": 1920,
+      "y": 1620
+    },
+    {
+      "height": 420,
+      "id": "24f48569ad1f62e8",
+      "text": "make the canvas border show 1 space away instead of 3\nshow the canvas labels attached to the borrder extending into their respective canvases, placed opposite each other such that they don't overlap the note's contents\nshow the group labels in canvas view, but allow them to zoom and be smaller\nmove all grouped notes when a group is moved. only allow group movement in canvas overview. clicking on a note moves the group\nthe canvas overview and group overview zoom levels overlap. keep thee canvas and change the group.",
+      "title": "fixes",
+      "type": "text",
+      "width": 400,
+      "x": 1920,
+      "y": 3240
+    },
+    {
+      "height": 468,
+      "id": "a439bd940454f7b2",
+      "text": "when 3 or more canvases are present they can by laid out in a grid. but the edges will still be as infinite and seamless as possible.\ndragging a canvas on top of another centered will switch their places.\ndragging one on another above or below it will place it there.\nit will be placed on top, meaning its borders take precedence over the others when laying out the lines. newly linked canvases are also added in this way.\nthe top and bottom borders are calculated the same way as the right and left\nthere is no background other than the different canvases. dragging one moves in and placing it doesn't change anything visually.",
+      "title": "3+ canvas rules",
+      "type": "text",
+      "width": 400,
+      "x": 1920,
+      "y": 4860
+    },
+    {
+      "color": "3",
+      "height": 1068,
+      "id": "e6d9e660a054ed74",
+      "text": "Both notes are built and committed on vibe/multicanvas-8d5be6; fmt, clippy, the 466 tests and the docs build pass.\nBorders now sit one free grid space past a canvas's notes, on all four sides.\nEach border shows both canvases' names against it, one on each side, opposite each other, slid along it to the first place clear of notes, at every zoom.\nThe canvas overview shows group names over each group's top left corner, full size at 10% and shrinking to half as you zoom out.\nGroups move only in the canvas overview, by their block or any note in them, and every note in the group moves along, including notes made in it later, which used to be left behind.\nEvery file now passes through the group overview at 15%, groups or not; the canvas overview always starts at 10%.\nCanvases sit in a grid: each column as wide as its widest canvas, each row as tall as its tallest, and empty slots and the outer edges belong to the nearest canvas.\nIn the canvas overview, dragging empty space in a canvas drags the whole canvas; dropped on another's middle third, the two swap.\nDropped on another's top or bottom third, it goes into the slot above or below, moving that column down if the slot is taken.\nThe dropped canvas goes on top: an empty slot equally near two canvases goes to the top one, and newly linked canvases are added on the right, on top.\nTop and bottom borders use the same one-space rule as left and right.\nThere is no background but the canvases, and while a canvas is dragged the map already shows where every canvas ends up, so releasing changes nothing on screen.\nDecisions and what is left.",
+      "title": "Reply 20: fixes and the grid of canvases",
+      "type": "text",
+      "width": 400,
+      "x": 2560,
+      "y": 3240
+    },
+    {
+      "color": "3",
+      "height": 540,
+      "id": "cf5e34fac163f8ba",
+      "text": "Being on top only decides who gets an empty slot equally near two canvases: canvases never overlap, because each slot is as large as its largest canvas.\nA canvas smaller than its slot keeps the rest of the slot, so that border sits more than one space from its notes.\nSince empty space drags a canvas, the left button no longer pans in the canvas overview; the middle button does.\nNames show only where canvases meet, so a file with no linked canvases shows no name.\nStill not done: links between canvases are not drawn, and a linked canvas's notes can be dragged but not typed into.\nStill not checked live: sway, grim and wtype are missing here, so three real canvases were rendered through the drawing code and checked instead.",
+      "title": "Reply 20: decisions and open points",
+      "type": "text",
+      "width": 400,
+      "x": 2560,
+      "y": 4860
+    },
+    {
+      "height": 252,
+      "id": "9a7595c6a4847a14",
+      "text": "the 3x thick borders are too thick, bring it to 2x and only draw it between canvases with the same bg.\nthe border should be invert colored.\nonly show the canvas labels in canvas overview not group or note.\n",
+      "title": "minor fixes",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 4860
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "b9668582336d433e",
+      "text": "All three are done and committed; fmt, clippy, the 466 tests and the docs build pass.\nBorders are now two frame widths each side of the line instead of three, and drawn only between canvases with the same background.\nA border inverts whatever is under it; where two meet, the bands are trimmed so nothing is inverted twice.\nCanvas names against the borders now show only in the canvas overview.",
+      "title": "Reply 21: minor fixes done",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 3240
+    },
+    {
+      "color": "3",
+      "height": 300,
+      "id": "f8846fa951e39955",
+      "text": "Done as asked in chat; fmt, clippy, the 467 tests and the docs build pass.\nThe group overview draws every note as a solid box of its color, as the canvas overview does, the grouped ones over their block.\nLinks still show there, but not their labels.\nEach side of a border between canvases is now one border width, so a whole border is two.",
+      "title": "Reply 22: group overview boxes, thinner borders",
+      "type": "text",
+      "width": 400,
+      "x": 1920,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 684,
+      "id": "e7d2b9fbaf7876fe",
+      "text": "Swept the multicanvas work; fmt, clippy, the 468 tests and the docs build pass, three runs in a row.\nLog and file notes now stay in their own file, since their input files belong to it; a refused move says why, and a move says where the note went.\nA linked file is read again before a move saves it, so edits made to it elsewhere are kept.\nPanning no longer lays out the linked canvases while this file's notes are in view, and a file with no linked canvas does no extra layout.\nThe code moved into graph/canvases.rs and app/canvases.rs, dead group-overview code went, and a test that failed at random was fixed.\nStill open: links between canvases are not drawn, linked notes cannot be typed into, linked files are only re-read on a move or reopen, and a move between files cannot be undone.\nNot checked live (no sway, grim or wtype here), and nothing is pushed: the branch still differs from origin by one remote commit whose fix is already here.",
+      "title": "Reply 23: sweep",
+      "type": "text",
+      "width": 400,
+      "x": 3200,
+      "y": 0
+    },
+    {
+      "height": 444,
+      "id": "acfdbe6cef899d49",
+      "text": "implement what you can of these features plus the two below and get back to me with info about the rest.\nEverything should work between canvases, they should be indistinguqishable in terms of the index, undo, etc. as much as possible without cross contaminating data between files. I will probably need to make decisions here, get what you can (editing etc) done before asking.\nfinish adding the link rendering between files.\nlabels for edges are always drawn on screen if possible without overlapping other labels or notes.",
+      "title": "final features",
+      "type": "text",
+      "width": 400,
+      "x": 3840,
+      "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 684,
+      "id": "baece9fc1308c357",
+      "text": "Built what I could without your decisions; it is committed, and fmt, clippy, the 471 tests and the docs build pass.\nLinked canvases' notes can now be typed into on the map at full size like this file's: click, select, vim, undo, the cursor kept in sight, the wheel scrolling a tall note; edits save to their own file with autosave.\nLinked files are watched like this one: a file changed elsewhere is read again, unless you edited it here since; then the status box warns and your edits win on the next save.\nThe map's Index lists linked canvases' notes after this file's, each with its file's name, and centres the one you pick.\nLinks between files are drawn on the map like other links, labels included; not in the canvas overview, and without labels in the group overview.\nA label whose usual place is off screen or on another label now slides along its link to the first spot in the window clear of notes and labels.\nThe rest needs your decisions, listed one per paragraph.",
+      "title": "Reply 24: final features, part one",
+      "type": "text",
+      "width": 400,
+      "x": 3840,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 780,
+      "id": "0a5e20fa73384ce8",
+      "text": "Editor panels: should a linked note open in the editor (main or right panel)? Options: switch the open file to it, show it read-only, or edit it in place with saves going to its file.\nLinks across files: should you be able to make a link from a note here to a linked canvas's note, and edit those links' labels? Today they only come from moving notes.\nUndo: text edits undo per note in every canvas; moving notes, groups and canvases is not undoable anywhere. Add a map undo (Ctrl+Z) for moves, cross-file ones included?\nRecent lists: each file keeps its own opened and edited lists, so linked notes never enter this file's (no cross-contamination). Keep it that way?\nMenus on linked notes and canvases: color, pin, delete, and +Note on a linked canvas's background are not offered yet. Which do you want?\nOutside changes: a linked file changed elsewhere after you edited it here is overwritten on the next save, with a warning. Should it ask, like the open file does?\nLog and file notes refuse to move between files, because their input files belong to their folder. Keep that, or move them and rewrite their paths?",
+      "title": "Multicanvas: decisions needed",
+      "type": "text",
+      "width": 400,
+      "x": 4480,
+      "y": 0
+    },
+    {
+      "height": 564,
+      "id": "95e08b3368701f67",
+      "text": "1. edit in place, it should open in the editor as expected. generally linked canvases notes and groups are treated as close to normal as possible. notegraph is a multi file editor.\n2. yes and yes\n3. each overview level (editor, note, group, canvas) has its own distinct undo chain. keep a stack of canvases in memory that tells you which undo chain to draw from. notes only keep undos for their own self.\n4. yes\n5. linked notes, canvases, etc should have identical menus to the root note, use the same codepath as much as possible\n6. yes, ask when saving or focusing it but don't interrupt the user. put the dialog over the canvas in the overview.\n7. assuming this is referring to relative paths. yes, rewrite the path. check for and use './' if possible.",
+      "title": "answers",
+      "type": "text",
+      "width": 400,
+      "x": 4480,
+      "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 852,
+      "id": "7903ad4c9345009d",
+      "text": "Built on all seven answers and committed; fmt, clippy, the 474 tests and the docs build pass. I could not try it in the running app here.\nOne file at a time is now the active one: clicking, right-clicking or double-clicking a linked note makes its file active, so it opens in the editor and works like any note; the map stays where it is.\nLinks across files: linking a paragraph now also lists the linked canvases' notes, and picking one links them in both files. Editing those links' labels is not done yet.\nEach zoom past full size has its own undo chain for moves (u or Ctrl+Z), entries naming their files by path; a move between files is undone by moving it back. Text undo stays per note.\nKept: each file has its own recent lists.\nMenus and commands are the same code for every file, through the active file; in the canvas overview a right-click stays with the file you opened, so its canvas commands work.\nA linked file changed on disk after you edited it is not overwritten: Reload / Keep mine / Cancel shows over its canvas on the map without blocking, and asks again on save or focus.\nLog and file notes now move between files, their ./ paths rewritten from the new folder, using ./ where possible.\nWhat is left.",
+      "title": "Reply 25: the answers built",
+      "type": "text",
+      "width": 400,
+      "x": 5120,
+      "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "aa01bb02cc03dd41",
+      "text": "Fixed on vibe/multicanvas-8d5be6: the canvas overview never appeared when zooming all the way out because min_zoom capped at half the group overview zoom (0.075), above the canvas overview threshold (0.05). min_zoom now caps at half the canvas overview zoom, so zooming out reaches it; the zoom test asserts the canvas overview stage is reached at and below its threshold.",
+      "title": "Reply 2: canvas overview reachable when zoomed all the way out",
+      "type": "text",
+      "width": 400,
+      "x": 0,
+      "y": 1620
+    },
+    {
+      "color": "1",
+      "height": 348,
+      "id": "964d60698189ea30",
+      "text": "Labels of links across files cannot be edited yet, and those links do not show in the editor's right panel, only on the map.\nWhile another file is active, pins of the file you opened are not applied, and the settings view edits the active file's settings.\nA linked file's own log notes are not live; only the opened file's log notes run, whichever file is active.\nNothing was checked in the running app: sway, grim and wtype are missing here.",
+      "title": "Multicanvas: still to do",
+      "type": "text",
+      "width": 400,
+      "x": 5760,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 324,
+      "id": "b1d3f5a7c9e1b3d5",
+      "text": "Switching to a linked canvas now applies that file's settings, so the settings view edits the active file's settings.\nCross-file links still do not appear in the right panel, and their labels cannot be edited.\nPins still belong to the opened file rather than the active one.\nLinked log notes are still not fully live while another file is active.",
+      "title": "Reply 26: active settings fixed",
+      "type": "text",
+      "width": 400,
+      "x": 6400,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 180,
+      "id": "d5f7a9c1e3b5d7f9",
+      "text": "Cross-file links need a new connection type and cross-document section/label editing path. Not implemented; the blocker is described in the reply note.",
+      "title": "Reply 27: cross-file links blocked",
+      "type": "text",
+      "width": 400,
+      "x": 7040,
+      "y": 0
+    },
+    {
+      "color": "3",
+      "height": 1500,
+      "id": "f1b3d5f7a9c1e3b5",
+      "text": "Data model:\n- Keep only the current/root file's top-level link_edges.\n- A LinkEdge represents the root canvas pointing to a note in a linked canvas, invisible to the linked canvas.\n- The other side stores nothing; the root owns the link.\n\nMove rules:\n- Moving a linked note into the root canvas removes the root-side edge and makes an ordinary document link where possible.\n- Moving a root note into a linked canvas keeps the edge in the root file, retargeted to the note's new location.\n- Moving a linked note between two non-root canvases does not move the edge; the root file's edge is retargeted to the new canvas/path.\n\nPhase 1: core format.\n- Update LinkEnd/LinkEdge to keep only one file owner.\n- Remove dual storage in move_note_between; write link_edges only to the current file.\n- Add retarget/delete helpers that follow note moves.\n\nPhase 2: layout/hit-testing.\n- Load root link_edges into the scene as today.\n- Resolve the remote end against the currently loaded canvases by file path and note id.\n- Return a cross-file connection type that carries the edge id, remote canvas id, remote note and line.\n\nPhase 3: right panel.\n- Extend Scene::connections to include cross-file edges touching the active page/line.\n- Extend Shown/section drawing to resolve remote pages from scene.canvases.\n- Allow clicking a cross-file section to switch to that canvas and open the note.\n\nPhase 4: label editing.\n- Add a cross-file label handle (edge id string) alongside LinkId.\n- Hit-test labels on cross-file links into that handle.\n- On commit, update only the root file's link_edges and mark it saved.\n\nPhase 5: tests and docs.\n- Core tests for ownership, retargeting, deletion and round-trip.\n- GUI tests for right-panel sections and label editing.\n- Update DESIGN, README and help.",
+      "title": "Cross-file links plan",
+      "type": "text",
+      "width": 400,
+      "x": 7040,
+      "y": 1620
+    },
+    {
+      "color": "3",
+      "height": 300,
+      "id": "c28a1f3e5b7d9a1c",
+      "text": "Built on vibe/multicanvas-8d5be6: cross-file links now show as sections in the editor's right panel like any other link - clicking one makes its canvas the active file and opens the note in the editor. Their labels can be edited on the map (click the label) or in the panel, and the new label is written to every file that keeps the edge; removing one removes it from all of them too. fmt, clippy and the docs build pass; the font-dependent tests cannot run in this environment (no monospace font), the rest pass, same failures as before the change.\nStill open from the list above: a linked file's own log notes are not live while another file is active.",
+      "title": "Reply 28: cross-file links in the panel, labels editable",
+      "type": "text",
+      "width": 400,
+      "x": 6400,
+      "y": 1620
     }
   ],
   "notegraph": {
-    "edited": [ "7eb81c3cddfc65b0"],
-    "open": [ "7eb81c3cddfc65b0"]
+    "edited": [
+      "f1b3d5f7a9c1e3b5",
+      "d5f7a9c1e3b5d7f9",
+      "b1d3f5a7c9e1b3d5",
+      "7903ad4c9345009d",
+      "95e08b3368701f67",
+      "baece9fc1308c357",
+      "0a5e20fa73384ce8",
+      "acfdbe6cef899d49",
+      "e7d2b9fbaf7876fe",
+      "f8846fa951e39955"
+    ],
+    "grid": {
+      "height": 1620,
+      "width": 640
+    },
+    "open": [
+      "f1b3d5f7a9c1e3b5",
+      "21e6aed05eb9173b",
+      "7eb81c3cddfc65b0",
+      "d5f7a9c1e3b5d7f9",
+      "b1d3f5a7c9e1b3d5",
+      "964d60698189ea30",
+      "aa01bb02cc03dd41",
+      "7903ad4c9345009d",
+      "95e08b3368701f67",
+      "0a5e20fa73384ce8"
+    ],
+    "state": {
+      "cursor": [
+        7,
+        72
+      ]
+    }
+  },
+  "settings": {
+    "dim_others": false,
+    "settings_bg": "damask"
   }
 }

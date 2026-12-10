@@ -72,8 +72,7 @@ impl App {
             return self.map_key(id, columns, event, now);
         }
         let Some(before) = self
-            .file
-            .document
+            .map_document()
             .page(id)
             .map(|p| p.buffer().lines().to_vec())
         else {
@@ -83,13 +82,11 @@ impl App {
             self.map_vim_action(id, columns, action);
         }
         let edited = self
-            .file
-            .document
+            .map_document()
             .page(id)
             .is_some_and(|p| p.buffer().lines() != before.as_slice());
         if edited {
-            self.workspace.touch(id);
-            self.changed(now);
+            self.map_note_edited(id, now);
         } else {
             self.after_input(now);
         }
@@ -100,7 +97,7 @@ impl App {
             Action::Paste => self.clipboard_text(),
             _ => None,
         };
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some(page) = self.map_document_mut().page_mut(id) else {
             return;
         };
         match action {
@@ -143,6 +140,11 @@ impl App {
     /// A key on the map with nothing typed into: vim's map keys, or
     /// without vim the arrows, Enter and Esc.
     pub(super) fn map_nav_key(&mut self, event: &KeyEvent, now: Instant) {
+        // Ctrl+Z undoes the last move at this zoom.
+        if self.command(event) == Some(EditCommand::Undo) {
+            self.undo_map_move(now);
+            return self.request_redraw();
+        }
         let mods = self.mods();
         let key = match arrow_letter(&event.logical_key, mods.shift) {
             Some(c) if !mods.ctrl && !mods.other => vim::Key::Char(c),
@@ -406,6 +408,7 @@ impl App {
                 }
             }
             MapAction::Palette => self.open_keyboard_menu(true),
+            MapAction::Undo => self.undo_map_move(now),
             MapAction::Escape => {
                 if selected.is_some() {
                     self.map_note = None;

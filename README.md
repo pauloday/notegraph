@@ -60,9 +60,27 @@ file, created if missing), by default
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
   file keeps the arrangement). Zoomed out past 15%, a group overview:
-  each group is a block, filled in its color with its name in the middle,
-  draggable to rearrange (its notes move with it); notes outside every
-  group are shown as in the overview and can be moved. Right-click there and choose +Group, then
+  each group is a block, filled in its color with its name on its upper
+  left edge, every note a solid box of its color (as in the canvas
+  overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a
+  grid of canvases, each with its own background, one grid space past
+  its notes (the edge moves as they do); canvases with the same
+  background are parted by an inverted border. In the overviews, drag a
+  note across a border to move it into that canvas's file: links it had
+  to notes left behind are kept as inter-canvas links in both files
+  (other apps don't see them, but the map draws them), and become
+  ordinary links again if the notes meet in one file. notegraph edits all
+  these files at once: click a linked canvas's note and its file becomes
+  the active one, with the same editor, menus and undo, saved to itself;
+  the map's Index lists their notes too. Link a paragraph to a note of
+  another file from the same list as any note. On the map, `u` or
+  Ctrl+Z undoes the last move made at that zoom, between files too. Zoomed out past 10%, a canvas overview shows
+  every note and group as a solid box, with the groups' names and each
+  canvas's name against its borders. Drag a
+  group (or any note in it) to move it with its notes, into any canvas;
+  drag anywhere else in a canvas to move the whole canvas: onto another
+  canvas's middle they change places, onto its top or bottom it goes
+  above or below it (the middle button pans). In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
   delete it (its notes stay). A group's name sits across its border at
@@ -102,8 +120,9 @@ file, created if missing), by default
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
-  Delete (with confirmation), New canvas…
-  (makes a new canvas file at a chosen path and opens it), Open…
+  Delete (with confirmation), Canvas: New | Link
+  (makes a new canvas file at a chosen path, or picks one, and links it
+  to this one, to sit beside it on the map), Open…
   (another canvas file),
   Settings and Help (every key and mouse binding). Its color rows give the note or link under the pointer one
   of the six canvas colors: a note's shows as its border, a link's as

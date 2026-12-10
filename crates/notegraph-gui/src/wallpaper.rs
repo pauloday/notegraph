@@ -589,27 +589,30 @@ mod tests {
 
     #[test]
     fn textures_use_only_the_themes_own_colors() {
-        let theme = Theme::default();
-        let (w, h) = (300, 200);
-        let mut pixels = vec![0; w * h];
-        let allowed = colors(&theme);
-        for canvas in theme.canvas {
-            assert!(!allowed.contains(&canvas.0), "no canvas color");
-        }
-        for wallpaper in Wallpaper::ALL {
-            let mut canvas = Canvas::new(&mut pixels, w, h);
-            canvas.clear(theme.surface.0);
-            let mut cache = Cache::default();
-            draw(
-                &mut canvas,
-                &mut cache,
-                wallpaper,
-                &theme,
-                2,
-                ((-37.0, 11.0), (5, -9)),
-            );
-            let stray = pixels.iter().find(|p| !allowed.contains(p));
-            assert_eq!(stray, None, "{}", wallpaper.name());
+        for theme in [Theme::default(), dark_theme()] {
+            let (w, h) = (300, 200);
+            let mut pixels = vec![0; w * h];
+            let allowed = colors(&theme);
+            // The palette is the eight base theme colors and blends of
+            // them; never the six canvas colors (the `color_n` settings).
+            for canvas in theme.canvas {
+                assert!(!allowed.contains(&canvas.0), "no canvas color");
+            }
+            for wallpaper in Wallpaper::ALL {
+                let mut canvas = Canvas::new(&mut pixels, w, h);
+                canvas.clear(theme.surface.0);
+                let mut cache = Cache::default();
+                draw(
+                    &mut canvas,
+                    &mut cache,
+                    wallpaper,
+                    &theme,
+                    2,
+                    ((-37.0, 11.0), (5, -9)),
+                );
+                let stray = pixels.iter().find(|p| !allowed.contains(p));
+                assert_eq!(stray, None, "{}", wallpaper.name());
+            }
         }
     }
 
@@ -722,6 +725,17 @@ mod tests {
             return;
         };
         let (w, h) = (360, 240);
+        // An optional "x,y" texel offset, to sample a world-anchored
+        // scene from another stretch of it.
+        let shift = std::env::var("SWATCH_SHIFT")
+            .ok()
+            .and_then(|s| {
+                s.split(',')
+                    .map(|v| v.trim().parse().ok())
+                    .collect::<Option<Vec<i64>>>()
+            })
+            .and_then(|v| (v.len() == 2).then_some((v[0], v[1])))
+            .unwrap_or((0, 0));
         for (label, theme) in [("light", Theme::default()), ("dark", dark_theme())] {
             for wallpaper in Wallpaper::ALL {
                 let mut pixels = vec![0; w * h];
@@ -737,7 +751,7 @@ mod tests {
                     wallpaper,
                     &theme,
                     2,
-                    ((0.0, 0.0), (0, 0)),
+                    ((0.0, 0.0), shift),
                 );
                 let took = started.elapsed();
                 let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();

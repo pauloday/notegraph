@@ -16,14 +16,14 @@ use crate::logfiles::{self, Change, OpenError};
 use crate::overlay::{PickItem, Picker};
 
 impl App {
-    /// Creates the input file of every log note that names one, starting
-    /// their sessions: at start and when a notes file is opened.
+    /// Creates the input file of every log note that names one, in the
+    /// open file and every linked canvas, starting their sessions, and
+    /// opens every file note's file: at start and when a notes file is
+    /// opened.
     pub(super) fn open_log_files(&mut self) {
-        let ids: Vec<NodeId> = self
-            .file
-            .document
-            .pages()
-            .iter()
+        let ids: Vec<NodeId> = std::iter::once(&self.file.document)
+            .chain(self.others.iter().map(|o| &o.canvas.document))
+            .flat_map(|d| d.pages())
             .filter(|p| p.log().is_some_and(|l| !l.input.trim().is_empty()))
             .map(|p| p.id().clone())
             .collect();
@@ -32,25 +32,81 @@ impl App {
         }
     }
 
+    /// After canvases were loaded again: starts the log and file notes
+    /// not running yet (those of a canvas newly linked), and closes the
+    /// input files of notes no canvas has any more.
+    pub(super) fn sync_log_files(&mut self) {
+        let documents = || {
+            std::iter::once(&self.file.document)
+                .chain(self.others.iter().map(|o| &o.canvas.document))
+        };
+        let gone: Vec<NodeId> = self
+            .log_files
+            .ids()
+            .into_iter()
+            .filter(|id| !documents().any(|d| d.page(id).is_some_and(|p| p.log().is_some())))
+            .collect();
+        for id in gone {
+            self.log_files.close(&id);
+        }
+        let idle: Vec<NodeId> = documents()
+            .flat_map(|d| d.pages())
+            .filter(|p| {
+                p.log()
+                    .is_some_and(|l| !l.input.trim().is_empty() && !l.conflict)
+            })
+            .filter(|p| !self.log_files.is_open(p.id()))
+            .map(|p| p.id().clone())
+            .collect();
+        for id in idle {
+            self.start_log_file(&id);
+        }
+    }
+
+    /// The canvas file whose note `id` is: the open file's path, or a
+    /// linked canvas's.
+    fn path_of_note(&self, id: &NodeId) -> Option<PathBuf> {
+        if self.file.document.page(id).is_some() {
+            return Some(self.path.clone());
+        }
+        let other = self
+            .others
+            .iter()
+            .find(|o| o.canvas.document.page(id).is_some())?;
+        Some(PathBuf::from(&other.path))
+    }
+
+    /// Notes that note `id`, which may be in a linked canvas, changed in
+    /// a way its file keeps.
+    fn log_note_changed(&mut self, canvas: Option<NodeId>, now: Instant) {
+        if let Some(canvas) = canvas {
+            if !self.linked_dirty.contains(&canvas) {
+                self.linked_dirty.push(canvas);
+            }
+        }
+        self.unsaved_since.get_or_insert(now);
+    }
+
     /// Creates log note `id`'s input file and starts a session, or shows
     /// that the file already existed; for a file note, opens its file, or
-    /// shows that it does not exist.
+    /// shows that it does not exist. The note may be in any canvas loaded;
+    /// a `./` path is from its own file's folder.
     fn start_log_file(&mut self, id: &NodeId) {
+        let Some(canvas) = self.path_of_note(id) else {
+            return;
+        };
         let Some((input, kind)) = self
-            .file
-            .document
-            .page(id)
-            .and_then(|p| p.log())
-            .map(|l| (l.input.clone(), l.kind))
+            .page_anywhere_mut(id)
+            .and_then(|(_, p)| p.log().map(|l| (l.input.clone(), l.kind)))
         else {
             return;
         };
-        let path = logfiles::resolve(&input, &self.path);
+        let path = logfiles::resolve(&input, &canvas);
         if kind == Kind::File {
             return self.open_text_file(id, path);
         }
         let result = self.log_files.create(id, path);
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some((_, page)) = self.page_anywhere_mut(id) else {
             return;
         };
         match result {
@@ -71,7 +127,7 @@ impl App {
     /// note's.
     fn open_text_file(&mut self, id: &NodeId, path: PathBuf) {
         let result = self.log_files.open(id, path);
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some((_, page)) = self.page_anywhere_mut(id) else {
             return;
         };
         match result {
@@ -155,14 +211,17 @@ impl App {
         for change in self.log_files.poll() {
             match change {
                 Change::Written(id, text) => {
-                    let page = self.file.document.page_mut(&id);
-                    if page.is_some_and(|p| p.set_live_text(&text)) {
-                        self.unsaved_since.get_or_insert(now);
+                    // The note may be in a canvas that is not the active one.
+                    let Some((canvas, page)) = self.page_anywhere_mut(&id) else {
+                        continue;
+                    };
+                    if page.set_live_text(&text) {
+                        self.log_note_changed(canvas, now);
                         self.request_redraw();
                     }
                 }
                 Change::Gone(id) => {
-                    let Some(page) = self.file.document.page_mut(&id) else {
+                    let Some((canvas, page)) = self.page_anywhere_mut(&id) else {
                         continue;
                     };
                     page.end_log_session();
@@ -172,7 +231,7 @@ impl App {
                         self.request_redraw();
                     } else {
                         self.start_log_file(&id);
-                        self.unsaved_since.get_or_insert(now);
+                        self.log_note_changed(canvas, now);
                     }
                 }
             }
@@ -288,7 +347,11 @@ impl App {
                 if live.as_ref() == Some(&key) {
                     label.push_str("  (live)");
                 }
-                PickItem { label, value: key }
+                PickItem {
+                    label,
+                    value: key,
+                    group: "",
+                }
             })
             .collect();
         let shown = log.shown.clone().unwrap_or_default();

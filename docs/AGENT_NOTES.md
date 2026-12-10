@@ -99,7 +99,7 @@ Older sessions are kept in the note:
 
 ### Everything else: leave it as it is
 
-Keep `settings`, `notegraph.state`, nodes of other types (log and file notes included), unknown fields and edges you did not write exactly as they are.
+Keep `settings`, `notegraph.state`, nodes of other types (log and file notes included), unknown fields and edges you did not write exactly as they are. That includes the top-level `canvases` (other canvas files shown beside this one), `canvasLayout` (where each of them sits) and `link_edges` (links between a note here and a note in another canvas file, which you cannot see).
 
 ## 2. How big a note should be
 

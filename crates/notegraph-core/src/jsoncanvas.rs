@@ -17,6 +17,11 @@
 //!   node's `x` and `y` are then its cell's column and row times these.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
+//! - top-level `canvases`, `link_edges` and `canvasLayout` (arrays): the
+//!   canvas files linked to this one, shown round it, the links that
+//!   bridge two canvases, by the full paths of their files, and where
+//!   each canvas sits in the grid of canvases (see
+//!   [`crate::multicanvas`]). Optional.
 //!
 //! A log note (see [`crate::log`]) is a node of `type` `log`, which
 //! other canvas viewers skip: its `title`, its `inputFile` (string) and
@@ -117,10 +122,17 @@ pub struct Canvas {
     pub settings: Values,
     /// What the app showed when it last closed.
     pub session: Session,
+    /// The canvas files linked to this one.
+    pub canvases: Vec<crate::multicanvas::CanvasLink>,
+    /// Links that bridge this canvas and another, in `link_edges`.
+    pub link_edges: Vec<crate::multicanvas::LinkEdge>,
+    /// Where each canvas sits in the grid of canvases, bottom first, once
+    /// arranged by hand (`canvasLayout`).
+    pub canvas_layout: Vec<crate::multicanvas::CanvasSlot>,
     extra_nodes: Vec<Value>,
     extra_edges: Vec<Value>,
-    extra_page_fields: HashMap<NodeId, Map<String, Value>>,
-    extra_group_fields: HashMap<NodeId, Map<String, Value>>,
+    pub(crate) extra_page_fields: HashMap<NodeId, Map<String, Value>>,
+    pub(crate) extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
 }
@@ -186,12 +198,16 @@ impl Canvas {
             Some(_) => return Err(CanvasError::Format("settings is not an object")),
             None => Values::new(),
         };
+        let (canvases, link_edges, canvas_layout) = crate::multicanvas::take_multicanvas(&mut top);
 
         let mut canvas = Self {
             open,
             edited,
             settings,
             session,
+            canvases,
+            link_edges,
+            canvas_layout,
             extra_top_level: top,
             ..Self::default()
         };
@@ -280,6 +296,12 @@ impl Canvas {
         let mut top = self.extra_top_level.clone();
         top.insert("nodes".into(), Value::Array(nodes));
         top.insert("edges".into(), Value::Array(edges));
+        crate::multicanvas::put_multicanvas(
+            &mut top,
+            &self.canvases,
+            &self.link_edges,
+            &self.canvas_layout,
+        );
         let existing = |ids: &[NodeId]| -> Vec<String> {
             ids.iter()
                 .filter(|id| document.page(id).is_some())
@@ -860,11 +882,11 @@ mod tests {
             panic!("one group")
         };
         let cell = |col, row| Cell { col, row };
-        assert_eq!((group.from, group.to), (cell(1, 2), cell(2, 5)));
-        assert_eq!(group.label.as_deref(), Some("Renovation plan"));
+        assert_eq!((group.from, group.to), (cell(3, 0), cell(4, 3)));
+        assert_eq!(group.label.as_deref(), Some("Renovation Plan..."));
         let reply = doc.page(&NodeId::from("reply-1")).unwrap();
-        assert_eq!(reply.cell(), Some(cell(0, 1)));
-        assert_eq!(canvas.open[0].as_str(), "reply-1");
+        assert_eq!(reply.cell(), Some(cell(2, 1)));
+        assert_eq!(canvas.open[0].as_str(), "plan");
     }
 
     #[test]

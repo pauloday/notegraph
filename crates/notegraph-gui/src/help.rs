@@ -56,7 +56,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Map:",
         &[
-            "Drag to pan, wheel to zoom; below 50% the overview, where dragging a note moves it on the grid.",
+            "Drag to pan, wheel to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
             "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
             "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
         ],
@@ -68,7 +68,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "] [: round the notes linked to the selected one; zz centre; + - zoom; zo overview or full size.",
             "/text ?text, n N: find a note by title as you type, and again.",
             "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note beside it.",
-            "m then h j k l: move the note on the grid (Enter when done); gp pin; dd delete; : palette.",
+            "m then h j k l: move the note on the grid (Enter when done); u (or Ctrl+Z) undo a move at this zoom; gp pin; dd delete; : palette.",
             "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
         ],

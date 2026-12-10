@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
-use notegraph_core::{Cursor, EditCommand, LinkId, NodeId, Page, TextBuffer};
+use notegraph_core::{Cursor, EditCommand, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -17,7 +17,7 @@ use crate::overlay::{
     Choice, ColorChoices, Confirm, MapNote, Menu, MenuAction, MenuSpec, PickItem, Picker,
 };
 
-use crate::view::{Expanded, Focus, Hit, Pane, Side};
+use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side};
 
 /// The reminder in the empty field of the picker the gutter opens.
 const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
@@ -51,14 +51,14 @@ impl App {
 
     /// The link under the pointer (`hit`): a section's, a label's, or the
     /// expanded one's while it is open.
-    fn link_at(&self, hit: &Hit) -> Option<LinkId> {
+    fn link_at(&self, hit: &Hit) -> Option<LinkRef> {
         let scene = self.scene();
         match hit {
             Hit::Section(index) | Hit::Pin(index) | Hit::Edit(index) => {
                 self.screen.section(&scene, *index)?.link
             }
-            Hit::Label { link, .. } => Some(*link),
-            _ => scene.expanded_link(),
+            Hit::Label { link, .. } => Some(link.clone()),
+            _ => scene.expanded_link().map(LinkRef::Doc),
         }
     }
 
@@ -66,7 +66,7 @@ impl App {
     fn color_choices(
         &self,
         page: Option<&NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
         group: Option<&NodeId>,
     ) -> ColorChoices {
         let document = &self.file.document;
@@ -78,16 +78,19 @@ impl App {
                 .and_then(|id| document.page(id))
                 .map(|p| p.color().map(str::to_owned)),
             link: link
+                .and_then(|l| l.doc())
                 .and_then(|id| document.link(id))
                 .map(|l| l.color.clone()),
+            unlink: false,
         }
     }
 
     /// Gives `page` (or `link`) canvas preset color `preset`, or none.
+    /// Inter-canvas edges have no color, so they are left alone.
     fn recolor(
         &mut self,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
         preset: Option<u8>,
         now: Instant,
     ) {
@@ -96,7 +99,7 @@ impl App {
             if let Some(page) = self.file.document.page_mut(&page) {
                 page.set_color(color);
             }
-        } else if let Some(link) = link {
+        } else if let Some(LinkRef::Doc(link)) = link {
             self.file.document.set_link_color(link, color);
         } else {
             return;
@@ -108,6 +111,21 @@ impl App {
     /// group under it; or, from the `keyboard`, for the selected note
     /// (the background, with none).
     pub(super) fn open_map_menu(&mut self, keyboard: bool) {
+        // Over a linked canvas (on a note of it, or anywhere in it but in
+        // the canvas overview), its file becomes the active one: its menus
+        // are the open file's.
+        if let (false, Mode::Graph(view)) = (keyboard, &self.mode) {
+            let (x, y) = self.pointer_xy();
+            let scene = self.scene();
+            let on_note = view.hit_any(&scene, (x, y), None, None).0;
+            let on_note = on_note.or_else(|| view.neighbour_note_at(&scene, x, y).map(|(c, _)| c));
+            let area = (view.stage() != crate::graph::Stage::CanvasOverview)
+                .then(|| view.canvas_at(&scene, x, y))
+                .filter(|c| !c.as_str().is_empty());
+            if let Some(canvas) = on_note.or(area) {
+                self.switch_to(&canvas, Instant::now());
+            }
+        }
         let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
@@ -140,7 +158,13 @@ impl App {
         // The group there, the note's or label's or the background's.
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
-        let colors = self.color_choices(page.as_ref(), link, self.menu_group.as_ref());
+        let mut colors = self.color_choices(page.as_ref(), link.clone(), self.menu_group.as_ref());
+        self.menu_canvas = (view.stage() == crate::graph::Stage::CanvasOverview)
+            .then(|| view.canvas_at(&self.scene(), x, y));
+        colors.unlink = self
+            .menu_canvas
+            .as_ref()
+            .is_some_and(|id| !id.as_str().is_empty());
         let (width, height) = self.window_size();
         let title = page
             .as_ref()
@@ -197,7 +221,7 @@ impl App {
         }
         let page = self.paragraph_at(&hit).map(|(page, _)| page);
         let link = self.link_at(&hit);
-        let colors = self.color_choices(page.as_ref(), link, None);
+        let colors = self.color_choices(page.as_ref(), link.clone(), None);
         let document = &self.file.document;
         let spec = MenuSpec {
             can_copy: self.selected_text().is_some(),
@@ -244,7 +268,7 @@ impl App {
         &mut self,
         action: MenuAction,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
         now: Instant,
     ) {
         match action {
@@ -315,8 +339,7 @@ impl App {
                 self.open_picker(picker, Purpose::Wallpaper, now);
             }
             MenuAction::Index if self.map.is_some() => {
-                let picker =
-                    self.note_picker("type a title to find a note on the map", None, false);
+                let picker = self.map_index_picker();
                 self.open_picker(picker, Purpose::Centre, now);
             }
             MenuAction::Map => {
@@ -376,7 +399,9 @@ impl App {
                 }
             }
             MenuAction::Open => self.choose_file(),
-            MenuAction::NewCanvas => self.choose_new_canvas(),
+            MenuAction::NewCanvas => self.choose_add_canvas(),
+            MenuAction::LinkCanvas => self.choose_link_canvas(),
+            MenuAction::UnlinkCanvas => self.unlink_canvas(now),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),
@@ -414,15 +439,26 @@ impl App {
 
     /// A picker of every note but `except`, most recently edited first;
     /// with `free_text`, Enter may also take a new title.
-    fn note_picker(&self, hint: &'static str, except: Option<&NodeId>, free_text: bool) -> Picker {
-        let items = self
-            .workspace
+    pub(super) fn note_picker(
+        &self,
+        hint: &'static str,
+        except: Option<&NodeId>,
+        free_text: bool,
+    ) -> Picker {
+        let items = self.note_items(except);
+        Picker::new(hint, items, free_text, "No matching notes")
+    }
+
+    /// This file's notes but `except`, in [`Self::note_picker`]'s order,
+    /// as pick-list items whose values are their ids.
+    pub(super) fn note_items(&self, except: Option<&NodeId>) -> Vec<PickItem> {
+        self.workspace
             .recent()
             .into_iter()
             .filter(|id| Some(id) != except)
             .filter_map(|id| {
                 let page = self.file.document.page(&id)?;
-                let title = page.shown_title();
+                let title = self.file.document.shown_title(page);
                 let label = match title.trim() {
                     "" => "Untitled",
                     title => title,
@@ -430,10 +466,10 @@ impl App {
                 Some(PickItem {
                     label: label.to_owned(),
                     value: id.as_str().to_owned(),
+                    group: "",
                 })
             })
-            .collect();
-        Picker::new(hint, items, free_text, "No matching notes")
+            .collect()
     }
 
     /// A click on the gutter beside main paragraph `line`: asks which note
@@ -442,8 +478,10 @@ impl App {
         let Some(primary) = self.workspace.primary().cloned() else {
             return;
         };
-        let picker = self
-            .note_picker(ADD_LINK_HINT, Some(&primary), true)
+        // Notes of the linked canvases are offered too.
+        let mut items = self.note_items(Some(&primary));
+        items.extend(self.linked_note_items());
+        let picker = Picker::new(ADD_LINK_HINT, items, true, "No matching notes")
             .with_new_text("Enter makes a new note");
         self.open_picker(picker, Purpose::Link((primary, line)), now);
         self.request_redraw();
@@ -473,6 +511,12 @@ impl App {
             }
             (Purpose::LogSession(page), Choice::Item(key)) => {
                 self.log_session_chosen(&page, &key, now)
+            }
+            (Purpose::Centre, Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
+                self.centre_linked_note(&id);
+            }
+            (Purpose::Link(from), Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
+                self.link_across(from, &id, now);
             }
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
@@ -620,7 +664,7 @@ impl App {
             Side::Section => &mut other_line,
         };
         if let Some(link) = link.filter(|_| *end == line) {
-            self.remove_link(link, now);
+            self.remove_link(LinkRef::Doc(link), now);
             return;
         }
         *end = line;
@@ -642,12 +686,9 @@ impl App {
     }
 
     /// Removes `link`, asking first if it has a label.
-    fn remove_link(&mut self, link: LinkId, now: Instant) {
-        let label = self
-            .file
-            .document
-            .link(link)
-            .map_or(String::new(), |l| l.label.trim().to_owned());
+    fn remove_link(&mut self, link: LinkRef, now: Instant) {
+        let label = self.label_text(&link);
+        let label = label.trim().to_owned();
         if label.is_empty() {
             self.unlink(link, now);
         } else {
@@ -662,11 +703,19 @@ impl App {
     }
 
     /// Removes `link`, after confirmation.
-    pub(super) fn unlink(&mut self, link: LinkId, now: Instant) {
-        self.file.document.remove_link(link);
-        // The expanded note stays open, ready to be linked again.
-        if let Some(expanded) = self.expanded.as_mut().filter(|e| e.link == Some(link)) {
-            expanded.link = None;
+    pub(super) fn unlink(&mut self, link: LinkRef, now: Instant) {
+        match &link {
+            LinkRef::Doc(id) => {
+                self.file.document.remove_link(*id);
+                // The expanded note stays open, ready to be linked again.
+                if let Some(expanded) = self.expanded.as_mut().filter(|e| e.link == Some(*id)) {
+                    expanded.link = None;
+                }
+            }
+            LinkRef::Edge(id) => {
+                let id = id.clone();
+                self.remove_edge(&id, now);
+            }
         }
         self.settle();
         self.changed(now);
@@ -681,6 +730,12 @@ impl App {
         let Some(shown) = self.screen.section(&scene, index) else {
             return;
         };
+        if self.file.document.page(&shown.page).is_none() {
+            // A note of a linked canvas: its file becomes the active one
+            // and the note opens in the editor, as its edit link does.
+            self.open_remote(&shown, now);
+            return;
+        }
         if let Some(p) = self.file.document.page_mut(&shown.page) {
             let col = p.buffer().line_len(shown.line);
             p.set_cursor(Cursor {
@@ -697,7 +752,7 @@ impl App {
         let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
         self.expanded = Some(Expanded {
             page: shown.page,
-            link: shown.link,
+            link: shown.link.and_then(|l| l.doc()),
             main_line,
             line: shown.line,
             pinned,
@@ -737,13 +792,13 @@ impl App {
     }
 
     /// Starts editing `link`'s label with the cursor at `cursor`.
-    pub(super) fn start_label(&mut self, link: LinkId, cursor: Cursor, now: Instant) {
-        let double = self.is_double_click(Target::Label(link), cursor, now);
-        let editing = matches!(self.label, Some((l, _)) if l == link);
+    pub(super) fn start_label(&mut self, link: LinkRef, cursor: Cursor, now: Instant) {
+        let double = self.is_double_click(Target::Label(link.clone()), cursor, now);
+        let editing = matches!(&self.label, Some((l, _)) if *l == link);
         if !editing {
             self.leave_label();
-            let text = self.file.document.link(link).map_or("", |l| &l.label);
-            self.label = Some((link, TextBuffer::from_text(text)));
+            let text = self.label_text(&link);
+            self.label = Some((link.clone(), TextBuffer::from_text(&text)));
         }
         if let Some((_, buffer)) = &mut self.label {
             if double {
@@ -752,7 +807,7 @@ impl App {
                 buffer.move_to(cursor, self.modifiers.shift_key() && editing);
             }
         }
-        self.focus = Focus::Label(link);
+        self.focus = Focus::Label(link.clone());
         self.press(Target::Label(link), cursor, double, now);
         self.after_input(now);
     }
@@ -862,7 +917,7 @@ impl App {
         let Some((link, buffer)) = &mut self.label else {
             return;
         };
-        let link = *link;
+        let link = link.clone();
         let before = buffer.text();
         let mut copied = None;
         match (shortcut, command) {
@@ -892,7 +947,13 @@ impl App {
             self.copy(&text);
         }
         if after != before {
-            self.file.document.set_label(link, &after);
+            match &link {
+                LinkRef::Doc(id) => self.file.document.set_label(*id, &after),
+                LinkRef::Edge(id) => {
+                    let id = id.clone();
+                    self.set_edge_label(&id, &after, now);
+                }
+            }
             self.changed(now);
         } else {
             self.after_input(now);
@@ -900,7 +961,7 @@ impl App {
     }
 
     /// Extends the label selection to the pointer while dragging.
-    pub(super) fn drag_label(&mut self, link: LinkId) {
+    pub(super) fn drag_label(&mut self, link: LinkRef) {
         let (x, y) = self.pointer_xy();
         let Some(cursor) = self.screen.label_text_at(&self.scene(), link, x, y) else {
             return;

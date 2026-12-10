@@ -9,13 +9,17 @@ use crate::graph::GraphView;
 use crate::view::Expanded;
 
 impl App {
-    /// The pins whose notes still exist.
+    /// The pins whose notes still exist, in any canvas loaded: pins are
+    /// the map's, whichever file a note is in.
     pub(super) fn live_pins(&self) -> Vec<session::Pin> {
-        let document = &self.file.document;
+        let documents = || {
+            std::iter::once(&self.file.document)
+                .chain(self.others.iter().map(|o| &o.canvas.document))
+        };
         let pins = self
             .pins
             .iter()
-            .filter(|p| document.page(&p.note).is_some());
+            .filter(|p| documents().any(|d| d.page(&p.note).is_some()));
         pins.cloned().collect()
     }
 

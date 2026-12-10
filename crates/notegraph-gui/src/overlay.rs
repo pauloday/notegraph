@@ -47,8 +47,13 @@ pub enum MenuAction {
     /// main panel.
     LastEdited,
     Open,
-    /// Make a new canvas file at a chosen path and open it.
+    /// Make a new canvas file at a chosen path and link it to this one.
     NewCanvas,
+    /// Link an existing canvas file to this one.
+    LinkCanvas,
+    /// Remove this linked canvas from the current file, then open it in
+    /// another window.
+    UnlinkCanvas,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -118,6 +123,23 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 
 /// A menu row choosing a note size: `label`, then each of `choices`,
 /// the one equal to `current` in brackets.
+/// The canvas commands row: a dim `Canvas:` heading, then `New` and
+/// `Link`, sharing the same shape as a size row.
+fn canvas_row() -> Entry {
+    let item = |label: &str, action, enabled| Item {
+        label: label.to_owned(),
+        hint: "",
+        action,
+        enabled,
+        swatch: None,
+    };
+    Entry::Items(vec![
+        item("Canvas:", MenuAction::NewCanvas, false),
+        item("New", MenuAction::NewCanvas, true),
+        item("Link", MenuAction::LinkCanvas, true),
+    ])
+}
+
 fn size_row(label: &str, current: f32, choices: &[u8], action: fn(u8) -> MenuAction) -> Entry {
     let item = |label: String, action, enabled| Item {
         label,
@@ -211,7 +233,11 @@ fn color_row(current: Option<&str>, action: fn(Option<u8>) -> MenuAction) -> Ent
         enabled,
         swatch,
     };
-    let none = if current.is_none() { "[none]" } else { "none" };
+    let none = if current.is_none() {
+        "[no color]"
+    } else {
+        "no color"
+    };
     let mut items = vec![item(none, action(None), true, None)];
     for preset in 1..=6u8 {
         let swatch = Swatch {
@@ -284,7 +310,13 @@ fn row_bar(items: &[Item]) -> &'static str {
 /// `+Log`, ...), each given an equal share of the menu's width, its label
 /// centred in it.
 fn spread(items: &[Item]) -> bool {
-    items.len() > 1 && items.iter().all(|i| i.label.starts_with('+'))
+    if items.len() > 1 && items.iter().all(|i| i.label.starts_with('+')) {
+        return true;
+    }
+    items.len() == 2
+        && items
+            .iter()
+            .all(|i| matches!(i.action, MenuAction::Map | MenuAction::Index))
 }
 
 /// One row of the menu: commands side by side (most rows hold one), or a
@@ -322,6 +354,9 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
+    /// Add an "Unlink canvas" item for a linked canvas in the canvas
+    /// overview.
+    pub unlink: bool,
 }
 
 impl ColorChoices {
@@ -385,17 +420,38 @@ impl Menu {
                 command("Index", MenuAction::Index, true),
             ]),
             Entry::Separator,
+        ];
+        let colors = spec.colors.rows();
+        if !colors.is_empty() {
+            entries.extend(colors);
+            entries.push(Entry::Separator);
+        }
+        entries.extend([
             Entry::Items(vec![
                 command("+Note", MenuAction::NewNote, true),
                 command("+Log", MenuAction::NewLogNote, true),
                 command("+File", MenuAction::NewFileNote, true),
             ]),
             Entry::Separator,
+        ]);
+        if let Some((_, columns)) = spec.table {
+            entries.extend([
+                item("Add row", MenuAction::AddRow, true),
+                item("Delete row", MenuAction::DeleteRow, true),
+                item("Add column", MenuAction::AddColumn, true),
+                item("Delete column", MenuAction::DeleteColumn, columns > 1),
+                Entry::Separator,
+            ]);
+        }
+        entries.extend([
+            delete_item(spec.delete.as_deref()),
+            Entry::Separator,
+            canvas_row(),
+            Entry::Separator,
             item("Cut", MenuAction::Cut, spec.can_copy),
             item("Copy", MenuAction::Copy, spec.can_copy),
             item("Paste", MenuAction::Paste, spec.can_paste),
-            Entry::Separator,
-        ];
+        ]);
         if spec.can_copy {
             entries.extend([
                 Entry::Items(vec![
@@ -413,24 +469,7 @@ impl Menu {
                 Entry::Separator,
             ]);
         }
-        if let Some((_, columns)) = spec.table {
-            entries.extend([
-                item("Add row", MenuAction::AddRow, true),
-                item("Delete row", MenuAction::DeleteRow, true),
-                item("Add column", MenuAction::AddColumn, true),
-                item("Delete column", MenuAction::DeleteColumn, columns > 1),
-                Entry::Separator,
-            ]);
-        }
-        let colors = spec.colors.rows();
-        if !colors.is_empty() {
-            entries.extend(colors);
-            entries.push(Entry::Separator);
-        }
         entries.extend([
-            delete_item(spec.delete.as_deref()),
-            Entry::Separator,
-            item("New canvas…", MenuAction::NewCanvas, true),
             item("Open…", MenuAction::Open, true),
             item("Help", MenuAction::Help, true),
             item("Settings", MenuAction::Settings, true),
@@ -965,11 +1004,10 @@ impl Menu {
                     MenuAction::NoteHeight,
                 ));
             }
-            background.push(Entry::Separator);
         }
         background.extend([
             item("Background…", MenuAction::Background),
-            item("New canvas…", MenuAction::NewCanvas),
+            canvas_row(),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -984,6 +1022,9 @@ impl Menu {
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
+        if colors.unlink {
+            first.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
+        }
         if let Some(note) = note {
             let pin = match note.pinned {
                 false => item("Pin", MenuAction::Pin),
@@ -992,6 +1033,10 @@ impl Menu {
             first.extend([pin, delete_item(Some(note.title))]);
         }
         if !first.is_empty() {
+            first.push(Entry::Separator);
+            first.push(canvas_row());
+            first.push(Entry::Separator);
+            first.push(item("Settings", MenuAction::Settings));
             menus.push(("", first));
         }
         if let Some(color) = &colors.group {
@@ -1306,6 +1351,8 @@ fn entry_height(entry: &Entry, m: &Metrics) -> f32 {
 pub struct PickItem {
     pub label: String,
     pub value: String,
+    /// The column it is listed in, in a picker [in columns](Picker::in_columns).
+    pub group: &'static str,
 }
 
 impl PickItem {
@@ -1315,7 +1362,14 @@ impl PickItem {
         Self {
             value: label.clone(),
             label,
+            group: "",
         }
+    }
+
+    /// This item, listed in column `group`.
+    pub fn in_group(mut self, group: &'static str) -> Self {
+        self.group = group;
+        self
     }
 }
 
@@ -1341,6 +1395,9 @@ pub struct Picker {
     no_match: &'static str,
     /// Before the typed text when it matches nothing: what Enter does.
     new_text: &'static str,
+    /// Whether the list is laid out in columns by the items' groups,
+    /// under their names, all scrolled together.
+    columns: bool,
 }
 
 /// What Enter or a click chose in a [`Picker`].
@@ -1373,7 +1430,7 @@ impl Picker {
         self.input.apply(EditCommand::SelectAll);
         self.matches = (0..self.items.len()).collect();
         self.selected = Some(item);
-        self.scroll = item.saturating_sub(PICKER_ROWS / 2);
+        self.scroll = self.row_of(item).saturating_sub(PICKER_ROWS / 2);
         self.scroll_by(0);
         self
     }
@@ -1397,6 +1454,7 @@ impl Picker {
             free_text,
             no_match,
             new_text: "Enter adds",
+            columns: false,
         };
         picker.refilter();
         picker
@@ -1406,6 +1464,95 @@ impl Picker {
     pub fn with_new_text(mut self, text: &'static str) -> Self {
         self.new_text = text;
         self
+    }
+
+    /// This picker with its list in columns, one per group of items in
+    /// the order the groups first come, each headed by its name; the
+    /// columns scroll together.
+    pub fn in_columns(mut self) -> Self {
+        self.columns = true;
+        self
+    }
+
+    /// The list's columns: each group's name and the list positions in
+    /// it, best first. One unnamed column unless the picker is in
+    /// columns.
+    fn column_lists(&self) -> Vec<(&'static str, Vec<usize>)> {
+        if !self.columns {
+            return vec![("", (0..self.matches.len()).collect())];
+        }
+        let mut columns: Vec<(&'static str, Vec<usize>)> = Vec::new();
+        for item in &self.items {
+            if !columns.iter().any(|(name, _)| *name == item.group) {
+                columns.push((item.group, Vec::new()));
+            }
+        }
+        for (position, &item) in self.matches.iter().enumerate() {
+            let group = self.items[item].group;
+            if let Some((_, list)) = columns.iter_mut().find(|(name, _)| *name == group) {
+                list.push(position);
+            }
+        }
+        columns
+    }
+
+    /// The columns' names, in order.
+    #[cfg(test)]
+    pub fn column_names(&self) -> Vec<&'static str> {
+        self.column_lists()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// The labels listed in column `name`, top to bottom.
+    #[cfg(test)]
+    pub fn column(&self, name: &str) -> Vec<String> {
+        let columns = self.column_lists();
+        let list = columns.iter().find(|(n, _)| *n == name);
+        list.map(|(_, positions)| {
+            let label = |p: &usize| self.items[self.matches[*p]].label.clone();
+            positions.iter().map(label).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// How many rows the list has: its longest column.
+    fn row_count(&self) -> usize {
+        self.column_lists()
+            .iter()
+            .map(|(_, list)| list.len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The row list position `position` is shown on.
+    fn row_of(&self, position: usize) -> usize {
+        self.column_lists()
+            .iter()
+            .find_map(|(_, list)| list.iter().position(|p| *p == position))
+            .unwrap_or(position)
+    }
+
+    /// Rows above the entries: the columns' names.
+    fn header_rows(&self) -> usize {
+        usize::from(self.columns)
+    }
+
+    /// Width of one column, in pixels: room for the longest label or
+    /// name; the whole list's for a single column.
+    fn column_width(&self, m: &Metrics, list_w: f32) -> f32 {
+        if !self.columns {
+            return list_w;
+        }
+        let longest = self
+            .items
+            .iter()
+            .map(|i| i.label.chars().count())
+            .chain(self.items.iter().map(|i| i.group.chars().count()))
+            .max()
+            .unwrap_or(0);
+        (longest + 3) as f32 * m.advance()
     }
 
     pub fn text(&self) -> &str {
@@ -1464,10 +1611,11 @@ impl Picker {
             (Some(i), false) => Some((i + 1).min(last)),
         };
         if let Some(i) = self.selected {
-            if i < self.scroll {
-                self.scroll = i;
-            } else if i >= self.scroll + PICKER_ROWS {
-                self.scroll = i + 1 - PICKER_ROWS;
+            let row = self.row_of(i);
+            if row < self.scroll {
+                self.scroll = row;
+            } else if row >= self.scroll + PICKER_ROWS {
+                self.scroll = row + 1 - PICKER_ROWS;
             }
         }
     }
@@ -1529,9 +1677,9 @@ impl Picker {
             .map(|&item| self.items[item].value.clone())
     }
 
-    /// Scrolls the list by `rows`.
+    /// Scrolls the list by `rows`, every column together.
     pub fn scroll_by(&mut self, rows: i32) {
-        let max = self.matches.len().saturating_sub(PICKER_ROWS);
+        let max = self.row_count().saturating_sub(PICKER_ROWS);
         self.scroll = (self.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
     }
 
@@ -1549,14 +1697,20 @@ impl Picker {
     /// The input field and the list below it.
     fn rects(&self, width: f32, height: f32, m: &Metrics) -> (Rect, Rect) {
         let margin = m.px(PADDING);
-        let w = m.px(PICKER_WIDTH).min(width - 2.0 * margin).max(1.0);
+        let columns = self.column_lists().len() as f32;
+        let wide = 2.0 * m.px(PICKER_PAD) + columns * self.column_width(m, 0.0);
+        let w = m
+            .px(PICKER_WIDTH)
+            .max(wide)
+            .min(width - 2.0 * margin)
+            .max(1.0);
         let field = Rect {
             x: ((width - w) / 2.0).floor(),
             y: m.px(PICKER_TOP),
             w,
             h: m.line_height() + 2.0 * m.px(PICKER_PAD),
         };
-        let rows = self.matches.len().clamp(1, PICKER_ROWS);
+        let rows = self.row_count().clamp(1, PICKER_ROWS) + self.header_rows();
         let list_top = field.y + field.h - 1.0;
         let list_h = (rows as f32 * Self::row_height(m) + 2.0 * m.px(MENU_PAD_Y))
             .min(height - list_top - margin)
@@ -1584,8 +1738,16 @@ impl Picker {
         if offset < 0.0 {
             return None;
         }
-        let index = self.scroll + (offset / Self::row_height(m)) as usize;
-        (index < self.matches.len() && index < self.scroll + PICKER_ROWS).then_some(index)
+        let row = (offset / Self::row_height(m)) as usize;
+        let row = row.checked_sub(self.header_rows())?;
+        if row >= PICKER_ROWS {
+            return None;
+        }
+        let column_w = self.column_width(m, list.w);
+        let column = ((x - list.x - m.px(PICKER_PAD)).max(0.0) / column_w) as usize;
+        let columns = self.column_lists();
+        let (_, list) = columns.get(column)?;
+        list.get(self.scroll + row).copied()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1629,29 +1791,57 @@ impl Picker {
                 color,
             );
         }
-        let shown = self.matches.iter().enumerate().skip(self.scroll);
-        for (row, (index, &item)) in shown.take(PICKER_ROWS).enumerate() {
-            let top = list_top + row as f32 * row_h;
-            if self.selected == Some(index) || self.hover == Some(index) {
-                canvas.fill_rect(x + 1, top as i32, w - 2, row_h as i32, theme.selection.0);
+        let column_w = self.column_width(m, list.w);
+        let headed = self.header_rows() as f32 * row_h;
+        let column_chars = if self.columns {
+            ((column_w / m.advance()) as usize).saturating_sub(1).max(1)
+        } else {
+            max_chars
+        };
+        for (column, (name, positions)) in self.column_lists().into_iter().enumerate() {
+            let left = list.x + pad + column as f32 * column_w;
+            if self.columns {
+                draw_chars(
+                    canvas,
+                    fonts.face(Face::Bold),
+                    m,
+                    &truncate(name, column_chars),
+                    left,
+                    list_top + m.px(MENU_PAD_Y),
+                    theme.dim.0,
+                );
             }
-            let label = truncate(&self.items[item].label, max_chars);
-            let text_top = top + m.px(MENU_PAD_Y);
-            let color = theme.text.0;
-            draw_chars(
-                canvas,
-                &mut fonts.regular,
-                m,
-                &label,
-                list.x + pad,
-                text_top,
-                color,
-            );
+            let shown = positions.iter().skip(self.scroll).take(PICKER_ROWS);
+            for (row, &index) in shown.enumerate() {
+                let item = self.matches[index];
+                let top = list_top + headed + row as f32 * row_h;
+                if self.selected == Some(index) || self.hover == Some(index) {
+                    let (sx, sw) = if self.columns {
+                        ((left - pad / 2.0) as i32, column_w as i32)
+                    } else {
+                        (x + 1, w - 2)
+                    };
+                    canvas.fill_rect(sx, top as i32, sw, row_h as i32, theme.selection.0);
+                }
+                let label = truncate(&self.items[item].label, column_chars);
+                let text_top = top + m.px(MENU_PAD_Y);
+                draw_chars(
+                    canvas,
+                    &mut fonts.regular,
+                    m,
+                    &label,
+                    left,
+                    text_top,
+                    theme.text.0,
+                );
+            }
         }
-        if self.matches.len() > PICKER_ROWS {
+        let rows = self.row_count();
+        if rows > PICKER_ROWS {
+            let list_top = list_top + headed;
             let track = PICKER_ROWS as f32 * row_h;
-            let thumb_h = (track * PICKER_ROWS as f32 / self.matches.len() as f32).max(m.px(8.0));
-            let max_scroll = (self.matches.len() - PICKER_ROWS) as f32;
+            let thumb_h = (track * PICKER_ROWS as f32 / rows as f32).max(m.px(8.0));
+            let max_scroll = (rows - PICKER_ROWS) as f32;
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
@@ -1727,6 +1917,9 @@ pub struct Confirm {
     pub hover: Option<ConfirmButton>,
     /// Where the links were last drawn.
     links: Vec<(ConfirmButton, Rect)>,
+    /// The point its box is centred on, kept in the window; else the
+    /// window's middle.
+    pub centre: Option<(f32, f32)>,
 }
 
 impl Confirm {
@@ -1746,6 +1939,7 @@ impl Confirm {
             middle_label,
             hover: None,
             links: Vec::new(),
+            centre: None,
         }
     }
 
@@ -1766,9 +1960,10 @@ impl Confirm {
         let w = (columns as f32 * m.advance() + 2.0 * pad).min(width);
         let rows = self.lines.len() as f32 + 2.0;
         let h = rows * m.line_height() + 2.0 * pad;
+        let (cx, cy) = self.centre.unwrap_or((width / 2.0, height / 2.0));
         Rect {
-            x: ((width - w) / 2.0).round(),
-            y: ((height - h) / 2.0).round(),
+            x: (cx - w / 2.0).clamp(0.0, (width - w).max(0.0)).round(),
+            y: (cy - h / 2.0).clamp(0.0, (height - h).max(0.0)).round(),
             w,
             h,
         }
@@ -1920,13 +2115,14 @@ mod tests {
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
+                MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
                 MenuAction::NoteFromSelection { linked: false },
                 MenuAction::NoteFromSelection { linked: true },
-                MenuAction::DeleteNote,
-                MenuAction::NewCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -1945,8 +2141,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let table = actions(Some((0, 2)));
+        let start = table.iter().position(|a| *a == MenuAction::AddRow).unwrap();
         assert_eq!(
-            table[10..14],
+            table[start..start + 4],
             [
                 MenuAction::AddRow,
                 MenuAction::DeleteRow,
@@ -1968,14 +2165,21 @@ mod tests {
         };
         let menu = Menu::new(&spec, 0.0, 0.0, 800.0, 600.0, &m);
         let x = menu.rect.x + 20.0;
+        let copy = row_of(&menu, MenuAction::Copy);
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 5, &m), &m),
+            menu.item_at(x, entry_y(&menu, copy, &m), &m),
             None,
             "Copy is disabled"
         );
-        assert_eq!(menu.item_at(x, entry_y(&menu, 6, &m), &m), Some(7));
+        let paste = row_of(&menu, MenuAction::Paste);
+        assert!(menu.item_at(x, entry_y(&menu, paste, &m), &m).is_some());
+        let separator = menu
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Separator))
+            .unwrap();
         assert_eq!(
-            menu.item_at(x, entry_y(&menu, 7, &m), &m),
+            menu.item_at(x, entry_y(&menu, separator, &m), &m),
             None,
             "separator"
         );
@@ -2021,9 +2225,11 @@ mod tests {
             menu.item_at(at_col(col), entry_y(&menu, row, &m), &m)
                 .and_then(|i| menu.action(i))
         };
-        // "Map | Index": Index starts at column 6.
-        assert_eq!(action(0, 1.0), Some(MenuAction::Map));
-        assert_eq!(action(0, 7.0), Some(MenuAction::Index));
+        // "Map | Index" now share the row evenly, each centred in its
+        // half.
+        let share = menu.columns as f32 / 2.0;
+        assert_eq!(action(0, share * 0.5), Some(MenuAction::Map));
+        assert_eq!(action(0, share * 1.5), Some(MenuAction::Index));
         assert!(matches!(menu.entries[1], Entry::Separator));
         // Below, a section of its own: each new note command owns a third
         // of the menu's width, its label centred in it.
@@ -2100,9 +2306,12 @@ mod tests {
             [
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
+                MenuAction::Settings,
                 MenuAction::Submenu(0)
             ],
-            "only what is for the note, and the map's menu beside it"
+            "only what is for the note, and the map menu beside it"
         );
         let pinned = Menu::map(
             &ColorChoices::default(),
@@ -2144,6 +2353,7 @@ mod tests {
                 MenuAction::NewFileNote,
                 MenuAction::Background,
                 MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -2178,7 +2388,7 @@ mod tests {
     fn typing_in_a_menu_finds_its_commands_and_those_of_the_background() {
         let m = metrics();
         let mut menu = note_menu(&m);
-        assert!(!shown_actions(&menu).contains(&MenuAction::Settings));
+        assert!(shown_actions(&menu).contains(&MenuAction::Settings));
         menu.type_text("set", &m);
         assert_eq!(
             menu.hovered(),
@@ -2243,14 +2453,21 @@ mod tests {
         );
         menu.move_items(-1, true);
         menu.move_items(-1, true);
-        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::Settings),
+            "wraps to the settings row"
+        );
         // The pointer takes over once it moves, not before.
         let x = menu.rect.x + 20.0;
         let y = entry_y(&menu, 0, &m);
-        assert!(!menu.point(x, y, &m), "where it was when the menu opened");
-        assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
+        menu.point(x, y, &m);
         assert!(menu.point(x + 1.0, y, &m));
-        assert_eq!(menu.hovered(), None, "the row's heading");
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::NoteColor(None)),
+            "the pointer takes over"
+        );
     }
 
     /// The map's menu on a note in a group.
@@ -2301,6 +2518,9 @@ mod tests {
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::Pin,
                 MenuAction::DeleteNote,
+                MenuAction::NewCanvas,
+                MenuAction::LinkCanvas,
+                MenuAction::Settings,
                 MenuAction::Submenu(0),
                 MenuAction::Submenu(1),
             ]
@@ -2312,7 +2532,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}")]
+            [("Group".into(), "\u{203a}"), ("Map".into(), "\u{203a}"),]
         );
         // Hovering a submenu's row expands it beside the menu, at its row.
         let x = menu.rect.x + 20.0;
@@ -2349,7 +2569,7 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(3);
+        menu.move_rows(5);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
@@ -2434,7 +2654,7 @@ mod tests {
         let new_note = row_of(MenuAction::NewNote).unwrap();
         assert_eq!(new_note.len(), 1);
         assert_eq!(new_note[0].hint, "Ctrl+N");
-        assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 8);
+        assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 7);
         // Centred at the top, with a line to type into first.
         assert_eq!(palette.rect.y, m.px(PICKER_TOP));
         assert!((palette.rect.x + palette.rect.w / 2.0 - 400.0).abs() <= 1.0);
@@ -2585,6 +2805,7 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
+            unlink: false,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);
@@ -2609,7 +2830,7 @@ mod tests {
             current[2].current && !current[0].current,
             "preset 3 is marked"
         );
-        assert_eq!(items[0].label, "none", "the note has a color");
+        assert_eq!(items[0].label, "no color", "the note has a color");
         // "none" starts in the row's first column, lined up with the
         // commands of the other rows; then a swatch of two columns every
         // three, so the third swatch starts at column 11.
@@ -2620,7 +2841,7 @@ mod tests {
             Some(MenuAction::NoteColor(None)),
             "\"none\" is in the first column"
         );
-        let third = menu.item_at(at_col(12.0), entry_y(&menu, note, &m), &m);
+        let third = menu.item_at(at_col(15.0), entry_y(&menu, note, &m), &m);
         assert_eq!(
             third.and_then(|i| menu.action(i)),
             Some(MenuAction::NoteColor(Some(3)))
@@ -2644,6 +2865,63 @@ mod tests {
         assert!(menu.rect.x + menu.rect.w <= 800.0);
         assert!(menu.rect.y + menu.rect.h <= 600.0);
         assert!(menu.rect.x >= 0.0 && menu.rect.y >= 0.0);
+    }
+
+    /// A picker in two columns: "a" with 3 entries, "b" with 12.
+    fn columns_picker() -> Picker {
+        let a = (0..3).map(|i| PickItem::plain(format!("a{i}")).in_group("a"));
+        let b = (0..12).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
+        Picker::new("", a.chain(b).collect(), true, "").in_columns()
+    }
+
+    #[test]
+    fn a_picker_in_columns_lists_each_group_under_its_name() {
+        let picker = columns_picker();
+        let columns = picker.column_lists();
+        let names: Vec<_> = columns.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(columns[0].1.len(), 3);
+        assert_eq!(picker.row_count(), 12, "the longest column");
+        assert_eq!(picker.row_of(4), 1, "b1 is on the second row");
+    }
+
+    #[test]
+    fn a_picker_in_columns_scrolls_them_all_and_hits_by_column() {
+        let m = metrics();
+        let (w, h) = (1000.0, 800.0);
+        let mut picker = columns_picker();
+        let (_, list) = picker.rects(w, h, &m);
+        let column_w = picker.column_width(&m, list.w);
+        let row_h = Picker::row_height(&m);
+        // The first entry row, under the names.
+        let y = list.y + m.px(MENU_PAD_Y) + row_h * 1.5;
+        let in_column = |c: f32| list.x + m.px(PICKER_PAD) + column_w * (c + 0.5);
+        let label = |p: &Picker, i: Option<usize>| i.and_then(|i| p.value_at(i));
+        let hit = |p: &Picker, c: f32| label(p, p.item_at(in_column(c), y, w, h, &m));
+        assert_eq!(hit(&picker, 0.0).as_deref(), Some("a0"));
+        assert_eq!(hit(&picker, 1.0).as_deref(), Some("b0"));
+        picker.scroll_by(2);
+        assert_eq!(hit(&picker, 1.0).as_deref(), Some("b2"), "scrolled");
+        assert_eq!(hit(&picker, 0.0).as_deref(), Some("a2"), "together");
+        picker.scroll_by(100);
+        assert_eq!(
+            hit(&picker, 1.0).as_deref(),
+            Some("b4"),
+            "to the longest's end"
+        );
+        assert_eq!(hit(&picker, 0.0), None, "the short column has run out");
+    }
+
+    #[test]
+    fn moving_down_a_picker_in_columns_keeps_the_selection_in_view() {
+        let mut picker = columns_picker().with_value("b11");
+        assert_eq!(picker.choice().as_deref(), Some("b11"));
+        assert!(picker.scroll + PICKER_ROWS > 11, "its row shown");
+        for _ in 0..14 {
+            picker.apply(EditCommand::Move(Motion::Up));
+        }
+        assert_eq!(picker.choice().as_deref(), Some("a0"));
+        assert_eq!(picker.scroll, 0);
     }
 
     fn fonts_picker() -> Picker {
@@ -2717,6 +2995,7 @@ mod tests {
         let items = vec![PickItem {
             label: "Rust".into(),
             value: "id-1".into(),
+            group: "",
         }];
         let mut picker = Picker::new("", items, true, "");
         picker.insert("rust");

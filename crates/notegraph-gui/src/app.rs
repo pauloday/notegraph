@@ -3,9 +3,12 @@
 //! Links, labels and the menu are in [`links`]; the settings editor's
 //! handling is in [`settings_mode`].
 
+mod canvases;
+use canvases::full_path;
 mod links;
 mod log_notes;
 mod map_keys;
+mod map_undo;
 mod session;
 mod settings_mode;
 mod vim_keys;
@@ -19,12 +22,12 @@ use std::time::{Duration, Instant};
 
 use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
+use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
-    Canvas as CanvasFile, Cursor, Document, EditCommand, LinkId, NodeId, Settings, TextBuffer,
-    Workspace,
+    Canvas as CanvasFile, Cursor, Document, EditCommand, NodeId, Settings, TextBuffer, Workspace,
 };
 use smithay_clipboard::Clipboard;
 use winit::application::ApplicationHandler;
@@ -40,7 +43,7 @@ use crate::blink::Blink;
 use crate::canvas::{Canvas, Recording};
 use crate::dialog;
 use crate::gpu::GpuSurface;
-use crate::graph::{Editing, GraphView, MapBackdrop, MapHit, Stage};
+use crate::graph::{Dragged, Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
 use crate::link::LinkFont;
@@ -54,8 +57,8 @@ use crate::storage;
 use crate::text::FontError;
 use crate::view::Rect;
 use crate::view::{
-    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, Metrics, Pane, Panel, Recolor, Scene, Screen,
-    Side, PRESETS,
+    BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, LinkRef, Metrics, Pane, Panel, Recolor, Scene,
+    Screen, Side, PRESETS,
 };
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
@@ -81,8 +84,10 @@ pub enum UserEvent {
     /// The file dialog closed: a chosen path, `None` if cancelled, or why
     /// no dialog could be shown.
     FileChosen(Result<Option<PathBuf>, String>),
-    /// The file dialog for a new canvas file closed, as above.
-    NewCanvasPath(Result<Option<PathBuf>, String>),
+    /// The file dialog for a new canvas file to link to this one closed.
+    AddCanvasPath(Result<Option<PathBuf>, String>),
+    /// The file dialog for an existing canvas file to link closed.
+    LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
 }
@@ -135,7 +140,7 @@ enum Mode {
     Menu {
         menu: Menu,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
     },
     /// The help page.
     Help(Help),
@@ -147,7 +152,7 @@ enum Mode {
     /// Asking whether to remove a link that has a label.
     ConfirmUnlink {
         dialog: Confirm,
-        link: LinkId,
+        link: LinkRef,
     },
     /// The open notes file changed on disk: reload it, keep the open
     /// version, or ignore until the next change.
@@ -174,14 +179,14 @@ enum PickerKey {
 }
 
 /// What a left-button drag acts on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Target {
     /// Selects text in an editor.
     Pane(Pane),
     /// Selects text in the settings editor.
     Settings,
     /// Selects text in a label box.
-    Label(LinkId),
+    Label(LinkRef),
     /// Moves a scrollbar thumb held this far below its top.
     Scrollbar(Panel, f32),
     /// Moves the settings scrollbar's thumb, held this far below its top.
@@ -199,6 +204,9 @@ enum Target {
     /// Moves the scrollbar thumb of the note selected in the canvas
     /// view, held this far below its top.
     MapThumb(f32),
+    /// Moves a whole canvas in the canvas overview (see
+    /// `App::canvas_drag`).
+    MoveCanvas,
 }
 
 pub struct App {
@@ -233,6 +241,8 @@ pub struct App {
     gui: Option<Gui>,
     proxy: EventLoopProxy<UserEvent>,
     path: PathBuf,
+    /// `path` in full, which names this file in inter-canvas links.
+    full_path: String,
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
@@ -254,7 +264,7 @@ pub struct App {
     section_stack: Vec<(NodeId, usize)>,
     focus: Focus,
     /// The label being edited, and its text.
-    label: Option<(LinkId, TextBuffer)>,
+    label: Option<(LinkRef, TextBuffer)>,
     /// The vim mode and half-typed command, while vim keys are on.
     vim: Vim,
     /// The map's background tiles drawn so far, while the map shows.
@@ -270,6 +280,44 @@ pub struct App {
     hover: Hit,
     status: Option<(String, Instant)>,
     dialog_open: bool,
+    /// The open file's own name, for its box in the canvas overview.
+    file_name: String,
+    /// The canvas files linked to the open one, loaded for the canvas
+    /// overview.
+    others: Vec<crate::graph::LoadedCanvas>,
+    /// The canvas the editor, menus and commands work on, `file`: `""`
+    /// for the file opened, else the linked canvas's id (the file opened
+    /// then being among `others` as [`canvases::ROOT`]).
+    active: NodeId,
+    /// While a linked canvas is the active one: every canvas's slot as
+    /// the file opened has them, named as the active one sees them.
+    layout_view: Option<Vec<multicanvas::CanvasSlot>>,
+    /// While a linked canvas is the active one: its background.
+    active_wallpaper: Option<Wallpaper>,
+    /// What was moved on the map, to undo: a chain for each zoom past
+    /// full size (see `map_undo`).
+    map_undo: [Vec<map_undo::MapUndo>; 3],
+    /// The linked canvases whose notes were edited on the map since they
+    /// were saved.
+    linked_dirty: Vec<NodeId>,
+    /// Linked canvases changed on disk since edited here, not saved
+    /// until it is settled which version to keep.
+    linked_stale: Vec<NodeId>,
+    /// The questions about them shown over their canvases on the map.
+    linked_prompts: Vec<(NodeId, Confirm)>,
+    /// Watches the linked canvases' files for changes made elsewhere.
+    linked_watches: Vec<(NodeId, storage::Watch)>,
+    /// The linked canvas the note selected on the map, or the group
+    /// being dragged, is in; `None` for the open file.
+    map_canvas: Option<NodeId>,
+    /// The canvas dragged in the canvas overview, and where every canvas
+    /// was when the drag began.
+    canvas_drag: Option<(NodeId, Vec<multicanvas::CanvasSlot>)>,
+    /// Where every canvas goes if the canvas dragged is dropped now: the
+    /// map shows it so.
+    canvas_preview: Option<Vec<multicanvas::CanvasSlot>>,
+    /// The canvas the map menu was opened on, in the canvas overview.
+    menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
     /// The input files of log notes, created and watched.
@@ -341,6 +389,7 @@ impl App {
         let mut app = Self {
             gui: None,
             proxy,
+            full_path: full_path(&path),
             path: path.clone(),
             file,
             workspace,
@@ -363,6 +412,23 @@ impl App {
             grouping: None,
             menu_group: None,
             pins: Vec::new(),
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            others: Vec::new(),
+            map_canvas: None,
+            active: NodeId::from(""),
+            layout_view: None,
+            active_wallpaper: None,
+            linked_dirty: Vec::new(),
+            map_undo: Default::default(),
+            linked_stale: Vec::new(),
+            linked_prompts: Vec::new(),
+            linked_watches: Vec::new(),
+            canvas_drag: None,
+            canvas_preview: None,
+            menu_canvas: None,
             map_last_click: None,
             note_last_click: None,
             expanded: None,
@@ -391,6 +457,7 @@ impl App {
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
+        app.load_others();
         app.open_log_files();
         Ok(app)
     }
@@ -460,13 +527,25 @@ impl App {
             size: self.window_size(),
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
-            focus: self.focus,
+            focus: self.focus.clone(),
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            current_file: &self.file_name,
+            canvases: &self.others,
+            current_path: &self.full_path,
+            active_wallpaper: self.active_wallpaper,
+            link_edges: &self.file.link_edges,
+            canvas_slots: canvases::shown_slots(
+                &self.drag,
+                &self.canvas_preview,
+                self.layout_view
+                    .as_deref()
+                    .unwrap_or(&self.file.canvas_layout),
+            ),
         })
     }
 
@@ -541,13 +620,25 @@ impl App {
             size,
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
-            focus: self.focus,
+            focus: self.focus.clone(),
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            current_file: &self.file_name,
+            canvases: &self.others,
+            current_path: &self.full_path,
+            active_wallpaper: self.active_wallpaper,
+            link_edges: &self.file.link_edges,
+            canvas_slots: canvases::shown_slots(
+                &self.drag,
+                &self.canvas_preview,
+                self.layout_view
+                    .as_deref()
+                    .unwrap_or(&self.file.canvas_layout),
+            ),
         });
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
@@ -576,14 +667,21 @@ impl App {
                 note: self.map_note.as_ref(),
                 typing: self.map_typing,
                 group_label: self.group_label.as_ref().map(|(g, b)| (g, b)),
-                label: self.label.as_ref().map(|(link, buffer)| (*link, buffer)),
+                label: self
+                    .label
+                    .as_ref()
+                    .map(|(link, buffer)| (link.clone(), buffer)),
                 cursor,
                 backdrop: Some(&self.backdrop),
                 moving,
                 moving_group,
                 grouping,
+                canvas: self.map_canvas.as_ref(),
+                layer: None,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
+            fonts.zoom(1.0);
+            App::draw_stale_prompts(&mut self.linked_prompts, view, &scene, &mut canvas, fonts);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
         } else {
@@ -669,17 +767,28 @@ impl App {
             return;
         }
         let mut view = view.clone();
-        view.follow_cursor(&self.scene(), note);
+        view.follow_cursor_in(&self.scene(), self.map_canvas.as_ref(), note);
         self.mode = Mode::Graph(view);
     }
 
     /// Puts what the app shows in the notes file, to save with it; what
     /// the file kept, should it not be shown yet.
     fn keep_session(&mut self) {
-        self.file.session = match &self.pending_session {
+        let session = match &self.pending_session {
             Some(pending) => pending.clone(),
             None => self.session(),
         };
+        // The map's state belongs to the file opened, active or not.
+        let root = NodeId::from(canvases::ROOT);
+        match self.others.iter_mut().find(|o| o.id == root) {
+            Some(opened) => {
+                opened.canvas.session = session;
+                if !self.linked_dirty.contains(&root) {
+                    self.linked_dirty.push(root);
+                }
+            }
+            None => self.file.session = session,
+        }
     }
 
     fn save(&mut self) {
@@ -692,6 +801,7 @@ impl App {
             }
             Err(err) => self.set_status(format!("Could not save {}: {err}", self.path.display())),
         }
+        self.save_edited_linked();
     }
 
     /// Whether the open notes file changed on disk since it was last
@@ -807,7 +917,11 @@ impl App {
     /// link is gone.
     fn settle(&mut self) {
         if let Some((link, _)) = &self.label {
-            if self.file.document.link(*link).is_none() {
+            let gone = match link {
+                LinkRef::Doc(id) => self.file.document.link(*id).is_none(),
+                LinkRef::Edge(id) => self.edge(id).is_none(),
+            };
+            if gone {
                 self.leave_label();
             }
         }
@@ -956,19 +1070,20 @@ impl App {
     /// Whether a click at `cursor` in `target` completes a double-click.
     fn is_double_click(&self, target: Target, cursor: Cursor, now: Instant) -> bool {
         self.last_click
-            .is_some_and(|(at, t, c)| now - at < DOUBLE_CLICK && t == target && c == cursor)
+            .as_ref()
+            .is_some_and(|(at, t, c)| now - *at < DOUBLE_CLICK && *t == target && *c == cursor)
     }
 
     /// Records a text click: a single click may start a drag or a
     /// double-click; a double-click ends both.
     fn press(&mut self, target: Target, cursor: Cursor, double: bool, now: Instant) {
-        self.last_click = (!double).then_some((now, target, cursor));
+        self.last_click = (!double).then_some((now, target.clone(), cursor));
         self.drag = (!double).then_some(target);
     }
 
     /// Follows the pointer with whatever is being dragged.
     fn drag_to_pointer(&mut self) {
-        match self.drag {
+        match self.drag.clone() {
             Some(Target::Pane(pane)) => self.drag_to(pane),
             Some(Target::Settings) => self.drag_settings(),
             Some(Target::Label(link)) => self.drag_label(link),
@@ -977,6 +1092,7 @@ impl App {
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
+            Some(Target::MoveCanvas) => self.drag_canvas(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
             Some(Target::Pan(..)) => self.request_redraw(),
@@ -1011,28 +1127,6 @@ impl App {
         Some((x - x0, y - y0))
     }
 
-    /// Drops the group being dragged in the group overview into the cell
-    /// under it: the group and the notes seated in it move there.
-    fn drop_group(&mut self, now: Instant) {
-        let (Mode::Graph(view), Some(id), Some(offset)) =
-            (&self.mode, self.map_group.clone(), self.moving_offset())
-        else {
-            return;
-        };
-        let cell = view.drop_group_cell(&self.scene(), &id, offset);
-        self.drag = None;
-        let shift = cell.and_then(|cell| grid::move_group(&mut self.file.document, &id, cell));
-        match shift {
-            Some(shift) => {
-                let mut view = view.clone();
-                view.follow_shift(&self.scene(), shift);
-                self.mode = Mode::Graph(view);
-                self.changed(now);
-            }
-            None => self.request_redraw(),
-        }
-    }
-
     /// Drops the note being moved in the canvas view into the cell under
     /// it, swapping with the note there; the file keeps the new places.
     /// A pinned note moves its pin instead, leaving the file alone.
@@ -1043,28 +1137,45 @@ impl App {
             return;
         };
         let mut view = view.clone();
+        // A pinned note, in any canvas, moves its pin, where it is drawn.
         if self.pins.iter().any(|p| p.note == id) {
             let scene = self.scene();
-            let at = view
-                .nodes(&scene)
-                .into_iter()
-                .find(|n| n.page == id)
-                .map(|n| {
-                    links::pin_fraction(
-                        (n.rect.x + offset.0, n.rect.y + offset.1),
-                        (scene.width, scene.height),
-                    )
-                });
+            let at = scene.pinned_at(&id).map(|(x, y)| {
+                links::pin_fraction((x + offset.0, y + offset.1), (scene.width, scene.height))
+            });
             if let (Some(at), Some(pin)) = (at, self.pins.iter_mut().find(|p| p.note == id)) {
                 pin.at = at;
             }
             self.drag = None;
+            self.map_canvas = None;
             self.request_redraw();
             return;
         }
-        let cell = view.drop_cell(&self.scene(), &id, offset);
+        if let Some(from) = self.map_canvas.take() {
+            // A linked canvas's note: into whichever canvas it is over.
+            let target = view.drop_target(&self.scene(), &from, Dragged::Note(&id), offset);
+            self.drag = None;
+            self.map_note = None;
+            let Some((to, cell)) = target else {
+                return self.request_redraw();
+            };
+            return self.drop_into(view, (&from, &to), Moving::Note(&id), cell, now);
+        }
+        let here = NodeId::from("");
+        let target = view.drop_target(&self.scene(), &here, Dragged::Note(&id), offset);
         self.drag = None;
+        if let Some((to, cell)) = target.clone().filter(|(to, _)| *to != here) {
+            // Over a linked canvas: the note moves files.
+            self.map_note = None;
+            return self.drop_into(view, (&here, &to), Moving::Note(&id), cell, now);
+        }
+        let cell = target.map(|(_, cell)| cell);
+        let before = grid::places(&self.file.document);
         let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
+        if shift.is_some() {
+            let path = self.full_path.clone();
+            self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
+        }
         match shift {
             Some(shift) => {
                 // The grid starts at 0 again: pan so nothing jumps.
@@ -1083,15 +1194,16 @@ impl App {
         let (Mode::Graph(view), Some(id)) = (&self.mode, &self.map_note) else {
             return;
         };
-        let MapHit::Note(over, cursor) =
-            view.hit(&self.scene(), x, y, None, self.map_note.as_ref())
+        let selected = Some((self.map_canvas.as_ref(), id));
+        let (canvas, MapHit::Note(over, cursor)) =
+            view.hit_any(&self.scene(), (x, y), None, selected)
         else {
             return;
         };
-        if over != *id {
+        if over != *id || canvas != self.map_canvas {
             return;
         }
-        if let Some(page) = self.file.document.page_mut(&over) {
+        if let Some(page) = self.map_document_mut().page_mut(&over) {
             if page.cursor() != cursor {
                 page.move_to(cursor, true);
                 self.blink.restart(Instant::now());
@@ -1235,7 +1347,13 @@ impl App {
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Edit(index) => {
                 if let Some(shown) = self.screen.section(&self.scene(), index) {
-                    self.open_page(&shown.page, now);
+                    if self.file.document.page(&shown.page).is_some() {
+                        self.open_page(&shown.page, now);
+                    } else {
+                        // A note of a linked canvas: its file becomes the
+                        // active one and the note opens in the editor.
+                        self.open_remote(&shown, now);
+                    }
                 }
             }
             Hit::EditExpanded => {
@@ -1383,39 +1501,6 @@ impl App {
         });
     }
 
-    /// Shows the desktop's save dialog, for where to put a new canvas
-    /// file, on a background thread.
-    fn choose_new_canvas(&mut self) {
-        if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
-            return;
-        }
-        self.dialog_open = true;
-        let dir = self.dialog_dir();
-        let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            eprintln!(
-                "notegraph: opening the new-canvas dialog in {}",
-                dir.display()
-            );
-            let chosen = dialog::choose_new_canvas_file(&dir);
-            let _ = proxy.send_event(UserEvent::NewCanvasPath(chosen));
-        });
-    }
-
-    /// Makes a fresh canvas file at `path`, unless one is there already,
-    /// and opens it.
-    fn new_canvas_file(&mut self, path: PathBuf) {
-        match storage::create(&path) {
-            Ok(_) => self.open_file(path),
-            Err(err) => {
-                let message = format!("Could not create {}: {err}", path.display());
-                eprintln!("notegraph: {message}");
-                self.set_status(message);
-            }
-        }
-    }
-
     /// Switches to the notes file at `path`, saving the current one first.
     fn open_file(&mut self, path: PathBuf) {
         self.keep_session();
@@ -1431,6 +1516,20 @@ impl App {
     /// Reloads the open notes file from disk, discarding local edits.
     fn reload_file(&mut self) {
         let path = self.path.clone();
+        // A linked canvas active: only it is read again, the map kept.
+        if !self.active.as_str().is_empty() {
+            match storage::load(&path) {
+                Ok(file) => {
+                    self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
+                    self.file = file;
+                    self.unsaved_since = None;
+                    self.collapse();
+                    self.request_redraw();
+                }
+                Err(err) => self.set_status(format!("Could not reload {}: {err}", path.display())),
+            }
+            return;
+        }
         let in_map = self.map.is_some() || matches!(self.mode, Mode::Graph(_));
         match storage::load(&path) {
             Ok(file) => self.adopt_file(file, path, in_map),
@@ -1445,7 +1544,17 @@ impl App {
         let settings = Settings::from_values(&file.settings, &self.defaults);
         self.file = file;
         self.apply_settings(settings);
+        self.full_path = full_path(&path);
         self.path = path;
+        self.active = NodeId::from("");
+        self.layout_view = None;
+        self.active_wallpaper = None;
+        self.file_name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.load_others();
         self.watch = storage::Watch::new(&self.path);
         self.screen = Screen::default();
         self.mode = Mode::Normal;
@@ -1475,6 +1584,10 @@ impl App {
     /// A left click in the canvas view: into a note's text or a label to
     /// type there, while the zoom shows all the text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
+        // The questions about linked files changed on disk are over all.
+        if self.stale_prompt_click(x, y) {
+            return self.after_input(now);
+        }
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
         if self.grouping.is_some() {
@@ -1495,18 +1608,41 @@ impl App {
         if self.map_scrollbar_press(view, x, y) {
             return;
         }
-        let editing = self.label.as_ref().map(|(link, _)| *link);
-        let (hit, clicked) = {
+        let editing = self.label.as_ref().map(|(link, _)| link.clone());
+        let (hit_canvas, hit, clicked) = {
             let scene = self.scene();
-            (
-                view.hit(&scene, x, y, editing, self.map_note.as_ref()),
-                view.note_at(&scene, x, y),
-            )
+            let selected = self
+                .map_note
+                .as_ref()
+                .map(|n| (self.map_canvas.as_ref(), n));
+            let (canvas, hit) = view.hit_any(&scene, (x, y), editing.clone(), selected);
+            (canvas, hit, view.note_at(&scene, x, y))
         };
+        // A linked canvas's note: its file becomes the active one, and the
+        // click is taken as any other.
+        if let Some(canvas) = hit_canvas {
+            self.switch_to(&canvas, now);
+            if let Mode::Graph(view) = &self.mode {
+                let view = view.clone();
+                self.map_click(&view, x, y, now);
+            }
+            return;
+        }
+        // In an overview, a double-click on a linked note opens it too.
+        let linked = match clicked {
+            None if view.reflowed() => view.neighbour_note_at(&self.scene(), x, y),
+            _ => None,
+        };
+        let clicked_any = clicked
+            .clone()
+            .or_else(|| linked.as_ref().map(|(_, id)| id.clone()));
         let first = self
             .map_last_click
             .take()
-            .filter(|(at, id)| now - *at < DOUBLE_CLICK && clicked.as_ref() == Some(id));
+            .filter(|(at, id)| now - *at < DOUBLE_CLICK && clicked_any.as_ref() == Some(id));
+        if let (Some(_), Some((canvas, _))) = (&first, &linked) {
+            self.switch_to(canvas, now);
+        }
         if let Some((_, id)) = first {
             // A double-click on a note edits it in the editor, the cursor
             // where it was clicked.
@@ -1528,17 +1664,17 @@ impl App {
             self.after_input(now);
             return;
         }
-        if let Some(id) = clicked.clone() {
+        if let Some(id) = clicked_any {
             self.map_last_click = Some((now, id));
         }
         match hit {
             MapHit::Note(id, cursor) => {
                 self.leave_label();
+                let same = self.map_note == Some(id.clone()) && self.map_canvas.is_none();
+                let extend = self.modifiers.shift_key() && same;
+                self.map_canvas = None;
                 if let Some(page) = self.file.document.page_mut(&id) {
-                    page.move_to(
-                        cursor,
-                        self.modifiers.shift_key() && self.map_note == Some(id.clone()),
-                    );
+                    page.move_to(cursor, extend);
                 }
                 if self.workspace.primary() != Some(&id) {
                     self.open_page(&id, now);
@@ -1552,10 +1688,11 @@ impl App {
             }
             MapHit::Label(link, col) => {
                 self.map_note = None;
-                if editing != Some(link) {
+                self.map_canvas = None;
+                if editing.as_ref() != Some(&link) {
                     self.leave_label();
-                    let text = self.file.document.link(link).map_or("", |l| &l.label);
-                    self.label = Some((link, TextBuffer::from_text(text)));
+                    let text = self.label_text(&link);
+                    self.label = Some((link.clone(), TextBuffer::from_text(&text)));
                 }
                 if let Some((_, buffer)) = &mut self.label {
                     buffer.move_to(Cursor { line: 0, col }, false);
@@ -1567,26 +1704,11 @@ impl App {
                 // pans either way.
                 self.map_note = None;
                 self.map_group = None;
+                self.map_canvas = None;
                 self.leave_label();
                 self.drag = Some(Target::Pan(x, y));
-                if view.stage() == Stage::GroupOverview {
-                    // In the group overview, dragging a group's block
-                    // rearranges it.
-                    if let Some(id) = view.group_at(&self.scene(), x, y) {
-                        self.map_group = Some(id);
-                        self.drag = Some(Target::MoveGroup(x, y));
-                    }
-                }
-                if let Some(id) = clicked.filter(|_| view.reflowed()) {
-                    if self.workspace.primary() != Some(&id) {
-                        self.open_page(&id, now);
-                    }
-                    self.map_note = Some(id);
-                    self.map_typing = false;
-                    // In an overview, dragging a note moves it.
-                    if view.reflowed() {
-                        self.drag = Some(Target::MoveNote(x, y));
-                    }
+                if view.reflowed() {
+                    self.overview_press(view, clicked, (x, y), now);
                 }
             }
         }
@@ -1602,7 +1724,7 @@ impl App {
             Some(Shortcut::Paste) => self.clipboard_text(),
             _ => None,
         };
-        let Some(page) = self.file.document.page_mut(id) else {
+        let Some(page) = self.map_document_mut().page_mut(id) else {
             return;
         };
         let before = page.buffer().lines().to_vec();
@@ -1624,7 +1746,7 @@ impl App {
             (None, Some(command)) => page.apply(command, columns),
             (None, None) => {}
         }
-        let Some(page) = self.file.document.page(id) else {
+        let Some(page) = self.map_document().page(id) else {
             return;
         };
         let edited = page.buffer().lines() != before.as_slice();
@@ -1632,8 +1754,7 @@ impl App {
             self.copy(&text);
         }
         if edited {
-            self.workspace.touch(id);
-            self.changed(now);
+            self.map_note_edited(id, now);
         } else {
             self.after_input(now);
         }
@@ -1741,10 +1862,11 @@ impl App {
             let scene = self.scene();
             // Over the note being typed into, taller than it shows, the
             // wheel scrolls its text.
-            let scrolled = self.map_note.as_ref().is_some_and(|note| {
-                view.note_at(&scene, x, y).as_ref() == Some(note)
-                    && view.scroll_note(&scene, note, dy)
-            });
+            let canvas = self.map_canvas.as_ref();
+            let scrolled = self
+                .map_note
+                .as_ref()
+                .is_some_and(|note| view.scroll_note_under(&scene, canvas, note, (x, y), dy));
             if scrolled {
                 self.mode = Mode::Graph(view);
                 self.request_redraw();
@@ -1933,7 +2055,7 @@ impl App {
         &mut self,
         mut menu: Menu,
         page: Option<NodeId>,
-        link: Option<LinkId>,
+        link: Option<LinkRef>,
         event: &KeyEvent,
         now: Instant,
     ) {
@@ -2087,7 +2209,7 @@ struct SceneParts<'a> {
     mode: &'a Mode,
     expanded: Option<&'a Expanded>,
     focus: Focus,
-    label: &'a Option<(LinkId, TextBuffer)>,
+    label: &'a Option<(LinkRef, TextBuffer)>,
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
     blinking: bool,
@@ -2096,6 +2218,16 @@ struct SceneParts<'a> {
     pins: &'a [Pin],
     /// The sections expanded so far, most recent first.
     section_stack: &'a [(NodeId, usize)],
+    /// The open file's own name, for its box in the canvas overview.
+    current_file: &'a str,
+    /// The canvas files linked to the open one.
+    canvases: &'a [crate::graph::LoadedCanvas],
+    /// Where each canvas sits in the grid of canvases.
+    canvas_slots: &'a [multicanvas::CanvasSlot],
+    current_path: &'a str,
+    link_edges: &'a [multicanvas::LinkEdge],
+    /// The active canvas's own background, when it is a linked one.
+    active_wallpaper: Option<Wallpaper>,
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2131,7 +2263,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         focus: parts.focus,
         highlight,
         label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
-            link: *link,
+            link: link.clone(),
             buffer,
         }),
         // Only while typing: the cursor blinks in the focused window.
@@ -2142,10 +2274,17 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
-        wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
+        wallpaper: previewed_wallpaper(parts.mode)
+            .or(parts.active_wallpaper)
+            .unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,
+        current_file: parts.current_file,
+        canvases: parts.canvases,
+        canvas_slots: parts.canvas_slots,
+        current_path: parts.current_path,
+        link_edges: parts.link_edges,
     }
 }
 
@@ -2214,7 +2353,7 @@ fn menu_recolor<'a>(mode: &'a Mode, group: Option<&'a NodeId>) -> Option<Recolor
         }),
         MenuAction::LinkColor(preset) => Some(Recolor {
             page: None,
-            link: Some((*link)?),
+            link: link.as_ref().and_then(|l| l.doc()),
             group: None,
             color: name(preset),
         }),
@@ -2330,14 +2469,25 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
-            UserEvent::NewCanvasPath(result) => {
+            UserEvent::AddCanvasPath(result) => {
                 self.dialog_open = false;
                 match result {
                     Ok(Some(path)) => {
-                        eprintln!("notegraph: new-canvas dialog chose {}", path.display());
-                        self.new_canvas_file(path);
+                        eprintln!("notegraph: add-canvas dialog chose {}", path.display());
+                        self.add_canvas_link(path, Instant::now());
                     }
-                    Ok(None) => eprintln!("notegraph: new-canvas dialog cancelled"),
+                    Ok(None) => eprintln!("notegraph: add-canvas dialog cancelled"),
+                    Err(message) => self.dialog_failed(&message),
+                }
+            }
+            UserEvent::LinkCanvasPath(result) => {
+                self.dialog_open = false;
+                match result {
+                    Ok(Some(path)) => {
+                        eprintln!("notegraph: link-canvas dialog chose {}", path.display());
+                        self.link_canvas(path, Instant::now());
+                    }
+                    Ok(None) => eprintln!("notegraph: link-canvas dialog cancelled"),
                     Err(message) => self.dialog_failed(&message),
                 }
             }
@@ -2381,6 +2531,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.blink.set_active(focused, now);
                 if focused {
                     self.poll_file_change();
+                    self.poll_linked_changes();
+                    self.prompt_all_stale();
                 }
                 self.request_redraw();
             }
@@ -2411,6 +2563,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if let Some(Target::MoveGroup(..)) = self.drag {
                     self.drop_group(now);
+                }
+                if let Some(Target::MoveCanvas) = self.drag {
+                    self.drop_canvas(now);
                 }
                 if let Some(Some(start)) = self.grouping {
                     self.finish_group(start, now);
@@ -2462,6 +2617,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.tick_log_files(now);
         let file_changed = self.poll_file_change();
+        self.poll_linked_changes();
         let autosave_at = self.unsaved_since.map(|since| since + AUTOSAVE_DELAY);
         if autosave_at.is_some_and(|at| at <= now) && !file_changed {
             self.save();

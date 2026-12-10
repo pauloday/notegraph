@@ -35,6 +35,7 @@ pub mod jsoncanvas;
 pub mod log;
 pub mod map_keys;
 pub mod markdown;
+pub mod multicanvas;
 pub mod page;
 pub mod session;
 pub mod settings;

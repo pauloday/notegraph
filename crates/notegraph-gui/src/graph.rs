@@ -7,9 +7,15 @@
 //! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
 //! is an overview, the one change of size: every note alike, showing its
 //! title alone as large as fits, the text shrinking with the canvas down
-//! to [`MIN_FONT_SIZE`]. In the overview
+//! to 4 logical pixels. In the overview
 //! notes are moved by dragging them, on the grid shown while they are.
 //! The view zooms with the wheel and pans by dragging; Esc leaves it.
+//!
+//! Canvas files linked to the open one are drawn round it, each in its
+//! slot of the grid of canvases with its own background, borders between
+//! them (see [`GraphView::canvas_map`]); in the overviews their notes are
+//! dragged as the open file's are, into any canvas, and in the canvas
+//! overview groups and whole canvases are.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -28,10 +34,14 @@ use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
-    overview_title_layout, page_layout, paragraph_link_color, Fonts, Metrics, Rect, Scene,
+    overview_title_layout, page_layout, paragraph_link_color, Fonts, LinkRef, Metrics, Rect, Scene,
     Scrollbar, DASH, LABEL_MAX_COLUMNS, PADDING,
 };
 use crate::wallpaper::{self, hash};
+
+pub(crate) mod canvases;
+use canvases::ShownCanvas;
+pub use canvases::{Dragged, LoadedCanvas};
 
 /// Space between a label's frame and its text, in logical pixels.
 const MAP_LABEL_PAD: f32 = 8.0;
@@ -49,6 +59,10 @@ const NOTE_SCROLLBAR: f32 = 14.0;
 /// How near the window's edges, in logical pixels, the cursor of a note
 /// typed into on the map may come before the canvas pans.
 const AUTOPAN_MARGIN: f32 = 48.0;
+
+/// How many places along each half of its curve a label that would be
+/// out of sight is tried at.
+const LABEL_STEPS: usize = 40;
 
 /// How many half-label steps up and down a label is tried at to find a
 /// place clear of notes.
@@ -73,18 +87,19 @@ const MIN_VISIBLE_PX: f32 = 60.0;
 pub const OVERVIEW_ZOOM: f32 = 0.5;
 
 /// The zoom below which the map is the group overview: groups become
-/// blocks, dragged to be rearranged, and only notes outside every group
-/// are shown, as in the overview.
+/// blocks, and notes solid boxes of their colors over them, with their
+/// links but not the links' labels.
 pub const GROUP_OVERVIEW_ZOOM: f32 = 0.15;
+
+/// The zoom below which the map is the canvas overview: every canvas
+/// file with its notes and groups as solid boxes.
+pub const CANVAS_OVERVIEW_ZOOM: f32 = 0.1;
 
 /// How much larger than with the canvas the overview draws its text.
 const OVERVIEW_EMPHASIS: f32 = 1.25;
 
 /// Rows of a note's body the overview shows, under its title.
 const OVERVIEW_ROWS: usize = 3;
-
-/// The smallest text the canvas view zooms out to, in logical pixels.
-const MIN_FONT_SIZE: f32 = 4.0;
 
 /// Side of the square cell each stipple dot sits in, in logical pixels.
 const STIPPLE_CELL: f32 = 4.0;
@@ -117,10 +132,13 @@ pub enum Stage {
     /// Titles alone, as large as fit, in notes all alike, on the grid
     /// notes are moved on.
     Overview,
-    /// Groups as blocks with their name in the middle, dragged to be
-    /// rearranged; only notes outside every group shown, as in the
-    /// overview.
+    /// Groups as blocks with their name on their upper left edge, notes
+    /// as solid boxes of their colors, and links without labels.
     GroupOverview,
+    /// The canvas overview: every canvas, notes and groups as solid boxes
+    /// and groups' names, smaller; notes, groups and whole canvases are
+    /// dragged here.
+    CanvasOverview,
 }
 
 /// A note as the canvas view draws it.
@@ -168,26 +186,21 @@ impl Edge {
     }
 
     /// The point `t` (0 to 1) along the curve.
+    #[cfg(test)]
     pub fn at(&self, t: f32) -> (f32, f32) {
-        let [p0, p1, p2, p3] = self.points;
-        let u = 1.0 - t;
-        let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-        (
-            a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
-            a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
-        )
+        bezier_at(&self.points, t)
     }
 }
 
 /// What is being edited in the canvas view, to draw with a cursor.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Editing<'a> {
     /// The note selected.
     pub note: Option<&'a NodeId>,
     /// Whether it is typed into, with a cursor (at full size).
     pub typing: bool,
     /// The label typed into, drawn from its buffer.
-    pub label: Option<(LinkId, &'a TextBuffer)>,
+    pub label: Option<(LinkRef, &'a TextBuffer)>,
     /// The group whose label is typed into, and its text.
     pub group_label: Option<(&'a NodeId, &'a TextBuffer)>,
     /// Whether the cursor is in its blink's visible phase.
@@ -205,6 +218,13 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
+    /// The linked canvas the selected note, or the group being dragged,
+    /// is in; `None` for the open file.
+    pub canvas: Option<&'a NodeId>,
+    /// Which notes to draw: all (`None`); all but the pinned ones, with
+    /// everything else (`Some(false)`); or the pinned ones alone
+    /// (`Some(true)`), drawn over every canvas.
+    pub layer: Option<bool>,
 }
 
 /// What decides how the map's background looks, apart from where it is.
@@ -224,13 +244,15 @@ pub struct MapBackdrop {
     map: Backdrop<BackdropKey>,
     /// One per background shown inside a group, dropped when none is.
     groups: Vec<Backdrop<BackdropKey>>,
+    /// One per background of a linked canvas shown beside the open one.
+    canvases: Vec<Backdrop<BackdropKey>>,
 }
 
 /// What a click in the canvas view lands on.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MapHit {
     /// A link's label box, at this column of its text.
-    Label(LinkId, usize),
+    Label(LinkRef, usize),
     /// A note, at this place in its text.
     Note(NodeId, Cursor),
     Nothing,
@@ -300,29 +322,39 @@ impl GraphView {
         self.keep_in_frame(scene);
     }
 
-    /// Moves the canvas the least needed to keep a note in frame: at
+    /// Moves the canvas the least needed to keep a note in frame, of
+    /// this file or a linked canvas beside it: at
     /// least [`MIN_VISIBLE`] of some note's width and of its height, and
     /// no less than [`MIN_VISIBLE_PX`] of either, stays inside the window.
     pub fn keep_in_frame(&mut self, scene: &Scene) {
-        let nodes = self.nodes(scene);
+        let least = scene.metrics.px(MIN_VISIBLE_PX);
         // For each note, the moves that would show enough of it; the
         // nearest such move to staying put wins.
-        let least = scene.metrics.px(MIN_VISIBLE_PX);
-        let range = |start: f32, size: f32, window: f32| {
-            let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
-            (min - start - size, window - min - start)
+        let best = |nodes: &[Node]| {
+            let range = |start: f32, size: f32, window: f32| {
+                let min = (size * MIN_VISIBLE).max(least).min(size).min(window);
+                (min - start - size, window - min - start)
+            };
+            // Pinned notes stay put whatever the canvas does.
+            nodes
+                .iter()
+                .filter(|n| scene.pinned_at(&n.page).is_none())
+                .map(|n| {
+                    let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
+                    let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
+                    (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
+                })
+                .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
         };
-        // Pinned notes stay put whatever the canvas does.
-        let best = nodes
-            .iter()
-            .filter(|n| scene.pinned_at(&n.page).is_none())
-            .map(|n| {
-                let (x0, x1) = range(n.rect.x, n.rect.w, scene.width);
-                let (y0, y1) = range(n.rect.y, n.rect.h, scene.height);
-                (0.0f32.clamp(x0, x1), 0.0f32.clamp(y0, y1))
-            })
-            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
-        if let Some((dx, dy)) = best {
+        let mut nodes = self.nodes(scene);
+        let mut found = best(&nodes);
+        // The linked canvases' notes count too, laid out only when none
+        // of this file's is in frame already.
+        if found != Some((0.0, 0.0)) && !scene.canvases.is_empty() {
+            nodes.extend(self.neighbour_nodes(scene));
+            found = best(&nodes);
+        }
+        if let Some((dx, dy)) = found {
             self.origin.0 += dx;
             self.origin.1 += dy;
         }
@@ -712,7 +744,10 @@ impl GraphView {
             let texts = pages
                 .map(|page| {
                     let inner = slots[page.id()] as f32 * scale - 2.0 * pad;
-                    (page.id(), overview_title_layout(page, columns, inner, m))
+                    (
+                        page.id(),
+                        overview_title_layout(scene.document, page, columns, inner, m),
+                    )
                 })
                 .collect();
             (texts, slots, HashSet::new())
@@ -746,19 +781,10 @@ impl GraphView {
                 (id, rect)
             })
             .collect();
-        // In the group overview, notes inside a group are not drawn:
-        // their group's block stands for them.
-        let grouped = |page: &NodeId| {
-            stage == Stage::GroupOverview
-                && grid::cells(scene.document)
-                    .get(page)
-                    .is_some_and(|cell| scene.document.groups().iter().any(|g| g.contains(*cell)))
-        };
         let nodes = scene
             .document
             .pages()
             .iter()
-            .filter(|page| !grouped(page.id()))
             .filter_map(|page| {
                 let place = places.get(page.id())?;
                 let text = texts.remove(page.id())?;
@@ -778,7 +804,7 @@ impl GraphView {
                         (shown, -scrolled, range)
                     }
                     // Every note alike, its text centred.
-                    Stage::Overview | Stage::GroupOverview => {
+                    Stage::Overview | Stage::GroupOverview | Stage::CanvasOverview => {
                         (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0)
                     }
                 };
@@ -805,7 +831,9 @@ impl GraphView {
     pub fn text_scale(&self, scene: &Scene) -> f32 {
         let t = match self.stage() {
             Stage::Full => self.zoom,
-            Stage::Overview | Stage::GroupOverview => self.zoom * OVERVIEW_EMPHASIS,
+            Stage::Overview | Stage::GroupOverview | Stage::CanvasOverview => {
+                self.zoom * OVERVIEW_EMPHASIS
+            }
         };
         if t >= 1.0 {
             return 1.0;
@@ -820,14 +848,17 @@ impl GraphView {
         self.stage() != Stage::Full
     }
 
-    /// How much of themselves notes show at this zoom.
+    /// How much of themselves notes show at this zoom, without knowing
+    /// whether the file has groups.
     pub fn stage(&self) -> Stage {
         if self.zoom >= OVERVIEW_ZOOM {
             Stage::Full
         } else if self.zoom >= GROUP_OVERVIEW_ZOOM {
             Stage::Overview
-        } else {
+        } else if self.zoom >= CANVAS_OVERVIEW_ZOOM {
             Stage::GroupOverview
+        } else {
+            Stage::CanvasOverview
         }
     }
 
@@ -835,7 +866,7 @@ impl GraphView {
     /// as wide as its text scaled, so the text wraps as at full size.
     fn node_width(&self, scene: &Scene) -> f32 {
         let scale = match self.stage() {
-            Stage::Overview | Stage::GroupOverview => self.zoom,
+            Stage::Overview | Stage::GroupOverview | Stage::CanvasOverview => self.zoom,
             Stage::Full => self.text_scale(scene),
         };
         (node_units(scene) as f32 * unit(scene.metrics) * scale).ceil()
@@ -1151,7 +1182,7 @@ impl GraphView {
         scene: &Scene,
         x: f32,
         y: f32,
-        editing: Option<LinkId>,
+        editing: Option<LinkRef>,
         selected: Option<&NodeId>,
     ) -> MapHit {
         if self.reflowed() {
@@ -1160,14 +1191,15 @@ impl GraphView {
         let m = &self.text_metrics(scene);
         let nodes = self.nodes(scene);
         let edges = self.edges(scene, &nodes, selected);
-        let labelled = edges
+        let labelled: Vec<&Edge> = edges
             .iter()
-            .filter(|e| !e.label.is_empty() || Some(e.link) == editing);
-        for edge in labelled {
-            let label = label_box(edge, &nodes, m);
+            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == editing)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
+        for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
-                return MapHit::Label(edge.link, col.min(edge.label.chars().count()));
+                return MapHit::Label(LinkRef::Doc(edge.link), col.min(edge.label.chars().count()));
             }
         }
         let pad = m.px(NODE_PAD);
@@ -1196,22 +1228,10 @@ impl GraphView {
         Some(self.cell_at(scene, node.rect.x + offset.0, node.rect.y + offset.1))
     }
 
-    /// The cell group `id`'s block would drop into, moved by `offset` on
-    /// screen: the nearest to its top left corner. Groups are moved only
-    /// in the group overview.
-    pub fn drop_group_cell(&self, scene: &Scene, id: &NodeId, offset: (f32, f32)) -> Option<Cell> {
-        if self.stage() != Stage::GroupOverview {
-            return None;
-        }
-        let (_, groups) = self.layout(scene);
-        let rect = groups.into_iter().find(|(g, _)| g == id)?.1;
-        Some(self.cell_at(scene, rect.x + offset.0, rect.y + offset.1))
-    }
-
     /// The grid cell whose top left is nearest to screen (`x`, `y`).
     fn cell_at(&self, scene: &Scene, x: f32, y: f32) -> Cell {
         let scale = unit(scene.metrics) * self.zoom;
-        let row = *overview_heights(scene).values().next().unwrap_or(&0) + ROW_GAP;
+        let row = overview_slot(scene) + ROW_GAP;
         let x = (x - self.origin.0) / scale;
         let y = (y - self.origin.1) / scale;
         Cell {
@@ -1225,12 +1245,7 @@ impl GraphView {
     /// moves on screen.
     pub fn follow_shift(&mut self, scene: &Scene, shift: Cell) {
         let scale = unit(scene.metrics) * self.zoom;
-        let row = overview_heights(scene)
-            .values()
-            .next()
-            .copied()
-            .unwrap_or(0)
-            + ROW_GAP;
+        let row = overview_slot(scene) + ROW_GAP;
         self.origin.0 -= shift.col as f32 * (node_units(scene) + COLUMN_GAP) as f32 * scale;
         self.origin.1 -= shift.row as f32 * row as f32 * scale;
     }
@@ -1284,37 +1299,105 @@ impl GraphView {
                 let (na, nb) = (by_page.get(&a.page)?, by_page.get(&b.page)?);
                 let ya = row_middle(na, scene.document.line_of(a)?, m);
                 let yb = row_middle(nb, scene.document.line_of(b)?, m);
-                let (ca, cb) = (na.rect.x + na.rect.w / 2.0, nb.rect.x + nb.rect.w / 2.0);
-                let (da, db) = if (ca - cb).abs() < 1.0 {
-                    (1.0, 1.0)
-                } else if cb > ca {
-                    (1.0, -1.0)
-                } else {
-                    (-1.0, 1.0)
-                };
-                let side = |n: &Node, dir: f32, y: f32| {
-                    // The pixel just outside the frame, at its centre.
-                    if dir < 0.0 {
-                        return n.rect.x - 0.5;
-                    }
-                    match &jut {
-                        Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => {
-                            t.right() + 0.5
-                        }
-                        _ => n.rect.right() + 0.5,
-                    }
-                };
-                let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
-                let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
+                let points = curve(na, ya, nb, yb, jut.as_ref(), reach);
                 Some(Edge {
                     link: link.id,
-                    points: [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3],
+                    points,
                     label: link.label.trim().to_owned(),
                     primary: primary.is_some_and(|p| *p == a.page || *p == b.page),
                     pages: [a.page.clone(), b.page.clone()],
                 })
             })
             .collect()
+    }
+
+    /// Paints the map over the whole window: each canvas's part of it
+    /// with its background, the borders between them, and each canvas's
+    /// groups, links and notes (see [`Self::draw_contents`]); in the
+    /// canvas overview, the canvases' names against the borders.
+    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: scene.width,
+            h: scene.height,
+        };
+        let map = self.canvas_map(scene);
+        self.draw_backdrop(canvas, scene, editing.backdrop);
+        self.draw_canvas_backdrops(canvas, scene, &map, editing.backdrop);
+        self.draw_canvas_borders(canvas, scene, &map);
+        if self.stage() == Stage::CanvasOverview {
+            self.draw_canvas_overview(canvas, fonts, scene, &map, editing);
+            self.draw_canvas_labels(canvas, fonts, scene, &map);
+            return;
+        }
+        // The linked canvases first, then the open file, then the canvas
+        // a note or group is dragged from, so it is drawn over the rest.
+        let source = editing.canvas;
+        // A linked canvas's note is selected, typed into or moved.
+        let theirs = Editing {
+            note: editing.note,
+            typing: editing.typing,
+            cursor: editing.cursor,
+            moving: editing.moving,
+            moving_group: editing.moving_group,
+            ..Editing::default()
+        };
+        let seen = |s: &&ShownCanvas| {
+            let r = s.core.intersect(&window);
+            r.w > 0.0 && r.h > 0.0
+        };
+        let neighbours = map.canvases.iter().filter(|s| !s.is_current()).filter(seen);
+        let (dragged, quiet): (Vec<_>, Vec<_>) = neighbours.partition(|s| source == Some(&s.id));
+        let own = match source {
+            Some(_) => Editing {
+                note: None,
+                typing: false,
+                moving: None,
+                moving_group: None,
+                ..editing.clone()
+            },
+            None => editing.clone(),
+        };
+        // Pinned notes of every canvas over all the rest, when any is.
+        let layers: &[Option<bool>] = match scene.pins.is_empty() {
+            true => &[None],
+            false => &[Some(false), Some(true)],
+        };
+        for &layer in layers {
+            for shown in &quiet {
+                let (view, sub) = self.canvas_view(scene, shown);
+                let plain = Editing {
+                    layer,
+                    ..Editing::default()
+                };
+                view.draw_contents(canvas, fonts, &sub, &plain);
+            }
+            self.draw_contents(
+                canvas,
+                fonts,
+                scene,
+                &Editing {
+                    layer,
+                    ..own.clone()
+                },
+            );
+            for shown in &dragged {
+                let (view, sub) = self.canvas_view(scene, shown);
+                view.draw_contents(
+                    canvas,
+                    fonts,
+                    &sub,
+                    &Editing {
+                        layer,
+                        ..theirs.clone()
+                    },
+                );
+            }
+            if layer != Some(true) {
+                self.draw_canvas_links(canvas, fonts, scene, &map, editing);
+            }
+        }
     }
 
     /// Paints the canvas over the whole window: the stippled surface, the
@@ -1328,7 +1411,13 @@ impl GraphView {
     /// border's thickness. Zoomed out, a note's
     /// paragraphs are striped, every other one
     /// in the selection color.
-    pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, editing: &Editing) {
+    fn draw_contents(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        editing: &Editing,
+    ) {
         let theme = scene.theme;
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
@@ -1336,10 +1425,9 @@ impl GraphView {
         // The note typed into shows vim's cursor, as the editor.
         let text_scene = Scene {
             metrics: &tm,
-            ..*scene
+            ..scene.clone()
         };
         let m = scene.metrics;
-        self.draw_backdrop(canvas, scene, editing.backdrop);
         let window = Rect {
             x: 0.0,
             y: 0.0,
@@ -1358,25 +1446,52 @@ impl GraphView {
             }
         }
         let mut edges = self.edges(scene, &nodes, editing.note);
-        let edited_label = editing.label.map(|(link, _)| link);
+        // Pinned notes may be drawn in a layer of their own, over every
+        // canvas; links and labels keep to every note all the same.
+        let placed = nodes.clone();
+        let top = editing.layer == Some(true);
+        if let Some(pinned) = editing.layer {
+            nodes.retain(|n| scene.pinned_at(&n.page).is_some() == pinned);
+        }
+        if top {
+            edges.clear();
+        }
+        let groups = if top { Vec::new() } else { groups };
+        let edited_label = editing.label.as_ref().map(|(link, _)| link.clone());
         for edge in &mut edges {
-            if let Some((link, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
-                debug_assert_eq!(link, edge.link);
+            if let Some((link, buffer)) = editing
+                .label
+                .as_ref()
+                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
+            {
+                debug_assert_eq!(*link, LinkRef::Doc(edge.link));
                 edge.label = buffer.text();
             }
         }
         let link_color = |e: &Edge| {
-            let color = scene.link_color(e.link)?;
+            let color = scene.link_color(LinkRef::Doc(e.link))?;
             theme.canvas_color(color)
         };
         let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
+        // In the group overview, what is the color of the block under it
+        // is drawn dim instead, so it shows.
+        let grounds = match self.stage() {
+            Stage::GroupOverview => block_grounds(scene),
+            _ => HashMap::new(),
+        };
         let edge_color = |e: &Edge| {
-            if let Some(color) = link_color(e) {
+            let color = if let Some(color) = link_color(e) {
                 color.0
             } else if e.primary {
                 theme.info.0
             } else {
                 theme.dim.0
+            };
+            let on = |page: &NodeId| grounds.get(page) == Some(&color);
+            if e.pages.iter().any(on) {
+                theme.dim.0
+            } else {
+                color
             }
         };
         let overview = self.reflowed();
@@ -1389,10 +1504,8 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        let grid_shown = overview
-            && (editing.moving.is_some()
-                || editing.moving_group.is_some()
-                || editing.grouping.is_some());
+        let grid_shown =
+            !top && overview && (editing.moving.is_some() || editing.grouping.is_some());
         // The cells the drag would land on, highlighted once the notes
         // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
@@ -1402,23 +1515,6 @@ impl GraphView {
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
                 let target = self.drop_cell(scene, note, offset);
                 highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
-            } else if let Some((group, offset)) = editing.moving_group {
-                // Every cell the group's block would cover at its drop.
-                let target = self.drop_group_cell(scene, group, offset);
-                let span = target.and_then(|t| {
-                    scene
-                        .document
-                        .group(group)
-                        .map(|g| (t, g.to.col - g.from.col, g.to.row - g.from.row))
-                });
-                highlight = Some(Box::new(move |cell: Cell| {
-                    span.is_some_and(|(t, w, h)| {
-                        cell.col >= t.col
-                            && cell.col <= t.col + w
-                            && cell.row >= t.row
-                            && cell.row <= t.row + h
-                    })
-                }));
             } else if editing.grouping.is_some() {
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
             }
@@ -1478,7 +1574,7 @@ impl GraphView {
             dashes: selected(e).then_some((theme.selection.0, dash)),
         };
         for edge in &edges {
-            draw_curve(canvas, edge, frame_width(m), stroke(edge), &window);
+            draw_curve(canvas, &edge.points, frame_width(m), stroke(edge), &window);
         }
         for node in &nodes {
             let rect = node.rect;
@@ -1492,7 +1588,20 @@ impl GraphView {
             let edited = editing.note == Some(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
-            rect.fill(canvas, frame);
+            match grounds.get(&node.page) {
+                Some(ground) if *ground == frame => rect.fill(canvas, theme.dim.0),
+                _ => rect.fill(canvas, frame),
+            }
+            if group_overview {
+                // A solid box of its color, as in the canvas overview;
+                // selected, its frame dashed as in the overview.
+                if edited {
+                    let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                    let off = colored.map_or(theme.info.0, |c| c.0);
+                    canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+                }
+                continue;
+            }
             let inner = Rect {
                 x: rect.x + bw,
                 y: rect.y + bw,
@@ -1510,12 +1619,21 @@ impl GraphView {
             let cursor = typed && editing.cursor;
             // The note typed into dims its other paragraphs, as the editor.
             let current = (typed && scene.dim_others).then(|| page.cursor().line);
-            match hint_page(page).filter(|_| self.stage() != Stage::Full) {
+            match hint_page(scene.document, page).filter(|_| self.stage() != Stage::Full) {
                 Some(stand_in) => draw_hint_page(canvas, fonts, &text_scene, &stand_in, &area),
                 None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
             }
             let marks = (&rect, &inner);
-            draw_link_marks(canvas, scene, page, &area, marks, (bw, dash), frame);
+            draw_link_marks(
+                canvas,
+                scene,
+                page,
+                &area,
+                marks,
+                (bw, dash),
+                frame,
+                &visible,
+            );
             if edited && self.reflowed() {
                 // Selected in the overview: its whole frame dashed in the
                 // selection between its own color, like its links; a
@@ -1540,11 +1658,14 @@ impl GraphView {
         if let Some(span) = grouped {
             self.outline_cells(canvas, scene, &nodes, span);
         }
-        let labelled = edges
+        // The group overview draws links but not their labels.
+        let labelled: Vec<&Edge> = edges
             .iter()
-            .filter(|e| !e.label.is_empty() || Some(e.link) == edited_label);
-        for edge in labelled {
-            let label = label_box(edge, &nodes, &tm);
+            .filter(|_| !group_overview)
+            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
+        for (edge, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
@@ -1570,7 +1691,11 @@ impl GraphView {
                 let face = fonts.face(Face::Info);
                 draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
             }
-            if let Some((_, buffer)) = editing.label.filter(|(l, _)| *l == edge.link) {
+            if let Some((_, buffer)) = editing
+                .label
+                .as_ref()
+                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
+            {
                 if editing.cursor {
                     let (row, col) = label.locate(buffer.cursor().col);
                     let bar = Rect {
@@ -1583,7 +1708,9 @@ impl GraphView {
                 }
             }
         }
-        self.draw_group_tags(canvas, fonts, scene, editing);
+        if !top {
+            self.draw_group_tags(canvas, fonts, scene, editing);
+        }
     }
 
     /// Groups' labels, last, at full size whatever the zoom, over all.
@@ -1808,7 +1935,7 @@ fn max_note_height(scene: &Scene) -> i64 {
 /// row of title and [`OVERVIEW_ROWS`] of paragraphs, as laid out where
 /// the overview starts. Text scales with the canvas below that, so this holds at any
 /// overview zoom.
-fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+fn overview_slot(scene: &Scene) -> i64 {
     let zoom = OVERVIEW_ZOOM;
     let m = &scene.metrics.scaled(OVERVIEW_ZOOM * OVERVIEW_EMPHASIS);
     let unit = unit(scene.metrics);
@@ -1819,7 +1946,11 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
     let rows = vec!["x".to_owned(); OVERVIEW_ROWS];
     let tallest = Page::from_parts(NodeId::from("overview"), "x".into(), rows);
     let h = overview_layout(&tallest, columns, OVERVIEW_ROWS, m).height + 2.0 * pad;
-    let h = (h / (unit * zoom)).ceil() as i64;
+    (h / (unit * zoom)).ceil() as i64
+}
+
+fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+    let h = overview_slot(scene);
     scene.document.pages().iter().map(|p| (p.id(), h)).collect()
 }
 
@@ -1835,13 +1966,10 @@ fn node_units(scene: &Scene) -> i64 {
     ((width / unit(scene.metrics)).round() as i64).max(MIN_NODE_WIDTH)
 }
 
-/// The smallest zoom. The group overview hides most notes' text, so it
-/// may go half again below its threshold even where the overview's text
-/// would be under [`MIN_FONT_SIZE`].
-pub fn min_zoom(scene: &Scene) -> f32 {
-    let m = scene.metrics;
-    let at_group_overview = m.font_px() * GROUP_OVERVIEW_ZOOM * OVERVIEW_EMPHASIS;
-    GROUP_OVERVIEW_ZOOM * 0.5 * (m.px(MIN_FONT_SIZE) / at_group_overview).min(1.0)
+/// The smallest zoom. The canvas overview draws only file names and
+/// backgrounds, so it may go half again below its threshold.
+pub fn min_zoom(_scene: &Scene) -> f32 {
+    CANVAS_OVERVIEW_ZOOM * 0.5
 }
 
 /// Each shown paragraph of a note laid out in `area` (its title left
@@ -1873,6 +2001,7 @@ fn paragraph_bands(area: &TextArea) -> Vec<(usize, f32, f32)> {
 /// above and below it, and the note's `frame` (its edges `thickness`
 /// wide) beside it in dashes of that color between the note's own,
 /// `note`.
+#[allow(clippy::too_many_arguments)]
 fn draw_link_marks(
     canvas: &mut Canvas,
     scene: &Scene,
@@ -1881,6 +2010,7 @@ fn draw_link_marks(
     (frame, inside): (&Rect, &Rect),
     (thickness, dash): (f32, f32),
     note: Rgb,
+    visible: &Rect,
 ) {
     let linked = scene.document.linked_lines(page.id());
     let (x0, x1) = (inside.x as i32, inside.right() as i32);
@@ -1897,8 +2027,30 @@ fn draw_link_marks(
         let (y0, y1) = (top as i32, bottom as i32);
         let solid = one_row(area, line);
         for x in [frame.x as i32, (frame.right() - thickness) as i32] {
-            canvas.fill_rect(x, y0, t, y1 - y0, note);
-            side_mark(canvas, (x, y0, y1), (t, dash), color, solid);
+            let mark = Rect {
+                x: x as f32,
+                y: y0 as f32,
+                w: t as f32,
+                h: (y1 - y0) as f32,
+            }
+            .intersect(visible);
+            if mark.w <= 0.0 || mark.h <= 0.0 {
+                continue;
+            }
+            canvas.fill_rect(
+                mark.x as i32,
+                mark.y as i32,
+                mark.w as i32,
+                mark.h as i32,
+                note,
+            );
+            side_mark(
+                canvas,
+                (mark.x as i32, mark.y as i32, mark.bottom() as i32),
+                (t, dash),
+                color,
+                solid,
+            );
         }
     }
 }
@@ -1947,6 +2099,141 @@ fn text_columns(w: f32, pad: f32, m: &Metrics) -> usize {
 
 /// The screen height of the middle of the first row of `line` in `node`,
 /// or of its title if that line is not shown.
+/// The control points of a link's curve from the row at height `ya` of
+/// note `na` to the row at `yb` of `nb`: each end leaves the side of its
+/// note facing the other (both on the right for notes in one column), at
+/// least `reach` straight out; beside a scrollbar thumb that `jut`s from
+/// a note, from the thumb's side.
+fn curve(
+    na: &Node,
+    ya: f32,
+    nb: &Node,
+    yb: f32,
+    jut: Option<&(NodeId, Rect)>,
+    reach: f32,
+) -> [(f32, f32); 4] {
+    let (ca, cb) = (na.rect.x + na.rect.w / 2.0, nb.rect.x + nb.rect.w / 2.0);
+    let (da, db) = if (ca - cb).abs() < 1.0 {
+        (1.0, 1.0)
+    } else if cb > ca {
+        (1.0, -1.0)
+    } else {
+        (-1.0, 1.0)
+    };
+    let side = |n: &Node, dir: f32, y: f32| {
+        // The pixel just outside the frame, at its centre.
+        if dir < 0.0 {
+            return n.rect.x - 0.5;
+        }
+        match jut {
+            Some((page, t)) if *page == n.page && y >= t.y && y < t.bottom() => t.right() + 0.5,
+            _ => n.rect.right() + 0.5,
+        }
+    };
+    let (p0, p3) = ((side(na, da, ya), ya), (side(nb, db, yb), yb));
+    let out = ((p3.0 - p0.0).abs() / 2.0).max(reach);
+    [p0, (p0.0 + da * out, ya), (p3.0 + db * out, yb), p3]
+}
+
+/// Each of `edges`' curve and label text.
+fn curves<'e>(edges: &[&'e Edge]) -> Vec<(&'e [(f32, f32); 4], &'e str)> {
+    edges
+        .iter()
+        .map(|e| (&e.points, e.label.as_str()))
+        .collect()
+}
+
+/// Where the labels of `items` (each a curve's control points and its
+/// label's text) go, in order, so they show if they can: each where
+/// [`curve_label`] puts it when that is wholly in `window` and clear of
+/// the labels placed before it; else at the first point along its curve,
+/// out from the middle either way, where it is wholly in the window,
+/// clear of `nodes` and of the labels before it; else where
+/// `curve_label` put it.
+fn place_labels(
+    items: &[(&[(f32, f32); 4], &str)],
+    nodes: &[Node],
+    m: &Metrics,
+    window: &Rect,
+) -> Vec<Label> {
+    let clear = m.px(LABEL_CLEARANCE);
+    let meets = |a: &Rect, b: &Rect, by: f32| {
+        a.x < b.right() + by
+            && b.x < a.right() + by
+            && a.y < b.bottom() + by
+            && b.y < a.bottom() + by
+    };
+    let inside = |r: &Rect| {
+        r.x >= window.x
+            && r.y >= window.y
+            && r.right() <= window.right()
+            && r.bottom() <= window.bottom()
+    };
+    let mut placed: Vec<Label> = Vec::with_capacity(items.len());
+    for (points, text) in items {
+        let first = curve_label(points, text, nodes, m);
+        let free = |r: &Rect, placed: &[Label]| !placed.iter().any(|p| meets(r, &p.rect, 0.0));
+        if inside(&first.rect) && free(&first.rect, &placed) {
+            placed.push(first);
+            continue;
+        }
+        let (w, h) = (first.rect.w, first.rect.h);
+        let along = (1..=LABEL_STEPS).flat_map(|i| {
+            let d = 0.5 * i as f32 / LABEL_STEPS as f32;
+            [0.5 + d, 0.5 - d]
+        });
+        let moved = std::iter::once(0.5)
+            .chain(along)
+            .map(|t| {
+                let (x, y) = bezier_at(points, t);
+                Rect {
+                    x: (x - w / 2.0).round(),
+                    y: (y - h / 2.0).round(),
+                    w,
+                    h,
+                }
+            })
+            .find(|r| {
+                inside(r) && free(r, &placed) && !nodes.iter().any(|n| meets(r, &n.rect, clear))
+            });
+        let rect = moved.unwrap_or(first.rect);
+        placed.push(Label { rect, ..first });
+    }
+    placed
+}
+
+/// For each of `scene`'s notes in a group, the color of the group's
+/// block it is drawn on in the group and canvas overviews.
+fn block_grounds(scene: &Scene) -> HashMap<NodeId, Rgb> {
+    let document = scene.document;
+    if document.groups().is_empty() {
+        return HashMap::new();
+    }
+    let theme = scene.theme;
+    grid::cells(document)
+        .into_iter()
+        .filter_map(|(page, cell)| {
+            let group = document.groups().iter().rev().find(|g| g.contains(cell))?;
+            let color = scene
+                .group_color(group)
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            Some((page, color))
+        })
+        .collect()
+}
+
+/// The point `t` (0 to 1) along the curve with control points `points`.
+fn bezier_at(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
+    let [p0, p1, p2, p3] = *points;
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
 fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
     let lines = &node.text.lines;
     let shown = lines
@@ -2067,21 +2354,30 @@ fn draw_focus_marks(
     }
 }
 
+/// `edge`'s label where [`curve_label`] puts it.
+#[cfg(test)]
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
+    curve_label(&edge.points, &edge.label, nodes, m)
+}
+
+/// The label `label` of the curve with control points `points`: over
+/// its middle, wrapped to the room between its ends, moved up or down
+/// to the nearest place clear of `nodes`.
+fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metrics) -> Label {
     let grid = m.info_grid();
     let pad = m.px(MAP_LABEL_PAD);
     let clear = m.px(LABEL_CLEARANCE);
-    let (a, b) = (edge.points[0].0, edge.points[3].0);
+    let (a, b) = (points[0].0, points[3].0);
     let (left, right) = (a.min(b) + clear, a.max(b) - clear);
     let room = ((right - left - 2.0 * pad) / grid.advance())
         .floor()
         .max(0.0) as usize;
     let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
-    let rows = wrap(&edge.label, columns);
+    let rows = wrap(label, columns);
     let widest = rows
         .iter()
         .map(|r| {
-            edge.label
+            label
                 .chars()
                 .skip(r.start)
                 .take(r.len())
@@ -2094,7 +2390,7 @@ pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
     let chars = (widest + 1).min(columns.max(1));
     let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
     let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
-    let (cx, cy) = edge.at(0.5);
+    let (cx, cy) = bezier_at(points, 0.5);
     let mut x = cx - w / 2.0;
     if w <= right - left {
         x = x.clamp(left, right - w);
@@ -2135,10 +2431,17 @@ struct Stroke {
     dashes: Option<(Rgb, f32)>,
 }
 
-/// Draws `edge` as a line `width` thick, if any of it is in `window`.
-fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, window: &Rect) {
-    let xs = edge.points.map(|p| p.0);
-    let ys = edge.points.map(|p| p.1);
+/// Draws the curve with control points `points` as a line `width`
+/// thick, if any of it is in `window`.
+fn draw_curve(
+    canvas: &mut Canvas,
+    points: &[(f32, f32); 4],
+    width: f32,
+    stroke: Stroke,
+    window: &Rect,
+) {
+    let xs = points.map(|p| p.0);
+    let ys = points.map(|p| p.1);
     let (x0, x1) = (
         xs.iter().copied().fold(f32::MAX, f32::min),
         xs.iter().copied().fold(f32::MIN, f32::max),
@@ -2158,8 +2461,7 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
     }
     // The control polygon is at least as long as the curve: a step of
     // half a pixel along it leaves no gaps.
-    let length: f32 = edge
-        .points
+    let length: f32 = points
         .windows(2)
         .map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1))
         .sum();
@@ -2169,9 +2471,9 @@ fn draw_curve(canvas: &mut Canvas, edge: &Edge, width: f32, stroke: Stroke, wind
     let size = width as i32;
     let back = (size - 1) / 2;
     let mut along = 0.0;
-    let mut last = edge.at(0.0);
+    let mut last = bezier_at(points, 0.0);
     for i in 0..=steps {
-        let (x, y) = edge.at(i as f32 / steps as f32);
+        let (x, y) = bezier_at(points, i as f32 / steps as f32);
         along += (x - last.0).hypot(y - last.1);
         last = (x, y);
         let color = match stroke.dashes {
@@ -2368,6 +2670,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
+        let m = crate::view::test_metrics();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 300.0,
+        };
+        let line = |y: f32| [(-800.0, y), (-400.0, y), (300.0, y), (380.0, y)];
+        let (a, b) = (line(100.0), line(100.0));
+        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window);
+        for label in &labels {
+            let r = label.rect;
+            assert!(r.x >= 0.0 && r.right() <= 400.0, "in the window: {r:?}");
+        }
+        let (p, q) = (labels[0].rect, labels[1].rect);
+        let apart = p.right() <= q.x || q.right() <= p.x || p.bottom() <= q.y || q.bottom() <= p.y;
+        assert!(apart, "the second clear of the first: {p:?} {q:?}");
+        // One in sight already stays where it is.
+        let shown = [
+            (50.0, 100.0),
+            (150.0, 100.0),
+            (250.0, 100.0),
+            (350.0, 100.0),
+        ];
+        let label = &place_labels(&[(&shown, "x")], &[], &m, &window)[0];
+        assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
+    }
+
+    #[test]
     fn the_stage_follows_the_zoom() {
         let view = |zoom| GraphView {
             origin: (0.0, 0.0),
@@ -2382,6 +2714,11 @@ mod tests {
         assert_eq!(
             view(GROUP_OVERVIEW_ZOOM * 0.8).stage(),
             Stage::GroupOverview
+        );
+        assert_eq!(view(CANVAS_OVERVIEW_ZOOM).stage(), Stage::GroupOverview);
+        assert_eq!(
+            view(CANVAS_OVERVIEW_ZOOM * 0.8).stage(),
+            Stage::CanvasOverview
         );
     }
 

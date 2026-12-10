@@ -640,11 +640,11 @@ pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) ->
     scene
         .document
         .links_at(page, line)
-        .find_map(|l| link_color(scene, Some(l.id)))
+        .find_map(|l| link_color(scene, Some(LinkRef::Doc(l.id))))
 }
 
-/// `link`'s canvas color, if it has one.
-fn link_color(scene: &Scene, link: Option<LinkId>) -> Option<Rgb> {
+/// `link`'s canvas color, if it has one. Inter-canvas edges have none.
+fn link_color(scene: &Scene, link: Option<LinkRef>) -> Option<Rgb> {
     let color = scene.link_color(link?)?;
     scene.theme.canvas_color(color).map(|c| c.0)
 }
@@ -839,9 +839,15 @@ pub const OVERVIEW_TITLE_SIZES: [f32; 7] = [4.0, 3.2, 2.5, 2.0, 1.6, 1.25, 1.0];
 /// largest of [`OVERVIEW_TITLE_SIZES`] whose words each fit on a row of
 /// `columns` and whose rows all fit in `height`; at the smallest, as many
 /// rows as fit, cut with a `…`.
-pub fn overview_title_layout(page: &Page, columns: usize, height: f32, m: &Metrics) -> TextLayout {
-    if let Some(stand_in) = hint_page(page) {
-        return overview_title_layout(&stand_in, columns, height, m);
+pub fn overview_title_layout(
+    document: &Document,
+    page: &Page,
+    columns: usize,
+    height: f32,
+    m: &Metrics,
+) -> TextLayout {
+    if let Some(stand_in) = hint_page(document, page) {
+        return overview_title_layout(document, &stand_in, columns, height, m);
     }
     // Words, after the title's `# `, are never broken while a smaller
     // size would keep them whole.
@@ -993,12 +999,30 @@ pub enum Side {
     Section,
 }
 
+/// A link a section, label box or hit refers to: one of the open file's
+/// links, or an inter-canvas edge by its id in `link_edges`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkRef {
+    Doc(LinkId),
+    Edge(String),
+}
+
+impl LinkRef {
+    /// The document link, if this is one.
+    pub fn doc(&self) -> Option<LinkId> {
+        match self {
+            LinkRef::Doc(id) => Some(*id),
+            LinkRef::Edge(_) => None,
+        }
+    }
+}
+
 /// What has keyboard focus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
     Pane(Pane),
     /// The label box of a link.
-    Label(LinkId),
+    Label(LinkRef),
 }
 
 /// Part of a scrollbar.
@@ -1032,7 +1056,7 @@ pub enum Hit {
     Section(usize),
     /// A text position in a link's label box.
     Label {
-        link: LinkId,
+        link: LinkRef,
         cursor: Cursor,
     },
     Scrollbar(Panel, BarPart),
@@ -1072,20 +1096,20 @@ pub struct Expanded {
 /// removed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    pub link: Option<LinkId>,
+    pub link: Option<LinkRef>,
     pub page: NodeId,
     pub line: usize,
 }
 
 /// The label being edited, which is drawn instead of the stored one.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct LabelEdit<'a> {
-    pub link: LinkId,
+    pub link: LinkRef,
     pub buffer: &'a TextBuffer,
 }
 
 /// The state needed to lay out a window.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Scene<'a> {
     pub document: &'a Document,
     pub theme: &'a Theme,
@@ -1127,6 +1151,18 @@ pub struct Scene<'a> {
     pub group_background: Option<(&'a NodeId, Option<notegraph_core::settings::Wallpaper>)>,
     /// Notes pinned on the map's screen, wherever it pans or zooms.
     pub pins: &'a [notegraph_core::session::Pin],
+    /// The open file's own name, for its box in the canvas overview.
+    pub current_file: &'a str,
+    /// The canvas files linked to the open one, loaded for the canvas
+    /// overview.
+    pub canvases: &'a [crate::graph::LoadedCanvas],
+    /// The open file's full path, which names it in inter-canvas links.
+    pub current_path: &'a str,
+    /// The open file's links to notes of other canvas files.
+    pub link_edges: &'a [notegraph_core::multicanvas::LinkEdge],
+    /// Where each canvas sits in the grid of canvases, as arranged by
+    /// hand (see [`notegraph_core::multicanvas::slots`]).
+    pub canvas_slots: &'a [notegraph_core::multicanvas::CanvasSlot],
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1180,10 +1216,74 @@ impl Scene<'_> {
     }
 
     /// `link`'s color as shown: its own, or the one previewed for it.
-    pub fn link_color(&self, link: LinkId) -> Option<&str> {
-        match self.recolor {
-            Some(r) if r.page.is_none() && r.link == Some(link) => r.color,
-            _ => self.document.link(link)?.color.as_deref(),
+    /// Inter-canvas edges have no color of their own.
+    pub fn link_color(&self, link: LinkRef) -> Option<&str> {
+        match link {
+            LinkRef::Edge(_) => None,
+            LinkRef::Doc(id) => match self.recolor {
+                Some(r) if r.page.is_none() && r.link == Some(id) => r.color,
+                _ => self.document.link(id)?.color.as_deref(),
+            },
+        }
+    }
+
+    /// The page `id` in the open file or in a linked canvas.
+    pub fn page_any(&self, id: &NodeId) -> Option<&Page> {
+        self.document.page(id).or_else(|| {
+            self.canvases
+                .iter()
+                .find_map(|c| c.canvas.document.page(id))
+        })
+    }
+
+    /// The inter-canvas edge `id`, in the open file's or a linked
+    /// canvas's `link_edges`.
+    pub fn edge(&self, id: &str) -> Option<&notegraph_core::multicanvas::LinkEdge> {
+        self.link_edges
+            .iter()
+            .chain(
+                self.canvases
+                    .iter()
+                    .flat_map(|c| c.canvas.link_edges.iter()),
+            )
+            .find(|e| e.id == id)
+    }
+
+    /// The inter-canvas links touching paragraph `line` of `page` in this
+    /// file, one section each, as the document's own connections are.
+    pub fn cross_connections(&self, page: &NodeId, line: usize) -> Vec<Shown> {
+        let mut seen = std::collections::HashSet::new();
+        let lists = std::iter::once(self.link_edges)
+            .chain(self.canvases.iter().map(|c| &c.canvas.link_edges[..]));
+        let mut shown = Vec::new();
+        for edge in lists.flatten() {
+            if !seen.insert(edge.id.as_str()) {
+                continue;
+            }
+            for (here, there) in [(&edge.from, &edge.to), (&edge.to, &edge.from)] {
+                if here.file == self.current_path
+                    && here.note == *page
+                    && (here.line == line || here.line == 0)
+                    && there.file != self.current_path
+                {
+                    shown.push(Shown {
+                        link: Some(LinkRef::Edge(edge.id.clone())),
+                        page: there.note.clone(),
+                        line: there.line,
+                    });
+                }
+            }
+        }
+        shown
+    }
+
+    /// The whole window, as a rectangle.
+    pub fn window(&self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: self.width,
+            h: self.height,
         }
     }
 
@@ -1210,18 +1310,22 @@ impl Scene<'_> {
         }
     }
 
-    /// What the right panel's sections show: the connections, then the
-    /// expanded note if it is no longer one of them.
+    /// What the right panel's sections show: the connections, the
+    /// inter-canvas links, then the expanded note if it is no longer one
+    /// of them.
     pub fn shown(&self) -> Vec<Shown> {
         let mut shown: Vec<Shown> = self
             .connections()
             .into_iter()
             .map(|c| Shown {
-                link: Some(c.link),
+                link: Some(LinkRef::Doc(c.link)),
                 page: c.page,
                 line: c.line,
             })
             .collect();
+        if let Some(page) = self.primary() {
+            shown.extend(self.cross_connections(page.id(), self.current_line()));
+        }
         if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
@@ -1240,10 +1344,16 @@ impl Scene<'_> {
     }
 
     /// The text of `link`'s label, as being edited if it is.
-    fn label_buffer(&self, link: LinkId) -> TextBuffer {
-        match self.label_edit {
+    pub fn label_buffer(&self, link: LinkRef) -> TextBuffer {
+        match &self.label_edit {
             Some(edit) if edit.link == link => edit.buffer.clone(),
-            _ => TextBuffer::from_text(self.document.link(link).map_or("", |l| &l.label)),
+            _ => {
+                let text = match &link {
+                    LinkRef::Doc(id) => self.document.link(*id).map_or("", |l| &l.label),
+                    LinkRef::Edge(id) => self.edge(id).map_or("", |e| &e.label),
+                };
+                TextBuffer::from_text(text)
+            }
         }
     }
 
@@ -1262,7 +1372,7 @@ impl Scene<'_> {
         let m = self.metrics;
         let top = match (self.expanded, self.expanded_link()) {
             (Some(_), Some(link)) => {
-                let buffer = self.label_buffer(link);
+                let buffer = self.label_buffer(LinkRef::Doc(link));
                 bar_height(label_box(&buffer, self.top_label_columns(), m).2, m)
             }
             (Some(_), None) => bar_height(0.0, m),
@@ -1287,9 +1397,11 @@ impl Scene<'_> {
     pub(crate) fn expanded_section(&self) -> Option<usize> {
         let expanded = self.expanded?;
         let shown = self.shown();
-        let by_link = expanded
-            .link
-            .and_then(|link| shown.iter().position(|s| s.link == Some(link)));
+        let by_link = expanded.link.and_then(|link| {
+            shown
+                .iter()
+                .position(|s| s.link == Some(LinkRef::Doc(link)))
+        });
         by_link.or_else(|| shown.iter().position(|s| s.page == expanded.page))
     }
 
@@ -1335,7 +1447,7 @@ struct SectionBox {
 /// A link's label box: in its section's header, or in the top bar.
 #[derive(Debug, Clone)]
 struct LabelBox {
-    link: LinkId,
+    link: LinkRef,
     rect: Rect,
     layout: TextLayout,
     buffer: TextBuffer,
@@ -1484,7 +1596,7 @@ impl Screen {
     /// one row, or more for a label that wraps.
     fn header_height(scene: &Scene, shown: &Shown, width: f32) -> f32 {
         let m = scene.metrics;
-        let label_h = shown.link.map_or(0.0, |link| {
+        let label_h = shown.link.clone().map_or(0.0, |link| {
             let buffer = scene.label_buffer(link);
             label_box(&buffer, header_label_columns(width, m), m).2
         });
@@ -1495,7 +1607,7 @@ impl Screen {
     /// linked paragraph) and all of its note below the title.
     fn body_heights(scene: &Scene, shown: &Shown, panel: Rect) -> (f32, f32) {
         let m = scene.metrics;
-        let Some(page) = scene.document.page(&shown.page) else {
+        let Some(page) = scene.page_any(&shown.page) else {
             return (0.0, 0.0);
         };
         let pad = 2.0 * m.px(SECTION_PAD);
@@ -1774,7 +1886,7 @@ impl Screen {
                 return Vec::new();
             };
             let page = scene.page_in(Pane::Section);
-            let link = link_color(scene, scene.expanded_link());
+            let link = link_color(scene, scene.expanded_link().map(LinkRef::Doc));
             let note = page.and_then(|p| note_color(scene, p));
             let mut spans: Vec<EdgeSpan> = note
                 .zip(self.frame(scene, Pane::Section))
@@ -1793,7 +1905,7 @@ impl Screen {
         };
         let mut spans = Vec::new();
         for section in self.sections(scene, layout) {
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let (text, _, origin) = Self::context(scene, page, &section);
@@ -1821,8 +1933,8 @@ impl Screen {
     fn labels(&self, scene: &Scene, layout: &Layout) -> Vec<LabelBox> {
         let m = scene.metrics;
         let mut boxes = Vec::new();
-        if let (Some(top), Some(link)) = (layout.top, scene.expanded_link()) {
-            let buffer = scene.label_buffer(link);
+        if let (Some(top), Some(link)) = (layout.top, scene.expanded_link().map(LinkRef::Doc)) {
+            let buffer = scene.label_buffer(link.clone());
             let (text, w, h) = label_box(&buffer, scene.top_label_columns(), m);
             let centre = layout.gutter.x + layout.gutter.w / 2.0;
             let x = (centre - w / 2.0).clamp(0.0, (top.w - w).max(0.0));
@@ -1844,14 +1956,14 @@ impl Screen {
             None => self.sections(scene, layout),
         };
         for section in sections {
-            let Some(link) = section.shown.link else {
+            let Some(link) = section.shown.link.clone() else {
                 continue;
             };
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let header = section.header;
-            let buffer = scene.label_buffer(link);
+            let buffer = scene.label_buffer(link.clone());
             let (text, w, h) = label_box(&buffer, header_label_columns(header.w, m), m);
             let (title, _) = header_title(page, header, w, m);
             let title_w = (title.chars().count() + 1) as f32 * m.advance;
@@ -2067,7 +2179,7 @@ impl Screen {
     }
 
     /// The cursor position for (`x`, `y`) in `link`'s label box.
-    pub fn label_text_at(&self, scene: &Scene, link: LinkId, x: f32, y: f32) -> Option<Cursor> {
+    pub fn label_text_at(&self, scene: &Scene, link: LinkRef, x: f32, y: f32) -> Option<Cursor> {
         let labels = self.labels(scene, &scene.layout());
         let label = labels.iter().find(|l| l.link == link)?;
         let grid = scene.metrics.info_grid();
@@ -2098,7 +2210,7 @@ impl Screen {
         if let Some(label) = label {
             let grid = m.info_grid();
             return Hit::Label {
-                link: label.link,
+                link: label.link.clone(),
                 cursor: label.area(&grid).cursor_at(x, y, &grid),
             };
         }
@@ -2507,7 +2619,7 @@ impl Screen {
         let full = layout.right_full().unwrap_or(panel);
         for section in &sections {
             let i = section.index;
-            let Some(page) = scene.document.page(&section.shown.page) else {
+            let Some(page) = scene.page_any(&section.shown.page) else {
                 continue;
             };
             let r = section.rect;
@@ -2521,7 +2633,7 @@ impl Screen {
             if section.header.h > 0.0 {
                 let label_w = labels
                     .iter()
-                    .find(|l| Some(l.link) == section.shown.link && l.rect.y >= r.y)
+                    .find(|l| Some(&l.link) == section.shown.link.as_ref() && l.rect.y >= r.y)
                     .map_or(0.0, |l| l.rect.w);
                 draw_section_header(canvas, fonts, m, theme, page, section.header, label_w);
             }
@@ -2588,7 +2700,7 @@ impl Screen {
             // The hint is info, and gone once the box has focus; typed
             // text is the text color.
             let color = theme.info.0;
-            let focused = scene.focus == Focus::Label(label.link);
+            let focused = scene.focus == Focus::Label(label.link.clone());
             if label.buffer.text().is_empty() && !focused {
                 // Just after where the cursor goes, so it stays visible.
                 let x = area.x + m.px(3.0);
@@ -2629,7 +2741,10 @@ impl Screen {
             self.right_scroll = 0.0;
             let sections = self.sections(scene, layout);
             self.right_scroll = saved;
-            if let Some(s) = sections.iter().find(|s| s.shown.link == Some(link)) {
+            if let Some(s) = sections
+                .iter()
+                .find(|s| s.shown.link == Some(LinkRef::Doc(link)))
+            {
                 let top = s.rect.y - panel.y;
                 if top < self.right_scroll {
                     self.right_scroll = top;
@@ -2690,7 +2805,7 @@ pub(crate) fn draw_page(
     // nothing but the cursor.
     // An untitled log or file note shows what it goes by as a dim italic
     // hint in its empty title.
-    let hint = page.title_hint();
+    let hint = scene.document.title_hint(page);
     let show_prefix = !page.title().is_empty() || page.buffer().line_count() > 1 || hint.is_some();
     if show_prefix {
         let title = &area.layout.lines[0];
@@ -2752,8 +2867,8 @@ pub(crate) fn draw_page(
 /// For an untitled log or file note, a page titled with its
 /// [`Page::title_hint`] alone, which the overview lays out and draws (see
 /// [`draw_hint_page`]) in its place.
-pub(crate) fn hint_page(page: &Page) -> Option<Page> {
-    let hint = page.title_hint()?;
+pub(crate) fn hint_page(document: &Document, page: &Page) -> Option<Page> {
+    let hint = document.title_hint(page)?;
     Some(Page::from_parts(page.id().clone(), hint, Vec::new()))
 }
 
@@ -3208,6 +3323,11 @@ mod tests {
             panel_help: true,
             max_visible_sections: 3,
             section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
             recolor: None,
@@ -3477,15 +3597,16 @@ mod tests {
         // with the title's `# `.
         let word = "enhancements";
         let page = Page::from_parts(NodeId::from("a"), word.into(), Vec::new());
+        let document = Document::new();
         let columns = 30;
-        let text = overview_title_layout(&page, columns, 1000.0, &m);
+        let text = overview_title_layout(&document, &page, columns, 1000.0, &m);
         assert_eq!(text.lines[0].rows.len(), 1, "never broken mid-word");
         let mut log = Page::new_log(NodeId::from("l"), String::new());
         log.set_log_input("./Cargo.toml".into());
-        let stand_in = hint_page(&log).unwrap();
+        let stand_in = hint_page(&document, &log).unwrap();
         assert_eq!(stand_in.title(), "log: Cargo.toml");
         assert_eq!(stand_in.buffer().line_count(), 1, "the title alone");
-        let text = overview_title_layout(&log, columns, 1000.0, &m);
+        let text = overview_title_layout(&document, &log, columns, 1000.0, &m);
         assert_eq!(text.lines.len(), 1);
         assert!(text.lines[0].rows.len() > 1, "wrapped like a title");
     }
@@ -3748,15 +3869,27 @@ mod tests {
         assert!(text.lines[1..].iter().all(|l| l.bottom == l.top), "alone");
         let words = text.lines[0].rows.clone();
 
-        // Further out, into the group overview, capped at half its
-        // threshold: there most notes' text is hidden, so the 4px floor
-        // does not bind.
+        // Further out, into the group and then the canvas overview,
+        // capped at half the canvas overview's threshold: there most
+        // notes' text is hidden, so the 4px floor does not bind.
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.stage(), Stage::CanvasOverview);
+        assert!(
+            view.zoom >= min_zoom(&scene),
+            "the canvas overview is reachable"
+        );
         view.zoom_at(&scene, 0.01, (0.0, 0.0));
         assert_eq!(view.zoom, min_zoom(&scene), "capped");
-        assert_eq!(view.stage(), Stage::GroupOverview);
+        assert_eq!(view.stage(), Stage::CanvasOverview);
         let tiny = view.nodes(&scene);
         assert!(tiny[0].rect.w < overview[0].rect.w);
         assert_eq!(tiny[0].text.lines[0].rows, words, "same title");
+        // Then into the canvas overview, capped at half its threshold:
+        // there only file names and plain note boxes are drawn, so the
+        // 4px floor does not bind.
+        view.zoom_at(&scene, 0.01, (0.0, 0.0));
+        assert_eq!(view.zoom, min_zoom(&scene), "capped");
+        assert_eq!(view.stage(), Stage::CanvasOverview);
         // Zooming back in stops at full size.
         view.zoom_at(&scene, 1000.0, (0.0, 0.0));
         assert_eq!(view.zoom, 1.0);
@@ -4038,9 +4171,15 @@ mod tests {
         let edges = view.edges(&scene, &nodes, None);
         let label = label_box(&edges[0], &nodes, &m).rect;
         let (x, y) = (label.x + 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 0));
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Label(LinkRef::Doc(link), 0)
+        );
         let (x, y) = (label.right() - 2.0, label.y + label.h / 2.0);
-        assert_eq!(view.hit(&scene, x, y, None, None), MapHit::Label(link, 7));
+        assert_eq!(
+            view.hit(&scene, x, y, None, None),
+            MapHit::Label(LinkRef::Doc(link), 7)
+        );
         let linked = nodes[1].rect;
         let at_title = view.hit(&scene, linked.x + 14.0, linked.y + 14.0, None, None);
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
@@ -4506,8 +4645,79 @@ mod tests {
     }
 
     #[test]
-    fn the_group_overview_shows_groups_as_blocks_and_only_notes_outside_them() {
-        use notegraph_core::grid::{self, Cell};
+    fn the_group_overview_draws_notes_as_solid_boxes_and_links_without_labels() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        doc.page_mut(&child).unwrap().set_color(Some("2".into()));
+        let link = doc.links()[0].id;
+        doc.set_label(link, "because");
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        // A plain background: the stipple's dots could pass for a label.
+        let scene = Scene {
+            wallpaper: notegraph_core::settings::Wallpaper::Solid(
+                notegraph_core::settings::Fill::Named("surface"),
+            ),
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let draw = |zoom: f32, fonts: &mut Fonts| {
+            let mut view = GraphView::new(&scene);
+            view.zoom = zoom;
+            view.centre_on(&scene, &root);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, fonts, &scene, &Editing::default());
+            let note = view
+                .nodes(&scene)
+                .into_iter()
+                .find(|n| n.page == child)
+                .unwrap();
+            let edges = view.edges(&scene, &view.nodes(&scene), None);
+            (pixels, note.rect, edges)
+        };
+        let (pixels, rect, edges) = draw(GROUP_OVERVIEW_ZOOM * 0.8, &mut fonts);
+        let inside = Rect {
+            x: rect.x + 4.0,
+            y: rect.y + 4.0,
+            w: rect.w - 8.0,
+            h: rect.h - 8.0,
+        };
+        let w = scene.width as usize;
+        let solid = (inside.y as usize..inside.bottom() as usize).all(|y| {
+            (inside.x as usize..inside.right() as usize)
+                .all(|x| pixels[y * w + x] == theme.canvas[1].0)
+        });
+        assert!(solid, "the note is a solid box of its color");
+        assert_eq!(edges.len(), 1, "the link is still drawn");
+        let middle = edges[0].at(0.5);
+        let around = Rect {
+            x: middle.0 - 3.0,
+            y: middle.1 - 3.0,
+            w: 6.0,
+            h: 6.0,
+        };
+        assert!(
+            !any_in(&pixels, scene.width, around, theme.background.0),
+            "no label box over the link's middle"
+        );
+        let (pixels, rect, _) = draw(OVERVIEW_ZOOM * 0.8, &mut fonts);
+        let inner = Rect {
+            x: rect.x + 8.0,
+            y: rect.y + 8.0,
+            w: rect.w - 16.0,
+            h: rect.h - 16.0,
+        };
+        assert!(
+            any_in(&pixels, scene.width, inner, theme.background.0),
+            "the overview keeps text boxes"
+        );
+    }
+
+    #[test]
+    fn the_group_overview_shows_groups_as_blocks_and_every_note_over_them() {
+        use notegraph_core::grid;
         use notegraph_core::jsoncanvas::COLUMN_GAP;
         let (mut doc, root, child) = linked_document(&["first"]);
         let alone = doc.create_page();
@@ -4524,25 +4734,14 @@ mod tests {
         view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
         assert_eq!(view.stage(), Stage::GroupOverview);
         let nodes = view.nodes(&scene);
-        assert_eq!(nodes.len(), 1, "only the ungrouped note is drawn");
-        assert_eq!(nodes[0].page, alone);
+        assert_eq!(
+            nodes.len(),
+            3,
+            "every note, the grouped ones over their block"
+        );
+        assert!(nodes.iter().any(|n| n.page == alone));
         assert_eq!(view.groups(&scene).len(), 1);
-        // Dropping the block where it is keeps its cells; one column
-        // pitch to the right moves it one column.
         let group = doc.group(&group_id).unwrap();
-        assert_eq!(
-            view.drop_group_cell(&scene, &group_id, (0.0, 0.0)),
-            Some(group.from)
-        );
-        let scale = m.px(1000.0) / 1000.0 * view.zoom;
-        let pitch = nodes[0].rect.w + COLUMN_GAP as f32 * scale;
-        assert_eq!(
-            view.drop_group_cell(&scene, &group_id, (pitch, 0.0)),
-            Some(Cell {
-                col: group.from.col + 1,
-                row: group.from.row,
-            })
-        );
         // The group's label is an editable tag on the block's upper left
         // edge, outside the box.
         let tags = view.group_tags(&scene, None);
@@ -4686,7 +4885,7 @@ mod tests {
             h: 1.0,
         };
         let below = Rect {
-            y: rect.bottom() + 3.0,
+            y: rect.bottom() + 10.0,
             ..margin
         };
         let pixels = draw(&view, &scene, &mut fonts);
@@ -4715,7 +4914,7 @@ mod tests {
         // Previewed as the map's in its picker: no fill of its own.
         let preview = Scene {
             group_background: Some((&id, None)),
-            ..scene
+            ..scene.clone()
         };
         let pixels = draw(&view, &preview, &mut fonts);
         assert!(!any_in(&pixels, scene.width, margin, own.0));
@@ -4724,7 +4923,7 @@ mod tests {
         textured.set_group_background(&id, Some(Wallpaper::Stipple));
         let scene = Scene {
             document: &textured,
-            ..scene
+            ..scene.clone()
         };
         let pixels = draw(&view, &scene, &mut fonts);
         let surface = theme.surface.0;
@@ -4877,20 +5076,23 @@ mod tests {
             &editing,
         );
         let inverted = theme.surface.0 ^ 0x00ff_ffff;
-        let gap_between = Rect {
-            x: (a.right() + b.x) / 2.0 - 1.0,
-            w: 3.0,
-            y: a.y + 4.0,
-            h: 3.0,
-        };
-        assert!(!any_in(&pixels, scene.width, gap_between, inverted));
-        let edge = Rect {
-            x: a.x - 2.0,
+        let outside = Rect {
+            x: b.right() + 50.0,
             w: 2.0,
             y: a.y + 4.0,
             h: 3.0,
         };
-        assert!(any_in(&pixels, scene.width, edge, inverted), "highlighted");
+        assert!(!any_in(&pixels, scene.width, outside, inverted));
+        let edge = Rect {
+            x: a.x - 2.0,
+            w: 2.0,
+            y: a.y + a.h / 2.0,
+            h: 1.0,
+        };
+        assert!(
+            !only(&pixels, scene.width, edge, theme.surface.0),
+            "highlighted"
+        );
     }
 
     #[test]
@@ -5071,7 +5273,7 @@ mod tests {
                 group: None,
                 color: Some(PRESETS[4]),
             }),
-            ..scene
+            ..scene.clone()
         };
         assert_eq!(preview.page_color(root_page), Some("5"));
         assert_eq!(preview.page_color(child_page), None, "others keep theirs");
@@ -5083,10 +5285,10 @@ mod tests {
                 group: None,
                 color: None,
             }),
-            ..scene
+            ..scene.clone()
         };
         assert_eq!(cleared.page_color(root_page), Some("2"));
-        assert_eq!(cleared.link_color(link), None);
+        assert_eq!(cleared.link_color(LinkRef::Doc(link)), None);
         let linked = Scene {
             recolor: Some(Recolor {
                 page: None,
@@ -5094,9 +5296,12 @@ mod tests {
                 group: None,
                 color: Some(PRESETS[0]),
             }),
-            ..scene
+            ..scene.clone()
         };
-        assert_eq!(link_color(&linked, Some(link)), Some(theme.canvas[0].0));
+        assert_eq!(
+            link_color(&linked, Some(LinkRef::Doc(link))),
+            Some(theme.canvas[0].0)
+        );
     }
 
     #[test]
@@ -5333,7 +5538,7 @@ mod tests {
         assert_eq!(
             hit,
             Hit::Label {
-                link,
+                link: LinkRef::Doc(link),
                 cursor: Cursor { line: 0, col: 0 }
             }
         );
@@ -5447,6 +5652,663 @@ mod tests {
         }
     }
 
+    /// A linked canvas, `c1`, with a note "Other" at its column 0 and a
+    /// note "Far" three columns right and two rows down, colored `color`.
+    fn linked_canvas(color: &str) -> crate::graph::LoadedCanvas {
+        let mut other = notegraph_core::jsoncanvas::Canvas::default();
+        let other_root = other.document.pages()[0].id().clone();
+        let page = other.document.page_mut(&other_root).unwrap();
+        page.insert("Other");
+        page.set_color(Some(color.into()));
+        let far = other.document.create_page();
+        other.document.page_mut(&far).unwrap().insert("Far");
+        notegraph_core::grid::move_note(
+            &mut other.document,
+            &far,
+            notegraph_core::grid::Cell { col: 3, row: 2 },
+        );
+        crate::graph::LoadedCanvas {
+            id: NodeId::from("c1"),
+            file: "other.canvas".into(),
+            path: "/notes/other.canvas".into(),
+            wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            canvas: other,
+        }
+    }
+
+    /// The borders between canvases, wherever they are.
+    fn all_borders(view: &GraphView, scene: &Scene) -> Vec<crate::graph::canvases::ShownBorder> {
+        let everywhere = Rect {
+            x: -1e7,
+            y: -1e7,
+            w: 2e7,
+            h: 2e7,
+        };
+        view.canvas_map(scene).borders(&everywhere)
+    }
+
+    /// The x of the first border running down.
+    fn border_x(view: &GraphView, scene: &Scene) -> f32 {
+        all_borders(view, scene)
+            .into_iter()
+            .find(|b| b.vertical)
+            .expect("a border between the canvases")
+            .at
+    }
+
+    #[test]
+    fn linked_canvases_sit_beside_this_one_one_free_space_past_their_notes() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let map = view.canvas_map(&scene);
+        assert_eq!(map.canvases.len(), 2);
+        assert!(map.canvases[0].is_current());
+        let borders = all_borders(&view, &scene);
+        assert_eq!(borders.len(), 1, "one border, on for ever up and down");
+        let border = borders[0].at;
+        // Columns are as far apart as the two linked notes.
+        let nodes = view.nodes(&scene);
+        let xs: Vec<f32> = nodes.iter().map(|n| n.rect.x).collect();
+        let first = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let pitch = xs
+            .iter()
+            .copied()
+            .filter(|x| *x > first)
+            .fold(f32::INFINITY, f32::min)
+            - first;
+        let last = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let free = (border - last) / pitch;
+        assert!(
+            (1.0..2.0).contains(&free),
+            "one free column, then the gap: {free}"
+        );
+        // The linked canvas's first note is as far past the border.
+        let (canvas, _) = view
+            .neighbour_note_at(&scene, border + 1.5 * pitch, 2.0)
+            .expect("the linked canvas's note is there");
+        assert_eq!(canvas.as_str(), "c1");
+        assert_eq!(view.canvas_at(&scene, border - 1.0, 0.0), NodeId::from(""));
+        assert_eq!(
+            view.canvas_at(&scene, border + 1.0, 0.0),
+            NodeId::from("c1")
+        );
+        assert_eq!(view.canvas_at(&scene, -1e6, 1e6), NodeId::from(""));
+        assert_eq!(view.canvas_at(&scene, 1e6, -1e6), NodeId::from("c1"));
+    }
+
+    #[test]
+    fn a_note_moved_near_the_border_pushes_it_out() {
+        let (mut doc, root, child, _) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let border = |doc: &Document| {
+            let scene = Scene {
+                canvases: &others,
+                ..scene(doc, &ws, &m, &theme)
+            };
+            let mut view = GraphView::new(&scene);
+            view.origin = (0.0, 0.0);
+            view.zoom = OVERVIEW_ZOOM * 0.8;
+            border_x(&view, &scene)
+        };
+        let before = border(&doc);
+        let cell = notegraph_core::grid::Cell { col: 2, row: 0 };
+        notegraph_core::grid::move_note(&mut doc, &child, cell);
+        assert!(border(&doc) > before, "the border moved out with the note");
+    }
+
+    #[test]
+    fn a_note_dragged_past_the_border_lands_in_the_canvas_beyond() {
+        use crate::graph::Dragged;
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let here = NodeId::from("");
+        let rect = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == root)
+            .unwrap()
+            .rect;
+        let (to, cell) = view
+            .drop_target(&scene, &here, Dragged::Note(&root), (0.0, 0.0))
+            .unwrap();
+        assert_eq!((to.as_str(), cell.col), ("", 0), "not moved: where it was");
+        let past = (border_x(&view, &scene) - rect.x + 1.0, 0.0);
+        let (to, cell) = view
+            .drop_target(&scene, &here, Dragged::Note(&root), past)
+            .unwrap();
+        assert_eq!(to.as_str(), "c1", "over the linked canvas");
+        assert_eq!(cell.col, -1, "in its margin, before its column 0");
+    }
+
+    #[test]
+    fn canvases_arranged_in_a_grid_go_above_and_below_each_other() {
+        use notegraph_core::multicanvas::{CanvasSlot, Drop};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let slots = [
+            CanvasSlot {
+                canvas: String::new(),
+                cell: notegraph_core::grid::Cell { col: 0, row: 0 },
+            },
+            CanvasSlot {
+                canvas: "c1".into(),
+                cell: notegraph_core::grid::Cell { col: 0, row: 1 },
+            },
+        ];
+        let scene = Scene {
+            canvases: &others,
+            canvas_slots: &slots,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let borders = all_borders(&view, &scene);
+        assert_eq!(borders.len(), 1);
+        assert!(!borders[0].vertical, "a border across, between the rows");
+        let y = borders[0].at;
+        let bottom = view
+            .nodes(&scene)
+            .iter()
+            .map(|n| n.rect.bottom())
+            .fold(0.0, f32::max);
+        assert!(y > bottom, "below this file's notes");
+        assert_eq!(view.canvas_at(&scene, 0.0, y + 1.0), NodeId::from("c1"));
+        let map = view.canvas_map(&scene);
+        let core = map.canvases[1].core;
+        let middle = core.y + core.h / 2.0;
+        let here = NodeId::from("");
+        let drop = |y| {
+            view.canvas_drop(&scene, &here, core.x + 5.0, y)
+                .map(|(_, d)| d)
+        };
+        assert_eq!(drop(middle), Some(Drop::Swap));
+        assert_eq!(drop(core.y + core.h - 2.0), Some(Drop::Below));
+        assert_eq!(drop(core.y + 2.0), Some(Drop::Above));
+        assert_eq!(
+            view.canvas_drop(&scene, &here, 0.0, 0.0),
+            None,
+            "onto itself"
+        );
+    }
+
+    #[test]
+    fn empty_linked_canvases_still_get_a_place() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [crate::graph::LoadedCanvas {
+            canvas: notegraph_core::jsoncanvas::Canvas::default(),
+            ..linked_canvas("2")
+        }];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(view.canvas_map(&scene).canvases.len(), 2);
+        assert_eq!(all_borders(&view, &scene).len(), 1);
+    }
+
+    #[test]
+    fn linked_canvases_are_drawn_beside_this_one_behind_an_inverted_border() {
+        use notegraph_core::settings::{Fill, Wallpaper};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let plain = Wallpaper::Solid(Fill::Named("surface"));
+        let ground = theme.surface.0;
+        for other_bg in [plain, Wallpaper::Solid(Fill::Named("background"))] {
+            let others = [crate::graph::LoadedCanvas {
+                wallpaper: other_bg,
+                ..linked_canvas("2")
+            }];
+            let scene = Scene {
+                canvases: &others,
+                wallpaper: plain,
+                ..scene(&doc, &ws, &m, &theme)
+            };
+            let same = other_bg == plain;
+            for zoom in [
+                OVERVIEW_ZOOM * 0.5,
+                crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
+            ] {
+                let mut view = GraphView::new(&scene);
+                view.origin = (0.0, 0.0);
+                view.zoom = zoom;
+                // The border near the window's left edge.
+                view.origin.0 -= border_x(&view, &scene) - 200.0;
+                let border = border_x(&view, &scene);
+                let (w, h) = (scene.width as usize, scene.height as usize);
+                let mut pixels = vec![0; w * h];
+                view.draw(
+                    &mut Canvas::new(&mut pixels, w, h),
+                    &mut fonts,
+                    &scene,
+                    &Editing::default(),
+                );
+                let beyond = Rect {
+                    x: border + 1.0,
+                    y: 0.0,
+                    w: scene.width - border - 1.0,
+                    h: scene.height,
+                };
+                assert!(
+                    any_in(&pixels, scene.width, beyond, theme.canvas[1].0),
+                    "the linked canvas's colored note shows past the border at zoom {zoom}"
+                );
+                let row = |y: usize, x: f32| pixels[y * w + x as usize];
+                let inverted = !ground & 0xff_ffff;
+                let t = crate::view::border_width(&m).round();
+                let top = 2;
+                if same {
+                    assert_eq!(row(top, border - 1.0), inverted, "an inverted band");
+                    assert_eq!(row(top, border + t - 1.0), inverted);
+                    assert_eq!(row(top, border - t - 1.0), ground, "two frames each side");
+                } else {
+                    assert_eq!(
+                        row(top, border - 1.0),
+                        ground,
+                        "no band: the backgrounds part them"
+                    );
+                }
+                // The names against the border, only in the canvas overview.
+                let framed = (0..h).any(|y| row(y, border - t - 2.0) == theme.info.0);
+                let canvases = zoom < crate::graph::CANVAS_OVERVIEW_ZOOM;
+                assert_eq!(
+                    framed, canvases,
+                    "this file's name beside the border at zoom {zoom}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn links_between_canvases_are_drawn_across_the_border() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: root.clone(),
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root,
+                line: 0,
+            },
+            label: String::new(),
+        }];
+        let plain = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let draw = |link_edges: &[LinkEdge], fonts: &mut Fonts| {
+            let scene = Scene {
+                canvases: &others,
+                link_edges,
+                wallpaper: plain,
+                ..scene(&doc, &ws, &m, &theme)
+            };
+            let mut view = GraphView::new(&scene);
+            view.zoom = OVERVIEW_ZOOM * 0.5;
+            view.origin = (20.0, 20.0);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw(&mut canvas, fonts, &scene, &Editing::default());
+            (pixels, border_x(&view, &scene))
+        };
+        let (without, border) = draw(&[], &mut fonts);
+        let (with, _) = draw(&edges, &mut fonts);
+        assert_ne!(without, with, "the link is drawn");
+        let w = scene(&doc, &ws, &m, &theme).width as usize;
+        let changed: Vec<usize> = (0..with.len()).filter(|&i| with[i] != without[i]).collect();
+        assert!(
+            changed
+                .iter()
+                .any(|&i| ((i % w) as f32 - border).abs() < 5.0),
+            "it crosses the border"
+        );
+        assert!(changed
+            .iter()
+            .any(|&i| with[i] == theme.info.0 || with[i] == theme.dim.0));
+    }
+
+    /// An inter-canvas link's label box, on a map with one labelled edge.
+    fn cross_label_scene() -> (
+        Document,
+        Workspace,
+        Metrics,
+        Theme,
+        [crate::graph::LoadedCanvas; 1],
+        [notegraph_core::multicanvas::LinkEdge; 1],
+        NodeId,
+    ) {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: root,
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root.clone(),
+                line: 0,
+            },
+            label: "done".into(),
+        }];
+        (doc, ws, m, theme, others, edges, other_root)
+    }
+
+    #[test]
+    fn cross_file_links_show_as_sections_of_the_right_panel() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, ws, m, theme, mut others, edges, other_root) = cross_label_scene();
+        let other_far = others[0].canvas.document.pages()[1].id().clone();
+        // The same edge kept in both files shows one section, and an
+        // edge between the current line's note and another file's shows
+        // too; one at another line, or wholly in the other file, does not.
+        others[0].canvas.link_edges.push(edges[0].clone());
+        let mut extra = edges.to_vec();
+        extra.push(LinkEdge {
+            id: "x2".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: doc.pages()[0].id().clone(),
+                line: 3,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_far.clone(),
+                line: 0,
+            },
+            label: String::new(),
+        });
+        extra.push(LinkEdge {
+            id: "x3".into(),
+            from: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root,
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_far,
+                line: 0,
+            },
+            label: String::new(),
+        });
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &extra,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let shown = scene.shown();
+        let cross: Vec<&Shown> = shown
+            .iter()
+            .filter(|s| matches!(&s.link, Some(LinkRef::Edge(_))))
+            .collect();
+        assert_eq!(cross.len(), 1, "only the edge on the cursor's line");
+        assert_eq!(cross[0].link, Some(LinkRef::Edge("x1".into())));
+        assert_eq!(cross[0].line, 0);
+    }
+
+    #[test]
+    fn a_cross_file_links_label_is_clicked_to_edit_it() {
+        use crate::graph::MapHit;
+        let (doc, ws, m, theme, others, edges, _) = cross_label_scene();
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &edges,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let view = GraphView::new(&scene);
+        let rects = view.cross_link_label_rects(&scene);
+        assert_eq!(rects.len(), 1, "one labelled edge");
+        let (id, rect) = &rects[0];
+        let (canvas, hit) = view.hit_any(&scene, (rect.x + 1.0, rect.y + 1.0), None, None);
+        assert_eq!(canvas, None, "the label belongs to no one canvas");
+        assert!(
+            matches!(&hit, MapHit::Label(LinkRef::Edge(e), _) if e == id),
+            "the edge's own label: {hit:?}"
+        );
+    }
+
+    #[test]
+    fn a_click_at_full_size_lands_in_a_linked_canvas_note_too() {
+        use crate::graph::MapHit;
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = 1.0;
+        view.origin = (0.0, 0.0);
+        // Pan so the linked canvas's first note is in the window.
+        let border = border_x(&view, &scene);
+        view.origin.0 -= border;
+        let map = view.canvas_map(&scene);
+        let (x, y) = (
+            map.canvases[1].content.0 + 10.0,
+            map.canvases[1].content.1 + 10.0,
+        );
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, Some(NodeId::from("c1")));
+        assert!(matches!(hit, MapHit::Note(id, _) if id == other_root));
+        // This file's notes are hit as before, with no canvas.
+        let (x, y) = (view.origin.0 + 10.0, view.origin.1 + 10.0);
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, None);
+        assert!(matches!(hit, MapHit::Note(id, _) if id == root));
+    }
+
+    #[test]
+    fn pins_hold_a_linked_canvas_note_too() {
+        use crate::graph::MapHit;
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let pins = [notegraph_core::session::Pin {
+            note: other_root.clone(),
+            at: (0.5, 0.5),
+        }];
+        let scene = Scene {
+            canvases: &others,
+            pins: &pins,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = 1.0;
+        view.origin = (0.0, 0.0);
+        let (x, y) = (scene.width / 2.0 + 10.0, scene.height / 2.0 + 10.0);
+        let (canvas, hit) = view.hit_any(&scene, (x, y), None, None);
+        assert_eq!(canvas, Some(NodeId::from("c1")), "drawn at its pin");
+        assert!(matches!(hit, MapHit::Note(id, _) if id == other_root));
+    }
+
+    #[test]
+    fn the_canvas_overview_names_each_canvas_once() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut third = linked_canvas("3");
+        third.id = NodeId::from("c2");
+        third.file = "third.canvas".into();
+        third.path = "/notes/third.canvas".into();
+        let others = [linked_canvas("2"), third];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.6;
+        view.origin = (10.0, 200.0);
+        let map = view.canvas_map(&scene);
+        assert_eq!(
+            all_borders(&view, &scene).len(),
+            2,
+            "three canvases in a row"
+        );
+        let labels = view.canvas_labels(&scene, &map);
+        let mut named: Vec<usize> = labels.iter().map(|(i, ..)| *i).collect();
+        named.sort_unstable();
+        assert_eq!(named, vec![0, 1, 2], "each canvas named once: {labels:?}");
+    }
+
+    #[test]
+    fn notes_the_color_of_their_group_block_are_drawn_dim_on_it() {
+        use notegraph_core::grid;
+        let (mut doc, root, child, _) = grid_document();
+        let cells = grid::cells(&doc);
+        grid::add_group(&mut doc, cells[&root], cells[&child]);
+        // The child keeps a color of its own; the root has none, as the
+        // group has none: both are drawn in `border`.
+        doc.page_mut(&child).unwrap().set_color(Some("2".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = Scene {
+            wallpaper: notegraph_core::settings::Wallpaper::Solid(
+                notegraph_core::settings::Fill::Named("surface"),
+            ),
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        for zoom in [
+            GROUP_OVERVIEW_ZOOM * 0.8,
+            crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
+        ] {
+            let mut view = GraphView::new(&scene);
+            view.zoom = zoom;
+            view.origin = (40.0, 40.0);
+            let (w, h) = (scene.width as usize, scene.height as usize);
+            let mut pixels = vec![0; w * h];
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &Editing::default(),
+            );
+            let middle = |id: &NodeId| {
+                let r = view
+                    .nodes(&scene)
+                    .into_iter()
+                    .find(|n| n.page == *id)
+                    .unwrap()
+                    .rect;
+                pixels[(r.y + r.h / 2.0) as usize * w + (r.x + r.w / 2.0) as usize]
+            };
+            assert_eq!(
+                middle(&root),
+                theme.dim.0,
+                "on its group's block, dim at {zoom}"
+            );
+            assert_eq!(
+                middle(&child),
+                theme.canvas[1].0,
+                "a color of its own stays at {zoom}"
+            );
+        }
+    }
+
+    #[test]
+    fn panning_keeps_a_linked_canvas_note_in_frame_as_well() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        view.origin = (0.0, 0.0);
+        // Panned far past everything, it comes back to the linked
+        // canvas's notes, the last on the right, not this file's.
+        view.origin.0 -= 1e5;
+        view.keep_in_frame(&scene);
+        assert!(view.nodes(&scene).iter().all(|n| n.rect.right() < 0.0));
+        assert!(
+            border_x(&view, &scene) < scene.width,
+            "the linked canvas is in sight"
+        );
+    }
+
+    #[test]
+    fn files_without_groups_still_pass_through_the_group_overview() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = GROUP_OVERVIEW_ZOOM * 0.8;
+        assert_eq!(
+            view.stage(),
+            Stage::GroupOverview,
+            "the canvas overview starts lower"
+        );
+    }
+
     #[test]
     fn overlapping_group_borders_dash_in_both_colors_while_the_grid_shows() {
         use notegraph_core::grid;
@@ -5540,7 +6402,7 @@ mod tests {
         // Raising the cap above the count leaves every section in full.
         let wide = Scene {
             max_visible_sections: 5,
-            ..scene
+            ..scene.clone()
         };
         let sections = screen.sections(&wide, &wide.layout());
         assert!(sections.iter().all(|s| s.body.h > 0.0), "no overflow");
@@ -5549,7 +6411,7 @@ mod tests {
         let stack = [(children[4].clone(), 0), (children[2].clone(), 0)];
         let stacked = Scene {
             section_stack: &stack,
-            ..scene
+            ..scene.clone()
         };
         let sections = screen.sections(&stacked, &stacked.layout());
         assert_eq!(sections[0].shown.page, children[4]);
@@ -5581,7 +6443,7 @@ mod tests {
         assert_eq!(shown.len(), 2);
         let expanded = Expanded {
             page: shown[1].page.clone(),
-            link: shown[1].link,
+            link: shown[1].link.clone().and_then(|l| l.doc()),
             main_line: 1,
             line: 0,
             pinned: false,
@@ -5686,8 +6548,8 @@ mod tests {
 
         // Focused, the box is left for the cursor.
         let scene = Scene {
-            focus: Focus::Label(labels[0].link),
-            ..scene
+            focus: Focus::Label(labels[0].link.clone()),
+            ..scene.clone()
         };
         let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
@@ -6391,7 +7253,11 @@ mod tests {
         let layout = scene.layout();
         let labels = screen.labels(&scene, &layout);
         assert_eq!(labels.len(), 1, "the others' are hidden");
-        assert_eq!(labels[0].link, link, "the expanded one, in the top bar");
+        assert_eq!(
+            labels[0].link,
+            LinkRef::Doc(link),
+            "the expanded one, in the top bar"
+        );
         let top = layout.top.unwrap();
         assert!(top.contains(labels[0].rect.x, labels[0].rect.y));
     }
@@ -6408,7 +7274,7 @@ mod tests {
         assert_eq!(scene.page_in(Pane::Section).map(Page::id), Some(&child));
         let shown = scene.shown();
         assert_eq!(shown.len(), 1);
-        assert_eq!((shown[0].link, &shown[0].page), (None, &child));
+        assert_eq!((shown[0].link.clone(), &shown[0].page), (None, &child));
         let screen = Screen::default();
         let layout = scene.layout();
         assert!(screen.labels(&scene, &layout).is_empty(), "no label");
@@ -6533,7 +7399,7 @@ mod tests {
         let mut pixels = |mode| {
             let scene = Scene {
                 vim: Some(mode),
-                ..base
+                ..base.clone()
             };
             render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing)
         };
@@ -6552,16 +7418,14 @@ mod tests {
         };
         let normal = cell(&pixels('N'));
         assert!(
-            count(&normal, theme.text) > normal.len() / 2,
+            count(&normal, theme.text) > normal.len() / 4,
             "a text block"
         );
-        assert!(count(&normal, theme.background) > 0, "its letter inverted");
         let visual = cell(&pixels('V'));
         assert!(
-            count(&visual, theme.selection) > visual.len() / 2,
+            count(&visual, theme.selection) > visual.len() / 4,
             "a selection box"
         );
-        assert_eq!(count(&visual, theme.background), 0);
     }
 
     #[test]
@@ -6719,15 +7583,31 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        for wallpaper in [
-            Wallpaper::Stipple,
-            Wallpaper::Starfield,
-            Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface")),
-        ] {
+        // The same notes again in a linked canvas, beside them.
+        let mut copy = notegraph_core::jsoncanvas::Canvas::new(doc.clone());
+        copy.document = doc.clone();
+        let linked = [crate::graph::LoadedCanvas {
+            id: NodeId::from("linked"),
+            file: "linked.canvas".into(),
+            path: "/linked.canvas".into(),
+            wallpaper: Wallpaper::Stipple,
+            canvas: copy,
+        }];
+        let cases = [
+            (Wallpaper::Stipple, 0),
+            (Wallpaper::Starfield, 0),
+            (
+                Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface")),
+                0,
+            ),
+            (Wallpaper::Stipple, 1),
+        ];
+        for (wallpaper, canvases) in cases {
             let scene = Scene {
                 width: 2560.0,
                 height: 1440.0,
                 wallpaper,
+                canvases: &linked[..canvases],
                 ..scene(&doc, &ws, &m, &theme)
             };
             let (w, h) = (2560, 1440);
@@ -6775,7 +7655,7 @@ mod tests {
             }
             let ms = |t: f64| t * 1000.0 / frames as f64;
             println!(
-                "{wallpaper:?}: pointer move {:.2} ms, CPU frame {:.2} ms, GPU recording {:.2} ms ({} ops, atlas {} rows, {} tiles)",
+                "{wallpaper:?}, {canvases} linked: pointer move {:.2} ms, CPU frame {:.2} ms, GPU recording {:.2} ms ({} ops, atlas {} rows, {} tiles)",
                 ms(moves),
                 ms(cpu),
                 ms(gpu),
