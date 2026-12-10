@@ -54,6 +54,10 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Neon => neon,
         Wallpaper::Sunset => sunset,
         Wallpaper::Holly => holly,
+        Wallpaper::Damask => damask,
+        Wallpaper::Briar => briar,
+        Wallpaper::Posy => posy,
+        Wallpaper::Mandala => mandala,
         _ => return None,
     })
 }
@@ -1592,6 +1596,240 @@ fn holly(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+// ------------------------------------------------- intricate floral ornate
+
+/// Side of a damask tile, in texels.
+const DAMASK: i64 = 44;
+
+/// Damask (light): a classic woven motif tiled and mirrored each way: an
+/// eight-petal flower at each tile's centre, a ring round it, and
+/// quarter-sprigs meeting at the tile corners.
+fn damask(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(DAMASK), y.div_euclid(DAMASK));
+    let h = hash(cx ^ 0xda5c, cy);
+    let wobble = (unit(h >> 8) - 0.5) * 2.0;
+    // Folded into the quadrant about the tile's centre.
+    let u = (x.rem_euclid(DAMASK) - DAMASK / 2).abs() as f32;
+    let v = (y.rem_euclid(DAMASK) - DAMASK / 2).abs() as f32;
+    let rr = (u * u + v * v).sqrt();
+    let th = v.atan2(u);
+    // Eight petals round the centre.
+    let phase = (th * 8.0 / TAU).rem_euclid(1.0);
+    let petal = rr - (9.0 + wobble + 4.5 * (1.0 - (phase * 2.0 - 1.0).abs()));
+    if petal.abs() < 0.8 {
+        return t.dark;
+    }
+    if (-3.0..0.0).contains(&petal) {
+        return t.mid;
+    }
+    if (rr - 5.5).abs() < 0.7 {
+        return t.dark;
+    }
+    if rr < 4.0 {
+        return t.mid;
+    }
+    if rr < 1.2 {
+        return t.light;
+    }
+    // Quarter-sprigs at the tile corners.
+    let cr = ((u - 20.0).powi(2) + (v - 20.0).powi(2)).sqrt();
+    if u > 13.0 && v > 13.0 {
+        if (cr - 3.5).abs() < 0.8 {
+            return t.dark;
+        }
+        if cr < 3.5 {
+            return t.mid;
+        }
+    }
+    if unit(hash(x ^ 0xda01, y)) < 0.02 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Vertical period of the briar's vine rows, in texels.
+const VINE: f32 = 84.0;
+
+/// Briar (light): scrolling vines across the plane, each row a sine stem
+/// with leaves alternating and a five-petal blossom now and then.
+fn briar(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let row = (fy / VINE).floor() as i64;
+    let h = hash(row ^ 0xb31a, 0x5e11);
+    let cy = (row as f32 + 0.5) * VINE + (unit(h) - 0.5) * 10.0;
+    let amp = 12.0 + 8.0 * unit(h >> 8);
+    let phase = unit(h >> 16);
+    let wave = 150.0 + 60.0 * unit(h >> 24);
+    let stem_y = |fx: f32| cy + amp * sin_turns(fx / wave + phase);
+    if (fy - stem_y(fx)).abs() < 0.9 {
+        return t.dark;
+    }
+    // Leaves every 16 texels, alternating sides.
+    let li = (fx / 16.0).round() as i64;
+    for k in li - 1..=li + 1 {
+        let lh = hash(k ^ 0xb31b, row);
+        if unit(lh) > 0.8 {
+            continue;
+        }
+        let lx = k as f32 * 16.0 + (unit(lh >> 8) - 0.5) * 6.0;
+        let side = if (lh >> 16) & 1 == 0 { 1.0 } else { -1.0 };
+        let ly = stem_y(lx) + side * 5.5;
+        let (dx, dy) = (fx - lx, fy - ly);
+        let rot = side * 0.7;
+        let (ca, sa) = (rot.cos(), rot.sin());
+        let (ru, rv) = (dx * ca - dy * sa, dx * sa + dy * ca);
+        let shape = (ru / 4.5).powi(2) + (rv / 1.8).powi(2);
+        if shape < 1.0 {
+            return if shape > 0.45 { t.mid } else { t.dark };
+        }
+    }
+    // A five-petal blossom every 64 texels.
+    let bi = (fx / 64.0).round() as i64;
+    for k in bi - 1..=bi + 1 {
+        let bh = hash(k ^ 0xb31c, row);
+        if unit(bh) > 0.55 {
+            continue;
+        }
+        let bx = k as f32 * 64.0 + (unit(bh >> 8) - 0.5) * 20.0;
+        let by = stem_y(bx) + (unit(bh >> 16) - 0.5) * 10.0;
+        let (dx, dy) = (fx - bx, fy - by);
+        let rr = (dx * dx + dy * dy).sqrt();
+        let th = dy.atan2(dx);
+        let p5 = (th * 5.0 / TAU).rem_euclid(1.0);
+        let petal = rr - (3.2 + 1.6 * (1.0 - (p5 * 2.0 - 1.0).abs()));
+        if petal.abs() < 0.7 {
+            return t.dark;
+        }
+        if petal < 0.0 {
+            return t.light;
+        }
+        if rr < 1.2 {
+            return t.dark;
+        }
+    }
+    if unit(hash(x ^ 0xb301, y)) < 0.02 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Side of a posy's cell, in texels.
+const POSY: i64 = 60;
+
+/// Posy (light): scattered ornate blossoms in a sparse grid — a double
+/// ring of eight petals round a dark heart, with a leaf pair below.
+fn posy(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(POSY), y.div_euclid(POSY));
+    let h = hash(cx ^ 0x9051, cy);
+    if unit(h) > 0.5 {
+        return if unit(hash(x ^ 0x9002, y)) < 0.02 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * POSY as f32 + (unit(h >> 8) - 0.5) * 24.0,
+        (cy as f32 + 0.5) * POSY as f32 + (unit(h >> 16) - 0.5) * 24.0,
+    );
+    let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
+    let rr = (dx * dx + dy * dy).sqrt();
+    let th = dy.atan2(dx);
+    // The outer eight petals.
+    let p8 = (th * 8.0 / TAU).rem_euclid(1.0);
+    let outer = rr - (10.0 + 4.0 * (1.0 - (p8 * 2.0 - 1.0).abs()));
+    if outer.abs() < 0.8 {
+        return t.dark;
+    }
+    if (-4.0..0.0).contains(&outer) {
+        return t.mid;
+    }
+    // The inner eight, offset half a petal.
+    let p8b = ((th * 8.0 / TAU) + 0.5).rem_euclid(1.0);
+    let inner = rr - (5.5 + 2.2 * (1.0 - (p8b * 2.0 - 1.0).abs()));
+    if inner.abs() < 0.7 {
+        return t.dark;
+    }
+    if (-2.4..0.0).contains(&inner) {
+        return t.light;
+    }
+    if rr < 2.0 {
+        return t.dark;
+    }
+    // A leaf pair below the blossom.
+    for k in 0..2i64 {
+        let lx = c.0 + if k == 0 { -4.0 } else { 4.0 };
+        let ly = c.1 + 9.0;
+        let (dx, dy) = (x as f32 + 0.5 - lx, y as f32 + 0.5 - ly);
+        let rot: f32 = if k == 0 { 0.6 } else { -0.6 };
+        let (ca, sa) = (rot.cos(), rot.sin());
+        let (ru, rv) = (dx * ca - dy * sa, dx * sa + dy * ca);
+        let shape = (ru / 3.5).powi(2) + (rv / 1.5).powi(2);
+        if shape < 1.0 {
+            return if shape > 0.5 { t.mid } else { t.dark };
+        }
+    }
+    if unit(hash(x ^ 0x9003, y)) < 0.02 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Side of a mandala tile, in texels.
+const MANDALA: i64 = 72;
+
+/// Mandala (dark): an ornate radial medallion per tile, each turned a
+/// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
+/// inner eight petals and a heart, in steps of the dim ramp.
+fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(MANDALA), y.div_euclid(MANDALA));
+    let h = hash(cx ^ 0x1a4d, cy);
+    let c = (
+        (cx as f32 + 0.5) * MANDALA as f32 + (unit(h) - 0.5) * 6.0,
+        (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
+    );
+    let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
+    let rr = (dx * dx + dy * dy).sqrt();
+    let th = dy.atan2(dx) + unit(h >> 16) * TAU;
+    // The twelve-petal outer ring.
+    let p12 = (th * 12.0 / TAU).rem_euclid(1.0);
+    let outer = rr - (24.0 + 5.0 * (1.0 - (p12 * 2.0 - 1.0).abs()));
+    if outer.abs() < 0.8 {
+        return t.ink2;
+    }
+    if (-4.5..0.0).contains(&outer) {
+        return t.ink1;
+    }
+    // The scalloped ring.
+    if (rr - 17.5).abs() < 0.7 {
+        return t.ink2;
+    }
+    // A ring of dots, one per outer petal.
+    if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
+        return t.ink2;
+    }
+    // The inner eight petals.
+    let p8 = (th * 8.0 / TAU).rem_euclid(1.0);
+    let inner = rr - (8.5 + 2.5 * (1.0 - (p8 * 2.0 - 1.0).abs()));
+    if inner.abs() < 0.7 {
+        return t.ink1;
+    }
+    if (-2.5..0.0).contains(&inner) {
+        return t.ink2;
+    }
+    // The heart.
+    if rr < 3.0 {
+        return t.ink2;
+    }
+    if rr < 1.2 {
+        return t.ink3;
+    }
+    t.ink
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::TONES;
@@ -1627,12 +1865,12 @@ mod tests {
     }
 
     #[test]
-    fn thirty_seven_new_textures() {
+    fn forty_one_new_textures() {
         let count = Wallpaper::ALL
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 37);
+        assert_eq!(count, 41);
     }
 
     /// The accent wallpapers keep their info and important colors subtle:

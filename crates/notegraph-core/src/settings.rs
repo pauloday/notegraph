@@ -792,10 +792,18 @@ pub enum Wallpaper {
     Sunset,
     /// Holly sprigs: info leaves with important berries.
     Holly,
+    /// A classic damask motif, mirrored each way.
+    Damask,
+    /// Scrolling vines with leaves and five-petal blossoms.
+    Briar,
+    /// Scattered ornate double-petalled blossoms with leaves.
+    Posy,
+    /// An ornate radial medallion per tile.
+    Mandala,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 44] = [
+    pub const ALL: [Wallpaper; 48] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -840,9 +848,13 @@ impl Wallpaper {
         Wallpaper::Neon,
         Wallpaper::Sunset,
         Wallpaper::Holly,
+        Wallpaper::Damask,
+        Wallpaper::Briar,
+        Wallpaper::Posy,
+        Wallpaper::Mandala,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 44] = [
+    const TEXTURES: [&'static str; 48] = [
         "stipple",
         "weave",
         "bubbles",
@@ -887,6 +899,10 @@ impl Wallpaper {
         "neon",
         "sunset",
         "holly",
+        "damask",
+        "briar",
+        "posy",
+        "mandala",
     ];
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
@@ -936,6 +952,10 @@ impl Wallpaper {
         "neon",
         "sunset",
         "holly",
+        "damask",
+        "briar",
+        "posy",
+        "mandala",
         "background",
         "surface",
         "text",
@@ -1654,7 +1674,7 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("holly").as_deref(), Some("background"));
+        assert_eq!(kind.next("mandala").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

@@ -69,5 +69,14 @@ Nine more whose only color is a quiet accent of `info` and/or `important`
 | sunset | both | a thin glow band under a faint sky |
 | holly | both | leaf sprigs with berries |
 
+Four intricate floral ornate ones:
+
+| name | kind | idea |
+|---|---|---|
+| damask | light | classic mirrored motif: eight-petal flower, ring, corner sprigs |
+| briar | light | scrolling sine vines with alternating leaves and blossoms |
+| posy | light | scattered double-petalled blossoms with leaf pairs |
+| mandala | dark | radial medallion per tile: petal rings, dots, heart |
+
 Granite was also changed: bigger patches of grains, sparser between them,
 fewer selection flecks.
