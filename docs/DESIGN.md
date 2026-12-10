@@ -839,8 +839,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     arrangement of the file opened, which keeps the map's state and the
     canvas links, and stays where it is when the active file changes;
     linking, unlinking and arranging canvases, and moving between files,
-    make the file opened the active one again first. Live log notes keep
-    going whichever file is active.
+    make the file opened the active one again first. The log notes of
+    every loaded canvas run, and its file notes have their files open,
+    each `./` path from its own file's folder, whichever file is active;
+    a linked file read again keeps its notes' live sessions.
 
     *Undo on the map.* Each zoom past full size has its own chain of
     moves to undo, with `u` (vim) or Ctrl+Z while no note is typed into:
@@ -997,6 +999,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     notes in frame, not it. Its `x` and `y` in the file never change:
     dragging it in the overview moves its pin, not its cell. Pins last
     until unpinned (in the session state), and a note deleted loses its pin.
+    Pins are the map's, kept in the file opened: a note of any canvas
+    can be pinned, and pinned notes are drawn over every canvas.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
     zoom, 60 canvas units outside their notes across and 40 down (rows
