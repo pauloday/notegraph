@@ -49,11 +49,16 @@
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
 //! unchanged. Node positions are recomputed on save: by [`layout`], or
-//! from the notes' cells once arranged by hand, so the file looks
-//! sensible in other canvas viewers.
+//! from the notes' cells once arranged by hand (see
+//! [`crate::grid::layout_document`], the entry point the `notegraph
+//! layout` subcommand calls), so the file looks sensible in other canvas
+//! viewers. [`Canvas::save`] and [`write_atomic`] are the file side of
+//! that: saving a canvas to its path, atomically.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
@@ -489,6 +494,24 @@ impl Canvas {
         self.extra_link_fields.insert(id, extra);
         true
     }
+
+    /// Writes the canvas to `path`, atomically (see [`write_atomic`]).
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        write_atomic(path, &self.to_json())
+    }
+}
+
+/// Writes `text` to `path` atomically, creating its directory: a crash
+/// mid-save leaves the old file intact.
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path)
 }
 
 fn take_array(top: &mut Map<String, Value>, key: &'static str) -> Result<Vec<Value>, CanvasError> {
@@ -1303,5 +1326,55 @@ mod tests {
             (json!("textfile"), json!("./todo.md"))
         );
         assert_eq!((node.get("text"), node.get("sessions")), (None, None));
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn write_atomic_creates_directories_and_leaves_no_temp_file() {
+        let dir = temp_dir("write-atomic");
+        let path = dir.join("nested/notes.canvas");
+        write_atomic(&path, "one").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        write_atomic(&path, "two, longer").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two, longer");
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        assert!(
+            !PathBuf::from(temp).exists(),
+            "the temp file is renamed away"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_round_trips_and_layout_document_makes_the_file_arranged() {
+        let dir = temp_dir("save-layout");
+        let path = dir.join("notes.canvas");
+        // An unarranged file: no notegraph.grid, so no cells are read.
+        let canvas = sample();
+        assert!(!crate::grid::arranged(&canvas.document));
+        canvas.save(&path).unwrap();
+        let mut loaded = Canvas::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!crate::grid::arranged(&loaded.document));
+        // Arranging and saving writes notegraph.grid and the cells, and
+        // the saved file reads back arranged.
+        crate::grid::layout_document(&mut loaded.document);
+        assert!(crate::grid::arranged(&loaded.document));
+        loaded.save(&path).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved["notegraph"]["grid"].is_object(), "grid pitch written");
+        let again = Canvas::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(crate::grid::arranged(&again.document));
+        assert_eq!(
+            crate::grid::cells(&again.document),
+            crate::grid::cells(&loaded.document)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
