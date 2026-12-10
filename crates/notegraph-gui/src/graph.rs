@@ -883,8 +883,10 @@ impl GraphView {
             if let Wallpaper::Solid(fill) = wallpaper {
                 canvas.fill_rect(x, y, w, h, fill.color(theme).0);
             } else {
+                canvas.set_clip(x, y, w, h);
                 let mut backdrop = Backdrop::default();
                 self.draw_wallpaper(canvas, scene, wallpaper, &mut backdrop, (x, y, w, h));
+                canvas.reset_clip();
             }
         }
 
