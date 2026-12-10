@@ -943,18 +943,23 @@ impl GraphView {
         }
 
         // Borders over the backgrounds, so each canvas keeps all four
-        // edges.
-        for (_, rect) in &items {
+        // edges. The root canvas's border is info-colored.
+        for (id, rect) in &items {
             if rect.intersect(window).w <= 0.0 || rect.intersect(window).h <= 0.0 {
                 continue;
             }
+            let color = if id.as_str().is_empty() {
+                theme.info.0
+            } else {
+                theme.border.0
+            };
             canvas.stroke_rect(
                 rect.x as i32,
                 rect.y as i32,
                 rect.w as i32,
                 rect.h as i32,
                 bw as i32,
-                theme.border.0,
+                color,
             );
         }
 
