@@ -1050,4 +1050,34 @@ impl GraphView {
         self.origin.1 += view.origin.1 - before.1;
         self.keep_in_frame(scene);
     }
+
+    /// Scrolls `note` of linked canvas `canvas` (`None`: this file) by
+    /// `dy` if it is under screen point `at` and taller than it shows, as
+    /// [`Self::scroll_note`]; whether it did.
+    pub fn scroll_note_under(
+        &mut self,
+        scene: &Scene,
+        canvas: Option<&NodeId>,
+        note: &NodeId,
+        (x, y): (f32, f32),
+        dy: f32,
+    ) -> bool {
+        let Some(canvas) = canvas else {
+            let over = self.note_at(scene, x, y).as_ref() == Some(note);
+            return over && self.scroll_note(scene, note, dy);
+        };
+        let map = self.canvas_map(scene);
+        let Some(shown) = map.canvases.iter().find(|c| c.id == *canvas) else {
+            return false;
+        };
+        let (mut view, sub) = self.canvas_view(scene, shown);
+        let over = view.note_at(&sub, x, y).as_ref() == Some(note);
+        if !(over && view.scroll_note(&sub, note, dy)) {
+            return false;
+        }
+        if let Some(scrolled) = view.scroll.get(note) {
+            self.scroll.insert(note.clone(), *scrolled);
+        }
+        true
+    }
 }

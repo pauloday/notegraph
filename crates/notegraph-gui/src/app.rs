@@ -1764,10 +1764,11 @@ impl App {
             let scene = self.scene();
             // Over the note being typed into, taller than it shows, the
             // wheel scrolls its text.
-            let scrolled = self.map_note.as_ref().is_some_and(|note| {
-                view.note_at(&scene, x, y).as_ref() == Some(note)
-                    && view.scroll_note(&scene, note, dy)
-            });
+            let canvas = self.map_canvas.as_ref();
+            let scrolled = self
+                .map_note
+                .as_ref()
+                .is_some_and(|note| view.scroll_note_under(&scene, canvas, note, (x, y), dy));
             if scrolled {
                 self.mode = Mode::Graph(view);
                 self.request_redraw();
