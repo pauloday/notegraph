@@ -1002,13 +1002,57 @@ impl App {
         let Some(id) = self.drag_canvas.clone() else {
             return;
         };
+        let snapshot = match &self.mode {
+            Mode::Graph(view) => {
+                let scene = self.scene();
+                Some((view.origin, view.canvas_boxes(&scene), pitch))
+            }
+            _ => None,
+        };
+        let Some((origin, boxes, pitch)) = snapshot else {
+            return;
+        };
         let (x, y) = self.pointer_xy();
-        let cell = grid::Cell {
+        let candidate = grid::Cell {
             col: start.col + ((x - x0) / pitch.0).round() as i64,
             row: start.row + ((y - y0) / pitch.1).round() as i64,
         };
+
+        let span = |rect: &Rect, origin: (f32, f32)| {
+            let col0 = ((rect.x - origin.0) / pitch.0).round() as i64;
+            let row0 = ((rect.y - origin.1) / pitch.1).round() as i64;
+            let cols = (rect.w / pitch.0).ceil().max(1.0) as i64;
+            let rows = (rect.h / pitch.1).ceil().max(1.0) as i64;
+            (col0, row0, col0 + cols, row0 + rows)
+        };
+        let dragged = boxes.iter().find(|(c, _)| *c == id).map(|(_, r)| *r);
+        let Some(rect) = dragged else {
+            return;
+        };
+        let candidate_span = span(
+            &Rect {
+                x: origin.0 + candidate.col as f32 * pitch.0,
+                y: origin.1 + candidate.row as f32 * pitch.1,
+                w: rect.w,
+                h: rect.h,
+            },
+            origin,
+        );
+        for (other, other_rect) in boxes {
+            if other == id {
+                continue;
+            }
+            let other_span = span(&other_rect, origin);
+            let overlaps = candidate_span.0 < other_span.2
+                && candidate_span.2 > other_span.0
+                && candidate_span.1 < other_span.3
+                && candidate_span.3 > other_span.1;
+            if overlaps {
+                return;
+            }
+        }
         if let Mode::Graph(view) = &mut self.mode {
-            view.canvas_cells.insert(id, cell);
+            view.canvas_cells.insert(id, candidate);
         }
         self.request_redraw();
     }
