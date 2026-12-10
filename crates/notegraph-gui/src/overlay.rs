@@ -123,6 +123,23 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 
 /// A menu row choosing a note size: `label`, then each of `choices`,
 /// the one equal to `current` in brackets.
+/// The canvas commands row: a dim `Canvas:` heading, then `New` and
+/// `Link`, sharing the same shape as a size row.
+fn canvas_row() -> Entry {
+    let item = |label: &str, action, enabled| Item {
+        label: label.to_owned(),
+        hint: "",
+        action,
+        enabled,
+        swatch: None,
+    };
+    Entry::Items(vec![
+        item("Canvas:", MenuAction::NewCanvas, false),
+        item("New", MenuAction::NewCanvas, true),
+        item("Link", MenuAction::LinkCanvas, true),
+    ])
+}
+
 fn size_row(label: &str, current: f32, choices: &[u8], action: fn(u8) -> MenuAction) -> Entry {
     let item = |label: String, action, enabled| Item {
         label,
@@ -438,10 +455,7 @@ impl Menu {
         entries.extend([
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
-            Entry::Items(vec![
-                command("Canvas: New", MenuAction::NewCanvas, true),
-                command("Link", MenuAction::LinkCanvas, true),
-            ]),
+            canvas_row(),
             item("Open…", MenuAction::Open, true),
             item("Help", MenuAction::Help, true),
             item("Settings", MenuAction::Settings, true),
@@ -980,10 +994,7 @@ impl Menu {
         }
         background.extend([
             item("Background…", MenuAction::Background),
-            Entry::Items(vec![
-                command("Canvas: New", MenuAction::NewCanvas),
-                command("Link", MenuAction::LinkCanvas),
-            ]),
+            canvas_row(),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -1009,10 +1020,7 @@ impl Menu {
             first.extend([pin, delete_item(Some(note.title))]);
         }
         if !first.is_empty() {
-            first.push(Entry::Items(vec![
-                command("Canvas: New", MenuAction::NewCanvas),
-                command("Link", MenuAction::LinkCanvas),
-            ]));
+            first.push(canvas_row());
         }
         if !first.is_empty() {
             menus.push(("", first));
