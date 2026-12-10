@@ -140,6 +140,47 @@ pub struct LoadedCanvas {
     pub canvas: notegraph_core::jsoncanvas::Canvas,
 }
 
+/// One canvas placed in the seamless multi-canvas layout.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct CanvasLayout<'a> {
+    /// The link's id; `""` for the current file.
+    pub id: NodeId,
+    pub document: &'a Document,
+    /// The canvas's bounding box on screen in the seamless layout.
+    pub bounds: Rect,
+    /// Where this canvas's content origin sits on screen: its notes'
+    /// `(0, 0)` grid position.
+    pub content_origin: (f32, f32),
+}
+
+/// A note placed in the seamless multi-canvas layout.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct PlacedNode {
+    pub canvas: NodeId,
+    pub node: Node,
+}
+
+/// A group placed in the seamless multi-canvas layout.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct PlacedGroup {
+    pub canvas: NodeId,
+    pub group: NodeId,
+    pub rect: Rect,
+}
+
+/// The seamless multi-canvas layout: every linked canvas laid out next to
+/// this one, with its notes and groups shifted into place.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct MultiLayout<'a> {
+    pub canvases: Vec<CanvasLayout<'a>>,
+    pub nodes: Vec<PlacedNode>,
+    pub groups: Vec<PlacedGroup>,
+}
+
 /// A note as the canvas view draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -709,6 +750,93 @@ impl GraphView {
     /// its canvas's notes are laid out, and at least large enough for its
     /// file name. The box's id is the link's id, `""` for the current
     /// file.
+    /// Lays out the current canvas and every linked canvas side by side,
+    /// using the same grid and overview slot as the overview. Notes and
+    /// groups carry the canvas they belong to.
+    #[allow(dead_code)]
+    pub fn multi_layout<'a>(&self, scene: &'a Scene<'a>) -> MultiLayout<'a> {
+        let scale = unit(scene.metrics) * self.zoom;
+        let width = node_units(scene);
+        let slot = overview_slot(scene);
+        let margin_x = 3 * (width + COLUMN_GAP);
+
+        let mut items = vec![(NodeId::from(""), scene.document)];
+        for loaded in scene.canvases {
+            items.push((loaded.id.clone(), &loaded.canvas.document));
+        }
+
+        let mut canvases = Vec::with_capacity(items.len());
+        let mut nodes = Vec::new();
+        let mut groups = Vec::new();
+        let mut offset_x = 0i64;
+        for (id, document) in items {
+            let (bounds_w, bounds_h) = canvas_bounds(document, width, slot);
+            let bounds = Rect {
+                x: self.origin.0 + offset_x as f32 * scale,
+                y: self.origin.1,
+                w: bounds_w as f32 * scale,
+                h: bounds_h as f32 * scale,
+            };
+            let content_origin = (
+                self.origin.0 + (offset_x + margin_x) as f32 * scale,
+                self.origin.1,
+            );
+
+            let cells = grid::cells(document);
+            let places = table_layout(&cells, width, |_| slot);
+            for page in document.pages() {
+                let Some(place) = places.get(page.id()) else {
+                    continue;
+                };
+                let node = Node {
+                    page: page.id().clone(),
+                    rect: Rect {
+                        x: (content_origin.0 + place.x as f32 * scale).round(),
+                        y: (content_origin.1 + place.y as f32 * scale).round(),
+                        w: width as f32 * scale,
+                        h: slot as f32 * scale,
+                    },
+                    text: TextLayout {
+                        lines: Vec::new(),
+                        height: 0.0,
+                    },
+                    top: 0.0,
+                    range: 0.0,
+                };
+                nodes.push(PlacedNode {
+                    canvas: id.clone(),
+                    node,
+                });
+            }
+            for (gid, r) in grid::group_rects(document.groups(), &cells, width, |_| slot) {
+                groups.push(PlacedGroup {
+                    canvas: id.clone(),
+                    group: gid,
+                    rect: Rect {
+                        x: content_origin.0 + r.x as f32 * scale,
+                        y: content_origin.1 + r.y as f32 * scale,
+                        w: r.width as f32 * scale,
+                        h: r.height as f32 * scale,
+                    },
+                });
+            }
+
+            canvases.push(CanvasLayout {
+                id,
+                document,
+                bounds,
+                content_origin,
+            });
+            offset_x += bounds_w;
+        }
+
+        MultiLayout {
+            canvases,
+            nodes,
+            groups,
+        }
+    }
+
     /// The canvas overview's snap-grid pitch, on screen.
     pub fn canvas_grid_pitch(&self, scene: &Scene) -> (f32, f32) {
         let scale = unit(scene.metrics) * self.zoom;

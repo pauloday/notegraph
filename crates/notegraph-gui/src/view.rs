@@ -5472,6 +5472,79 @@ mod tests {
     }
 
     #[test]
+    fn multi_layout_places_linked_canvases_side_by_side() {
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+
+        let mut other = notegraph_core::jsoncanvas::Canvas::default();
+        let other_root = other.document.pages()[0].id().clone();
+        other
+            .document
+            .page_mut(&other_root)
+            .unwrap()
+            .insert("Other");
+        let far = other.document.create_page();
+        other.document.page_mut(&far).unwrap().insert("Far");
+        notegraph_core::grid::move_note(
+            &mut other.document,
+            &far,
+            notegraph_core::grid::Cell { col: 3, row: 2 },
+        );
+
+        let others = [crate::graph::LoadedCanvas {
+            id: NodeId::from("c1"),
+            file: "other.canvas".into(),
+            canvas: other,
+        }];
+        let scene = Scene {
+            canvases: &others,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        view.origin = (0.0, 0.0);
+        view.zoom = crate::graph::OVERVIEW_ZOOM * 0.8;
+        let layout = view.multi_layout(&scene);
+        assert_eq!(layout.canvases.len(), 2);
+        assert_eq!(layout.canvases[0].id.as_str(), "");
+        assert_eq!(layout.canvases[1].id.as_str(), "c1");
+        assert!(
+            layout.canvases[1].bounds.x >= layout.canvases[0].bounds.right() - 1.0,
+            "canvases do not overlap"
+        );
+        let current: Vec<_> = layout
+            .nodes
+            .iter()
+            .filter(|n| n.canvas.as_str().is_empty())
+            .collect();
+        let linked: Vec<_> = layout
+            .nodes
+            .iter()
+            .filter(|n| n.canvas.as_str() == "c1")
+            .collect();
+        assert!(!current.is_empty(), "the current canvas keeps its notes");
+        assert!(
+            !linked.is_empty(),
+            "the linked canvas contributes its notes"
+        );
+        for placed in &layout.nodes {
+            let canvas = layout
+                .canvases
+                .iter()
+                .find(|c| c.id == placed.canvas)
+                .unwrap();
+            assert!(
+                placed.node.rect.x >= canvas.bounds.x,
+                "note starts inside its canvas"
+            );
+            assert!(
+                placed.node.rect.right() <= canvas.bounds.right() + 1.0,
+                "note ends inside its canvas"
+            );
+        }
+    }
+    #[test]
     fn files_without_groups_go_straight_to_the_canvas_overview() {
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
