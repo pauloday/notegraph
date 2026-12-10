@@ -5614,7 +5614,7 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_overview_does_not_draw_notes_inside_the_canvas_boxes() {
+    fn the_canvas_overview_draws_notes_as_solid_boxes_inside_the_canvas_boxes() {
         let (mut doc, root, ..) = grid_document();
         doc.page_mut(&root).unwrap().set_color(Some("2".into()));
         let ws = workspace(&doc, &root);
@@ -5641,8 +5641,8 @@ mod tests {
             &Editing::default(),
         );
         assert!(
-            !any_in(&pixels, scene.width, interior, theme.canvas[1].0),
-            "a note's frame color must not be drawn in the canvas overview"
+            any_in(&pixels, scene.width, interior, theme.canvas[1].0),
+            "a note's solid box is drawn in its canvas box"
         );
     }
 

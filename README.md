@@ -64,10 +64,10 @@ file, created if missing), by default
   draggable to rearrange (its notes move with it); notes outside every
   group are shown as in the overview and can be moved. Zoomed out past 10%, a canvas overview
   (a file without groups goes there past 15% instead):
-  every linked canvas file is a box next to this one, each filled with its
-  own background, framed in the border color, with its file name centred
-  in an overview-note-sized title box; each box sits five grid squares
-  clear of its canvas's notes, and the notes themselves are not drawn.
+  a surface background with a box per linked canvas, each filled with its
+  own wallpaper and framed in the normal border. Each box bounds its
+  contents plus three grid squares, shows its file name like a group
+  title, and draws every note and group inside as a solid color box.
   Right-click there and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or

@@ -777,22 +777,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     only notes outside every group are shown, as in the overview.
     Below the *canvas overview zoom*, 10%, the map is the *canvas
     overview*; a file without groups skips the group overview and goes
-    there below 15% instead. This file and every canvas linked in its
-    `canvases` array are boxes seamless in a row — each filled with its
-    own background pattern, framed in a triple-thick border (the border
-    between two boxes is both theirs, up to six times the frame width,
-    separating the files), its file name in an overview-note-sized title
-    box centred in it. Each box is five snap-grid squares clear of that
-    canvas's notes, at least large enough for its file name; the notes
-    themselves are not drawn. The map's "Add canvas…" menu makes a new
-    canvas file, links
-    it, and zooms out to here; right-clicking a canvas's box offers its
-    color rows (only there — the color is the border, not the
-    background). Dragging a note into another canvas's box moves it:
-    the note is deleted from one file and added to the other, every link
-    that bridged the two is removed and recorded in both files'
-    `link_edges`. Groups cannot bridge canvases: a group dropped across
-    two is put back where it was.
+    there below 15% instead. The surface is the background; this file
+    and every canvas linked in its `canvases` array are boxes whose size
+    is the smallest bounding box around their contents plus three snap
+    grid squares on each side, each filled with its own wallpaper and
+    framed in the normal group-outline border. The file name is drawn
+    with the group-title path, and inside each box every note and group
+    is a solid box of its color, with no text. The map's "Add canvas…"
+    menu makes a new canvas file, links it, and zooms out to here.
+    Zooming back in centres the canvas that was in the middle of the
+    window.
     Dragging a block rearranges it: on release the group and every note
     seated in its rectangle move by the same cells
     (`grid::move_group`); dragging an ungrouped note moves it as in the

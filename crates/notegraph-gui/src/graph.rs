@@ -630,6 +630,16 @@ impl GraphView {
     pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
         let crossing = (zoom >= OVERVIEW_ZOOM) != (self.zoom >= OVERVIEW_ZOOM);
+        // Leaving the canvas overview zooms into whichever canvas is at
+        // the window's centre.
+        let leaving_canvas = self.stage_in(scene) == Stage::CanvasOverview && {
+            let mut view = self.clone();
+            view.zoom = zoom;
+            view.stage_in(scene) != Stage::CanvasOverview
+        };
+        let canvas_at_centre = leaving_canvas
+            .then(|| self.canvas_at(scene, scene.width / 2.0, scene.height / 2.0))
+            .flatten();
         // The overview places notes differently: crossing into or out of
         // it keeps the note nearest `at` where it was against `at`, as a
         // share of its frame, so zooming back returns to the same place.
@@ -645,6 +655,12 @@ impl GraphView {
                 let r = node.rect;
                 self.origin.0 += at.0 - (r.x + fx * r.w);
                 self.origin.1 += at.1 - (r.y + fy * r.h);
+            }
+        }
+        if let Some(id) = canvas_at_centre {
+            if let Some((_, r)) = self.canvas_boxes(scene).into_iter().find(|(c, _)| c == &id) {
+                self.origin.0 += scene.width / 2.0 - (r.x + r.w / 2.0);
+                self.origin.1 += scene.height / 2.0 - (r.y + r.h / 2.0);
             }
         }
         self.keep_in_frame(scene);
@@ -765,7 +781,7 @@ impl GraphView {
 
     /// Where a canvas's note would be drawn inside its box in the canvas
     /// overview, were notes drawn: its place on the canvas's real
-    /// overview grid, inside the box's five-cell margins. This is the
+    /// overview grid, inside the box's three-cell margins. This is the
     /// hit area used to drag a note between canvases.
     fn canvas_node(&self, scene: &Scene, canvas_id: &NodeId, page: &NodeId, area: &Rect) -> Node {
         let doc = if canvas_id.as_str().is_empty() {
@@ -793,8 +809,8 @@ impl GraphView {
                 height: slot,
             });
         let scale = unit(scene.metrics) * self.zoom;
-        let margin_x = 5.0 * (width + COLUMN_GAP) as f32 * scale;
-        let margin_y = 5.0 * (slot + ROW_GAP) as f32 * scale;
+        let margin_x = 3.0 * (width + COLUMN_GAP) as f32 * scale;
+        let margin_y = 3.0 * (slot + ROW_GAP) as f32 * scale;
         Node {
             page: page.clone(),
             rect: Rect {
@@ -812,11 +828,10 @@ impl GraphView {
         }
     }
 
-    /// The canvas overview: each canvas as a box with its own background
-    /// pattern and a triple-thick border separating it from its
-    /// neighbours, and its file name in an overview-note-sized title box
-    /// centred in it. Notes are not drawn: the box stands for the whole
-    /// canvas.
+    /// The canvas overview: a surface background with each canvas as a
+    /// box whose size matches its content plus three grid squares. The
+    /// canvas title uses the group-title drawing style, and the notes and
+    /// groups inside are solid boxes only.
     fn draw_canvas_overview(
         &self,
         canvas: &mut Canvas,
@@ -827,19 +842,12 @@ impl GraphView {
     ) {
         let (m, theme) = (scene.metrics, scene.theme);
         let bw = frame_width(m).max(1.0);
-        let t = (bw * 3.0) as i32;
-        let tm = self.text_metrics(scene);
-        let text_scene = Scene {
-            metrics: &tm,
-            ..*scene
-        };
         let scale = unit(m) * self.zoom;
-        let note_w = self.node_width(scene);
-        let note_h = overview_slot(scene) as f32 * scale;
-        let pad = tm.px(NODE_PAD);
-        let columns = text_columns(note_w, pad, &tm);
-        let inner_h = (note_h - 2.0 * pad).max(0.0);
-        canvas.clear(theme.background.0);
+        let width = node_units(scene);
+        let slot = overview_slot(scene);
+        let margin_x = 3.0 * (width + COLUMN_GAP) as f32 * scale;
+        let margin_y = 3.0 * (slot + ROW_GAP) as f32 * scale;
+        canvas.clear(theme.surface.0);
 
         let items = self.canvas_boxes(scene);
         let paths: Vec<&str> = items
@@ -861,8 +869,12 @@ impl GraphView {
             if shown.w <= 0.0 || shown.h <= 0.0 {
                 continue;
             }
-            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             let loaded = scene.canvases.iter().find(|c| c.id == id);
+            let document = if id.as_str().is_empty() {
+                scene.document
+            } else {
+                &loaded.unwrap().canvas.document
+            };
             let wallpaper = loaded.map_or(scene.wallpaper, |c| {
                 notegraph_core::settings::Settings::from_values(
                     &c.canvas.settings,
@@ -870,27 +882,74 @@ impl GraphView {
                 )
                 .wallpaper
             });
+            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             if let Wallpaper::Solid(fill) = wallpaper {
                 canvas.fill_rect(x, y, w, h, fill.color(theme).0);
             } else {
                 let mut backdrop = Backdrop::default();
                 self.draw_wallpaper(canvas, scene, wallpaper, &mut backdrop, (x, y, w, h));
             }
-            canvas.stroke_rect(x, y, w, h, t, theme.border.0);
+            canvas.stroke_rect(x, y, w, h, bw as i32, theme.border.0);
 
+            // The canvas's groups and notes, solid boxes only, inside the
+            // same three-square margins.
+            let cells = grid::cells(document);
+            let places = table_layout(&cells, width, |_| slot);
+            let groups = grid::group_rects(document.groups(), &cells, width, |_| slot);
+            for (gid, r) in groups {
+                let r = Rect {
+                    x: rect.x + margin_x + r.x as f32 * scale,
+                    y: rect.y + margin_y + r.y as f32 * scale,
+                    w: r.width as f32 * scale,
+                    h: r.height as f32 * scale,
+                };
+                if r.intersect(window).w > 0.0 && r.intersect(window).h > 0.0 {
+                    let color = document
+                        .group(&gid)
+                        .and_then(|g| g.color.as_deref())
+                        .and_then(|c| theme.canvas_color(c))
+                        .map_or(theme.border.0, |c| c.0);
+                    r.fill(canvas, color);
+                }
+            }
+            for page in document.pages() {
+                let place = places.get(page.id()).copied();
+                if let Some(r) = place {
+                    let r = Rect {
+                        x: rect.x + margin_x + r.x as f32 * scale,
+                        y: rect.y + margin_y + r.y as f32 * scale,
+                        w: r.width as f32 * scale,
+                        h: r.height as f32 * scale,
+                    };
+                    if r.intersect(window).w > 0.0 && r.intersect(window).h > 0.0 {
+                        let color = scene
+                            .page_color(page)
+                            .and_then(|c| theme.canvas_color(c))
+                            .map_or(theme.border.0, |c| c.0);
+                        r.fill(canvas, color);
+                    }
+                }
+            }
+
+            // The file name, in the same style as a group's label.
             let path = if id.as_str().is_empty() {
                 scene.current_file
             } else {
                 loaded.map_or("", |c| c.file.as_str())
             };
             let name = display_path(path, &paths);
-            let page = Page::from_parts(NodeId::from("canvas"), name, Vec::new());
-            let text = overview_title_layout(scene.document, &page, columns, inner_h, &tm);
+            fonts.zoom(1.0);
+            let grid = m.info_grid();
+            let pad = m.px(MAP_LABEL_PAD);
+            let size = (
+                name.chars().count() as f32 * grid.advance() + 2.0 * pad,
+                grid.line_height() + 2.0 * pad,
+            );
             let r = Rect {
-                x: rect.x + (rect.w - note_w) / 2.0,
-                y: rect.y + (rect.h - note_h) / 2.0,
-                w: note_w,
-                h: note_h,
+                x: rect.x + (rect.w - size.0) / 2.0,
+                y: rect.y + (rect.h - size.1) / 2.0,
+                w: size.0,
+                h: size.1,
             };
             r.fill(canvas, theme.border.0);
             let inner = Rect {
@@ -900,13 +959,15 @@ impl GraphView {
                 h: r.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
-            let area = TextArea {
-                layout: &text,
-                x: r.x + pad,
-                origin: r.y + pad,
-                clip: inner.intersect(window),
-            };
-            draw_hint_page(canvas, fonts, &text_scene, &page, &area);
+            draw_chars(
+                canvas,
+                fonts.face(Face::Info),
+                &grid,
+                &name,
+                r.x + pad,
+                r.y + pad,
+                theme.text.0,
+            );
         }
     }
 
@@ -2097,9 +2158,9 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
 /// grid, in canvas units: the box its canvas fills in the canvas
 /// overview.
 fn canvas_bounds(document: &Document, width: i64, slot: i64) -> (i64, i64) {
-    // Canvas edges sit five snap-grid squares clear of their notes; a
+    // Canvas edges sit three snap-grid squares clear of their notes; a
     // note moved or added closer than that extends its canvas's box.
-    const MARGIN_CELLS: i64 = 5;
+    const MARGIN_CELLS: i64 = 3;
     let margin_x = MARGIN_CELLS * (width + COLUMN_GAP);
     let margin_y = MARGIN_CELLS * (slot + ROW_GAP);
     if document.pages().is_empty() {
