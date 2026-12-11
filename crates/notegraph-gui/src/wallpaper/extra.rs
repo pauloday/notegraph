@@ -49,10 +49,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Bitfield => bitfield,
         Wallpaper::Carbon => carbon,
         Wallpaper::Pegboard => pegboard,
-        Wallpaper::Carpet => carpet,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
-        Wallpaper::Leaf => leaf,
         _ => return None,
     })
 }
@@ -1072,78 +1070,6 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     t.base
 }
 
-/// Circumradius of the carpet's kagome hexagons, in texels: big, so the
-/// lattice reads zoomed well in.
-const KAGOME_R: f32 = 64.0;
-
-/// Carpet (light): a kagome lattice over the whole plane - the edges of
-/// a hexagonal tiling, so hexagons with triangles between them. The
-/// hexagons are mostly the surface color, with thin concentric hex rings
-/// alternating green and purple round a small solid yellow core; the
-/// lattice border is the mid tone, the triangle pockets between hexagons
-/// are ink-info, and each kagome vertex gets a small hot dot: intricate,
-/// on a surface ground.
-fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
-    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-    // Nearest two hexagon centers of the flat-top hex tiling.
-    const AP: f32 = KAGOME_R * 0.8660254;
-    let (sx, sy) = (1.5 * KAGOME_R, KAGOME_R * 1.7320508);
-    let i0 = (fx / sx).round() as i64;
-    let j0 = (fy / sy - 0.5 * (i0 & 1) as f32).round() as i64;
-    let (mut best, mut second, mut h) = (f32::MAX, f32::MAX, 0u64);
-    for di in -1..=1 {
-        for dj in -1..=1 {
-            let (i, j) = (i0 + di, j0 + dj);
-            let (dx, dy) = (
-                fx - sx * i as f32,
-                fy - sy * (j as f32 + 0.5 * (i & 1) as f32),
-            );
-            let hr = dx
-                .abs()
-                .max((0.5 * dx + 0.8660254 * dy).abs())
-                .max((0.5 * dx - 0.8660254 * dy).abs());
-            if hr < best {
-                (second, best, h) = (best, hr, hash(i ^ 0xc0ffee, j));
-            } else if hr < second {
-                second = hr;
-            }
-        }
-    }
-    // The lattice border: a double hexagon edge in the mid tone.
-    if (best - AP).abs() < 1.6 || (best - (AP - 6.0)).abs() < 1.2 {
-        return t.mid;
-    }
-    // The kagome vertices, where three hexagons meet: a small hot dot.
-    if second - best < 1.2 && best > AP - 3.0 && best < AP + 0.6 {
-        return t.important;
-    }
-    // The triangle pockets between the hexagons.
-    if second - best < 3.5 && best > AP - 9.0 {
-        return t.ink_info;
-    }
-    // The hexagon interior: a small solid yellow core, then thin
-    // concentric hex rings alternating green and purple on the surface
-    // ground.
-    let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    let yellow = ALL_TONES[TONE_COUNT - 6 + 2];
-    let purple = ALL_TONES[TONE_COUNT - 6 + 5];
-    if best < AP * 0.0896 {
-        return yellow;
-    }
-    let ring = best / (AP * 0.22);
-    let frac = ring - ring.floor();
-    if frac < 0.09 {
-        let ring = ring.floor() as i64;
-        let green_first = unit(h) < 0.5;
-        return if (ring % 2 == 0) == green_first {
-            green
-        } else {
-            purple
-        };
-    }
-    t.base
-}
-
 // ------------------------------------------------- fractal lightning and more
 /// Mosaic (light): stone tiles in every one of the theme's base colors,
 /// set in dark grout.
@@ -1263,73 +1189,6 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
 
 /// Side of a shell's Voronoi cell, in texels.
 const SHELL_CELL: f32 = 90.0;
-
-/// The fern's cell, in texels: one big fern per cell.
-const FERN: (f32, f32) = (320.0, 420.0);
-
-/// One branch of the frond: a segment from (`x`, `y`) at `ang` (0 is
-/// up), then two shorter child branches at `depth` levels down.
-fn branch(
-    segs: &mut [(f32, f32, f32, f32); 320],
-    n: &mut usize,
-    x: f32,
-    y: f32,
-    ang: f32,
-    len: f32,
-    depth: u32,
-) {
-    let (x1, y1) = (x + len * ang.sin(), y - len * ang.cos());
-    if *n < segs.len() {
-        segs[*n] = (x, y, x1, y1);
-        *n += 1;
-    }
-    if depth == 0 {
-        return;
-    }
-    branch(segs, n, x1, y1, ang - 0.85, len * 0.55, depth - 1);
-    branch(segs, n, x1, y1, ang + 0.85, len * 0.55, depth - 1);
-}
-
-/// Distance from (`px`, `py`) to the segment (`a`, `b`).
-fn seg_dist(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-    ((px - (a.0 + t * dx)).powi(2) + (py - (a.1 + t * dy)).powi(2)).sqrt()
-}
-
-/// Leaf (light): one big fern fractal per cell - a stem with leaflets
-/// branching off both sides, each leaflet itself branched - drawn green
-/// (canvas color `"green"`) on a selection-colored background.
-fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
-    let (fx, fy) = (
-        x.rem_euclid(FERN.0 as i64) as f32,
-        y.rem_euclid(FERN.1 as i64) as f32,
-    );
-    let mut segs = [(0.0f32, 0.0, 0.0, 0.0); 320];
-    let mut n = 0;
-    let (cx, base, top) = (FERN.0 * 0.5, FERN.1 * 0.92, FERN.1 * 0.08);
-    let steps = 12;
-    for i in 0..steps {
-        let t = i as f32 / steps as f32;
-        let y0 = base + (top - base) * t;
-        let y1 = base + (top - base) * (t + 1.0 / steps as f32);
-        // The stem.
-        branch(&mut segs, &mut n, cx, y0, 0.0, (y1 - y0).abs(), 0);
-        // A leaflet pair, longer near the base.
-        let len = 165.0 * (1.0 - t).powf(0.7) + 14.0;
-        branch(&mut segs, &mut n, cx, y0, 0.75, len, 2);
-        branch(&mut segs, &mut n, cx, y0, -0.75, len, 2);
-    }
-    let d = segs[..n]
-        .iter()
-        .map(|&(a, b, c, d)| seg_dist(fx, fy, (a, b), (c, d)))
-        .fold(f32::MAX, f32::min);
-    if d < 7.0 {
-        ALL_TONES[TONE_COUNT - 6 + 3]
-    } else {
-        t.selection
-    }
-}
 
 /// Shell (light): a spiral shell in every Voronoi area, like the stumps
 /// but each cell a nautilus: an arm of a logarithmic spiral wound round
@@ -1780,7 +1639,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 36);
+        assert_eq!(count, 34);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

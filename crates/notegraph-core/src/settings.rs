@@ -1350,18 +1350,14 @@ pub enum Wallpaper {
     Carbon,
     /// A workshop pegboard: a pale board pierced by a grid of holes.
     Pegboard,
-    /// A colorful ornate Turkish-carpet medallion tile.
-    Carpet,
     /// A flame-y explosion: tongues of fire around a hot core.
     Fireball,
     /// A spiral shell in every Voronoi area.
     Shell,
-    /// Leaf outlines on the Voronoi grid, with vane fractals along the edges.
-    Leaf,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 42] = [
+    pub const ALL: [Wallpaper; 40] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1400,13 +1396,11 @@ impl Wallpaper {
         Wallpaper::Bitfield,
         Wallpaper::Carbon,
         Wallpaper::Pegboard,
-        Wallpaper::Carpet,
         Wallpaper::Fireball,
         Wallpaper::Shell,
-        Wallpaper::Leaf,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 42] = [
+    const TEXTURES: [&'static str; 40] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1445,13 +1439,11 @@ impl Wallpaper {
         "bitfield",
         "carbon",
         "pegboard",
-        "carpet",
         "fireball",
         "shell",
-        "leaf",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 42] = [
+    const CATEGORIES: [&'static str; 40] = [
         "Abstract",
         "Artificial",
         "Natural",
@@ -1490,8 +1482,6 @@ impl Wallpaper {
         "Abstract",
         "Artificial",
         "Artificial",
-        "Artificial",
-        "Natural",
         "Natural",
         "Natural",
     ];
@@ -1542,10 +1532,8 @@ impl Wallpaper {
         "bitfield",
         "carbon",
         "pegboard",
-        "carpet",
         "fireball",
         "shell",
-        "leaf",
         "background",
         "surface",
         "text",
@@ -2433,10 +2421,9 @@ mod tests {
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
-        assert_eq!(kind.next("pegboard").as_deref(), Some("carpet"));
+        assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
-        assert_eq!(kind.next("shell").as_deref(), Some("leaf"));
-        assert_eq!(kind.next("leaf").as_deref(), Some("background"));
+        assert_eq!(kind.next("shell").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
