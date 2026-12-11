@@ -1342,7 +1342,8 @@ impl Scene<'_> {
         }
     }
 
-    /// What the right panel's sections show: the connections, the
+    /// What the right panel's sections show: the most recently edited
+    /// note (besides the main one) first, then the connections, the
     /// inter-canvas links, then the expanded note if it is no longer one
     /// of them.
     pub fn shown(&self) -> Vec<Shown> {
@@ -1366,6 +1367,30 @@ impl Scene<'_> {
                     page: expanded.page.clone(),
                     line: expanded.line,
                 });
+            }
+        }
+        // The most recently edited note besides the main one goes first,
+        // so the panel's bigger section is the most recently modified one:
+        // moved to the front when already listed, else added without a
+        // link, showing from its title.
+        let recent =
+            self.workspace.edited().iter().find(|id| {
+                Some(*id) != self.workspace.primary() && self.document.page(id).is_some()
+            });
+        if let Some(recent) = recent {
+            match shown.iter().position(|s| &s.page == recent) {
+                Some(at) => {
+                    let entry = shown.remove(at);
+                    shown.insert(0, entry);
+                }
+                None => shown.insert(
+                    0,
+                    Shown {
+                        link: None,
+                        page: recent.clone(),
+                        line: 0,
+                    },
+                ),
             }
         }
         shown
@@ -1659,7 +1684,9 @@ impl Screen {
     /// one goes first and fills what the others' headers, below it, leave.
     /// In overflow (more sections than `max_visible_sections`), the order
     /// is the expansion stack and only the first `max_visible_sections`
-    /// show a body; the rest are titlebars only.
+    /// show a body; the rest are titlebars only. Of the sections shown in
+    /// full, the first — the most recently modified note — is the bigger
+    /// one.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
         let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
             return Vec::new();
@@ -1726,7 +1753,22 @@ impl Screen {
                         (headers[k] + least, headers[k] + natural.max(least))
                     })
                     .collect();
-                let filled = fill_heights(&wants, (panel.h - titlebars).max(0.0));
+                let space = (panel.h - titlebars).max(0.0);
+                // With more than one section shown in full, the first —
+                // the most recently modified note — is the bigger one: the
+                // rest share a third of the space and the first takes all
+                // that is left, showing more of its note around the linked
+                // paragraph.
+                let filled = if visible > 1 {
+                    let mut wants = wants;
+                    wants[0].1 = space;
+                    let mut rest = fill_heights(&wants[1..], space / 3.0);
+                    let mut first = fill_heights(&wants[..1], space - rest.iter().sum::<f32>());
+                    first.append(&mut rest);
+                    first
+                } else {
+                    fill_heights(&wants, space)
+                };
                 let mut heights = headers.clone();
                 heights[..visible].copy_from_slice(&filled);
                 heights
@@ -7007,6 +7049,78 @@ mod tests {
         );
         // The section indexes still name the original connection order.
         assert_eq!(sections[0].index, 4);
+    }
+
+    #[test]
+    fn the_most_recently_edited_note_is_the_first_section() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        // A note that is not connected to the current paragraph.
+        let other = doc.create_page();
+        doc.page_mut(&other).unwrap().insert("Other\nbody");
+        // `other` was edited most recently, then `child`; the main note is
+        // never its own section.
+        let ws = Workspace::new(
+            &doc,
+            std::slice::from_ref(&root),
+            &[other.clone(), child.clone()],
+        );
+        let (m, theme) = (test_metrics(), Theme::default());
+        let recent_scene = scene(&doc, &ws, &m, &theme);
+        let shown = recent_scene.shown();
+        assert_eq!(shown[0].page, other, "the most recently edited first");
+        assert_eq!(shown[0].link, None, "not connected: no link");
+        assert_eq!(shown[0].line, 0, "shown from its title");
+        assert!(shown.iter().all(|s| s.page != root), "not the main note");
+        // A most recently edited note that is already a connection moves to
+        // the front, keeping its link.
+        let ws = Workspace::new(
+            &doc,
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&child),
+        );
+        let relinked = scene(&doc, &ws, &m, &theme);
+        let shown = relinked.shown();
+        assert_eq!(shown[0].page, child);
+        assert!(shown[0].link.is_some(), "its link is kept");
+    }
+
+    #[test]
+    fn of_the_visible_sections_the_first_is_the_bigger_one() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&root).unwrap();
+        page.insert("Root\nshared line");
+        page.set_cursor(Cursor { line: 1, col: 0 });
+        let mut children = Vec::new();
+        for i in 0..3 {
+            let c = doc.create_linked_page(&root, 1).unwrap();
+            doc.page_mut(&c)
+                .unwrap()
+                .insert(&format!("Child {i}\nbody {i}"));
+            children.push(c);
+        }
+        // The last child was edited most recently: its section comes first.
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[children[2].clone()]);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = Scene {
+            max_visible_sections: 2,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let screen = Screen::default();
+        let sections = screen.sections(&scene, &scene.layout());
+        assert_eq!(sections.len(), 3, "the recent one plus two connections");
+        assert_eq!(sections[0].shown.page, children[2]);
+        assert!(
+            sections[0].body.h > 0.0 && sections[1].body.h > 0.0,
+            "two shown"
+        );
+        assert!(
+            sections[0].rect.h > sections[1].rect.h,
+            "the most recently modified one is the bigger: {} vs {}",
+            sections[0].rect.h,
+            sections[1].rect.h
+        );
+        assert_eq!(sections[2].body.h, 0.0, "the third is a titlebar only");
     }
 
     #[test]

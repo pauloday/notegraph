@@ -358,16 +358,21 @@ prompt, verbatim). This document summarizes the design derived from it.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
-- **Right panel.** One section per page linked to the main page's current
+- **Right panel.** First a section for the most recently edited note
+  besides the main one (moved to the front when it is already linked to
+  the current paragraph; without a link otherwise, shown from its title),
+  then one section per page linked to the main page's current
   paragraph or to the page as a whole (a whole-page link shows for every
   paragraph). Order: title-only pages linked to the paragraph, then those
   linked to the page, then other pages linked to the paragraph, then to
   the page. Two links that would show the same paragraph share one
-  section, the first in that order. A section is as tall as its note
-  (below the title) as the panel allows: space a short section does not
-  need goes to the taller ones, so together they fill as much of the
-  panel as they can. A section is never shorter than its linked
-  paragraph: the panel scrolls instead. The sections are
+  section, the first in that order. Of the sections shown in full, the
+  first — the most recently modified note — is the bigger one: the rest
+  share a third of the panel and the first takes what is left. Each is
+  otherwise as tall as its note (below the title) as the panel allows:
+  space a short section does not need goes to the taller ones, so together
+  they fill as much of the panel as they can. A section is never shorter
+  than its linked paragraph: the panel scrolls instead. The sections are
   stacked in the middle of the panel, so a single one sits in its centre.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
@@ -673,7 +678,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
     the whole help in the right panel while it has no sections; off,
     only its hint and "F1: help".
-  - `max_visible_sections` (a number, 1 to 10, default `3`, beside
+  - `max_visible_sections` (a number, 1 to 10, default `2`, beside
     `panel_help`): how many sections the right panel shows in full; when
     more are shown, the rest are titlebars only, and the sections are
     ordered like a stack by how recently each was expanded from a

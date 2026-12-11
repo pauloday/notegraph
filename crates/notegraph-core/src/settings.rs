@@ -1777,7 +1777,7 @@ impl Default for Settings {
             borders: BorderThemes::default(),
             note_width: 30.0,
             note_height: 80.0,
-            max_visible_sections: 3,
+            max_visible_sections: 2,
             gpu_rendering: false,
             keys: KeyBindings::default(),
             scripts: Scripts::default(),
@@ -2533,18 +2533,18 @@ mod tests {
     }
 
     #[test]
-    fn max_visible_sections_is_one_to_ten_with_default_three() {
+    fn max_visible_sections_is_one_to_ten_with_default_two() {
         let base = Settings::default();
-        assert_eq!(base.max_visible_sections, 3, "built-in default");
+        assert_eq!(base.max_visible_sections, 2, "built-in default");
         let n = |v: &str| {
             Settings::parse(&format!("max_visible_sections: {v}"), &base).max_visible_sections
         };
         assert_eq!(n("5"), 5);
         assert_eq!(n("1"), 1);
-        assert_eq!(n("0"), 3, "too few: kept");
-        assert_eq!(n("11"), 3, "too many: kept");
+        assert_eq!(n("0"), 2, "too few: kept");
+        assert_eq!(n("11"), 2, "too many: kept");
         assert!(view_text(Scope::File, &Values::new(), &Values::new())
-            .contains("max_visible_sections: 3"));
+            .contains("max_visible_sections: 2"));
     }
 
     #[test]
