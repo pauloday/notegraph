@@ -1079,10 +1079,10 @@ const KAGOME_R: f32 = 64.0;
 /// Carpet (light): a kagome lattice over the whole plane - the edges of
 /// a hexagonal tiling, so hexagons with triangles between them. The
 /// hexagons are mostly the surface color, with thin concentric hex rings
-/// in two cool tones (the info tint and the canvas cyan) round an info
-/// core; the lattice is a double deep line, the triangle pockets between
+/// alternating red and purple round a small solid orange core; the
+/// lattice border is the border color, the triangle pockets between
 /// hexagons are ink-info, and each kagome vertex gets a small hot dot:
-/// intricate, cool-accented on a surface ground.
+/// intricate, on a surface ground.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     // Nearest two hexagon centers of the flat-top hex tiling.
@@ -1109,9 +1109,9 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
             }
         }
     }
-    // The lattice lines: a double hexagon edge in the deep tone.
+    // The lattice border: a double hexagon edge in the border color.
     if (best - AP).abs() < 1.6 || (best - (AP - 6.0)).abs() < 1.2 {
-        return t.deep;
+        return t.dark;
     }
     // The kagome vertices, where three hexagons meet: a small hot dot.
     if second - best < 1.2 && best > AP - 3.0 && best < AP + 0.6 {
@@ -1121,21 +1121,24 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     if second - best < 3.5 && best > AP - 9.0 {
         return t.ink_info;
     }
-    // The hexagon interior: an info core, then thin concentric hex rings
-    // alternating the two cool tones on the surface ground.
-    let cyan = ALL_TONES[TONE_COUNT - 6 + 4];
-    if best < AP * 0.14 {
-        return t.info;
+    // The hexagon interior: a small solid orange core, then thin
+    // concentric hex rings alternating red and purple on the surface
+    // ground.
+    let red = ALL_TONES[TONE_COUNT - 6];
+    let orange = ALL_TONES[TONE_COUNT - 6 + 1];
+    let purple = ALL_TONES[TONE_COUNT - 6 + 5];
+    if best < AP * 0.112 {
+        return orange;
     }
     let ring = best / (AP * 0.22);
     let frac = ring - ring.floor();
     if frac < 0.09 {
         let ring = ring.floor() as i64;
-        let cool_first = unit(h) < 0.5;
-        return if (ring % 2 == 0) == cool_first {
-            t.info
+        let red_first = unit(h) < 0.5;
+        return if (ring % 2 == 0) == red_first {
+            red
         } else {
-            cyan
+            purple
         };
     }
     t.base
