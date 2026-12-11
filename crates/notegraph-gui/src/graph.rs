@@ -875,16 +875,33 @@ impl GraphView {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
-        let w = self.node_width(scene);
-        let columns = text_columns(w, pad, m);
         let stage = self.stage();
         let pages = scene.document.pages().iter();
+        // Every stage keeps to the grid of cells: notes are moved on it
+        // in the overviews, and once arranged by hand at every zoom.
+        let cells = grid::cells(scene.document);
+        let units = node_units(scene);
+        // A resized note's span (the preview) or its own.
+        let mut spans = grid::spans(scene.document);
+        if let Some((page, span)) = resize {
+            spans.insert(page.clone(), span);
+        }
+        // A note's width on screen: its span's cells wide, so a resized
+        // note's text wraps to its wider box.
+        let w = self.node_width(scene);
+        let width_of = |id: &NodeId| {
+            let cols = spans.get(id).copied().unwrap_or(grid::Span::ONE).cols;
+            w * cols as f32 + (cols - 1) as f32 * COLUMN_GAP as f32 * scale
+        };
         // Notes are placed by their height at full size, so zooming only
         // scales where they are; in the overview, all alike, by the
         // overview's box, which scales with the canvas too.
         let (mut texts, slots, tall) = if stage == Stage::Full {
             let texts: HashMap<&NodeId, TextLayout> = pages
-                .map(|page| (page.id(), page_layout(page, columns, m)))
+                .map(|page| {
+                    let columns = text_columns(width_of(page.id()), pad, m);
+                    (page.id(), page_layout(page, columns, m))
+                })
                 .collect();
             let heights = texts
                 .iter()
@@ -898,6 +915,7 @@ impl GraphView {
             let slots = overview_heights(scene);
             let texts = pages
                 .map(|page| {
+                    let columns = text_columns(width_of(page.id()), pad, m);
                     let inner = slots[page.id()] as f32 * scale - 2.0 * pad;
                     (
                         page.id(),
@@ -907,16 +925,8 @@ impl GraphView {
                 .collect();
             (texts, slots, HashSet::new())
         };
-        // Every stage keeps to the grid of cells: notes are moved on it
-        // in the overviews, and once arranged by hand at every zoom.
-        let cells = grid::cells(scene.document);
-        let units = node_units(scene);
         // Notes in a row/column/stack group are placed per its kind
         // within its box; the boxes themselves keep to their cells.
-        let mut spans = grid::spans(scene.document);
-        if let Some((page, span)) = resize {
-            spans.insert(page.clone(), span);
-        }
         let places = table_layout(&grid::kind_cells(scene.document), &spans, units, |id| {
             slots[id]
         });
@@ -965,12 +975,20 @@ impl GraphView {
                         (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0)
                     }
                 };
+                // A note spanning rows is drawn down to the last row it
+                // covers; its width is its span's cells wide.
+                let span = spans.get(page.id()).copied().unwrap_or(grid::Span::ONE);
+                let h = if span.rows > 1 {
+                    (place.height as f32 * scale).round()
+                } else {
+                    h
+                };
                 Some(Node {
                     page: page.id().clone(),
                     rect: Rect {
                         x: (self.origin.0 + place.x as f32 * scale).round(),
                         y: (self.origin.1 + place.y as f32 * scale).round(),
-                        w,
+                        w: (place.width as f32 * scale).round(),
                         h,
                     },
                     text,
@@ -4249,6 +4267,24 @@ mod tests {
         assert!(view.selected.contains(&ids[1]));
         view.collapse_selected(ids[2].clone());
         assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&ids[2]]);
+    }
+
+    #[test]
+    fn a_resized_note_is_drawn_over_its_span_and_its_text_rewraps() {
+        let (doc, ids, _) = gridded_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let plain = view.nodes(&scene);
+        let w = plain[0].rect.w;
+        let (resized, _) = view.layout_resized(&scene, Some((&ids[0], grid::Span::new(3, 1))));
+        let cols = crate::graph::COLUMN_GAP as f32 * unit(scene.metrics) * view.zoom;
+        assert_eq!(resized[0].rect.w, w * 3.0 + 2.0 * cols, "three cells wide");
+        let (tall, _) = view.layout_resized(&scene, Some((&ids[0], grid::Span::new(1, 2))));
+        assert!(tall[0].rect.h > plain[0].rect.h, "drawn down over two rows");
+        assert_eq!(plain[0].rect.w, w, "the plain layout is unchanged");
     }
 
     #[test]
