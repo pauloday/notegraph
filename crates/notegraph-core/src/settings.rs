@@ -1346,14 +1346,12 @@ pub enum Wallpaper {
     Fireball,
     /// A spiral shell in every Voronoi area.
     Shell,
-    /// Mirrored wedges with green rings and spokes, phase shifted per sector.
-    Kaleidoscope,
     /// Meandering blue stream lines from a flow-bent noise field.
     Rivers,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 42] = [
+    pub const ALL: [Wallpaper; 41] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1395,10 +1393,9 @@ impl Wallpaper {
         Wallpaper::Fireball,
         Wallpaper::Shell,
         Wallpaper::Rivers,
-        Wallpaper::Kaleidoscope,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 42] = [
+    const TEXTURES: [&'static str; 41] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1440,10 +1437,9 @@ impl Wallpaper {
         "fireball",
         "shell",
         "rivers",
-        "kaleidoscope",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 42] = [
+    const CATEGORIES: [&'static str; 41] = [
         "Abstract",
         "Artificial",
         "Natural",
@@ -1485,7 +1481,6 @@ impl Wallpaper {
         "Natural",
         "Natural",
         "Natural",
-        "Abstract",
     ];
     /// The background picker's columns, in order: the textures'
     /// categories, then [`Wallpaper::COLOR_CATEGORY`].
@@ -1537,7 +1532,6 @@ impl Wallpaper {
         "fireball",
         "shell",
         "rivers",
-        "kaleidoscope",
         "background",
         "surface",
         "text",
@@ -2388,7 +2382,7 @@ mod tests {
         assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
         assert_eq!(kind.next("shell").as_deref(), Some("rivers"));
-        assert_eq!(kind.next("kaleidoscope").as_deref(), Some("background"));
+        assert_eq!(kind.next("rivers").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

@@ -167,9 +167,10 @@ impl App {
             .as_ref()
             .is_some_and(|id| !id.as_str().is_empty());
         let (width, height) = self.window_size();
+        // The note may live in a linked canvas's file, not the root's.
         let title = page
             .as_ref()
-            .and_then(|id| self.file.document.page(id))
+            .and_then(|id| self.page_in_any_file(id))
             .map(|p| p.title().to_owned());
         let pinned = page
             .as_ref()

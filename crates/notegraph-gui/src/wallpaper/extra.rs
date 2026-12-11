@@ -52,7 +52,6 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
         Wallpaper::Rivers => rivers,
-        Wallpaper::Kaleidoscope => kaleidoscope,
         _ => return None,
     })
 }
@@ -1612,36 +1611,6 @@ fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Kaleidoscope (light): the plane folded into eight mirrored wedges, so
-/// each shows the next's pattern flipped: spokes along the wedge edges
-/// and concentric rings in the deep tone, each ring's phase shifted at
-/// random per sector, over a canvas-green field.
-fn kaleidoscope(x: i64, y: i64, t: &Tones) -> u8 {
-    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-    let r = (fx * fx + fy * fy).sqrt();
-    let th = fy.atan2(fx);
-    let sectors = 8.0f32;
-    let w = (th / (TAU / sectors)).rem_euclid(sectors);
-    let k = w.floor() as i64;
-    let frac = w - k as f32;
-    let a = if k % 2 == 1 { 1.0 - frac } else { frac } * (TAU / sectors);
-    let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    // The spokes along the wedge edges.
-    if a < 0.07 || a > TAU / sectors - 0.07 {
-        return t.deep;
-    }
-    // Concentric rings, phase shifted at random per sector.
-    let h = hash(k, 991);
-    let ring = (r / 14.0 + unit(h) * 0.5).rem_euclid(1.0);
-    if ring < 0.08 {
-        return t.deep;
-    }
-    if ring < 0.22 && bayer(x, y) < 0.5 {
-        return t.mid;
-    }
-    green
-}
-
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
 /// arithmetic on the binary digits of the coordinates, which tiles the
 /// plane with blocks of hatching, nested triangles and staircases that
@@ -1697,7 +1666,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 36);
+        assert_eq!(count, 35);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
