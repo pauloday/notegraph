@@ -1880,7 +1880,7 @@ impl Picker {
             if self.columns {
                 draw_chars(
                     canvas,
-                    fonts.face(Face::Bold),
+                    fonts.face(Face::Italic),
                     m,
                     &truncate(name, column_chars),
                     left,

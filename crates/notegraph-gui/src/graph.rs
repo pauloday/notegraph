@@ -2669,8 +2669,9 @@ fn draw_stipple(
     origin: (i32, i32),
     shift: (i64, i64),
 ) {
-    let cell = m.px(STIPPLE_CELL).max(3.0);
-    let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
+    // Zoomed in: the stipple's grid and marks twice their usual size.
+    let cell = m.px(STIPPLE_CELL * 2.0).max(3.0);
+    let dot = m.px(STIPPLE_DOT * 2.0).max(1.0) as i32;
     let mut colors = [t.background, t.border, t.selection, t.info, t.important];
     let surface = luminance(t.surface.0);
     colors.sort_by(|a, b| {
@@ -2679,7 +2680,7 @@ fn draw_stipple(
     });
     // Marks reach this far past their cell, so cells just outside the
     // window are drawn too.
-    let reach = (m.px(STIPPLE_MARK_MAX) / cell).ceil() as i64;
+    let reach = (m.px(STIPPLE_MARK_MAX * 2.0) / cell).ceil() as i64;
     let (width, height) = canvas.size();
     let first = |o: i32| (-o as f32 / cell).floor() as i64 - reach;
     let last = |o: i32, size: usize| ((size as f32 - o as f32) / cell).ceil() as i64 + reach;

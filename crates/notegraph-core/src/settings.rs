@@ -1241,16 +1241,12 @@ pub enum Wallpaper {
     /// Television snow with faint scanlines and a few streaks of the info
     /// color.
     Static,
-    /// Dark boards of wood, grain rings and knots.
-    Woodgrain,
     /// Contour lines of an endless relief map.
     Topo,
     /// Printed-circuit traces, vias and chips.
     Circuit,
     /// A night city seen from above: roofs, lit streets.
     Metropolis,
-    /// Drafting grid with circles and frames, tinted info.
-    Blueprint,
     /// Arcade-carpet squiggles, triangles and zigzags.
     Arcade,
     /// Interfering ripples from scattered drops.
@@ -1263,8 +1259,6 @@ pub enum Wallpaper {
     Fizz,
     /// Double-lined quarter arcs joining into pipes.
     Truchet,
-    /// Twill weave, worn and faded.
-    Denim,
     /// Chips of stone set in a pale floor.
     Terrazzo,
     /// Chevron parquet planks.
@@ -1289,44 +1283,16 @@ pub enum Wallpaper {
     Tartan,
     /// Meshing gears with teeth, hubs and axle holes.
     Gears,
-    /// A retro-futurist grid floor under a striped sun.
-    Synthwave,
-    /// Fireflies: soft glowing specks drifting on a night ground.
-    Fireflies,
     /// Two fine gratings a breath apart, beating into moire rosettes.
     Moire,
     /// Primes as dots on the Ulam spiral.
     Ulam,
-    /// Aurora curtains in the info tint on a night sky.
-    Aurora,
-    /// Sparse info-colored dashes scattered on the surface.
-    Sprinkles,
-    /// Sonar rings in the info tint from scattered sources.
-    Signal,
-    /// Rising sparks in the important color on a night ground.
-    Embers,
-    /// Clusters of important-colored berries on the surface.
-    Berries,
-    /// Sparse important-colored poppy heads in a pale field.
-    Poppies,
-    /// A few neon signs glowing in the info and important tints.
-    Neon,
-    /// A warped sunset: info sky over an important glow band.
-    Sunset,
-    /// Holly sprigs: info leaves with important berries.
-    Holly,
     /// A classic damask motif, mirrored each way.
     Damask,
     /// Scrolling vines with leaves and five-petal blossoms.
     Briar,
-    /// Scattered ornate double-petalled blossoms with leaves.
-    Posy,
     /// An ornate radial medallion per tile.
     Mandala,
-    /// Fractal lightning bolts glowing in the info tint on a night sky.
-    Storm,
-    /// Fractal lightning branches as dark cracks in a pale surface.
-    Fulgurite,
     /// Mosaic tiles in every one of the theme's base colors.
     Mosaic,
     /// Cut tree faces filling a Voronoi mosaic, rings round each pith.
@@ -1346,7 +1312,7 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 58] = [
+    pub const ALL: [Wallpaper; 41] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1354,18 +1320,15 @@ impl Wallpaper {
         Wallpaper::Starfield,
         Wallpaper::Granite,
         Wallpaper::Static,
-        Wallpaper::Woodgrain,
         Wallpaper::Topo,
         Wallpaper::Circuit,
         Wallpaper::Metropolis,
-        Wallpaper::Blueprint,
         Wallpaper::Arcade,
         Wallpaper::Ripples,
         Wallpaper::Quasicrystal,
         Wallpaper::Turing,
         Wallpaper::Fizz,
         Wallpaper::Truchet,
-        Wallpaper::Denim,
         Wallpaper::Terrazzo,
         Wallpaper::Parquet,
         Wallpaper::Dunes,
@@ -1378,25 +1341,11 @@ impl Wallpaper {
         Wallpaper::Cobbles,
         Wallpaper::Tartan,
         Wallpaper::Gears,
-        Wallpaper::Synthwave,
-        Wallpaper::Fireflies,
         Wallpaper::Moire,
         Wallpaper::Ulam,
-        Wallpaper::Aurora,
-        Wallpaper::Sprinkles,
-        Wallpaper::Signal,
-        Wallpaper::Embers,
-        Wallpaper::Berries,
-        Wallpaper::Poppies,
-        Wallpaper::Neon,
-        Wallpaper::Sunset,
-        Wallpaper::Holly,
         Wallpaper::Damask,
         Wallpaper::Briar,
-        Wallpaper::Posy,
         Wallpaper::Mandala,
-        Wallpaper::Storm,
-        Wallpaper::Fulgurite,
         Wallpaper::Mosaic,
         Wallpaper::Stump,
         Wallpaper::Maze,
@@ -1407,7 +1356,7 @@ impl Wallpaper {
         Wallpaper::Bitfield,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 58] = [
+    const TEXTURES: [&'static str; 41] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1415,18 +1364,15 @@ impl Wallpaper {
         "starfield",
         "granite",
         "static",
-        "woodgrain",
         "topo",
         "circuit",
         "metropolis",
-        "blueprint",
         "arcade",
         "ripples",
         "quasicrystal",
         "turing",
         "fizz",
         "truchet",
-        "denim",
         "terrazzo",
         "parquet",
         "dunes",
@@ -1439,25 +1385,11 @@ impl Wallpaper {
         "cobbles",
         "tartan",
         "gears",
-        "synthwave",
-        "fireflies",
         "moire",
         "ulam",
-        "aurora",
-        "sprinkles",
-        "signal",
-        "embers",
-        "berries",
-        "poppies",
-        "neon",
-        "sunset",
-        "holly",
         "damask",
         "briar",
-        "posy",
         "mandala",
-        "storm",
-        "fulgurite",
         "mosaic",
         "stump",
         "maze",
@@ -1468,20 +1400,52 @@ impl Wallpaper {
         "bitfield",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 58] = [
-        "pattern", "textile", "pattern", "pattern", "dark", "pattern", "pattern", "nature",
-        "nature", "machine", "city", "machine", "90s", "math", "math", "math", "dark", "pattern",
-        "textile", "city", "city", "nature", "nature", "nature", "textile", "machine", "math",
-        "nature", "city", "textile", "machine", "90s", "dark", "math", "math", "dark", "pattern",
-        "dark", "dark", "floral", "floral", "dark", "dark", "floral", "floral", "floral", "floral",
-        "floral", "dark", "pattern", "pattern", "nature", "pattern", "math", "math", "math",
-        "math", "math",
+    const CATEGORIES: [&'static str; 41] = [
+        "Abstract",
+        "Artificial",
+        "Abstract",
+        "Abstract",
+        "Natural",
+        "Abstract",
+        "Abstract",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Abstract",
+        "Abstract",
+        "Abstract",
+        "Natural",
+        "Abstract",
+        "Artificial",
+        "Artificial",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Abstract",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Abstract",
+        "Abstract",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Abstract",
+        "Natural",
+        "Abstract",
+        "Abstract",
+        "Abstract",
+        "Abstract",
+        "Abstract",
+        "Abstract",
     ];
     /// The background picker's columns, in order: the textures'
     /// categories, then [`Wallpaper::COLOR_CATEGORY`].
-    pub const CATEGORY_ORDER: [&'static str; 10] = [
-        "nature", "city", "textile", "machine", "90s", "floral", "pattern", "dark", "math", "color",
-    ];
+    pub const CATEGORY_ORDER: [&'static str; 4] = ["Artificial", "Natural", "Abstract", "color"];
     /// The category of the plain colors.
     pub const COLOR_CATEGORY: &'static str = "color";
     /// The values offered in the setting's list: the textures, then the
