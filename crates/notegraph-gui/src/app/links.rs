@@ -160,8 +160,10 @@ impl App {
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link.clone(), self.menu_group.as_ref());
-        self.menu_canvas = (view.stage() == crate::graph::Stage::CanvasOverview)
-            .then(|| view.canvas_at(&self.scene(), x, y));
+        // A right click over a linked canvas is that canvas's menu, at
+        // any zoom: its backdrop and borders are drawn at every one.
+        let at = view.canvas_at(&self.scene(), x, y);
+        self.menu_canvas = (!at.as_str().is_empty()).then_some(at);
         colors.unlink = self
             .menu_canvas
             .as_ref()

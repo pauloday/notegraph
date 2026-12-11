@@ -36,7 +36,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Cobbles => cobbles,
         Wallpaper::Tartan => tartan,
         Wallpaper::Gears => gears,
-        Wallpaper::Pcb => pcb,
+        Wallpaper::Brick => brick,
+        Wallpaper::Basket => basket,
         Wallpaper::Moire => moire,
         Wallpaper::Damask => damask,
         Wallpaper::Mandala => mandala,
@@ -737,9 +738,9 @@ fn residue(x: i64, y: i64, t: &Tones) -> u8 {
 /// Side of an agate's centre grid, in texels.
 const AGATE_CELL: f32 = 90.0;
 
-/// Agate (nature, light): a slice of banded stone, wavy closed rings
-/// round a few wandering centres, in alternating pale and mid bands with
-/// a dark seam between, over fine grain.
+/// Agate (nature, light): a slice of banded green stone, wavy closed
+/// rings round a few wandering centres, canvas green and mid bands with a
+/// deep seam between, over fine grain.
 fn agate(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Warp space once for every centre alike, so the bands never seam.
@@ -767,20 +768,22 @@ fn agate(x: i64, y: i64, t: &Tones) -> u8 {
     }
     let band = best / 6.5;
     let seam = band.fract();
-    // A few slices are darker overall.
+    // A green slice: canvas green bands over the mid tone, a few slices
+    // darker overall.
+    let green = ALL_TONES[TONE_COUNT - 6 + 3];
     let tone = if rnd(centre.0, centre.1, 133) < 0.3 {
-        [t.mid, t.dark]
+        [t.dark, t.deep]
     } else {
-        [t.base, t.mid]
+        [green, t.mid]
     };
     if seam < 0.1 {
-        return t.dark;
+        return t.deep;
     }
     if seam < 0.2 {
         return t.light;
     }
     if unit(hash(x ^ 0xa6b6, y)) < 0.012 {
-        return t.mid;
+        return t.base;
     }
     tone[(band as i64) as usize % 2]
 }
@@ -1612,38 +1615,65 @@ fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Side of a pcb cell, in texels.
-const PCB: i64 = 24;
+/// Brick size, in texels.
+const BRICK: (i64, i64) = (18, 9);
 
-/// Pcb (artificial, light): a green printed circuit board: each cell
-/// carries a copper trace along some of its edges chosen at random, some
-/// cells a solder pad, a few a via - canvas green board, deep traces.
-fn pcb(x: i64, y: i64, t: &Tones) -> u8 {
-    let (cx, cy) = (x.div_euclid(PCB), y.div_euclid(PCB));
-    let (lx, ly) = (x.rem_euclid(PCB), y.rem_euclid(PCB));
-    let h = hash(cx ^ 0x9cb, cy);
-    let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    // A solder pad on some cells: a light square ringed deep.
-    if unit(h) < 0.3 && (7..17).contains(&lx) && (7..17).contains(&ly) {
-        return if (8..16).contains(&lx) && (8..16).contains(&ly) {
-            t.light
+/// Brick (artificial, light): a running-bond brick wall, each brick its
+/// own pale shade, lit along its top edge, set in deep mortar.
+fn brick(x: i64, y: i64, t: &Tones) -> u8 {
+    let (w, h) = BRICK;
+    let row = y.div_euclid(h);
+    // Every other course is half a brick out.
+    let shift = if row.rem_euclid(2) == 0 { 0 } else { w / 2 };
+    let bx = (x + shift).div_euclid(w);
+    let (lx, ly) = ((x + shift).rem_euclid(w), y.rem_euclid(h));
+    if lx == 0 || ly == 0 {
+        // The mortar, speckled.
+        return if unit(hash(x ^ 0xb51, y)) < 0.1 {
+            t.mid
         } else {
             t.deep
         };
     }
-    // Traces along the edges the cell's hash picks.
-    let trace = (h & 1 == 1 && ly < 2)
-        || (h & 2 == 2 && lx < 2)
-        || (h & 4 == 4 && ly >= PCB - 2)
-        || (h & 8 == 8 && lx >= PCB - 2);
-    if trace {
+    // Each brick's own pale shade, lit along its top edge.
+    if ly == 1 {
+        return t.light;
+    }
+    match unit(hash(bx ^ 0xb52, row)) {
+        v if v < 0.55 => t.base,
+        v if v < 0.85 => t.light,
+        _ => t.mid,
+    }
+}
+
+/// Side of a basketweave cell, in texels.
+const WOVEN: i64 = 12;
+
+/// Basket (artificial, light): woven basketwork, strips running across
+/// and down, each cell's strip over its neighbour's in a checkerboard,
+/// every strip its own pale shade with a lit edge.
+fn basket(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(WOVEN), y.div_euclid(WOVEN));
+    let (lx, ly) = (x.rem_euclid(WOVEN), y.rem_euclid(WOVEN));
+    let across = (cx + cy).rem_euclid(2) == 0;
+    // The gap beside the strip on top in this cell.
+    let edge = if across { ly } else { lx };
+    if edge == 0 {
         return t.deep;
     }
-    // A via or two.
-    if unit(h >> 8) < 0.15 && (lx - 12).pow(2) + (ly - 12).pow(2) < 4 {
-        return t.deep;
+    // Each strip's own pale shade, by the cell it runs through.
+    let strip = if across { cy } else { cx };
+    let v = unit(hash(strip ^ 0xba5, if across { cx } else { cy }));
+    if edge == 1 {
+        return t.light;
     }
-    green
+    if v < 0.55 {
+        t.base
+    } else if v < 0.85 {
+        t.light
+    } else {
+        t.mid
+    }
 }
 
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
@@ -1701,7 +1731,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 36);
+        assert_eq!(count, 37);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

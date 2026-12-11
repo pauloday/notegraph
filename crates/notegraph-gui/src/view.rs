@@ -6083,6 +6083,72 @@ mod tests {
         assert_eq!(view.canvas_at(&scene, 1e6, -1e6), NodeId::from("c1"));
     }
 
+    /// A right click over a linked canvas, at any zoom, names that
+    /// canvas, and a background written to its file's settings shows in
+    /// the next frame's canvas map: the chain the map menu's Background
+    /// action runs.
+    #[test]
+    fn a_linked_canvases_background_menu_targets_and_shows_it() {
+        use notegraph_core::settings::{Settings, Wallpaper, SETTINGS_BG};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut others = [linked_canvas("2")];
+        let slots = [
+            notegraph_core::multicanvas::CanvasSlot {
+                canvas: String::new(),
+                cell: notegraph_core::grid::Cell { col: 0, row: 0 },
+            },
+            notegraph_core::multicanvas::CanvasSlot {
+                canvas: "c1".into(),
+                cell: notegraph_core::grid::Cell { col: 1, row: 0 },
+            },
+        ];
+        let scene0 = Scene {
+            canvases: &others,
+            canvas_slots: &slots,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene0);
+        view.origin = (0.0, 0.0);
+        for zoom in [
+            crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8,
+            crate::graph::CANVAS_OVERVIEW_ZOOM * 1.2,
+            crate::graph::OVERVIEW_ZOOM * 0.8,
+        ] {
+            view.zoom = zoom;
+            // The point the app would right-click: the linked canvas's middle.
+            let core = view.canvas_map(&scene0).canvases[1].core;
+            let (x, y) = (core.x + core.w / 2.0, core.y + core.h / 2.0);
+            // open_map_menu's decision: the canvas under the pointer.
+            let at = view.canvas_at(&scene0, x, y);
+            let linked = (!at.as_str().is_empty()).then_some(at);
+            assert_eq!(linked.as_ref().map(|id| id.as_str()), Some("c1"));
+        }
+        // set_canvas_wallpaper's write:
+        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
+        let core = view.canvas_map(&scene0).canvases[1].core;
+        let (x, y) = (core.x + core.w / 2.0, core.y + core.h / 2.0);
+        let linked = view.canvas_at(&scene0, x, y);
+        let other = others.iter_mut().find(|o| o.id == linked).unwrap();
+        other
+            .canvas
+            .settings
+            .insert(SETTINGS_BG.into(), "marble".into());
+        let defaults = notegraph_core::settings::Values::default();
+        other.wallpaper = Settings::from_values(&other.canvas.settings, &defaults).wallpaper;
+        assert_eq!(other.wallpaper, Wallpaper::Marble);
+        // The next frame's scene shows it:
+        let scene2 = Scene {
+            canvases: &others,
+            canvas_slots: &slots,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let map = view.canvas_map(&scene2);
+        assert_eq!(map.canvases[1].wallpaper, Wallpaper::Marble);
+    }
+
     #[test]
     fn a_note_moved_near_the_border_pushes_it_out() {
         let (mut doc, root, child, _) = grid_document();

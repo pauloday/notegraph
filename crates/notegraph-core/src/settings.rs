@@ -1316,8 +1316,6 @@ pub enum Wallpaper {
     Tartan,
     /// Meshing gears with teeth, hubs and axle holes.
     Gears,
-    /// A green printed circuit board: random traces, pads, vias.
-    Pcb,
     /// Two fine gratings a breath apart, beating into moire rosettes.
     Moire,
     /// A classic damask motif, mirrored each way.
@@ -1350,10 +1348,14 @@ pub enum Wallpaper {
     Shell,
     /// Meandering blue stream lines from a flow-bent noise field.
     Rivers,
+    /// A running-bond brick wall, each brick its own pale shade.
+    Brick,
+    /// Woven basketwork: strips over and under in a checkerboard.
+    Basket,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 42] = [
+    pub const ALL: [Wallpaper; 43] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1395,10 +1397,11 @@ impl Wallpaper {
         Wallpaper::Fireball,
         Wallpaper::Shell,
         Wallpaper::Rivers,
-        Wallpaper::Pcb,
+        Wallpaper::Brick,
+        Wallpaper::Basket,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 42] = [
+    const TEXTURES: [&'static str; 43] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1440,10 +1443,11 @@ impl Wallpaper {
         "fireball",
         "shell",
         "rivers",
-        "pcb",
+        "brick",
+        "basket",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 42] = [
+    const CATEGORIES: [&'static str; 43] = [
         "Abstract",
         "Artificial",
         "Natural",
@@ -1485,6 +1489,7 @@ impl Wallpaper {
         "Natural",
         "Natural",
         "Natural",
+        "Artificial",
         "Artificial",
     ];
     /// The background picker's columns, in order: the textures'
@@ -1537,7 +1542,8 @@ impl Wallpaper {
         "fireball",
         "shell",
         "rivers",
-        "pcb",
+        "brick",
+        "basket",
         "background",
         "surface",
         "text",
@@ -2388,8 +2394,9 @@ mod tests {
         assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
         assert_eq!(kind.next("shell").as_deref(), Some("rivers"));
-        assert_eq!(kind.next("rivers").as_deref(), Some("pcb"));
-        assert_eq!(kind.next("pcb").as_deref(), Some("background"));
+        assert_eq!(kind.next("rivers").as_deref(), Some("brick"));
+        assert_eq!(kind.next("brick").as_deref(), Some("basket"));
+        assert_eq!(kind.next("basket").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
