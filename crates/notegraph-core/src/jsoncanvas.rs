@@ -49,7 +49,7 @@
 //! default: absent or unknown reads as freeform, so files saved before
 //! kinds existed, or by newer builds, still load. A note's or group's
 //! `notegraphBorder` (string: `rounded` or `square`) is its own border
-//! theme, over the `note_border`/`group_border` settings; absent or
+//! theme, over the default (rounded); absent or
 //! unknown reads as unset. This module is the one mapping layer between those node
 //! kinds existed, or by newer builds, still load. This module is the one mapping layer between those node
 //! fields and [`grid::Group`]'s, on top of the group queries in

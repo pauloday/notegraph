@@ -343,8 +343,8 @@ impl Metrics {
         }
     }
 
-    /// These metrics with the surfaces' border themes (`note_border`,
-    /// `group_border`, `chrome_border`).
+    /// These metrics with the chrome's border theme (`chrome_border`);
+    /// notes and groups take theirs from their node's own field.
     pub fn with_borders(self, borders: notegraph_core::settings::BorderThemes) -> Self {
         Self { borders, ..self }
     }
@@ -6814,12 +6814,11 @@ mod tests {
         let (b, _) = grid::add_group(&mut doc, cells[&child], cells[&child]);
         doc.set_group_color(&a, Some("4".into()));
         doc.set_group_color(&b, Some("5".into()));
+        // Their own square theme draws the per-kind segments these check.
+        doc.set_group_border(&a, Some(BorderTheme::Square));
+        doc.set_group_border(&b, Some(BorderTheme::Square));
         let ws = workspace(&doc, &root);
-        // The square theme draws the per-kind segments these check.
-        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
-            groups: BorderTheme::Square,
-            ..Default::default()
-        });
+        let m = test_metrics();
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
@@ -6878,12 +6877,10 @@ mod tests {
         let (mut doc, root, _, _) = grid_document();
         let cells = grid::cells(&doc);
         let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        // Its own square theme draws the per-kind segments these check.
+        doc.set_group_border(&g, Some(BorderTheme::Square));
         let ws = workspace(&doc, &root);
-        // The square theme draws the per-kind segments these check.
-        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
-            groups: BorderTheme::Square,
-            ..Default::default()
-        });
+        let m = test_metrics();
         let theme = Theme::default();
         let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
         view.zoom = OVERVIEW_ZOOM * 0.8;
@@ -6956,14 +6953,13 @@ mod tests {
         use notegraph_core::grid;
         let (mut doc, root, _, _) = grid_document();
         let cells = grid::cells(&doc);
-        let (_g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
         let ws = workspace(&doc, &root);
         let theme = Theme::default();
-        let draw = |groups_theme: BorderTheme| {
-            let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
-                groups: groups_theme,
-                ..Default::default()
-            });
+        let draw = |group_theme: Option<BorderTheme>| {
+            let mut doc = doc.clone();
+            doc.set_group_border(&g, group_theme);
+            let m = test_metrics();
             let scene = scene(&doc, &ws, &m, &theme);
             let mut view = GraphView::new(&scene);
             view.zoom = OVERVIEW_ZOOM * 0.8;
@@ -6986,13 +6982,13 @@ mod tests {
         let bw = crate::graph::frame_width(&test_metrics()) as usize;
         // Rounded (the default): the box's corner pixel is left out, its
         // top edge's middle is drawn.
-        let (pixels, rect) = draw(BorderTheme::Rounded);
+        let (pixels, rect) = draw(None);
         let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);
         let mid_x = (rect.x + rect.w / 2.0).round() as usize;
         assert_eq!(at(&pixels, x, y), 0, "the corner is cut");
         assert_eq!(at(&pixels, mid_x, y), color, "the top edge is drawn");
         // Square: no inner line, corner drawn.
-        let (pixels, rect) = draw(BorderTheme::Square);
+        let (pixels, rect) = draw(Some(BorderTheme::Square));
         let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);
         let mid_x = (rect.x + rect.w / 2.0).round() as usize;
         assert_eq!(at(&pixels, x, y), color, "the corner is square");
@@ -7000,18 +6996,15 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_own_border_theme_overrides_the_setting() {
+    fn a_groups_own_border_theme_is_drawn_over_the_default() {
         use notegraph_core::grid;
         let (mut doc, root, _, _) = grid_document();
         let cells = grid::cells(&doc);
         let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        // Its own field says square; the default is rounded.
         doc.set_group_border(&g, Some(BorderTheme::Square));
         let ws = workspace(&doc, &root);
-        // The setting says rounded; the group's own field says square.
-        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
-            groups: BorderTheme::Rounded,
-            ..Default::default()
-        });
+        let m = test_metrics();
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);

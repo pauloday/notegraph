@@ -79,7 +79,7 @@ pub struct Page {
     /// `"6"` or `#rrggbb`.
     color: Option<String>,
     /// The note's own border theme, as a canvas file gives it; `None`
-    /// for the `note_border` setting's.
+    /// for the default, rounded.
     border: Option<BorderTheme>,
     /// Where the note was put on the grid by hand, if it was.
     cell: Option<Cell>,
@@ -142,7 +142,7 @@ impl Page {
     }
 
     /// The note's own border theme, if the file gives it one; the
-    /// `note_border` setting's applies otherwise.
+    /// default (rounded) applies otherwise.
     pub fn border(&self) -> Option<BorderTheme> {
         self.border
     }

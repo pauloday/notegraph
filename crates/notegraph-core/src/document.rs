@@ -150,8 +150,8 @@ impl Document {
         }
     }
 
-    /// Gives group `id` its own border theme, or the `group_border`
-    /// setting's back when `None`.
+    /// Gives group `id` its own border theme, or the default (rounded)
+    /// back when `None`.
     pub fn set_group_border(&mut self, id: &NodeId, border: Option<BorderTheme>) {
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.border = border;

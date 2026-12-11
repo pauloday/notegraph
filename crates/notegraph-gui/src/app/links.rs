@@ -124,8 +124,8 @@ impl App {
         self.changed(now);
     }
 
-    /// Gives `page` its own border theme, or the `note_border`
-    /// setting's back when `None`. A page in a linked canvas is
+    /// Gives `page` its own border theme, or the default (rounded)
+    /// back when `None`. A page in a linked canvas is
     /// changed in that canvas's file.
     fn set_note_border(&mut self, page: Option<NodeId>, theme: Option<BorderTheme>, now: Instant) {
         let Some(page) = page else {

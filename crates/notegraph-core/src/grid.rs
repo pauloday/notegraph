@@ -111,7 +111,7 @@ pub struct Group {
     /// A JSON Canvas color, as notes and links have.
     pub color: Option<String>,
     /// The box's own border theme, if the file gives it one; `None`
-    /// for the `group_border` setting's.
+    /// for the default, rounded.
     pub border: Option<BorderTheme>,
     /// The background inside its box, if not the map's.
     pub background: Option<Wallpaper>,

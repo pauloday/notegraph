@@ -1215,7 +1215,7 @@ impl GraphView {
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
         // A freeform group's box is drawn whole, in its own border
-        // theme — else the `group_border` setting's — unless that is
+        // theme — else the default, rounded — unless that is
         // square, when its segments below draw it.
         for (id, rect) in groups {
             if moving_group == Some(id) {
@@ -1224,7 +1224,7 @@ impl GraphView {
             let Some(g) = scene.document.group(id) else {
                 continue;
             };
-            let gtheme = g.border.unwrap_or(scene.metrics.borders().groups);
+            let gtheme = g.border.unwrap_or_default();
             if gtheme == BorderTheme::Square || BorderStyle::of(g.kind) != BorderStyle::Solid {
                 continue;
             }
@@ -1253,7 +1253,7 @@ impl GraphView {
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
             let style = BorderStyle::of(g.kind);
-            let gtheme = g.border.unwrap_or(scene.metrics.borders().groups);
+            let gtheme = g.border.unwrap_or_default();
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             segs.push((false, y, x, x + w + t, color, style, gtheme));
             segs.push((false, y + h, x, x + w + t, color, style, gtheme));
@@ -2139,12 +2139,12 @@ impl GraphView {
             };
             inner.fill(canvas, theme.background.0);
             // The frame is a ring `bw` thick in the note's border theme:
-            // its own, else the `note_border` setting's — square (the
+            // its own, else the default, rounded — square (the
             // plain ring filled before), rounded corners, or
             canvas.stroke_border(
                 (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
                 bw as i32,
-                page.border().unwrap_or(scene.metrics.borders().notes),
+                page.border().unwrap_or_default(),
                 if dimmed { theme.dim.0 } else { frame },
             );
             let area = TextArea {

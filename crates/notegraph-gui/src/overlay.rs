@@ -120,10 +120,10 @@ pub enum MenuAction {
     /// Give the group the menu was opened in a layout kind.
     GroupKind(GroupKind),
     /// Give the note the menu was opened on its own border theme, or
-    /// the `note_border` setting's back when `None`.
+    /// the default (rounded) back when `None`.
     NoteBorder(Option<BorderTheme>),
     /// Give the group the menu was opened in its own border theme, or
-    /// the `group_border` setting's back when `None`.
+    /// the default (rounded) back when `None`.
     GroupBorder(Option<BorderTheme>),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
@@ -310,7 +310,7 @@ fn kind_row(current: GroupKind) -> Entry {
 }
 
 /// A menu row choosing a border theme: `Border:`, then `default` (the
-/// surface's setting), then each of [`BorderTheme::ALL`], the one equal
+/// built-in rounded), then each of [`BorderTheme::ALL`], the one equal
 /// to `current` in brackets.
 fn border_row(
     current: Option<BorderTheme>,
