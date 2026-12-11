@@ -8,6 +8,7 @@ use crate::grid::Cell;
 use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session};
 use crate::markdown;
+use crate::settings::BorderTheme;
 use crate::table::{self, Spot};
 use crate::wrap::{column_in_row, locate, wrap};
 
@@ -77,6 +78,9 @@ pub struct Page {
     /// The note's color, as a canvas file gives it: a preset `"1"` to
     /// `"6"` or `#rrggbb`.
     color: Option<String>,
+    /// The note's own border theme, as a canvas file gives it; `None`
+    /// for the `note_border` setting's.
+    border: Option<BorderTheme>,
     /// Where the note was put on the grid by hand, if it was.
     cell: Option<Cell>,
     /// The note's own size in canvas units, when it was resized by hand
@@ -104,6 +108,7 @@ impl Page {
             buffer: TextBuffer::from_lines(lines),
             preferred_column: None,
             color: None,
+            border: None,
             cell: None,
             dimensions: None,
             log: None,
@@ -134,6 +139,16 @@ impl Page {
 
     pub fn set_color(&mut self, color: Option<String>) {
         self.color = color;
+    }
+
+    /// The note's own border theme, if the file gives it one; the
+    /// `note_border` setting's applies otherwise.
+    pub fn border(&self) -> Option<BorderTheme> {
+        self.border
+    }
+
+    pub fn set_border(&mut self, border: Option<BorderTheme>) {
+        self.border = border;
     }
 
     /// Where the note was put on the grid by hand, if it was (see

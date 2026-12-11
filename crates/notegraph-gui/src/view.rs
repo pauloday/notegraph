@@ -7000,6 +7000,45 @@ mod tests {
     }
 
     #[test]
+    fn a_groups_own_border_theme_overrides_the_setting() {
+        use notegraph_core::grid;
+        let (mut doc, root, _, _) = grid_document();
+        let cells = grid::cells(&doc);
+        let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        doc.set_group_border(&g, Some(BorderTheme::Square));
+        let ws = workspace(&doc, &root);
+        // The setting says rounded; the group's own field says square.
+        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
+            groups: BorderTheme::Rounded,
+            ..Default::default()
+        });
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let groups = view.groups(&scene);
+        let (w, h) = (1000usize, 600usize);
+        let mut pixels = vec![0; w * h];
+        let mut canvas = Canvas::new(&mut pixels, w, h);
+        view.draw_group_borders(
+            &mut canvas,
+            &scene,
+            &groups,
+            None,
+            &[],
+            crate::graph::frame_width(&m),
+        );
+        let rect = groups[0].1;
+        let at = |x: usize, y: usize| pixels[y * w + x];
+        let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);
+        assert_eq!(
+            at(x, y),
+            theme.border.0,
+            "the group's own square theme draws the corner"
+        );
+    }
+
+    #[test]
     fn notes_in_a_group_are_placed_within_its_box_per_the_groups_kind() {
         use notegraph_core::grid::{self, Cell, GroupKind};
         let mut doc = Document::new();

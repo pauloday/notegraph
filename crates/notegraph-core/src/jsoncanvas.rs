@@ -47,6 +47,10 @@
 //! left alone. A group's `notegraphKind` (string: `row`, `column` or
 //! `stack`) is its layout [`grid::GroupKind`], written only when not the
 //! default: absent or unknown reads as freeform, so files saved before
+//! kinds existed, or by newer builds, still load. A note's or group's
+//! `notegraphBorder` (string: `rounded` or `square`) is its own border
+//! theme, over the `note_border`/`group_border` settings; absent or
+//! unknown reads as unset. This module is the one mapping layer between those node
 //! kinds existed, or by newer builds, still load. This module is the one mapping layer between those node
 //! fields and [`grid::Group`]'s, on top of the group queries in
 //! [`crate::grid`] (`notes_in_group`, `group_at`, `groups_of`,
@@ -74,7 +78,7 @@ use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session as LogSession};
 use crate::page::Page;
 use crate::session::Session;
-use crate::settings::{Values, Wallpaper};
+use crate::settings::{BorderTheme, Values, Wallpaper};
 
 /// Size and spacing of page nodes on the canvas, in canvas units.
 /// Width of every node the layout places, in canvas units.
@@ -89,7 +93,7 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 12] = [
+const PAGE_FIELDS: [&str; 13] = [
     "id",
     "type",
     "x",
@@ -102,9 +106,10 @@ const PAGE_FIELDS: [&str; 12] = [
     "inputFile",
     "sessions",
     "notegraphDimensions",
+    "notegraphBorder",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
-const GROUP_FIELDS: [&str; 10] = [
+const GROUP_FIELDS: [&str; 11] = [
     "id",
     "type",
     "x",
@@ -115,6 +120,7 @@ const GROUP_FIELDS: [&str; 10] = [
     "label",
     "notegraphBackground",
     "notegraphKind",
+    "notegraphBorder",
 ];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
@@ -388,6 +394,9 @@ impl Canvas {
         if let Some(kind) = group.kind.name() {
             node.insert("notegraphKind".into(), json!(kind));
         }
+        if let Some(border) = group.border {
+            node.insert("notegraphBorder".into(), json!(border.name()));
+        }
         Value::Object(node)
     }
 
@@ -444,6 +453,9 @@ impl Canvas {
         }
         if let Some(color) = page.color() {
             node.insert("color".into(), json!(color));
+        }
+        if let Some(border) = page.border() {
+            node.insert("notegraphBorder".into(), json!(border.name()));
         }
         Value::Object(node)
     }
@@ -596,6 +608,10 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
         .get("notegraphKind")
         .and_then(Value::as_str)
         .map_or(GroupKind::Freeform, GroupKind::from_name);
+    group.border = fields
+        .get("notegraphBorder")
+        .and_then(Value::as_str)
+        .and_then(BorderTheme::parse);
     let extra = fields
         .iter()
         .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
@@ -636,6 +652,12 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         );
+        page.set_border(
+            fields
+                .get("notegraphBorder")
+                .and_then(Value::as_str)
+                .and_then(BorderTheme::parse),
+        );
         return Some((page, extra()));
     }
     let text = fields.get("text").and_then(Value::as_str).unwrap_or("");
@@ -652,6 +674,12 @@ fn parse_page(node: &Value) -> Option<(Page, Map<String, Value>)> {
         .and_then(Value::as_str)
         .map(str::to_owned);
     page.set_color(color);
+    page.set_border(
+        fields
+            .get("notegraphBorder")
+            .and_then(Value::as_str)
+            .and_then(BorderTheme::parse),
+    );
     Some((page, extra()))
 }
 
@@ -1129,6 +1157,53 @@ mod tests {
             grid::GroupKind::Freeform,
             "an unknown kind: the default"
         );
+    }
+
+    #[test]
+    fn note_and_group_borders_round_trip_and_missing_or_unknown_read_as_unset() {
+        use crate::settings::BorderTheme;
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        doc.page_mut(&root)
+            .unwrap()
+            .set_border(Some(BorderTheme::Square));
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
+        doc.set_group_border(&id, Some(BorderTheme::Square));
+        let json = Canvas::new(doc).to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let nodes = value["nodes"].as_array().unwrap();
+        let group_node = nodes.iter().find(|n| n["type"] == "group").unwrap();
+        let note_node = nodes.iter().find(|n| n["type"] == "text").unwrap();
+        assert_eq!(group_node["notegraphBorder"], "square");
+        assert_eq!(note_node["notegraphBorder"], "square");
+        let loaded = Canvas::from_json(&json).unwrap();
+        assert_eq!(
+            loaded.document.page(&root).unwrap().border(),
+            Some(BorderTheme::Square)
+        );
+        assert_eq!(
+            loaded.document.group(&id).unwrap().border,
+            Some(BorderTheme::Square)
+        );
+        // Absent or unknown reads as unset; clearing is not written.
+        let mut weird: Value = serde_json::from_str(&json).unwrap();
+        for node in weird["nodes"].as_array_mut().unwrap() {
+            node["notegraphBorder"] = json!("spiral");
+        }
+        let loaded = Canvas::from_json(&weird.to_string()).unwrap();
+        assert_eq!(loaded.document.page(&root).unwrap().border(), None);
+        assert_eq!(loaded.document.group(&id).unwrap().border, None);
+        let mut doc = loaded.document;
+        doc.page_mut(&root).unwrap().set_border(None);
+        doc.set_group_border(&id, None);
+        let value: Value = serde_json::from_str(&Canvas::new(doc).to_json()).unwrap();
+        for node in value["nodes"].as_array().unwrap() {
+            assert!(
+                node.get("notegraphBorder").is_none(),
+                "unset is not written"
+            );
+        }
     }
 
     #[test]

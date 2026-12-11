@@ -119,6 +119,12 @@ pub enum MenuAction {
     GroupLabel,
     /// Give the group the menu was opened in a layout kind.
     GroupKind(GroupKind),
+    /// Give the note the menu was opened on its own border theme, or
+    /// the `note_border` setting's back when `None`.
+    NoteBorder(Option<BorderTheme>),
+    /// Give the group the menu was opened in its own border theme, or
+    /// the `group_border` setting's back when `None`.
+    GroupBorder(Option<BorderTheme>),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
     /// Show every command there, one a row, to find by typing.
@@ -144,6 +150,8 @@ pub struct MapNote<'a> {
     pub title: &'a str,
     /// Whether it is pinned on screen.
     pub pinned: bool,
+    /// Its own border theme, if the file gives it one.
+    pub border: Option<BorderTheme>,
 }
 
 /// The note widths the map's menu offers, in percent of the window.
@@ -297,6 +305,39 @@ fn kind_row(current: GroupKind) -> Entry {
             name.to_owned()
         };
         items.push(item(label, MenuAction::GroupKind(kind), true));
+    }
+    Entry::Items(items)
+}
+
+/// A menu row choosing a border theme: `Border:`, then `default` (the
+/// surface's setting), then each of [`BorderTheme::ALL`], the one equal
+/// to `current` in brackets.
+fn border_row(
+    current: Option<BorderTheme>,
+    action: fn(Option<BorderTheme>) -> MenuAction,
+) -> Entry {
+    let item = |label: String, action, enabled| Item {
+        label,
+        hint: String::new(),
+        action,
+        enabled,
+        swatch: None,
+    };
+    let mut items = vec![item("Border:".to_owned(), action(current), false)];
+    let default = if current.is_none() {
+        "[default]".to_owned()
+    } else {
+        "default".to_owned()
+    };
+    items.push(item(default, action(None), true));
+    for theme in BorderTheme::ALL {
+        let name = theme.name();
+        let label = if current == Some(theme) {
+            format!("[{name}]")
+        } else {
+            name.to_owned()
+        };
+        items.push(item(label, action(Some(theme)), true));
     }
     Entry::Items(items)
 }
@@ -464,6 +505,9 @@ pub struct ColorChoices {
     pub group: Option<Option<String>>,
     /// The kind of the group the menu was opened on, for its kind row.
     pub group_kind: Option<GroupKind>,
+    /// The border theme of the group the menu was opened on, if any:
+    /// `Some(None)` for one with none of its own.
+    pub group_border: Option<Option<BorderTheme>>,
     /// Add an "Unlink canvas" item for a linked canvas in the canvas
     /// overview.
     pub unlink: bool,
@@ -1171,6 +1215,7 @@ impl Menu {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
+            first.push(border_row(note.border, MenuAction::NoteBorder));
             first.extend([
                 pin,
                 item("Resize", MenuAction::ResizeNote),
@@ -1190,6 +1235,7 @@ impl Menu {
                 vec![
                     color_row(color.as_deref(), MenuAction::GroupColor),
                     kind_row(colors.group_kind.unwrap_or_default()),
+                    border_row(colors.group_border.flatten(), MenuAction::GroupBorder),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Delete group", MenuAction::DeleteGroup),
@@ -2881,6 +2927,7 @@ mod tests {
             Some(MapNote {
                 title: "A",
                 pinned: false,
+                border: None,
             }),
             None,
             false,
@@ -2909,6 +2956,7 @@ mod tests {
             Some(MapNote {
                 title: "A",
                 pinned: true,
+                border: None,
             }),
             None,
             false,
@@ -2955,6 +3003,51 @@ mod tests {
         assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
     }
 
+    #[test]
+    fn the_note_and_group_menus_offer_their_own_border_theme() {
+        let m = crate::view::test_metrics();
+        let note = MapNote {
+            title: "A",
+            pinned: false,
+            border: Some(BorderTheme::Square),
+        };
+        let colors = ColorChoices {
+            note: Some(None),
+            ..ColorChoices::default()
+        };
+        let menu = Menu::map(&colors, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
+        let actions = shown_actions(&menu);
+        for theme in [None, Some(BorderTheme::Rounded), Some(BorderTheme::Square)] {
+            assert!(
+                actions.contains(&MenuAction::NoteBorder(theme)),
+                "the note menu offers {theme:?}"
+            );
+        }
+        // The group's menu (shown when nothing else is under the
+        // pointer) offers its own, with its current one marked.
+        let colors = ColorChoices {
+            group: Some(None),
+            group_kind: Some(GroupKind::Freeform),
+            group_border: Some(Some(BorderTheme::Square)),
+            ..ColorChoices::default()
+        };
+        let menu = Menu::map(&colors, None, None, false, 0.0, 0.0, 800.0, 600.0, &m);
+        let actions = shown_actions(&menu);
+        for theme in [None, Some(BorderTheme::Rounded), Some(BorderTheme::Square)] {
+            assert!(
+                actions.contains(&MenuAction::GroupBorder(theme)),
+                "the group menu offers {theme:?}"
+            );
+        }
+        // The row marks the group's current theme in brackets.
+        let Entry::Items(items) = &menu.entries[2] else {
+            panic!("the third row is the border row")
+        };
+        assert_eq!(items[0].label, "Border:");
+        assert_eq!(items[1].label, "default");
+        assert_eq!(items[3].label, "[square]", "the current one in brackets");
+    }
+
     /// The commands `menu` shows, in order.
     fn shown_actions(menu: &Menu) -> Vec<MenuAction> {
         (0..menu.commands().count())
@@ -2971,6 +3064,7 @@ mod tests {
         let note = MapNote {
             title: "A",
             pinned: false,
+            border: None,
         };
         let sizes = Some((30.0, Some(80.0)));
         Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 600.0, m)
@@ -3073,6 +3167,7 @@ mod tests {
         let note = MapNote {
             title: "A",
             pinned: false,
+            border: None,
         };
         Menu::map(
             &colors,
@@ -3352,6 +3447,7 @@ mod tests {
         let note = MapNote {
             title: "A",
             pinned: false,
+            border: None,
         };
         let on_note = Menu::map(&none, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let sizes = (0..on_note.commands().count())
@@ -3472,6 +3568,7 @@ mod tests {
             link: Some(None),
             group: None,
             group_kind: None,
+            group_border: None,
             unlink: false,
         };
         let colored = MenuSpec { colors, ..spec() };

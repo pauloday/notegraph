@@ -1212,36 +1212,35 @@ impl GraphView {
         bw: f32,
     ) {
         let theme = scene.theme;
-        let gtheme = scene.metrics.borders().groups;
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
-        // A freeform group's box is drawn whole, in the groups' border
-        // theme, unless that is square, when its segments below draw it.
-        if gtheme != BorderTheme::Square {
-            for (id, rect) in groups {
-                if moving_group == Some(id) {
-                    continue;
-                }
-                let Some(g) = scene.document.group(id) else {
-                    continue;
-                };
-                if BorderStyle::of(g.kind) != BorderStyle::Solid {
-                    continue;
-                }
-                let color = scene
-                    .group_color(g)
-                    .and_then(|c| theme.canvas_color(c))
-                    .map_or(theme.border.0, |c| c.0);
-                canvas.stroke_border(
-                    (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
-                    t,
-                    gtheme,
-                    color,
-                );
+        // A freeform group's box is drawn whole, in its own border
+        // theme — else the `group_border` setting's — unless that is
+        // square, when its segments below draw it.
+        for (id, rect) in groups {
+            if moving_group == Some(id) {
+                continue;
             }
+            let Some(g) = scene.document.group(id) else {
+                continue;
+            };
+            let gtheme = g.border.unwrap_or(scene.metrics.borders().groups);
+            if gtheme == BorderTheme::Square || BorderStyle::of(g.kind) != BorderStyle::Solid {
+                continue;
+            }
+            let color = scene
+                .group_color(g)
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            canvas.stroke_border(
+                (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                t,
+                gtheme,
+                color,
+            );
         }
-        // (vertical, line coordinate, from, to, color, style)
-        let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle)> = Vec::new();
+        // (vertical, line coordinate, from, to, color, style, theme)
+        let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle, BorderTheme)> = Vec::new();
         for (id, rect) in groups {
             if moving_group == Some(id) {
                 continue;
@@ -1254,11 +1253,12 @@ impl GraphView {
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
             let style = BorderStyle::of(g.kind);
+            let gtheme = g.border.unwrap_or(scene.metrics.borders().groups);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-            segs.push((false, y, x, x + w + t, color, style));
-            segs.push((false, y + h, x, x + w + t, color, style));
-            segs.push((true, x, y, y + h + t, color, style));
-            segs.push((true, x + w, y, y + h + t, color, style));
+            segs.push((false, y, x, x + w + t, color, style, gtheme));
+            segs.push((false, y + h, x, x + w + t, color, style, gtheme));
+            segs.push((true, x, y, y + h + t, color, style, gtheme));
+            segs.push((true, x + w, y, y + h + t, color, style, gtheme));
         }
         let mut seg = |vertical: bool, at: i32, from: i32, to: i32, color: u32| {
             if vertical {
@@ -1267,7 +1267,7 @@ impl GraphView {
                 canvas.fill_rect(from, at, to - from, t, color);
             }
         };
-        for &(vertical, at, from, to, color, style) in &segs {
+        for &(vertical, at, from, to, color, style, gtheme) in &segs {
             match style {
                 // Themed boxes were drawn above instead.
                 BorderStyle::Solid if gtheme != BorderTheme::Square => {}
@@ -1296,15 +1296,16 @@ impl GraphView {
         }
         // Overlapping solid borders of two groups on one line: dashed in
         // both colors over the overlap.
-        for (i, &(v1, at1, from1, to1, c1, s1)) in segs.iter().enumerate() {
-            for &(v2, at2, from2, to2, c2, s2) in &segs[i + 1..] {
+        for (i, &(v1, at1, from1, to1, c1, s1, t1)) in segs.iter().enumerate() {
+            for &(v2, at2, from2, to2, c2, s2, t2) in &segs[i + 1..] {
                 if v1 != v2
                     || at1 != at2
                     || c1 == c2
                     || s1 != BorderStyle::Solid
                     || s2 != BorderStyle::Solid
                     // Themed boxes overlap without the dashed in-between.
-                    || gtheme != BorderTheme::Square
+                    || t1 != BorderTheme::Square
+                    || t2 != BorderTheme::Square
                 {
                     continue;
                 }
@@ -2138,11 +2139,12 @@ impl GraphView {
             };
             inner.fill(canvas, theme.background.0);
             // The frame is a ring `bw` thick in the note's border theme:
-            // square (the plain ring filled before), rounded corners, or
+            // its own, else the `note_border` setting's — square (the
+            // plain ring filled before), rounded corners, or
             canvas.stroke_border(
                 (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
                 bw as i32,
-                scene.metrics.borders().notes,
+                page.border().unwrap_or(scene.metrics.borders().notes),
                 if dimmed { theme.dim.0 } else { frame },
             );
             let area = TextArea {
