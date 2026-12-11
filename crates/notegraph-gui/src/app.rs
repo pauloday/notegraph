@@ -2066,6 +2066,10 @@ impl App {
                 self.enter_mode(Mode::Normal);
                 self.after_input(now);
             }
+            MenuAction::ZoomIn | MenuAction::ZoomOut if matches!(self.mode, Mode::Graph(_)) => {
+                // On the map the zoom keys zoom it, staying on it.
+                self.zoom_key(matches!(&action, MenuAction::ZoomIn));
+            }
             action => {
                 // Run as from the menu, which keeps the map aside.
                 if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {

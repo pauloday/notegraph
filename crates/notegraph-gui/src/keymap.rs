@@ -148,6 +148,16 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the map, and back",
     },
     CommandKey {
+        key: "Ctrl+=",
+        action: MenuAction::ZoomIn,
+        does: "the map closer",
+    },
+    CommandKey {
+        key: "Ctrl+-",
+        action: MenuAction::ZoomOut,
+        does: "the map further away",
+    },
+    CommandKey {
         key: "Ctrl+O",
         action: MenuAction::Open,
         does: "open another file",
@@ -204,6 +214,8 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Index => Some("index"),
             MenuAction::LastEdited => Some("last_edited"),
             MenuAction::Map => Some("map"),
+            MenuAction::ZoomIn => Some("zoom_in"),
+            MenuAction::ZoomOut => Some("zoom_out"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             _ => None,
@@ -539,6 +551,11 @@ mod tests {
             command_key(&character(","), CTRL),
             Some(MenuAction::Settings)
         );
+        assert_eq!(command_key(&character("="), CTRL), Some(MenuAction::ZoomIn));
+        assert_eq!(
+            command_key(&character("-"), CTRL),
+            Some(MenuAction::ZoomOut)
+        );
         assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),
             Some(MenuAction::Help)
@@ -598,6 +615,8 @@ mod tests {
             (&character("P"), CTRL_SHIFT, "Ctrl+Shift+P"),
             (&Key::Named(NamedKey::F1), NONE, "F1"),
             (&character("s"), CTRL_ALT, "Ctrl+Alt+S"),
+            (&character("="), CTRL, "Ctrl+="),
+            (&character("-"), CTRL, "Ctrl+-"),
         ] {
             assert_eq!(
                 notegraph_core::settings::Chord::canonical(name).as_deref(),

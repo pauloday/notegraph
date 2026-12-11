@@ -55,7 +55,8 @@ file, created if missing), by default
   columns.
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
-  to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
+  to pan; the wheel zooms out (Ctrl+= / Ctrl+- from the keyboard, about
+  the window's centre), notes shrinking whole, and past 50% to an
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
@@ -141,7 +142,8 @@ file, created if missing), by default
   the command palette: every command there, one a row, to find by
   typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
   edited last (again: back), Ctrl+M
-  the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
+  the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
+  a file, Ctrl+, settings; menus show
   each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default).

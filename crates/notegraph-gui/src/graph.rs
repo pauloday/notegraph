@@ -2809,6 +2809,110 @@ mod tests {
         );
     }
 
+    /// A scene with one note, in a 1000x600 window, as the view tests
+    /// build one.
+    fn noted_scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: crate::view::Focus::Pane(crate::view::Pane::Primary),
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            vim: None,
+            wallpaper: Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn repeated_zoom_out_at_the_centre_clamps_at_min_zoom_and_crosses_every_stage() {
+        let doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = noted_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let centre = (scene.width / 2.0, scene.height / 2.0);
+        // Zooming out a step at a time, as the command keys do, from
+        // full size: each stage of the map comes, in order.
+        let mut stages = vec![view.stage()];
+        while view.zoom > min_zoom(&scene) {
+            view.zoom_at(&scene, 0.8, centre);
+            if view.stage() != *stages.last().unwrap() {
+                stages.push(view.stage());
+            }
+        }
+        assert_eq!(
+            stages,
+            [
+                Stage::Full,
+                Stage::Overview,
+                Stage::GroupOverview,
+                Stage::CanvasOverview
+            ]
+        );
+        assert_eq!(view.zoom, min_zoom(&scene), "clamped, not below");
+        view.zoom_at(&scene, 0.01, centre);
+        assert_eq!(view.zoom, min_zoom(&scene), "still clamped");
+    }
+
+    #[test]
+    fn zoom_in_at_the_centre_caps_at_full_size_and_keeps_the_centre_fixed() {
+        let doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = noted_scene(&doc, &ws, &m, &theme);
+        let centre = (scene.width / 2.0, scene.height / 2.0);
+        let mut view = GraphView::new(&scene);
+        // Within one stage the anchor is the centre itself: the canvas
+        // point under it stays put, up to the whole-pixel rounding of
+        // `keep_in_frame`.
+        let origin = view.origin;
+        let zoom = view.zoom;
+        view.zoom_at(&scene, 0.8, centre);
+        let ratio = view.zoom / zoom;
+        let expected = (
+            centre.0 - (centre.0 - origin.0) * ratio,
+            centre.1 - (centre.1 - origin.1) * ratio,
+        );
+        assert!(
+            (view.origin.0 - expected.0).abs() <= 0.5 && (view.origin.1 - expected.1).abs() <= 0.5,
+            "the centre stays put: {:?} vs {expected:?}",
+            view.origin
+        );
+        // Zooming in caps at full size.
+        view.zoom_at(&scene, 1000.0, centre);
+        assert_eq!(view.zoom, 1.0, "capped");
+        view.zoom_at(&scene, 1.25, centre);
+        assert_eq!(view.zoom, 1.0, "still capped");
+    }
+
     #[test]
     fn each_opening_of_the_map_shows_another_stretch_of_background() {
         let view = |seed| GraphView {

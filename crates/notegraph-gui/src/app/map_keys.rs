@@ -254,6 +254,31 @@ impl App {
         });
     }
 
+    /// A zoom command key: one wheel notch's worth of zoom in
+    /// (`closer`) or out, about the window's centre, by the same
+    /// [`GraphView::zoom_at`] call the wheel makes, so the overview
+    /// thresholds behave identically.
+    pub(super) fn zoom_key(&mut self, closer: bool) {
+        let Mode::Graph(view) = &self.mode else {
+            return;
+        };
+        let mut view = view.clone();
+        let scene = self.scene();
+        let at = (scene.width / 2.0, scene.height / 2.0);
+        let factor = if closer {
+            super::ZOOM_STEP
+        } else {
+            1.0 / super::ZOOM_STEP
+        };
+        view.zoom_at(&scene, factor, at);
+        if view.reflowed() {
+            // Labels are hidden in the overviews.
+            self.leave_label();
+        }
+        self.enter_mode(Mode::Graph(view));
+        self.request_redraw();
+    }
+
     /// Switches between the overview and full size.
     fn toggle_overview(&mut self) {
         let Some(view) = self.shown_view() else {
