@@ -665,7 +665,10 @@ mod tests {
             command_key(&character(","), CTRL),
             Some(Command::Menu(MenuAction::Settings))
         );
-        assert_eq!(command_key(&character("="), CTRL), Some(Command::Menu(MenuAction::ZoomIn)));
+        assert_eq!(
+            command_key(&character("="), CTRL),
+            Some(Command::Menu(MenuAction::ZoomIn))
+        );
         assert_eq!(
             command_key(&character("-"), CTRL),
             Some(Command::Menu(MenuAction::ZoomOut))
@@ -814,7 +817,10 @@ mod tests {
             resolve(&character("t"), ctrl_alt, &keys),
             Some(Command::Menu(MenuAction::SplitCellVertical))
         );
-        assert_eq!(key_for_keys(&MenuAction::SplitCellHorizontal, &keys), "Ctrl+Alt+W");
+        assert_eq!(
+            key_for_keys(&MenuAction::SplitCellHorizontal, &keys),
+            "Ctrl+Alt+W"
+        );
         assert_eq!(
             action_name(&Command::Menu(MenuAction::SplitCellVertical)),
             Some("split_cell_vertical")

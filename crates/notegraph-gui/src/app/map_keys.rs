@@ -620,7 +620,6 @@ impl App {
         self.with_view(|view, scene| view.reveal(scene, &page));
     }
 
-
     /// The map's view whether it is showing or kept aside under an
     /// overlay, if either.
     pub(super) fn map_view_any(&self) -> Option<GraphView> {
