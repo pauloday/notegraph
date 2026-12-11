@@ -1099,16 +1099,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     Links of the main note are `info`, the rest `dim`; those of the
     selected note (the one typed into) are dashed in `selection` between
     that color, and so are their label boxes' frames. They are drawn
-    under the notes; a label sits over the middle of its curve in a box
-    framed in the link's color, padded by 8 logical pixels, in the info
-    face and `text`. A label keeps 16 logical pixels clear of every note:
-    it wraps (at 8 to 40 columns) to the room between the notes it joins,
-    and should it still touch a note it moves up or down, in half-box
-    steps, to the nearest place clear of them all. A label that would
-    then be out of the window, or on an earlier label, slides along its
-    curve, out from the middle, to the first place wholly in the window
-    clear of notes and other labels, so a link in sight shows its label
-    when it can (`graph::place_labels`).
+    under the notes; a label sits beside its curve in a box framed in the
+    link's color, padded by 8 logical pixels, in the info face and
+    `text`. Each frame gathers the note rects and every label rect —
+    the links' and the groups' — in one pass, and places each link label
+    at the first free candidate along its curve: a small set of places
+    out from the middle, each tried on alternating sides of the curve,
+    clear of every note by 16 logical pixels and of every label placed
+    already (`graph::place_labels`). The label wraps (at 8 to 40
+    columns) to the room between the notes it joins. If no candidate is
+    free, the label sits at the least-overlapping one, drawn `dim`.
+    Placement is deterministic — a pure function of the layout and zoom,
+    recomputed each frame at trivial cost — so frames and tests are
+    stable.
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,

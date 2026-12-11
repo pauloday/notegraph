@@ -60,13 +60,13 @@ const NOTE_SCROLLBAR: f32 = 14.0;
 /// typed into on the map may come before the canvas pans.
 const AUTOPAN_MARGIN: f32 = 48.0;
 
-/// How many places along each half of its curve a label that would be
-/// out of sight is tried at.
-const LABEL_STEPS: usize = 40;
+/// The places along a link's curve its label is tried at, as `t` values
+/// out from the middle, each tried on alternating sides of the curve.
+const LABEL_TS: [f32; 7] = [0.5, 0.625, 0.375, 0.75, 0.25, 0.875, 0.125];
 
-/// How many half-label steps up and down a label is tried at to find a
-/// place clear of notes.
-const LABEL_TRIES: usize = 24;
+/// Extra room between a label tried on the side of its curve and the
+/// curve itself, beyond half the curve's width, in logical pixels.
+const LABEL_SIDE_GAP: f32 = 2.0;
 
 /// The narrowest a note is at full size, in canvas units, whatever its
 /// width setting and the window's.
@@ -1347,7 +1347,13 @@ impl GraphView {
             .iter()
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == editing)
             .collect();
-        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
+        // The labels keep clear of the groups' labels too, as drawn.
+        let taken: Vec<Rect> = self
+            .group_tags(scene, None)
+            .into_iter()
+            .map(|tag| tag.rect)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &nodes, &taken, m);
         for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
@@ -1922,13 +1928,35 @@ impl GraphView {
             .filter(|_| !group_overview)
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
             .collect();
-        let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
+        // The labels keep clear of the groups' labels too, as drawn (the
+        // dragged group's label where it is dragged to).
+        let taken: Vec<Rect> = if top {
+            Vec::new()
+        } else {
+            let typed = editing.group_label.map(|(g, b)| (g, b.text()));
+            let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
+            self.group_tags(scene, typed)
+                .into_iter()
+                .map(|mut tag| {
+                    if let Some((group, offset)) = editing.moving_group {
+                        if group == &tag.group {
+                            tag.rect.x += offset.0;
+                            tag.rect.y += offset.1;
+                        }
+                    }
+                    tag.rect
+                })
+                .collect()
+        };
+        let labels = place_labels(&curves(&labelled), &placed, &taken, &tm);
         for (edge, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
             let Stroke { color, dashes } = stroke(edge);
+            // A label no place was clear for is drawn dimmed.
+            let color = if label.dimmed { theme.dim.0 } else { color };
             r.fill(canvas, color);
             if let Some((on, dash)) = dashes {
                 let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
@@ -1943,11 +1971,16 @@ impl GraphView {
             inner.fill(canvas, theme.background.0);
             let grid = tm.info_grid();
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
+            let text_color = if label.dimmed {
+                theme.dim.0
+            } else {
+                theme.text.0
+            };
             for (i, row) in label.rows.iter().enumerate() {
                 let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
                 let top = y + i as f32 * grid.line_height();
                 let face = fonts.face(Face::Info);
-                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
+                draw_chars(canvas, face, &grid, &text, x, top, text_color);
             }
             if let Some((_, buffer)) = editing
                 .label
@@ -2352,63 +2385,150 @@ fn curves<'e>(edges: &[&'e Edge]) -> Vec<(&'e [(f32, f32); 4], &'e str)> {
         .collect()
 }
 
+/// Whether `r` meets neither a note of `nodes`, each kept `clear` pixels
+/// clear, nor a rect in `others`.
+fn clear_of(r: &Rect, nodes: &[Node], others: &[&Rect], clear: f32) -> bool {
+    let meets = |a: &Rect, b: &Rect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    nodes.iter().all(|n| {
+        !meets(
+            r,
+            &Rect {
+                x: n.rect.x - clear,
+                y: n.rect.y - clear,
+                w: n.rect.w + 2.0 * clear,
+                h: n.rect.h + 2.0 * clear,
+            },
+        )
+    }) && others.iter().all(|o| !meets(r, o))
+}
+
+/// How much of `r` overlaps the notes of `nodes` (each kept `clear`
+/// pixels clear) and the rects in `others`, in square pixels.
+fn overlap_with(r: &Rect, nodes: &[Node], others: &[&Rect], clear: f32) -> f32 {
+    let area = |a: &Rect, b: &Rect| {
+        let o = a.intersect(b);
+        o.w * o.h
+    };
+    let notes: f32 = nodes
+        .iter()
+        .map(|n| {
+            area(
+                r,
+                &Rect {
+                    x: n.rect.x - clear,
+                    y: n.rect.y - clear,
+                    w: n.rect.w + 2.0 * clear,
+                    h: n.rect.h + 2.0 * clear,
+                },
+            )
+        })
+        .sum();
+    notes + others.iter().map(|o| area(r, o)).sum::<f32>()
+}
+
 /// Where the labels of `items` (each a curve's control points and its
-/// label's text) go, in order, so they show if they can: each where
-/// [`curve_label`] puts it when that is wholly in `window` and clear of
-/// the labels placed before it; else at the first point along its curve,
-/// out from the middle either way, where it is wholly in the window,
-/// clear of `nodes` and of the labels before it; else where
-/// `curve_label` put it.
+/// label's text) go, in order: each at the first candidate along its
+/// curve — the [`LABEL_TS`] places out from the middle, each on
+/// alternating sides of the curve — that is clear of every note of
+/// `nodes` by [`LABEL_CLEARANCE`] and of every rect in `taken` and every
+/// label placed before it; if none is free, at the candidate overlapping
+/// them least, marked dimmed. Deterministic: the same `items`, `nodes`,
+/// `taken` and `m` always place the labels alike.
 fn place_labels(
     items: &[(&[(f32, f32); 4], &str)],
     nodes: &[Node],
+    taken: &[Rect],
     m: &Metrics,
-    window: &Rect,
 ) -> Vec<Label> {
     let clear = m.px(LABEL_CLEARANCE);
-    let meets = |a: &Rect, b: &Rect, by: f32| {
-        a.x < b.right() + by
-            && b.x < a.right() + by
-            && a.y < b.bottom() + by
-            && b.y < a.bottom() + by
-    };
-    let inside = |r: &Rect| {
-        r.x >= window.x
-            && r.y >= window.y
-            && r.right() <= window.right()
-            && r.bottom() <= window.bottom()
-    };
     let mut placed: Vec<Label> = Vec::with_capacity(items.len());
     for (points, text) in items {
-        let first = curve_label(points, text, nodes, m);
-        let free = |r: &Rect, placed: &[Label]| !placed.iter().any(|p| meets(r, &p.rect, 0.0));
-        if inside(&first.rect) && free(&first.rect, &placed) {
-            placed.push(first);
-            continue;
-        }
-        let (w, h) = (first.rect.w, first.rect.h);
-        let along = (1..=LABEL_STEPS).flat_map(|i| {
-            let d = 0.5 * i as f32 / LABEL_STEPS as f32;
-            [0.5 + d, 0.5 - d]
-        });
-        let moved = std::iter::once(0.5)
-            .chain(along)
-            .map(|t| {
-                let (x, y) = bezier_at(points, t);
-                Rect {
-                    x: (x - w / 2.0).round(),
-                    y: (y - h / 2.0).round(),
-                    w,
-                    h,
-                }
+        let (rows, w, h) = label_layout(points, text, m);
+        let candidates: Vec<Rect> = LABEL_TS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &t)| {
+                let first = if i % 2 == 0 { 1.0 } else { -1.0 };
+                [first, -first].map(|side| label_candidate(points, t, side, w, h, clear, m))
             })
-            .find(|r| {
-                inside(r) && free(r, &placed) && !nodes.iter().any(|n| meets(r, &n.rect, clear))
-            });
-        let rect = moved.unwrap_or(first.rect);
-        placed.push(Label { rect, ..first });
+            .collect();
+        let others: Vec<&Rect> = taken.iter().chain(placed.iter().map(|p| &p.rect)).collect();
+        let label = match candidates
+            .iter()
+            .find(|r| clear_of(r, nodes, &others, clear))
+        {
+            Some(rect) => Label {
+                rect: *rect,
+                rows,
+                dimmed: false,
+            },
+            None => {
+                let rect = candidates
+                    .iter()
+                    .min_by(|a, b| {
+                        overlap_with(a, nodes, &others, clear)
+                            .total_cmp(&overlap_with(b, nodes, &others, clear))
+                    })
+                    .expect("at least one candidate");
+                Label {
+                    rect: *rect,
+                    rows,
+                    dimmed: true,
+                }
+            }
+        };
+        placed.push(label);
     }
     placed
+}
+
+/// The label box `w` by `h` at `t` along the curve with control points
+/// `points`, on `side` (±1) of it: centred off the curve by half the box
+/// plus half the curve's width, and kept within the room between the
+/// curve's ends where it fits.
+fn label_candidate(
+    points: &[(f32, f32); 4],
+    t: f32,
+    side: f32,
+    w: f32,
+    h: f32,
+    clear: f32,
+    m: &Metrics,
+) -> Rect {
+    let (x, y) = bezier_at(points, t);
+    let (tx, ty) = bezier_tangent(points, t);
+    let off = h / 2.0 + frame_width(m) / 2.0 + m.px(LABEL_SIDE_GAP);
+    let mut rect = Rect {
+        x: (x - ty * side * off - w / 2.0).round(),
+        y: (y + tx * side * off - h / 2.0).round(),
+        w,
+        h,
+    };
+    let (a, b) = (points[0].0, points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    if w <= right - left {
+        rect.x = rect.x.clamp(left, right - w).round();
+    }
+    rect
+}
+
+/// The unit tangent of the curve with control points `points` at `t`.
+fn bezier_tangent(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
+    let [p0, p1, p2, p3] = *points;
+    let u = 1.0 - t;
+    let (a, b, c) = (3.0 * u * u, 6.0 * u * t, 3.0 * t * t);
+    let (dx, dy) = (
+        a * (p1.0 - p0.0) + b * (p2.0 - p1.0) + c * (p3.0 - p2.0),
+        a * (p1.1 - p0.1) + b * (p2.1 - p1.1) + c * (p3.1 - p2.1),
+    );
+    let len = dx.hypot(dy);
+    if len > 0.0 {
+        (dx / len, dy / len)
+    } else {
+        (1.0, 0.0)
+    }
 }
 
 /// For each of `scene`'s notes in a group, the color of the group's
@@ -2465,6 +2585,10 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
 pub struct Label {
     pub rect: Rect,
     pub rows: Vec<Range<usize>>,
+    /// Whether no place along its curve was clear of the notes and the
+    /// other labels, so it sits at the least-overlapping candidate,
+    /// drawn dimmed.
+    pub dimmed: bool,
 }
 
 impl Label {
@@ -2563,16 +2687,23 @@ fn draw_focus_marks(
     }
 }
 
-/// `edge`'s label where [`curve_label`] puts it.
+/// `edge`'s label where [`place_labels`] puts it alone.
 #[cfg(test)]
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
-    curve_label(&edge.points, &edge.label, nodes, m)
+    place_labels(&[(&edge.points, edge.label.as_str())], nodes, &[], m)
+        .into_iter()
+        .next()
+        .unwrap()
 }
 
-/// The label `label` of the curve with control points `points`: over
-/// its middle, wrapped to the room between its ends, moved up or down
-/// to the nearest place clear of `nodes`.
-fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metrics) -> Label {
+/// The label `label` of the curve with control points `points` laid out:
+/// the rows it wraps into to the room between the curve's ends, and the
+/// label box's width and height in pixels.
+fn label_layout(
+    points: &[(f32, f32); 4],
+    label: &str,
+    m: &Metrics,
+) -> (Vec<Range<usize>>, f32, f32) {
     let grid = m.info_grid();
     let pad = m.px(MAP_LABEL_PAD);
     let clear = m.px(LABEL_CLEARANCE);
@@ -2599,37 +2730,7 @@ fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metric
     let chars = (widest + 1).min(columns.max(1));
     let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
     let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
-    let (cx, cy) = bezier_at(points, 0.5);
-    let mut x = cx - w / 2.0;
-    if w <= right - left {
-        x = x.clamp(left, right - w);
-    }
-    let at = |y: f32| Rect {
-        x: x.round(),
-        y: y.round(),
-        w,
-        h,
-    };
-    let touches = |r: &Rect| {
-        let around = Rect {
-            x: r.x - clear,
-            y: r.y - clear,
-            w: r.w + 2.0 * clear,
-            h: r.h + 2.0 * clear,
-        };
-        nodes.iter().any(|n| {
-            let o = n.rect.intersect(&around);
-            o.w > 0.0 && o.h > 0.0
-        })
-    };
-    let top = cy - h / 2.0;
-    let step = (h / 2.0).max(1.0);
-    let rect = (0..=LABEL_TRIES)
-        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
-        .map(at)
-        .find(|r| !touches(r))
-        .unwrap_or_else(|| at(top));
-    Label { rect, rows }
+    (rows, w, h)
 }
 
 /// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes
@@ -3015,34 +3116,110 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
-        let m = crate::view::test_metrics();
-        let window = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 400.0,
-            h: 300.0,
-        };
-        let line = |y: f32| [(-800.0, y), (-400.0, y), (300.0, y), (380.0, y)];
-        let (a, b) = (line(100.0), line(100.0));
-        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window);
-        for label in &labels {
-            let r = label.rect;
-            assert!(r.x >= 0.0 && r.right() <= 400.0, "in the window: {r:?}");
+    /// A note as `place_labels` sees one, for label placement tests.
+    fn bare_node(id: &str, x: f32, y: f32, w: f32, h: f32) -> Node {
+        Node {
+            page: NodeId::from(id),
+            rect: Rect { x, y, w, h },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
         }
-        let (p, q) = (labels[0].rect, labels[1].rect);
+    }
+
+    #[test]
+    fn labels_keep_off_notes_and_each_other_and_place_the_same_every_time() {
+        let m = crate::view::test_metrics();
+        // A note across the middle of two links' curves.
+        let nodes = vec![bare_node("block", 180.0, 90.0, 40.0, 20.0)];
+        let line = |y: f32| [(0.0, y), (150.0, y), (250.0, y), (400.0, y)];
+        let items = [(&line(100.0), "because"), (&line(120.0), "then")];
+        let first = place_labels(&items, &nodes, &[], &m);
+        let second = place_labels(&items, &nodes, &[], &m);
+        assert_eq!(first, second, "deterministic across runs");
+        let clear = m.px(LABEL_CLEARANCE);
+        for label in &first {
+            assert!(!label.dimmed, "a free place was found: {:?}", label.rect);
+            for n in &nodes {
+                let around = Rect {
+                    x: n.rect.x - clear,
+                    y: n.rect.y - clear,
+                    w: n.rect.w + 2.0 * clear,
+                    h: n.rect.h + 2.0 * clear,
+                };
+                let o = label.rect.intersect(&around);
+                assert!(
+                    o.w <= 0.0 || o.h <= 0.0,
+                    "off the note: {:?} vs {:?}",
+                    label.rect,
+                    n.rect
+                );
+            }
+        }
+        let (p, q) = (first[0].rect, first[1].rect);
         let apart = p.right() <= q.x || q.right() <= p.x || p.bottom() <= q.y || q.bottom() <= p.y;
-        assert!(apart, "the second clear of the first: {p:?} {q:?}");
-        // One in sight already stays where it is.
-        let shown = [
-            (50.0, 100.0),
-            (150.0, 100.0),
-            (250.0, 100.0),
-            (350.0, 100.0),
+        assert!(apart, "the labels do not intersect: {p:?} {q:?}");
+    }
+
+    #[test]
+    fn labels_keep_clear_of_group_labels_among_the_taken_rects() {
+        let m = crate::view::test_metrics();
+        let curve = [(0.0, 100.0), (150.0, 100.0), (250.0, 100.0), (400.0, 100.0)];
+        // Group labels' boxes right where the first candidates go.
+        let (_, w, h) = label_layout(&curve, "because", &m);
+        let clear = m.px(LABEL_CLEARANCE);
+        let taken = vec![
+            label_candidate(&curve, 0.5, 1.0, w, h, clear, &m),
+            label_candidate(&curve, 0.5, -1.0, w, h, clear, &m),
         ];
-        let label = &place_labels(&[(&shown, "x")], &[], &m, &window)[0];
-        assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
+        let labels = place_labels(&[(&curve, "because")], &[], &taken, &m);
+        assert!(!labels[0].dimmed, "a later candidate was free");
+        for t in &taken {
+            let o = labels[0].rect.intersect(t);
+            assert!(
+                o.w <= 0.0 || o.h <= 0.0,
+                "clear of the group label: {:?} vs {t:?}",
+                labels[0].rect
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_with_no_free_place_sits_at_the_least_overlapping_candidate_dimmed() {
+        let m = crate::view::test_metrics();
+        // A note over the whole curve: no candidate is clear of it.
+        let nodes = vec![bare_node("wall", -100.0, 0.0, 600.0, 300.0)];
+        let curve = [(0.0, 100.0), (150.0, 100.0), (250.0, 100.0), (400.0, 100.0)];
+        let items = [(&curve, "because")];
+        let first = place_labels(&items, &nodes, &[], &m);
+        let second = place_labels(&items, &nodes, &[], &m);
+        assert_eq!(first, second, "deterministic across runs");
+        assert!(
+            first[0].dimmed,
+            "no candidate was free: {:?}",
+            first[0].rect
+        );
+        // The least-overlapping candidate, of all the candidates.
+        let (_, w, h) = label_layout(&curve, "because", &m);
+        let clear = m.px(LABEL_CLEARANCE);
+        let candidates: Vec<Rect> = LABEL_TS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &t)| {
+                let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                [side, -side].map(|s| label_candidate(&curve, t, s, w, h, clear, &m))
+            })
+            .collect();
+        let best = candidates
+            .iter()
+            .min_by(|a, b| {
+                overlap_with(a, &nodes, &[], clear).total_cmp(&overlap_with(b, &nodes, &[], clear))
+            })
+            .unwrap();
+        assert_eq!(first[0].rect, *best);
     }
 
     #[test]

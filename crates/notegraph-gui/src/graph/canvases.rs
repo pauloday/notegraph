@@ -993,7 +993,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        let labels = place_labels(&items, &nodes, &tm, &window);
+        let labels = place_labels(&items, &nodes, &[], &tm);
         let bw = frame_width(m);
         let grid = tm.info_grid();
         let pad = tm.px(MAP_LABEL_PAD);
@@ -1004,6 +1004,8 @@ impl GraphView {
                 continue;
             }
             let Stroke { color, dashes } = stroke(link);
+            // A label no place was clear for is drawn dimmed.
+            let color = if label.dimmed { theme.dim.0 } else { color };
             r.fill(canvas, color);
             if let Some((on, dash)) = dashes {
                 let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
@@ -1016,11 +1018,16 @@ impl GraphView {
                 h: r.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
+            let text_color = if label.dimmed {
+                theme.dim.0
+            } else {
+                theme.text.0
+            };
             for (i, row) in label.rows.iter().enumerate() {
                 let text: String = link.label.chars().skip(row.start).take(row.len()).collect();
                 let top = r.y + pad + i as f32 * grid.line_height();
                 let face = fonts.face(Face::Info);
-                draw_chars(canvas, face, &grid, &text, r.x + pad, top, theme.text.0);
+                draw_chars(canvas, face, &grid, &text, r.x + pad, top, text_color);
             }
         }
     }
@@ -1040,7 +1047,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        place_labels(&items, &nodes, &tm, &scene.window())
+        place_labels(&items, &nodes, &[], &tm)
             .into_iter()
             .zip(labelled)
             .map(|(label, link)| (link.id.clone(), label.rect))
@@ -1067,7 +1074,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        let labels = place_labels(&items, &nodes, &tm, &scene.window());
+        let labels = place_labels(&items, &nodes, &[], &tm);
         for (link, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, &tm);
