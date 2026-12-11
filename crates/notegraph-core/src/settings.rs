@@ -1284,8 +1284,6 @@ pub enum Wallpaper {
     Turing,
     /// Streams of rising bubbles.
     Fizz,
-    /// Double-lined quarter arcs joining into pipes.
-    Truchet,
     /// Chips of stone set in a pale floor.
     Terrazzo,
     /// Chevron parquet planks.
@@ -1336,10 +1334,14 @@ pub enum Wallpaper {
     Carbon,
     /// A workshop pegboard: a pale board pierced by a grid of holes.
     Pegboard,
+    /// A colorful ornate Turkish-carpet medallion tile.
+    Carpet,
+    /// A flame-y explosion: tongues of fire around a hot core.
+    Fireball,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 39] = [
+    pub const ALL: [Wallpaper; 40] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1353,7 +1355,6 @@ impl Wallpaper {
         Wallpaper::Ripples,
         Wallpaper::Turing,
         Wallpaper::Fizz,
-        Wallpaper::Truchet,
         Wallpaper::Terrazzo,
         Wallpaper::Parquet,
         Wallpaper::Dunes,
@@ -1379,9 +1380,11 @@ impl Wallpaper {
         Wallpaper::Bitfield,
         Wallpaper::Carbon,
         Wallpaper::Pegboard,
+        Wallpaper::Carpet,
+        Wallpaper::Fireball,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 39] = [
+    const TEXTURES: [&'static str; 40] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1395,7 +1398,6 @@ impl Wallpaper {
         "ripples",
         "turing",
         "fizz",
-        "truchet",
         "terrazzo",
         "parquet",
         "dunes",
@@ -1421,36 +1423,37 @@ impl Wallpaper {
         "bitfield",
         "carbon",
         "pegboard",
+        "carpet",
+        "fireball",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 39] = [
+    const CATEGORIES: [&'static str; 40] = [
         "Abstract",
         "Artificial",
-        "Abstract",
-        "Abstract",
         "Natural",
         "Abstract",
         "Natural",
-        "Artificial",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Abstract",
-        "Natural",
-        "Abstract",
-        "Artificial",
-        "Artificial",
-        "Natural",
-        "Natural",
-        "Natural",
-        "Artificial",
-        "Artificial",
         "Abstract",
         "Natural",
         "Artificial",
         "Artificial",
         "Artificial",
         "Abstract",
+        "Abstract",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Abstract",
+        "Natural",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Abstract",
         "Natural",
         "Natural",
         "Abstract",
@@ -1463,6 +1466,8 @@ impl Wallpaper {
         "Abstract",
         "Artificial",
         "Artificial",
+        "Artificial",
+        "Natural",
     ];
     /// The background picker's columns, in order: the textures'
     /// categories, then [`Wallpaper::COLOR_CATEGORY`].
@@ -1486,7 +1491,6 @@ impl Wallpaper {
         "ripples",
         "turing",
         "fizz",
-        "truchet",
         "terrazzo",
         "parquet",
         "dunes",
@@ -1512,6 +1516,8 @@ impl Wallpaper {
         "bitfield",
         "carbon",
         "pegboard",
+        "carpet",
+        "fireball",
         "background",
         "surface",
         "text",
@@ -2399,7 +2405,8 @@ mod tests {
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
-        assert_eq!(kind.next("pegboard").as_deref(), Some("background"));
+        assert_eq!(kind.next("pegboard").as_deref(), Some("carpet"));
+        assert_eq!(kind.next("fireball").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

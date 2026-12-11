@@ -24,7 +24,6 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Ripples => ripples,
         Wallpaper::Turing => turing,
         Wallpaper::Fizz => fizz,
-        Wallpaper::Truchet => truchet,
         Wallpaper::Terrazzo => terrazzo,
         Wallpaper::Parquet => parquet,
         Wallpaper::Dunes => dunes,
@@ -50,6 +49,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Bitfield => bitfield,
         Wallpaper::Carbon => carbon,
         Wallpaper::Pegboard => pegboard,
+        Wallpaper::Carpet => carpet,
+        Wallpaper::Fireball => fireball,
         _ => return None,
     })
 }
@@ -629,33 +630,6 @@ fn fizz(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Truchet (dark): the arcs again, quieter: each tile two pairs of thin
-/// concentric quarter circles about opposite corners, so they join into
-/// winding pipes.
-fn truchet(x: i64, y: i64, t: &Tones) -> u8 {
-    const TILE: i64 = 16;
-    let (tx, ty) = (x.div_euclid(TILE), y.div_euclid(TILE));
-    let (mut lx, ly) = (x.rem_euclid(TILE), y.rem_euclid(TILE));
-    if hash(tx ^ 0x7c, ty) & 1 == 0 {
-        lx = TILE - 1 - lx;
-    }
-    let size = TILE as f32;
-    let (px, py) = (lx as f32 + 0.5, ly as f32 + 0.5);
-    let d1 = (px * px + py * py).sqrt();
-    let d2 = ((size - px).powi(2) + (size - py).powi(2)).sqrt();
-    for d in [d1, d2] {
-        for r in [size / 2.0 - 2.5, size / 2.0 + 2.5] {
-            if (d - r).abs() < 0.5 {
-                return t.ink2;
-            }
-        }
-        if (d - size / 2.0).abs() < 2.0 {
-            return t.ink1;
-        }
-    }
-    t.ink
-}
-
 /// Ripples (dark): rings spreading from drops scattered over a pond,
 /// each fading with distance, their crests and troughs adding up where
 /// they cross into moire beats.
@@ -1096,6 +1070,60 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     t.base
 }
 
+/// Side of a carpet tile, in texels.
+const CARPET: i64 = 64;
+
+/// Carpet (light): a Turkish-carpet tile, mirrored each way: a dark frame
+/// with an important-colored inner line, a big lozenge medallion in the
+/// selection color with an important rim and dark core, quarter-medallions
+/// in the corners and a dot lattice in the info and important tints
+/// across the field.
+fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(CARPET), y.div_euclid(CARPET));
+    let h = hash(cx ^ 0xcafe, cy);
+    let wobble = (unit(h >> 8) - 0.5) * 3.0;
+    // Folded into the quadrant about the tile's centre.
+    let u = (x.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
+    let v = (y.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
+    let edge = u.max(v);
+    // The frame.
+    if edge > 29.0 {
+        return t.dark;
+    }
+    if edge > 26.5 {
+        return t.important;
+    }
+    // The central lozenge medallion.
+    let d = u + v;
+    if (d - (20.0 + wobble)).abs() < 0.9 {
+        return t.important;
+    }
+    if d < 20.0 + wobble {
+        if (d - 12.0).abs() < 0.8 {
+            return t.dark;
+        }
+        if d < 12.0 {
+            return t.selection;
+        }
+        return t.ink_sel;
+    }
+    // Quarter-medallions in the corners.
+    let c = ((u - 22.0).powi(2) + (v - 22.0).powi(2)).sqrt();
+    if u > 14.0 && v > 14.0 {
+        if (c - 5.0).abs() < 0.8 {
+            return t.info;
+        }
+        if c < 5.0 {
+            return t.ink_info;
+        }
+    }
+    // A dot lattice across the field.
+    if u < 24.0 && v < 24.0 && u % 8.0 < 1.4 && v % 8.0 < 1.4 {
+        return t.ink_imp;
+    }
+    t.base
+}
+
 // ------------------------------------------------- fractal lightning and more
 /// Mosaic (light): stone tiles in every one of the theme's base colors,
 /// set in dark grout.
@@ -1522,16 +1550,57 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+/// Side of a fireball's cell, in texels: each holds one explosion.
+const BLAST: i64 = 96;
+
+/// Fireball (dark): a flame-y explosion in each cell: a hot core of the
+/// light and important colors, tongues of flame licking outward in the
+/// important and info tints over a dark ground, with sparks beyond.
+fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(BLAST), y.div_euclid(BLAST));
+    let h = hash(cx ^ 0xfa11, cy);
+    let c = (
+        (cx as f32 + 0.5) * BLAST as f32 + (unit(h) - 0.5) * 20.0,
+        (cy as f32 + 0.5) * BLAST as f32 + (unit(h >> 8) - 0.5) * 20.0,
+    );
+    let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
+    let r = (dx * dx + dy * dy).sqrt();
+    let th = dy.atan2(dx);
+    // Tongues of flame: the blast radius wobbles with angle and noise,
+    // so the rim licks outward in points.
+    let wob = value_noise(th.cos() * 1.5 + 7.0, th.sin() * 1.5 + 3.0, 11)
+        + 0.35 * value_noise(th.cos() * 4.0, th.sin() * 4.0, 23);
+    let rim = 24.0 + 14.0 * wob;
+    if r < rim * 0.28 {
+        return t.light;
+    }
+    if r < rim * 0.5 {
+        return t.important;
+    }
+    if r < rim * 0.75 {
+        return t.ink_imp;
+    }
+    if r < rim {
+        return t.ink_info;
+    }
+    if unit(hash(x ^ 0x5eed, y ^ (cx + cy))) < 0.01 {
+        t.info
+    } else {
+        t.dark
+    }
+}
+
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
 /// arithmetic on the binary digits of the coordinates, which tiles the
 /// plane with blocks of hatching, nested triangles and staircases that
-/// change at every power of two.
+/// change at every power of two; zoomed in two texels and drawn in the
+/// darkest and lightest tones over the surface.
 fn bitfield(x: i64, y: i64, t: &Tones) -> u8 {
-    let (a, b) = ((x + (1 << 20)) as u64, (y + (1 << 20)) as u64);
-    let v = ((a ^ b).wrapping_mul(a & b) >> 9) & 3;
+    let (a, b) = (((x + (1 << 20)) >> 1) as u64, ((y + (1 << 20)) >> 1) as u64);
+    let v = ((a ^ b).wrapping_mul(a & b) >> 8) & 3;
     match v {
-        0 => t.mid,
-        3 if (a ^ b) % 9 == 0 => t.dark,
+        0 => t.dark,
+        3 if (a ^ b) % 9 == 0 => t.light,
         _ => t.base,
     }
 }
@@ -1576,7 +1645,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 33);
+        assert_eq!(count, 34);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
