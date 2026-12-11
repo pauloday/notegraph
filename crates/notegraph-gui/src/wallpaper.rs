@@ -147,6 +147,9 @@ pub struct Cache {
     columns: usize,
     rows: usize,
     tones: Vec<u8>,
+    /// A buffer kept for reuse, so panning does not free and reallocate
+    /// a screen-sized one every time.
+    spare: Vec<u8>,
 }
 
 impl Cache {
@@ -173,7 +176,12 @@ impl Cache {
         if same && (x, y, columns, rows) == (self.x, self.y, self.columns, self.rows) {
             return;
         }
-        let mut tones = Vec::with_capacity(columns * rows);
+        // Build into the spare buffer, so the held tones stay readable
+        // while the new ones are worked out, and the allocation is reused
+        // from pan to pan instead of freed and reallocated each time.
+        let mut tones = std::mem::take(&mut self.spare);
+        tones.clear();
+        tones.reserve(columns * rows);
         for ty in y..y + rows as i64 {
             for tx in x..x + columns as i64 {
                 tones.push(if same && self.holds(tx, ty) {
@@ -183,15 +191,13 @@ impl Cache {
                 });
             }
         }
-        *self = Self {
-            wallpaper: Some(wallpaper),
-            shift,
-            x,
-            y,
-            columns,
-            rows,
-            tones,
-        };
+        self.spare = std::mem::replace(&mut self.tones, tones);
+        self.wallpaper = Some(wallpaper);
+        self.shift = shift;
+        self.x = x;
+        self.y = y;
+        self.columns = columns;
+        self.rows = rows;
     }
 }
 
