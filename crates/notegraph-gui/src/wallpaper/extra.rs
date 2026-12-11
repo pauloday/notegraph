@@ -1072,14 +1072,17 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     t.base
 }
 
-/// Circumradius of the carpet's kagome hexagons, in texels.
-const KAGOME_R: f32 = 16.0;
+/// Circumradius of the carpet's kagome hexagons, in texels: big, so the
+/// lattice reads zoomed in.
+const KAGOME_R: f32 = 40.0;
 
 /// Carpet (light): a kagome lattice over the whole plane - the edges of
-/// a hexagonal tiling, so hexagons with triangles between them. The
-/// hexagons alternate two cool fills (the info tint and the canvas
-/// cyan), the lattice lines are deep, and the kagome vertices get a
-/// small hot dot: predominantly cool with a touch of warm.
+/// a hexagonal tiling, so hexagons with triangles between them. Each
+/// hexagon carries concentric hex rings alternating two cool tones (the
+/// info tint and the canvas cyan) round a light core, the lattice is a
+/// double deep line, the triangle pockets between hexagons are ink-info,
+/// and each kagome vertex gets a small hot dot: intricate, and
+/// predominantly cool with a touch of warm.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     // Nearest two hexagon centers of the flat-top hex tiling.
@@ -1106,20 +1109,27 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
             }
         }
     }
-    // The lattice lines: the hexagon edges.
-    if (best - AP).abs() < 0.8 {
+    // The lattice lines: a double hexagon edge in the deep tone.
+    if (best - AP).abs() < 1.2 || (best - (AP - 4.0)).abs() < 0.9 {
         return t.deep;
     }
     // The kagome vertices, where three hexagons meet: a small hot dot.
-    if second - best < 1.2 && best > AP - 2.5 && best < AP + 0.5 {
+    if second - best < 0.9 && best > AP - 2.0 && best < AP + 0.5 {
         return t.important;
     }
-    // The hexagon fills, alternating two cool tones per hexagon.
+    // The triangle pockets between the hexagons.
+    if second - best < 2.5 && best > AP - 6.0 {
+        return t.ink_info;
+    }
+    // The hexagon interior: a light core, then concentric hex rings
+    // alternating the two cool tones, the phase flipped per hexagon.
     let cyan = ALL_TONES[TONE_COUNT - 6 + 4];
-    if best < AP * 0.45 {
+    if best < AP * 0.16 {
         return t.light;
     }
-    if unit(h) < 0.5 {
+    let ring = (best / (AP * 0.21)) as i64;
+    let cool_first = unit(h) < 0.5;
+    if (ring % 2 == 0) == cool_first {
         t.info
     } else {
         cyan
