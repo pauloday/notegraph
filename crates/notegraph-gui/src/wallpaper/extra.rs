@@ -51,6 +51,22 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Lyapunov => lyapunov,
         Wallpaper::Chladni => chladni,
         Wallpaper::Bitfield => bitfield,
+        Wallpaper::Blueprint => blueprint,
+        Wallpaper::Denim => denim,
+        Wallpaper::Synthwave => synthwave,
+        Wallpaper::Sprinkles => sprinkles,
+        Wallpaper::Signal => signal,
+        Wallpaper::Neon => neon,
+        Wallpaper::Carbon => carbon,
+        Wallpaper::Pegboard => pegboard,
+        Wallpaper::Aurora => aurora,
+        Wallpaper::Fireflies => fireflies,
+        Wallpaper::Embers => embers,
+        Wallpaper::Sunset => sunset,
+        Wallpaper::Posy => posy,
+        Wallpaper::Poppies => poppies,
+        Wallpaper::Storm => storm,
+        Wallpaper::Fulgurite => fulgurite,
         _ => return None,
     })
 }
@@ -1307,6 +1323,624 @@ fn mosaic(x: i64, y: i64, t: &Tones) -> u8 {
     palette[(hash(cell.0 ^ 0x1606, cell.1) % palette.len() as u64) as usize]
 }
 
+// ------------------------- more textures: boards, signs and night skies
+
+/// Blueprint (artificial, dark, info-tinted): a drafting grid, dotted
+/// fine and drawn coarse, with circles, centre marks and framed parts
+/// drafted here and there.
+fn blueprint(x: i64, y: i64, t: &Tones) -> u8 {
+    const MAJOR: i64 = 48;
+    let (lx, ly) = (x.rem_euclid(MAJOR), y.rem_euclid(MAJOR));
+    let (gx, gy) = (x.div_euclid(MAJOR), y.div_euclid(MAJOR));
+    let h = hash(gx ^ 0xb1, gy);
+    let (fx, fy) = (lx as f32 - 24.0, ly as f32 - 24.0);
+    match h % 5 {
+        0 => {
+            let r = 8.0 + unit(h >> 8) * 12.0;
+            let d = (fx * fx + fy * fy).sqrt();
+            if (d - r).abs() < 0.55 {
+                return t.ink3;
+            }
+            let cross = (fx.abs() < 0.5 || fy.abs() < 0.5) && fx.abs().max(fy.abs()) < r + 4.0;
+            if cross && (lx + ly) % 6 < 4 {
+                return t.ink3;
+            }
+        }
+        1 => {
+            let (w, hh) = (6 + (h >> 8) as i64 % 14, 6 + (h >> 16) as i64 % 14);
+            let (ax, ay) = (fx.abs() as i64, fy.abs() as i64);
+            if (ax == w && ay <= hh) || (ay == hh && ax <= w) {
+                return t.ink3;
+            }
+            // A dimension line under it with ticks.
+            if ay == hh + 4 && ax <= w {
+                return t.ink_info2;
+            }
+            if ax == w && (hh + 2..=hh + 6).contains(&ay) && fy > 0.0 {
+                return t.ink_info2;
+            }
+        }
+        _ => {}
+    }
+    if lx == 0 || ly == 0 {
+        return t.ink_info2;
+    }
+    if (lx % 8 == 0 && ly % 2 == 0) || (ly % 8 == 0 && lx % 2 == 0) {
+        return t.ink_info2;
+    }
+    t.ink_info
+}
+
+/// Denim (artificial, dark, info-tinted): a three-to-one twill of
+/// indigo warp over pale weft, faded along worn stretches.
+fn denim(x: i64, y: i64, t: &Tones) -> u8 {
+    const THREAD: i64 = 2;
+    let (cx, cy) = (x.div_euclid(THREAD), y.div_euclid(THREAD));
+    let warp_up = (cx - cy).rem_euclid(4) != 0;
+    let (fx, fy) = (x as f32, y as f32);
+    let wear = fbm(fx / 120.0, fy / 60.0, 101, 3);
+    let slub = value_noise(fx * 0.9, fy / 40.0, 102);
+    if warp_up {
+        let fade = ((wear - 0.45) * 2.5).max(0.0) + 0.3 * (slub - 0.5);
+        pick(x, y, fade, &[t.ink_info, t.ink_info2])
+    } else if slub > 0.7 {
+        t.ink3
+    } else {
+        t.ink2
+    }
+}
+
+/// Height of the synthwave horizon above the world origin, and the
+/// sun's centre and radius, in texels.
+const HORIZON: f32 = 0.0;
+const SUN: (f32, f32, f32) = (0.0, -120.0, 58.0);
+
+/// Synthwave (artificial, dark): a retro-futurist scene fixed in the
+/// world: a striped sun over the horizon, a sparse star field above it,
+/// and below a perspective grid of neon lines rushing past the
+/// vanishing point.
+fn synthwave(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    if fy <= HORIZON {
+        // The sky: stars, and the sun with its stripes cut out of it.
+        if unit(hash(x ^ 0x5f5f, y)) < 0.0018 {
+            return t.ink2;
+        }
+        if unit(hash(x ^ 0x5f6f, y)) < 0.0004 {
+            return t.ink_sel;
+        }
+        let (dx, dy) = (fx - SUN.0, fy - SUN.1);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < SUN.2 {
+            // Stripes: wider gaps nearer the sun's foot.
+            let stripe = ((fy - (SUN.1 - SUN.2)) / 9.0).floor() as i64;
+            let gap = 1.0 + stripe as f32 * 0.55;
+            if (fy - (SUN.1 - SUN.2)).rem_euclid(9.0) > gap {
+                return if d < SUN.2 * 0.55 {
+                    t.ink_imp
+                } else {
+                    t.ink_sel
+                };
+            }
+        }
+        return t.ink;
+    }
+    // The grid floor below the horizon, through the vanishing point.
+    if (fy - HORIZON) < 1.5 {
+        return t.ink3;
+    }
+    let depth = fy - HORIZON + 24.0;
+    let ray = (fx / depth / 0.055).rem_euclid(1.0);
+    let lane = (24.0 / depth / 0.16).rem_euclid(1.0);
+    let thin = (0.12 * 24.0 / depth).min(0.1);
+    if ray < thin || lane < thin {
+        return t.ink2;
+    }
+    if ray < thin * 2.2 || lane < thin * 2.2 {
+        return t.ink1;
+    }
+    t.ink
+}
+
+/// Sprinkles (artificial, light, info): a sparse scatter of one- and
+/// two-texel dashes in the info color on the surface, over faint
+/// speckle.
+fn sprinkles(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 8;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0x5eed, cy);
+    if unit(h) < 0.16 {
+        let along_x = (h >> 8) & 1 == 0;
+        let ox = unit(h >> 16) * CELL as f32;
+        let oy = unit(h >> 24) * CELL as f32;
+        let dx = x as f32 + 0.5 - (cx * CELL) as f32 - ox;
+        let dy = y as f32 + 0.5 - (cy * CELL) as f32 - oy;
+        let (across, along) = if along_x { (dy, dx) } else { (dx, dy) };
+        if across.abs() < 0.8 && along.abs() < 1.6 {
+            return t.info;
+        }
+    }
+    if unit(hash(x ^ 0x5e5e, y)) < 0.04 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Signal (artificial, dark, info): sonar rings in the info tint
+/// spreading from scattered sources, fading with distance.
+fn signal(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 90.0;
+    const REACH: f32 = 55.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut v = 0.0f32;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x5161, j);
+            if unit(h) > 0.2 {
+                continue;
+            }
+            let c = (
+                (i as f32 + unit(h >> 16)) * CELL,
+                (j as f32 + unit(h >> 24)) * CELL,
+            );
+            let d = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+            if d >= REACH {
+                continue;
+            }
+            let fade = 1.0 - d / REACH;
+            v = v.max(fade * cos_turns(d / 7.0));
+        }
+    }
+    if v > 0.75 {
+        t.ink_info2
+    } else if v > 0.4 {
+        pick(x, y, (v - 0.4) / 0.35, &[t.ink, t.ink_info])
+    } else if v > 0.15 || unit(hash(x ^ 0x5162, y)) < 0.02 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Neon (artificial, dark, info and important): the odd shop sign, a
+/// short glowing segment in one tint or the other, with a halo, on the
+/// ink ground.
+fn neon(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 100;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    for j in cy - 1..=cy + 1 {
+        for i in cx - 1..=cx + 1 {
+            let h = hash(i ^ 0x1e01, j);
+            if unit(h) > 0.18 {
+                continue;
+            }
+            let c = (
+                (i as f32 + unit(h >> 8)) * CELL as f32,
+                (j as f32 + unit(h >> 16)) * CELL as f32,
+            );
+            let angle = unit(h >> 24) * PI;
+            let len = 20.0 + 26.0 * unit(h >> 32);
+            let (ca, sa) = (angle.cos(), angle.sin());
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let along = dx * ca + dy * sa;
+            let across = -dx * sa + dy * ca;
+            if along < -len || along > len || across.abs() > 4.0 {
+                continue;
+            }
+            let (core, halo) = if (h >> 40) & 1 == 0 {
+                (t.ink_info2, t.ink_info)
+            } else {
+                (t.ink_imp, t.ink_imp)
+            };
+            if across.abs() < 1.1 {
+                return core;
+            }
+            if across.abs() < 2.6 {
+                return halo;
+            }
+            if unit(hash(x ^ 0x1e02, y)) < 0.3 {
+                return t.ink1;
+            }
+        }
+    }
+    if unit(hash(x ^ 0x1e03, y)) < 0.04 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Side of a carbon-fiber tow, in texels.
+const TOW: i64 = 4;
+
+/// Carbon (artificial, dark): carbon fiber cloth, a two-by-two twill of
+/// tows, each bundle crossing over and under its neighbours, a sheen
+/// running along one diagonal of each.
+fn carbon(x: i64, y: i64, t: &Tones) -> u8 {
+    let (tx, ty) = (x.div_euclid(TOW), y.div_euclid(TOW));
+    let (lx, ly) = (x.rem_euclid(TOW), y.rem_euclid(TOW));
+    if lx == 0 || ly == 0 {
+        return t.dark;
+    }
+    let bundle = (tx.div_euclid(2) + ty.div_euclid(2)) & 1 == 0;
+    let diag = if bundle { lx + ly } else { lx + (TOW - 1 - ly) };
+    let sheen = diag as f32 / (2 * TOW - 2) as f32;
+    // Each bundle's own brightness, so the cloth never repeats visibly.
+    let mottle = unit(hash(tx.div_euclid(2) ^ 0xcab, ty.div_euclid(2))) * 0.35;
+    pick(x, y, 0.2 + sheen * 0.55 + mottle, &[t.dark, t.mid, t.light])
+}
+
+/// Spacing of the pegboard's holes, in texels.
+const PEG: i64 = 18;
+
+/// Pegboard (artificial, light): a pale workshop board pierced by a
+/// regular grid of holes, each a dark pit with a lit rim below it.
+fn pegboard(x: i64, y: i64, t: &Tones) -> u8 {
+    let (lx, ly) = (
+        x.rem_euclid(PEG) as f32 - (PEG - 1) as f32 / 2.0,
+        y.rem_euclid(PEG) as f32 - (PEG - 1) as f32 / 2.0,
+    );
+    let d = (lx * lx + ly * ly).sqrt();
+    if d < 2.6 {
+        return t.dark;
+    }
+    if (d - 2.6).abs() < 0.8 && ly > 0.0 {
+        return t.light;
+    }
+    if unit(hash(x ^ 0x9e9, y)) < 0.03 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Aurora (natural, dark, info): curtains of light in the sky, a few
+/// wide bands swaying with height, brightest along their cores, in
+/// steps of the info tint over the ink ground.
+fn aurora(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let mut glow = 0.0f32;
+    for b in 0..3i64 {
+        let xb = 50.0
+            + b as f32 * 130.0
+            + 34.0 * value_noise(b as f32 * 7.7, fy / 240.0, 161)
+            + 8.0 * value_noise(b as f32 * 3.1, fy / 60.0, 162);
+        let w = 24.0 + 12.0 * value_noise(b as f32 * 5.3, fy / 90.0, 163);
+        let d = (fx - xb) / w;
+        let strength = 0.4 + 0.6 * value_noise(fx / 34.0, fy / 210.0, 164);
+        glow = glow.max((-d * d).exp() * strength);
+    }
+    if glow > 0.66 {
+        t.ink_info2
+    } else if glow > 0.42 {
+        pick(x, y, (glow - 0.42) / 0.24, &[t.ink, t.ink_info])
+    } else if unit(hash(x ^ 0xa001, y)) < 0.008 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Spacing of the fireflies' cells, in texels.
+const FLY_CELL: f32 = 26.0;
+
+/// Fireflies (natural, dark): a night ground with soft glowing specks
+/// drifting in loose swarms, each a warm core in a wide faint halo, a
+/// few of them cooler in the selection tint.
+fn fireflies(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = (
+        (p.0 / FLY_CELL).floor() as i64,
+        (p.1 / FLY_CELL).floor() as i64,
+    );
+    let mut glow = 0.0f32;
+    let mut core = t.ink1;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xf17, j);
+            if unit(h) > 0.32 {
+                continue;
+            }
+            // Drift: each fly wanders within its cell's neighbourhood.
+            let c = (
+                (i as f32 + 0.5) * FLY_CELL
+                    + (value_noise(i as f32 * 3.1, j as f32 * 3.1, 151) - 0.5) * 30.0,
+                (j as f32 + 0.5) * FLY_CELL
+                    + (value_noise(i as f32 * 3.1 + 9.0, j as f32 * 3.1, 152) - 0.5) * 30.0,
+            );
+            let d2 = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+            let g = (-d2 / 42.0).exp();
+            if g > glow {
+                glow = g;
+                core = if unit(h >> 48) < 0.35 {
+                    if (h >> 56) & 1 == 0 {
+                        t.ink_sel
+                    } else {
+                        t.ink_imp
+                    }
+                } else {
+                    t.ink3
+                };
+            }
+        }
+    }
+    if glow > 0.42 {
+        core
+    } else if glow > 0.12 {
+        pick(x, y, (glow - 0.12) / 0.3, &[t.ink, t.ink2])
+    } else if unit(hash(x ^ 0xf18, y)) < 0.01 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Embers (natural, dark, important): sparks drifting sideways as they
+/// rise, each an important-colored core in a warm halo over the ink
+/// ground.
+fn embers(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 24.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut glow = 0.0f32;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xe205, j);
+            if unit(h) > 0.24 {
+                continue;
+            }
+            let rise = value_noise(i as f32 * 2.3, j as f32 * 2.3 + y as f32 / 40.0, 171);
+            let c = (
+                (i as f32 + 0.5) * CELL + (rise - 0.5) * 14.0,
+                (j as f32 + 0.5) * CELL + (unit(h >> 16) - 0.5) * 8.0,
+            );
+            let d2 = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+            glow = glow.max((-d2 / 16.0).exp());
+        }
+    }
+    if glow > 0.55 {
+        t.important
+    } else if glow > 0.28 {
+        t.ink_imp
+    } else if glow > 0.1 {
+        pick(x, y, (glow - 0.1) / 0.18, &[t.ink, t.ink1])
+    } else {
+        t.ink
+    }
+}
+
+/// Sunset (natural, dark, info and important): a slow warped gradient:
+/// the info sky above a band of important-colored glow, over the ink
+/// ground.
+fn sunset(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let v = fbm(fx / 200.0, fy / 280.0, 181, 3);
+    // A thin band of important glow, and the info sky above it; the
+    // field's middle is dense, so the bands sit in its tails.
+    if v > 0.664 {
+        t.ink_info2
+    } else if v > 0.656 {
+        t.ink_info
+    } else if v > 0.648 {
+        t.ink_imp
+    } else if v > 0.64 {
+        pick(x, y, (v - 0.64) / 0.008, &[t.ink, t.ink_imp])
+    } else {
+        t.ink
+    }
+}
+
+/// Side of a posy's cell, in texels.
+const POSY: i64 = 60;
+
+/// Posy (natural, light): scattered ornate blossoms in a sparse grid: a
+/// double ring of eight petals round a dark heart, with a leaf pair
+/// below.
+fn posy(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(POSY), y.div_euclid(POSY));
+    let h = hash(cx ^ 0x9051, cy);
+    if unit(h) > 0.5 {
+        return if unit(hash(x ^ 0x9002, y)) < 0.02 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * POSY as f32 + (unit(h >> 8) - 0.5) * 24.0,
+        (cy as f32 + 0.5) * POSY as f32 + (unit(h >> 16) - 0.5) * 24.0,
+    );
+    let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
+    let rr = (dx * dx + dy * dy).sqrt();
+    let th = dy.atan2(dx);
+    // The outer eight petals.
+    let p8 = (th * 8.0 / TAU).rem_euclid(1.0);
+    let outer = rr - (10.0 + 4.0 * (1.0 - (p8 * 2.0 - 1.0).abs()));
+    if outer.abs() < 0.8 {
+        return t.dark;
+    }
+    if (-4.0..0.0).contains(&outer) {
+        return t.mid;
+    }
+    // The inner eight, offset half a petal.
+    let p8b = ((th * 8.0 / TAU) + 0.5).rem_euclid(1.0);
+    let inner = rr - (5.5 + 2.2 * (1.0 - (p8b * 2.0 - 1.0).abs()));
+    if inner.abs() < 0.7 {
+        return t.dark;
+    }
+    if (-2.4..0.0).contains(&inner) {
+        return t.light;
+    }
+    if rr < 2.0 {
+        return t.dark;
+    }
+    // A leaf pair below the blossom.
+    for k in 0..2i64 {
+        let lx = c.0 + if k == 0 { -4.0 } else { 4.0 };
+        let ly = c.1 + 9.0;
+        let (dx, dy) = (x as f32 + 0.5 - lx, y as f32 + 0.5 - ly);
+        let rot: f32 = if k == 0 { 0.6 } else { -0.6 };
+        let (ca, sa) = (rot.cos(), rot.sin());
+        let (ru, rv) = (dx * ca - dy * sa, dx * sa + dy * ca);
+        let shape = (ru / 3.5).powi(2) + (rv / 1.5).powi(2);
+        if shape < 1.0 {
+            return if shape > 0.5 { t.mid } else { t.dark };
+        }
+    }
+    if unit(hash(x ^ 0x9003, y)) < 0.02 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// Poppies (natural, light, important): a sparse poppy head, an
+/// important-colored disc round a dark centre on a short stem, in a
+/// pale field.
+fn poppies(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: i64 = 46;
+    let (cx, cy) = (x.div_euclid(CELL), y.div_euclid(CELL));
+    let h = hash(cx ^ 0x9099, cy);
+    if unit(h) > 0.16 {
+        return if unit(hash(x ^ 0x9001, y)) < 0.03 {
+            t.mid
+        } else {
+            t.base
+        };
+    }
+    let c = (
+        (cx as f32 + 0.5) * CELL as f32 + (unit(h >> 8) - 0.5) * 20.0,
+        (cy as f32 + 0.5) * CELL as f32 + (unit(h >> 16) - 0.5) * 14.0,
+    );
+    let r = 4.0 + 2.5 * unit(h >> 24);
+    let d = ((x as f32 + 0.5 - c.0).powi(2) + (y as f32 + 0.5 - c.1).powi(2)).sqrt();
+    if d < r {
+        return if d < 1.1 { t.dark } else { t.important };
+    }
+    if (d - r).abs() < 0.7 {
+        return t.dark;
+    }
+    // The stem.
+    if (x as f32 - c.0).abs() < 0.7 && y > c.1 as i64 && (y as f32 - c.1) < 9.0 {
+        return t.mid;
+    }
+    if unit(hash(x ^ 0x9002, y)) < 0.03 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
+/// One segment of a fractal bolt: (`x0`, `y0`) to (`x1`, `y1`).
+type Seg = (f32, f32, f32, f32);
+
+/// A fractal lightning bolt from (`x0`, `y0`) to (`x1`, `y1`) by
+/// midpoint displacement, `depth` levels deep; `salt` picks its
+/// randomness.
+fn bolt(x0: f32, y0: f32, x1: f32, y1: f32, depth: u32, salt: i64) -> Vec<Seg> {
+    let mut segs = vec![(x0, y0, x1, y1)];
+    let mut n = 0i64;
+    let full = (x1 - x0).hypot(y1 - y0);
+    for level in 0..depth {
+        let scale = 0.5f32.powi(level as i32) * full * 0.16;
+        let mut next = Vec::with_capacity(segs.len() * 2);
+        for (ax, ay, bx, by) in segs {
+            let (mx, my) = ((ax + bx) / 2.0, (ay + by) / 2.0);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            n += 1;
+            let off = (unit(hash(salt + n, level as i64)) - 0.5) * 2.0 * scale;
+            let (px, py) = (mx - dy / len * off, my + dx / len * off);
+            next.push((ax, ay, px, py));
+            next.push((px, py, bx, by));
+        }
+        segs = next;
+    }
+    segs
+}
+
+/// The distance from (`px`, `py`) to segment `s`.
+fn seg_dist(px: f32, py: f32, s: Seg) -> f32 {
+    let (ax, ay, bx, by) = s;
+    let (dx, dy) = (bx - ax, by - ay);
+    let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+    ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt()
+}
+
+/// Side of a storm cell, in texels: each holds at most one bolt.
+const BOLT_CELL: f32 = 170.0;
+
+/// Storm (natural, dark, info): fractal lightning bolts running down
+/// through the night sky, a bright info-tinted core in a soft glow.
+fn storm(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = (
+        (p.0 / BOLT_CELL).floor() as i64,
+        (p.1 / BOLT_CELL).floor() as i64,
+    );
+    let mut dmin = f32::MAX;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x57a, j);
+            if unit(h) > 0.3 {
+                continue;
+            }
+            let x0 = (i as f32 + unit(h >> 8)) * BOLT_CELL;
+            let y0 = (j as f32 + unit(h >> 16) * 0.5) * BOLT_CELL;
+            let x1 = x0 + (unit(h >> 24) - 0.5) * 60.0;
+            let y1 = y0 + BOLT_CELL * (0.7 + 0.4 * unit(h >> 32));
+            for s in bolt(x0, y0, x1, y1, 5, i.wrapping_mul(131) ^ j) {
+                dmin = dmin.min(seg_dist(p.0, p.1, s));
+            }
+        }
+    }
+    if dmin < 0.8 {
+        t.ink_info2
+    } else if dmin < 1.8 {
+        t.ink_info
+    } else if dmin < 3.5 {
+        pick(x, y, (3.5 - dmin) / 1.7, &[t.ink, t.ink1])
+    } else if unit(hash(x ^ 0x57b1, y)) < 0.015 {
+        t.ink1
+    } else {
+        t.ink
+    }
+}
+
+/// Fulgurite (natural, light): the same fractal bolts as dark branching
+/// cracks in a pale surface, like lightning frozen in sand.
+fn fulgurite(x: i64, y: i64, t: &Tones) -> u8 {
+    const CELL: f32 = 120.0;
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64);
+    let mut dmin = f32::MAX;
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0xf06, j);
+            if unit(h) > 0.55 {
+                continue;
+            }
+            let x0 = (i as f32 + unit(h >> 8)) * CELL;
+            let y0 = (j as f32 + unit(h >> 16)) * CELL;
+            let x1 = x0 + (unit(h >> 24) - 0.5) * CELL * 0.9;
+            let y1 = y0 + (unit(h >> 32) - 0.5) * CELL * 0.9;
+            for s in bolt(x0, y0, x1, y1, 5, i.wrapping_mul(97) ^ j ^ 0xf06) {
+                dmin = dmin.min(seg_dist(p.0, p.1, s));
+            }
+        }
+    }
+    if dmin < 0.8 {
+        t.dark
+    } else if dmin < 1.9 || unit(hash(x ^ 0xf061, y)) < 0.04 {
+        t.mid
+    } else {
+        t.base
+    }
+}
+
 // ------------------------------------- ported from spike/wallpapers (round 5)
 
 /// Side of a stump's Voronoi parcel, in texels.
@@ -1715,7 +2349,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 34);
+        assert_eq!(count, 50);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

@@ -67,8 +67,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
-  format and node layout), `grid` (the hand-arranged grid of cells and
-  groups; the one pure layout engine — `layout_document`/`arrange`,
+  format and node layout), `grid` (the grid of cells and groups,
+  hand-arranged or automatic — unarranged notes get their cell from
+  connected components of the link graph packed near-square, linked
+  notes close; the one pure layout engine — `layout_document`/`arrange`,
   `cells`, `table_layout`/`group_rects`, `cell_at`, `notes_in_group`,
   `bounds` — that the map, a board view, the
   `layout` CLI subcommand and note-under-cursor all call, so they cannot
@@ -169,7 +171,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     scrolled note's `scroll`), the settings view's `settings_cursor`,
     the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
     pinned note's top left corner as a fraction of the window), and the
-    editor's `focus` (`text_only` or `text_with_background`; absent when
+    editor's `focus` (`framed` or `wallpaper`; absent when
     off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
@@ -269,17 +271,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   is on its right edge. It is a `surface` thumb on a `background` track,
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
-- **Focus mode** (F11, cycling off, text only, text with the note's
-  background): the gutter, the right panel, the top bar and the
+- **Focus mode** (Ctrl+R, cycling off, framed, wallpaper): the gutter,
+  the right panel, the top bar and the
   scrollbars are hidden, and the main note's text column is centred in
   the window at a comfortable measure (70 columns, narrower in a small
-  window) and scrolls with the wheel as usual. The text-only variant
-  draws the text directly on the backdrop; the background variant frames
-  the column in the note's own color (or `surface`) with a `border`
-  outline. Hit testing follows the same branch, so only the column's text
-  is clickable. The mode stays until F11 is pressed again — editing and
+  window) and scrolls with the wheel as usual. The framed variant fills
+  the column's frame with the note's own color (or `surface`) and strokes
+  it in that color; the wallpaper variant fills the frame with the
+  canvas wallpaper. Outside the frame the `focus_bg` setting says what
+  is drawn: the `surface` color (the default) or the wallpaper. Hit
+  testing follows the same branch, so only the column's text
+  is clickable. The mode stays until Ctrl+R is pressed again — editing and
   navigation do not leave it — and it is kept in `notegraph.state` as
-  `focus`.
+  `focus` (`framed` or `wallpaper`).
 - **Borders.** The gutter, the top bar, the section headers (which run
   across the right scrollbar's column from the gutter) and the scrollbar
   thumbs are drawn as one surface shape.
@@ -288,7 +292,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   without a seam or a doubled line: stacked headers, a header and the
   gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
-  in whole pixels of the theme's colors. A thumb within a corner's reach
+  in whole pixels of the theme's colors — or square, when `chrome_border`
+  is `square`. Scrollbar thumbs follow `chrome_border` too: square, with
+  corners cut back to the track, or with capped ends when `ornate`. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
@@ -335,7 +341,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
-  that paragraph (see *Add link* below). A mark fills the gutter from
+  that paragraph (see *Add link* below). While a link from a paragraph is
+  being picked, its mark stays too. A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
   the same rows. The mark is edged in solid `selection`: its top and
@@ -415,8 +422,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+`) keeps the paragraph marked, then asks
-  for a page in a picker (most recently edited first). Like every
+- **Add link** (the gutter `+`, or the Ctrl+L command key for the
+  paragraph under the cursor, anchored at its `ParagraphKey`) keeps the
+  paragraph marked, then asks
+  for a page in a picker (most recently edited first). The title and
+  empty paragraphs refuse, with a status line; Esc closes the picker and
+  pressing the chord again cancels it. Like every
   picker, the field has no colon prompt; while empty it shows a dim
   italic reminder, here "Enter: new note, titled as typed · Tab
   completes" (elsewhere e.g. "type a title to open a note", "choose a
@@ -512,13 +523,24 @@ prompt, verbatim). This document summarizes the design derived from it.
   the map in and out about the window's centre (one wheel notch each,
   through the same `zoom_at` path, so the overview thresholds behave
   identically; elsewhere they do nothing), Ctrl+O open a file,
+  Ctrl+, settings, Ctrl+D the current paragraph as its own note, linked
+  back to the source note, Ctrl+Shift+D the same but unlinked (the
+  paragraph moves into the new note's title, and a linked extraction
+  keeps a link on the old key, which follows the removal to the
+  neighbouring line),
+  Ctrl+Alt+G select every note in the group under the pointer
   Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
   asks whether to link it back to the source note; the paragraph moves
   into the new note's title, and a linked extraction keeps a link on the
   old key, which follows the removal to the neighbouring line),
-  Ctrl+Alt+G select every note in the group under the pointer
+  Ctrl+L a link from the current paragraph to a note (see *Add link*;
+  Esc or the chord again cancels, the source paragraph stays marked
+  while picking), Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
   background, and back).
+  Ctrl+Alt+G select every note in the group under the pointer
+  (on the map), Ctrl+R focus mode (framed in the note's color, then in
+  the wallpaper, and back).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
@@ -670,9 +692,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     `background`, `surface` and `text`, as the map's "Background…" does;
     its hint says another color can be typed by name or code, and Enter
     uses it.
+  - `focus_bg` (`surface` or `wallpaper`, default `surface`; a click on
+    the value switches it): what focus mode draws outside the note's
+    frame, the surface color or the map's wallpaper (`settings_bg`).
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
+  - `note_border`, `group_border` and `chrome_border` (one of `rounded`
+    (the default), `square` or `ornate`, side by side; click a value to
+    pick the next): the border style of the map's notes, of groups, and
+    of the chrome (panels, menus, dialogs, scrollbars). `rounded` cuts
+    corners back to arcs, `square` keeps them sharp, `ornate` doubles the
+    line and adds finials on the corners; scrollbar thumbs match (square,
+    rounded, or capped ends). See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,
     default 30 and 80): the map's notes at full size, their width and
     the most they are tall before they scroll. See *Map*.
@@ -861,17 +893,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   the memory of its pixels; one of more colors keeps its pixels. The
   wallpaper, theme, display scale and seed are the cache's key: changing
   any of them draws the tiles afresh. Notes keep the arrangement
-  the file is saved with (the tree layout of `jsoncanvas::layout`,
-  through `layout_with`, each note's slot as tall as the note at full
+  the file is saved with (their grid cells, `grid::cells` placed by
+  `table_layout`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
   notes are and never rearranges them; in the overview, as tall as an
-  overview note; once notes are arranged by
-  hand, by their grid cells instead, see *Moving notes*), one
+  overview note; see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note as wide as
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick. The
+  `border`; frames and links are twice `border_width` thick, the frame
+  drawn in the `note_border` style (rounded, square or ornate). The
   selected note's frame stays its color, but beside the paragraph
   holding its cursor its left and right edges (the thumb's side, where
   the scrollbar's thumb juts there) are dashed in `selection`. Beside
@@ -1081,15 +1113,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     is drawn first, under the groups and notes, so the
     dragged note or group sits on top of it. A dragged group
     takes its label with it. Every note has a cell
-    (`notegraph_core::grid`): until a note is first moved, its tree
-    layout cell, a note a row; the first move gives every note its
-    current cell, so nothing is rearranged automatically again, and a
-    note made later takes its tree cell, or the first free one below it
-    in its column. Once notes are arranged so, every zoom places them by
-    their cells, columns apart as before and each row as tall as its
+    (`notegraph_core::grid`): until a note is first moved, its automatic
+    cell — each connected component of the link graph packed as a
+    near-square block, breadth-first so linked notes sit close, the
+    blocks shelved into a near-square grid overall; the first move gives
+    every note its current cell, so nothing is rearranged automatically
+    again, and a note made later takes its automatic cell, or the first
+    free one below it in its column. Every zoom places notes by their
+    cells, columns apart as before and each row as tall as its
     tallest note's slot (an empty row as the shortest), and the file
-    saves them so (`notegraph.grid`, see the file format), the change
-    saved like an edit.
+    saves them so once arranged (`notegraph.grid`, see the file format),
+    the change saved like an edit.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
@@ -1099,6 +1133,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     Links of the main note are `info`, the rest `dim`; those of the
     selected note (the one typed into) are dashed in `selection` between
     that color, and so are their label boxes' frames. They are drawn
+    under the notes; a label sits beside its curve in a box framed in the
+    link's color, padded by 8 logical pixels, in the info face and
+    `text`. Each frame gathers the note rects and every label rect —
+    the links' and the groups' — in one pass, and places each link label
+    at the first free candidate along its curve: a small set of places
+    out from the middle, each tried on alternating sides of the curve,
+    clear of every note by 16 logical pixels and of every label placed
+    already (`graph::place_labels`). The label wraps (at 8 to 40
+    columns) to the room between the notes it joins. If no candidate is
+    free, the label sits at the least-overlapping one, drawn `dim`.
+    Placement is deterministic — a pure function of the layout and zoom,
+    recomputed each frame at trivial cost — so frames and tests are
+    stable.
     under the notes; a label sits over the middle of its curve in a box
     framed in the link's color, padded by 8 logical pixels, in the info
     face and `text`. A label keeps 16 logical pixels clear of every note:
@@ -1109,6 +1156,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     curve, out from the middle, to the first place wholly in the window
     clear of notes and other labels, so a link in sight shows its label
     when it can (`graph::place_labels`).
+    At full size all the links between the same two notes share one
+    curve, drawn between the pair's closest paragraph anchors in the
+    first of those links' color (`graph::pair_curves`); a pair of more
+    than one link carries a small `×N` badge over the middle of the
+    curve, and the labels keep clear of it. Every link's label is still
+    drawn and placed on its own curve as above. A click on a shared
+    curve steps to the next of its links' labels, cycling round
+    (`graph::cycle_link`), so each link stays reachable without its
+    label; a click on a label edits that link directly. In the overviews
+    every link keeps its own curve, as before.
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,
@@ -1122,7 +1179,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     menu*). A right-click while any menu is open only closes it. On
     the background: Index, then a section whose row "+Note", "+Log",
     "+File" (and "+Group" in the overview) split evenly: +Note makes a
-    note, centred, selected and ready to type into; Index is a picker
+    note in the grid cell under the pointer, selected and ready to type
+    into; Index is a picker
     whose choice is centred in the view; +Group draws a group (below).
     On a note or label, the
     color rows of the editor's menu for it; for a group (its background,
@@ -1279,7 +1337,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (`3w`; in the main panel `G` also scrolls so the last line sits
     halfway down); `i a I A o O` insert; `x X D C s`; `r` and a character to
     replace the one under the cursor (`3rx` three); `p P` put (after `yy` or
-    `dd`, as a paragraph of its own below or above); `u` and Ctrl+R; `d`,
+    `dd`, as a paragraph of its own below or above); `u` (redo is Ctrl+Y
+    or Ctrl+Shift+Z, as without vim; Ctrl+R is focus mode); `d`,
     `c`, `y` with a motion, or doubled for whole paragraphs; Esc is the
     app's Escape (collapse a section, drop an empty note). Other keys and
     Ctrl chords (Ctrl+C, Ctrl+S, the arrows) work as without vim.
@@ -1290,10 +1349,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     small regex with no library: `.` any character, `*` repeats the one
     before, `^` and `$` anchor to the paragraph, `\` escapes; it ignores
     case unless it has a capital.
-  - Ctrl+H, Ctrl+L, Ctrl+J and Ctrl+K work with vim on or off: to the main
-    panel; to the right panel (expanding its first section); to the next
+  - Ctrl+H, Ctrl+J and Ctrl+K work with vim on or off: to the main
+    panel; to the next
     and previous section while one is expanded, else to the main note's
-    next and previous linked paragraph.
+    next and previous linked paragraph. (Ctrl+L is the link command key:
+    it links the current paragraph, vim or not.)
 - **Help** (F1, or above Settings in the editor's and map background's
   menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,

@@ -48,7 +48,7 @@ use crate::blink::Blink;
 use crate::canvas::{Canvas, Recording};
 use crate::dialog;
 use crate::gpu::GpuSurface;
-use crate::graph::{Dragged, Editing, GraphView, MapBackdrop, MapHit, Stage};
+use crate::graph::{cycle_link, Dragged, Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
 use crate::keymap::{command_for, shortcut_for, Command, Mods, Shortcut};
 use crate::link::LinkFont;
@@ -143,9 +143,6 @@ enum Purpose {
     GroupWallpaper(NodeId),
     /// Show the chosen session of this log note.
     LogSession(NodeId),
-    /// Extract this paragraph (page, line) into its own note, linked or
-    /// unlinked as chosen.
-    ExtractParagraph((NodeId, usize)),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -552,7 +549,9 @@ impl App {
         let info_size = self.settings.info_size.unwrap_or(size);
         let scale = scale as f32;
         self.fonts.set_size(size * scale, info_size * scale);
-        self.metrics = Metrics::new(&mut self.fonts, scale).with_border(self.settings.border_width);
+        self.metrics = Metrics::new(&mut self.fonts, scale)
+            .with_border(self.settings.border_width)
+            .with_borders(self.settings.borders);
     }
 
     /// Switches to new settings. A font that is not installed (yet: it
@@ -1897,8 +1896,25 @@ impl App {
         }
     }
 
-    /// A left click in the canvas view: into a note's text or a label to
-    /// type there, while the zoom shows all the text; else it pans.
+    /// Starts typing into `link`'s label on the map, at `col`, keeping
+    /// the text being edited when it is that label already.
+    fn edit_map_label(&mut self, link: LinkRef, col: usize) {
+        self.map_note = None;
+        self.map_canvas = None;
+        if self.label.as_ref().map(|(l, _)| l) != Some(&link) {
+            self.leave_label();
+            let text = self.label_text(&link);
+            self.label = Some((link.clone(), TextBuffer::from_text(&text)));
+        }
+        if let Some((_, buffer)) = &mut self.label {
+            buffer.move_to(Cursor { line: 0, col }, false);
+        }
+        self.focus = Focus::Label(link);
+    }
+
+    /// A left click in the canvas view: into a note's text, a label or a
+    /// shared link curve to type there, while the zoom shows all the
+    /// text; else it pans.
     fn map_click(&mut self, view: &GraphView, x: f32, y: f32, now: Instant) {
         // The questions about linked files changed on disk are over all.
         if self.stale_prompt_click(x, y) {
@@ -2011,18 +2027,12 @@ impl App {
                 self.map_typing = true;
                 self.drag = Some(Target::MapNote);
             }
-            MapHit::Label(link, col) => {
-                self.map_note = None;
-                self.map_canvas = None;
-                if editing.as_ref() != Some(&link) {
-                    self.leave_label();
-                    let text = self.label_text(&link);
-                    self.label = Some((link.clone(), TextBuffer::from_text(&text)));
-                }
-                if let Some((_, buffer)) = &mut self.label {
-                    buffer.move_to(Cursor { line: 0, col }, false);
-                }
-                self.focus = Focus::Label(link);
+            MapHit::Label(link, col) => self.edit_map_label(link, col),
+            MapHit::Curve(links) => {
+                // A curve shared by several links: each click steps to
+                // the next one's label, round again.
+                let link = LinkRef::Doc(cycle_link(&links, editing.as_ref()));
+                self.edit_map_label(link, 0);
             }
             MapHit::Nothing => {
                 // Zoomed out, a click on a note selects it, and dragging
@@ -2140,7 +2150,7 @@ impl App {
             }
             Mode::Graph(view) => {
                 match view.hit(&self.scene(), x, y, None, self.map_note.as_ref()) {
-                    MapHit::Note(..) | MapHit::Label(..) => CursorIcon::Text,
+                    MapHit::Note(..) | MapHit::Label(..) | MapHit::Curve(..) => CursorIcon::Text,
                     MapHit::Nothing => CursorIcon::Grab,
                 }
             }
@@ -2592,11 +2602,21 @@ impl App {
             Mode::PickNote {
                 mut picker,
                 purpose,
-            } => match self.picker_key(&mut picker, event) {
-                PickerKey::Stay => self.enter_mode(Mode::PickNote { picker, purpose }),
-                PickerKey::Close => {}
-                PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
-            },
+            } => {
+                // Pressing the link chord again cancels a pending link
+                // (Esc closes the picker already).
+                let again = !event.repeat
+                    && matches!(&purpose, Purpose::Link(_))
+                    && crate::keymap::resolve(&event.logical_key, self.mods(), &self.settings.keys)
+                        == Some(Command::Menu(MenuAction::LinkParagraph));
+                if !again {
+                    match self.picker_key(&mut picker, event) {
+                        PickerKey::Stay => self.enter_mode(Mode::PickNote { picker, purpose }),
+                        PickerKey::Close => {}
+                        PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
+                    }
+                }
+            }
             Mode::Switcher { picker, held } => self.switcher_key(picker, held, event, now),
             Mode::Checklist(picker) => self.checklist_key(picker, event, now),
             Mode::Settings(editor) => self.settings_key(editor, event),
@@ -2728,6 +2748,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         wallpaper: previewed_wallpaper(parts.mode)
             .or(parts.active_wallpaper)
             .unwrap_or(parts.settings.wallpaper),
+        focus_bg: parts.settings.focus_bg,
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,

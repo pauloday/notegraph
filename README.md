@@ -105,13 +105,20 @@ not arranged yet.
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
   edit it in the main panel. Right-click the background for your recent
+  notes and to size the notes (six widths and six heights); +Note there
+  starts a new note in the cell under the pointer, ready to type into.
+  Hovering a color or size in a right-click menu previews it.
+- Hover the gutter beside a paragraph and click `+` to link it: pick
   notes and to size the notes (six widths and six heights). Hovering a
   color or size in a right-click menu previews it.
-- Hover the gutter beside a paragraph and click `+` to link it: pick
+- Hover the gutter beside a paragraph and click `+` to link it (or press
+  Ctrl+L to link the paragraph under the cursor): pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
-  it. Esc on a still-empty page deletes it; empty pages are also
-  discarded when you leave them.
+  it. While the picker is open the source paragraph stays highlighted in
+  the gutter, and Esc or Ctrl+L again cancels. The title and empty
+  paragraphs cannot be linked. Esc on a still-empty page deletes it;
+  empty pages are also discarded when you leave them.
 - The right panel lists the pages linked to the current paragraph (or to
   the whole page), each centred on its linked paragraph, with its label
   box after the title. Click a section to edit it in place: its label
@@ -159,9 +166,12 @@ not arranged yet.
   checkbox in every note: Space ticks or clears the highlighted one, Enter
   opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
-  paragraph as its own note (linked or not),
+  paragraph as its own note linked to this one, Ctrl+Shift+D the same
+  unlinked,
+  paragraph as its own note (linked or not), Ctrl+L a link from the current
+  paragraph to a note (again or Esc cancels),
   Ctrl+Alt+G selects every note in the group under the pointer,
-  F11 focus mode (text only, then with the note's background, and back);
+  Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). Settings' "+ Script shortcut" link
@@ -174,7 +184,7 @@ not arranged yet.
   mode and a highlighted block in visual mode. Motions,
   counts, operators, visual mode and `/` search (a small regex) work in
   the main panel, the expanded section and the note typed into on the
-  map. Ctrl+H/L move between the panels and Ctrl+J/K between sections,
+  map. Ctrl+H goes to the main panel and Ctrl+J/K between sections,
   vim or not.
 - On the map, keys get about without the mouse: `h j k l` select the
   note that way (the arrows too, vim or not), `H J K L` pan, `w b` and
@@ -196,8 +206,16 @@ not arranged yet.
   desktops: `starfield` (the default, a fresh stretch each time the map
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu), `border_width`,
+  one, or use "Background…" in the map's right-click menu), `focus_bg`
+  (what focus mode draws outside the note's frame: `surface` (the
+  default) or `wallpaper`; click the value to switch it), `border_width`,
   `note_width` and `note_height` (the map's notes, in percent of the window),
+  one, or use "Background…" in the map's right-click menu), `border_width`,
+  `note_border`, `group_border` and `chrome_border` (the border style of
+  the map's notes, of groups, and of the chrome — panels, menus, dialogs,
+  scrollbars: `rounded` (the default), `square` or `ornate`; click a value
+  to switch it), `note_width` and `note_height` (the map's notes, in
+  percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
