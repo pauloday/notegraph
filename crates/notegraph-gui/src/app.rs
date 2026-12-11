@@ -134,6 +134,9 @@ enum Purpose {
     GroupWallpaper(NodeId),
     /// Show the chosen session of this log note.
     LogSession(NodeId),
+    /// Extract this paragraph (page, line) into its own note, linked or
+    /// unlinked as chosen.
+    ExtractParagraph((NodeId, usize)),
 }
 
 /// What the window is showing on top of (or instead of) the panels.

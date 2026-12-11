@@ -150,7 +150,8 @@ not arranged yet.
   typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
-  a file, Ctrl+, settings; menus show
+  a file, Ctrl+, settings, Ctrl+D the current paragraph as its own note
+  (linked or not); menus show
   each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default).

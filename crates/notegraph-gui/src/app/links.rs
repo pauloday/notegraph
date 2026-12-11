@@ -378,6 +378,7 @@ impl App {
                 }
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
+            MenuAction::ExtractParagraph => self.prompt_extract_paragraph(now),
             MenuAction::LastEdited => {
                 let primary = self.workspace.primary().cloned();
                 let last = self
@@ -529,6 +530,10 @@ impl App {
             (Purpose::Link(from), Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
                 self.link_across(from, &id, now);
             }
+            (Purpose::ExtractParagraph(from), Choice::Item(how)) => {
+                self.extract_paragraph(from, how == "linked", now)
+            }
+            (Purpose::ExtractParagraph(_), Choice::New(_)) => {}
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -544,7 +549,10 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
+                    Purpose::Wallpaper
+                    | Purpose::GroupWallpaper(_)
+                    | Purpose::LogSession(_)
+                    | Purpose::ExtractParagraph(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
@@ -654,6 +662,52 @@ impl App {
         self.open_page(&target, now);
         // Ready to type under its title.
         self.vim.insert();
+    }
+
+    /// Asks in a picker whether the current paragraph's new note is linked
+    /// back to its source note.
+    fn prompt_extract_paragraph(&mut self, now: Instant) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        let line = self.file.document.page(&id).map_or(0, |p| p.cursor().line);
+        let items = vec![
+            PickItem {
+                label: "Link it to this note".to_owned(),
+                value: "linked".to_owned(),
+                group: "",
+            },
+            PickItem {
+                label: "Leave it unlinked".to_owned(),
+                value: "unlinked".to_owned(),
+                group: "",
+            },
+        ];
+        let picker = Picker::new(
+            "extract the paragraph into a new note",
+            items,
+            false,
+            "Choose",
+        );
+        self.open_picker(picker, Purpose::ExtractParagraph((id, line)), now);
+        self.request_redraw();
+    }
+
+    /// Moves paragraph `from` (page, line) into its own note, linked back
+    /// to the source note if `linked`, and opens the new note.
+    pub(super) fn extract_paragraph(&mut self, from: (NodeId, usize), linked: bool, now: Instant) {
+        let key = self.file.document.page(&from.0).map(|p| p.key(from.1));
+        let Some(key) = key else {
+            return;
+        };
+        let Some(target) = self.file.document.extract_paragraph(&from.0, key, linked) else {
+            return;
+        };
+        self.workspace.touch(&target);
+        self.open_page(&target, now);
+        // A new note is for typing into.
+        self.vim.insert();
+        self.changed(now);
     }
 
     /// A click in the gutter beside paragraph `line` of `side` while a

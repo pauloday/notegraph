@@ -167,6 +167,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         action: MenuAction::Settings,
         does: "settings",
     },
+    CommandKey {
+        key: "Ctrl+D",
+        action: MenuAction::ExtractParagraph,
+        does: "the current paragraph as its own note",
+    },
 ];
 
 /// Keys of commands the editors handle themselves, shown in menus beside
@@ -218,6 +223,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::ZoomOut => Some("zoom_out"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
+            MenuAction::ExtractParagraph => Some("extract_paragraph"),
             _ => None,
         })
 }
@@ -555,6 +561,10 @@ mod tests {
         assert_eq!(
             command_key(&character("-"), CTRL),
             Some(MenuAction::ZoomOut)
+        );
+        assert_eq!(
+            command_key(&character("d"), CTRL),
+            Some(MenuAction::ExtractParagraph)
         );
         assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),

@@ -203,6 +203,25 @@ impl Page {
         self.buffer.line_of(key)
     }
 
+    /// Removes the paragraph `key` names and returns its text. `None`
+    /// for the title line, a log note's header line, an empty paragraph
+    /// or a key the page does not have: those never move. The removed
+    /// line's key then resolves to the line before it, as after any
+    /// deletion.
+    pub fn take_paragraph(&mut self, key: ParagraphKey) -> Option<String> {
+        let line = self.line_of(key)?;
+        if line < self.body_start() {
+            return None;
+        }
+        let text = self.buffer.line(line);
+        if text.trim().is_empty() {
+            return None;
+        }
+        let text = text.to_owned();
+        self.buffer.remove_line(line);
+        Some(text)
+    }
+
     /// Columns taken by decoration before the text of `line`: the title
     /// prefix on line 0, nothing on paragraphs. Wrapped title rows are
     /// indented by the same amount.

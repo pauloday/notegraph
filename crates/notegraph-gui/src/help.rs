@@ -41,6 +41,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
             "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task.",
+            "Ctrl+D: the current paragraph as its own note (asked: linked to this one or not).",
             "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
             "File notes (+File): edit a file that already exists; input file: picks it.",
         ],
