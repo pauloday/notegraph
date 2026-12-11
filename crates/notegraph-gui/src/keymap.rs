@@ -138,6 +138,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "find a note by its title (the index)",
     },
     CommandKey {
+        key: "Ctrl+T",
+        action: MenuAction::Checklist,
+        does: "the checklist: every checkbox in every note",
+    },
+    CommandKey {
         key: "Ctrl+E",
         action: MenuAction::LastEdited,
         does: "the note edited last, besides this one (again: back)",
@@ -202,6 +207,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Palette => Some("palette"),
             MenuAction::NewNote => Some("new_note"),
             MenuAction::Index => Some("index"),
+            MenuAction::Checklist => Some("checklist"),
             MenuAction::LastEdited => Some("last_edited"),
             MenuAction::Map => Some("map"),
             MenuAction::Open => Some("open"),

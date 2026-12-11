@@ -26,6 +26,8 @@ pub enum View {
     Editor,
     /// The canvas view.
     Map,
+    /// The global checklist: every checkbox in every note.
+    Checklist,
     /// The settings view, on the file's settings or the user's defaults.
     Settings(Scope),
 }
@@ -38,6 +40,7 @@ impl View {
         match self {
             View::Editor => None,
             View::Map => Some("map"),
+            View::Checklist => Some("checklist"),
             View::Settings(Scope::File) => Some("settings"),
             View::Settings(Scope::Defaults) => Some("default_settings"),
         }
@@ -49,6 +52,7 @@ impl View {
     fn from_name(name: &str) -> Self {
         match name {
             "map" => View::Map,
+            "checklist" => View::Checklist,
             "settings" => View::Settings(Scope::File),
             "default_settings" => View::Settings(Scope::Defaults),
             _ => View::Editor,
@@ -276,6 +280,7 @@ mod tests {
     fn every_view_round_trips_through_its_saved_name() {
         for (view, name) in [
             (View::Map, "map"),
+            (View::Checklist, "checklist"),
             (View::Settings(Scope::File), "settings"),
             (View::Settings(Scope::Defaults), "default_settings"),
         ] {
@@ -298,7 +303,7 @@ mod tests {
         // A view from a newer (or removed) build: the session still opens.
         for odd in [
             json!({"view": "focus", "focus": {"note": "a"}}),
-            json!({"view": "checklist", "checklist": [1, 2]}),
+            json!({"view": "board", "board": [1, 2]}),
         ] {
             let session = Session::from_value(&odd);
             assert_eq!(session.view, View::Editor, "{odd}");

@@ -1240,6 +1240,33 @@ impl GraphView {
         }
     }
 
+    /// The grid cell under the screen point (`x`, `y`), for placing a
+    /// new note there: the canvas point's snap cell, the inverse of the
+    /// layout's math (see [`grid::drop_cell`]). A note moved there swaps
+    /// with the one seated in the cell, if any, and joins the group
+    /// whose box holds it, if any.
+    pub fn cell_under(&self, scene: &Scene, x: f32, y: f32) -> Cell {
+        let scale = unit(scene.metrics) * self.zoom;
+        let point = grid::Point {
+            x: ((x - self.origin.0) / scale) as i64,
+            y: ((y - self.origin.1) / scale) as i64,
+        };
+        let cells = grid::cells(scene.document);
+        let heights = self.slot_heights(scene);
+        grid::drop_cell(&cells, node_units(scene), |id| heights[id], point)
+    }
+
+    /// Each note's height in canvas units as [`Self::layout`] places
+    /// them: at full size its text's (capped), in the overviews the
+    /// overview's box for all.
+    fn slot_heights<'a>(&self, scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+        if self.stage() == Stage::Full {
+            full_heights(scene, &HashMap::new(), self.zoom).0
+        } else {
+            overview_heights(scene)
+        }
+    }
+
     /// Pans by what moving every note `shift` cells looks like in the
     /// overview, so after [`grid::move_note`] shifts the grid nothing
     /// moves on screen.
@@ -2851,5 +2878,112 @@ mod tests {
         assert_eq!(luminance(0x000000), 0.0);
         assert!((luminance(0xffffff) - 1.0).abs() < 1e-6);
         assert!(luminance(0xc0392b) < luminance(0xd9d6cc), "red stands out");
+    }
+
+    /// A scene with `document` on an 800x600 window, for map layout
+    /// tests.
+    fn test_scene<'a>(
+        document: &'a notegraph_core::Document,
+        workspace: &'a notegraph_core::Workspace,
+        metrics: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document,
+            theme,
+            workspace,
+            metrics,
+            width: 800.0,
+            height: 600.0,
+            expanded: None,
+            focus: crate::view::Focus::Pane(crate::view::Pane::Primary),
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (40.0, 80.0),
+            panel_help: false,
+            keys: Default::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            vim: None,
+            wallpaper: Default::default(),
+            recolor: None,
+            group_background: None,
+            pins: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            current_path: "",
+            link_edges: &[],
+            canvas_slots: &[],
+        }
+    }
+
+    #[test]
+    fn cell_under_maps_screen_points_to_the_grid_cells_under_them() {
+        let mut doc = notegraph_core::Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cell(Some(Cell { col: 0, row: 0 }));
+        let a = doc.create_page();
+        doc.page_mut(&a).unwrap().insert("A");
+        doc.page_mut(&a)
+            .unwrap()
+            .set_cell(Some(Cell { col: 2, row: 0 }));
+        // A group over column 1, rows 0 to 1: a note placed under a
+        // point in its box joins it.
+        grid::add_group(&mut doc, Cell { col: 1, row: 0 }, Cell { col: 1, row: 1 });
+        let workspace = notegraph_core::Workspace::new(&doc, &[], &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = test_scene(&doc, &workspace, &m, &theme);
+        // Window 800 wide, notes 40% of it: 320 units, 560 apart.
+        let view = GraphView {
+            origin: (0.0, 0.0),
+            zoom: 1.0,
+            seed: 0,
+            scroll: HashMap::new(),
+        };
+        let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
+        assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
+        assert_eq!(
+            at(439.0, 10.0),
+            Cell { col: 0, row: 0 },
+            "its band ends at 440"
+        );
+        assert_eq!(at(441.0, 10.0), Cell { col: 1, row: 0 }, "the gap bisected");
+        assert_eq!(
+            at(1121.0, 10.0),
+            Cell { col: 2, row: 0 },
+            "over the other note"
+        );
+        assert_eq!(
+            at(10.0, 200.0),
+            Cell { col: 0, row: 1 },
+            "empty space below"
+        );
+        assert_eq!(
+            at(441.0, 200.0),
+            Cell { col: 1, row: 1 },
+            "in the group's box"
+        );
+        // Panned: the same canvas point under another screen point.
+        let view = GraphView {
+            origin: (100.0, 50.0),
+            ..view
+        };
+        assert_eq!(
+            view.cell_under(&scene, 110.0, 60.0),
+            Cell { col: 0, row: 0 }
+        );
+        // The cell under a point in the group's box is in the group, so
+        // a note moved there joins it.
+        let cell = view.cell_under(&scene, 541.0, 250.0);
+        assert!(doc.groups()[0].contains(cell));
+        let new = doc.create_page();
+        grid::move_note(&mut doc, &new, cell);
+        let group = doc.groups()[0].clone();
+        assert!(grid::notes_in_group(&doc, &group).contains(&new));
     }
 }

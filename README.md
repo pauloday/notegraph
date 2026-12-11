@@ -116,7 +116,8 @@ file, created if missing), by default
   note goes by `log: ` and its file's name.
 - File notes (+File) show and edit a file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
-- Right-click for the menu: Map and Index (pages by last edit) in its
+- Right-click for the menu: Map, Index (pages by last edit) and
+  Checklist in its
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
@@ -139,7 +140,9 @@ file, created if missing), by default
   Enter runs, and typing finds any command, even ones the menu does not
   show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
   the command palette: every command there, one a row, to find by
-  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
+  checklist (every checkbox in every note: Space ticks or clears the
+  highlighted one, Enter opens its note there), Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
   each command's key beside it. Any of them can be remapped in Settings
@@ -157,7 +160,8 @@ file, created if missing), by default
   `gg G` go through notes in grid order, `] [` round the notes linked
   to the selected one, `/` finds a note by title, `zo` switches to the
   overview and back, Enter edits the selected note in normal mode (`i`
-  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  `a` in insert mode), `o` adds a note in the grid cell under the
+  pointer, `m` then `h j k l`
   moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
   insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding

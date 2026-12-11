@@ -292,6 +292,46 @@ pub fn cell_at(
     })
 }
 
+/// The cell a new note dropped at `point` takes: the snap cell holding
+/// the point — its box plus half the gap on each side, the bands the
+/// group boxes' edges lie on (see [`GROUP_MARGIN`]) — the exact inverse
+/// of the [`table_layout`]/[`group_rects`] math. Over a note's box that
+/// is the note's cell, so [`move_note`] swaps with it; over empty space
+/// it is the free cell under the point, extending the grid as far as
+/// needed, so the note lands visually under the pointer all the same.
+pub fn drop_cell(
+    cells: &HashMap<NodeId, Cell>,
+    width: i64,
+    height: impl Fn(&NodeId) -> i64,
+    point: Point,
+) -> Cell {
+    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
+    let (tops, heights) = rows(cells, &height, last);
+    let empty = cells.keys().map(&height).min().unwrap_or(0);
+    let pitch = width + COLUMN_GAP;
+    // The column whose band holds x: the bands tile the axis at the
+    // pitch, each box centred in its band.
+    let col = ((point.x + COLUMN_GAP / 2) as f64 / pitch as f64).floor() as i64;
+    // The row whose band holds y. The bands are contiguous, so above the
+    // first row and below the last they carry on at the empty rows'
+    // pitch.
+    let row = if point.y < tops[0] - ROW_GAP / 2 {
+        let above = tops[0] - ROW_GAP / 2 - point.y;
+        -((above as f64 / (empty + ROW_GAP) as f64).ceil() as i64)
+    } else if point.y >= tops[last as usize] + heights[last as usize] + ROW_GAP / 2 {
+        let below = tops[last as usize] + heights[last as usize] + ROW_GAP / 2;
+        last + 1 + ((point.y - below) as f64 / (empty + ROW_GAP) as f64).floor() as i64
+    } else {
+        (0..=last)
+            .find(|&r| {
+                let top = tops[r as usize];
+                (top - ROW_GAP / 2..top + heights[r as usize] + ROW_GAP / 2).contains(&point.y)
+            })
+            .unwrap_or(last)
+    };
+    Cell { col, row }
+}
+
 /// The notes seated in `group`, in page order.
 pub fn notes_in_group(document: &Document, group: &Group) -> Vec<NodeId> {
     let cells = cells(document);
@@ -721,6 +761,91 @@ mod tests {
         assert_eq!(at(0, 100 + ROW_GAP), None, "the row gap");
         assert_eq!(at(-1, 0), None);
         assert_eq!(at(10_000, 10_000), None);
+    }
+
+    #[test]
+    fn drop_cell_gives_the_snap_cell_under_the_point() {
+        let ids: Vec<NodeId> = ["a", "b"].map(NodeId::from).to_vec();
+        let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 0))]);
+        let heights = HashMap::from([(&ids[0], 100), (&ids[1], 100)]);
+        let height = |id: &NodeId| heights[id];
+        let drop = |x, y| drop_cell(&cells, 400, height, Point { x, y });
+        // Over a note's box: its cell, to swap with the note there.
+        assert_eq!(drop(10, 10), cell(0, 0));
+        assert_eq!(drop(400 + COLUMN_GAP + 10, 10), cell(1, 0));
+        // In the column gap: the band bisects it, so the right cell.
+        assert_eq!(drop(400 + COLUMN_GAP / 2, 10), cell(1, 0));
+        assert_eq!(drop(400 + COLUMN_GAP / 2 - 1, 10), cell(0, 0));
+        // Over empty space below: the free cell there, the grid
+        // extending down.
+        assert_eq!(drop(10, 100 + ROW_GAP + 5), cell(0, 1));
+        assert_eq!(drop(400 + COLUMN_GAP + 10, 100 + ROW_GAP + 5), cell(1, 1));
+        // In the row gap, above the last row: the band above it.
+        assert_eq!(drop(10, 100 + ROW_GAP / 2), cell(0, 1));
+        assert_eq!(drop(10, 100 + ROW_GAP / 2 - 1), cell(0, 0));
+        // Far out to the right and above: new columns and rows.
+        let far = 4 * (400 + COLUMN_GAP) + 200;
+        assert_eq!(drop(far, 10), cell(4, 0));
+        assert_eq!(drop(10, -1000), cell(0, -5));
+        // A taken cell is returned all the same: move_note swaps with it.
+        let both = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(0, 1))]);
+        assert_eq!(
+            drop_cell(
+                &both,
+                400,
+                height,
+                Point {
+                    x: 5,
+                    y: 100 + ROW_GAP + 5
+                }
+            ),
+            cell(0, 1)
+        );
+    }
+
+    #[test]
+    fn drop_cell_round_trips_against_group_rects_and_joins_groups() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
+        let cells = cells(&doc);
+        let width = 400;
+        let heights: HashMap<NodeId, i64> = doc
+            .pages()
+            .iter()
+            .map(|p| (p.id().clone(), 60 + 24 * p.buffer().line_count() as i64))
+            .collect();
+        let height = |id: &NodeId| heights[id];
+        // Every point inside a group's box drops into a cell the group
+        // holds, so the new note joins it.
+        let (gid, rect) = group_rects(doc.groups(), &cells, width, height)
+            .into_iter()
+            .find(|(id, _)| *id == group)
+            .unwrap();
+        assert_eq!(gid, group);
+        for x in (rect.x + 1..rect.x + rect.width).step_by(50) {
+            for y in (rect.y + 1..rect.y + rect.height).step_by(50) {
+                let at = drop_cell(&cells, width, height, Point { x, y });
+                assert!(
+                    doc.group(&group).unwrap().contains(at),
+                    "({x}, {y}) -> {at:?} inside the group"
+                );
+            }
+        }
+        // A note placed there joins the group.
+        let new = doc.create_page();
+        let at = drop_cell(
+            &cells,
+            width,
+            height,
+            Point {
+                x: rect.x + rect.width / 2,
+                y: rect.y + rect.height / 2,
+            },
+        );
+        move_note(&mut doc, &new, at);
+        let group = doc.group(&group).unwrap().clone();
+        assert!(notes_in_group(&doc, &group).contains(&new));
+        assert_eq!(ids.len() + 1, doc.pages().len());
     }
 
     #[test]
