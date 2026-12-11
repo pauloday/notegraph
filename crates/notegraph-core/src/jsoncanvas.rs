@@ -1165,10 +1165,27 @@ mod tests {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\none");
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
+        // Every theme writes under its name and reads back, on notes and
+        // groups alike.
+        for theme in BorderTheme::ALL {
+            let mut doc = doc.clone();
+            doc.page_mut(&root).unwrap().set_border(Some(theme));
+            doc.set_group_border(&id, Some(theme));
+            let json = Canvas::new(doc).to_json();
+            let value: Value = serde_json::from_str(&json).unwrap();
+            let nodes = value["nodes"].as_array().unwrap();
+            let group_node = nodes.iter().find(|n| n["type"] == "group").unwrap();
+            let note_node = nodes.iter().find(|n| n["type"] == "text").unwrap();
+            assert_eq!(group_node["notegraphBorder"], theme.name());
+            assert_eq!(note_node["notegraphBorder"], theme.name());
+            let loaded = Canvas::from_json(&json).unwrap();
+            assert_eq!(loaded.document.page(&root).unwrap().border(), Some(theme));
+            assert_eq!(loaded.document.group(&id).unwrap().border, Some(theme));
+        }
         doc.page_mut(&root)
             .unwrap()
             .set_border(Some(BorderTheme::Square));
-        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
         doc.set_group_border(&id, Some(BorderTheme::Square));
         let json = Canvas::new(doc).to_json();
         let value: Value = serde_json::from_str(&json).unwrap();

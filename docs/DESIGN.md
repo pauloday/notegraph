@@ -101,9 +101,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     `{from}-p{line}-{to}-p{line}` (line 0 is the title);
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
-  - a node's `notegraphBorder` (`rounded` or `square`): the note's or
-    group's own border theme, over the default (rounded); absent or
-    unknown: unset;
+  - a node's `notegraphBorder` (`rounded`, `square` or `fancy`): the
+    note's or group's own border theme, over the default (rounded);
+    absent or unknown: unset;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
     most-recently-opened and most-recently-edited order. The saved lists
     keep at most the 10 most recent ids and are written on a single line
@@ -704,7 +704,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `chrome_border` (one of `rounded` (the default) or `square`; click a
     value to pick the next): the border style of the chrome (panels,
     menus, dialogs, scrollbars). The map's notes and groups take theirs
-    from their own `notegraphBorder` node field, rounded by default. `rounded` cuts
+    from their own `notegraphBorder` node field, rounded by default
+    (`fancy`, an ornate frame, is theirs alone). `rounded` cuts
     corners back to arcs, `square` keeps them sharp;
     line and adds finials on the corners; scrollbar thumbs match (square,
     rounded, or capped ends). See *Canvas view* and *Editor*.
@@ -1211,14 +1212,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen),
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets), a "Border:" row
-    (default, rounded, square; the current one in brackets), and
+    (rounded, square, fancy; the current one in brackets), and
     "Delete group", which removes the box and never its notes; and on a note
     a "Border:" row the same, then
     "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
-    `notegraphBorder` field; "default" clears it, back to the default
-    (rounded). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    `notegraphBorder` field; `fancy` draws an ornate picture frame whose
+    finials lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size

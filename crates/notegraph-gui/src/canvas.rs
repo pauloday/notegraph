@@ -360,7 +360,7 @@ impl<'a> Canvas<'a> {
         theme: BorderTheme,
     ) {
         self.fill_rect(x, y, w, h, color);
-        if theme == BorderTheme::Rounded {
+        if theme != BorderTheme::Square {
             for (px, py) in corner_cut(x, y, w, h, radius) {
                 self.fill_rect(px, py, 1, 1, around);
             }
@@ -402,7 +402,8 @@ fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them.
+/// round them, fancy rounds them and adds finials outside each corner —
+/// never inside the rectangle.
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -421,7 +422,7 @@ pub fn border_geometry(
     };
     match theme {
         BorderTheme::Square => edges(&mut geometry),
-        BorderTheme::Rounded => {
+        BorderTheme::Rounded | BorderTheme::Fancy => {
             let r = corner_radius(w, h, t);
             geometry.rects.push((x + r, y, w - 2 * r, t));
             geometry.rects.push((x + r, y + h - t, w - 2 * r, t));
@@ -445,6 +446,32 @@ pub fn border_geometry(
                         }
                     }
                 }
+            }
+            if theme == BorderTheme::Fancy {
+                // Finials: a small diamond at each corner and a dot at
+                // each edge's middle, all strictly outside the rectangle,
+                // so nothing is drawn inside the border.
+                let f = (2 * t).max(3);
+                for &(cx, cy, sx, sy) in &[
+                    (x, y, -1, -1),
+                    (x + w - 1, y, 1, -1),
+                    (x, y + h - 1, -1, 1),
+                    (x + w - 1, y + h - 1, 1, 1),
+                ] {
+                    for u in 0..=f {
+                        for v in 0..=f {
+                            if u + v <= f && (u > 0 || v > 0) {
+                                geometry.pixels.push((cx + sx * u, cy + sy * v));
+                            }
+                        }
+                    }
+                }
+                let mid_x = x + w / 2;
+                let mid_y = y + h / 2;
+                geometry.pixels.push((mid_x, y - 1));
+                geometry.pixels.push((mid_x, y + h));
+                geometry.pixels.push((x - 1, mid_y));
+                geometry.pixels.push((x + w, mid_y));
             }
         }
     }
@@ -804,13 +831,56 @@ mod tests {
                     "{theme:?} rect"
                 );
             }
+            // Fancy's finials are the exception: they sit outside the
+            // rectangle on purpose.
+            let finial = theme == BorderTheme::Fancy;
             for &(x, y) in g.pixels.iter().chain(&g.cut) {
+                let inside = (3..18).contains(&x) && (4..13).contains(&y);
                 assert!(
-                    (3..18).contains(&x) && (4..13).contains(&y),
-                    "{theme:?} pixel ({x}, {y})"
+                    inside || finial,
+                    "{theme:?} pixel ({x}, {y}) outside the rectangle"
                 );
             }
         }
+    }
+
+    #[test]
+    fn fancy_adds_finials_outside_the_border_and_nothing_inside() {
+        let (x, y, w, h, t) = (3, 4, 15, 9, 2);
+        let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
+        let rounded = border_geometry(BorderTheme::Rounded, x, y, w, h, t);
+        // The border itself is the rounded one: same rects, and every
+        // pixel inside the rectangle matches rounded's.
+        assert_eq!(fancy.rects, rounded.rects);
+        assert_eq!(fancy.cut, rounded.cut);
+        let inside = |&(px, py): &(i32, i32)| (x..x + w).contains(&px) && (y..y + h).contains(&py);
+        let fancy_inside: Vec<_> = fancy.pixels.iter().filter(|p| inside(p)).collect();
+        let rounded_inside: Vec<_> = rounded.pixels.iter().filter(|p| inside(p)).collect();
+        assert_eq!(fancy_inside, rounded_inside, "nothing extra inside");
+        // The finials lie strictly outside the rectangle.
+        let finials: Vec<_> = fancy.pixels.iter().filter(|p| !inside(p)).collect();
+        assert!(!finials.is_empty(), "there are finials");
+        assert!(
+            finials
+                .iter()
+                .all(|&&(px, py)| { px < x || px >= x + w || py < y || py >= y + h }),
+            "every finial pixel is outside"
+        );
+        // A finial at each corner, outside it, and a dot past each edge's
+        // middle.
+        let finials: Vec<(i32, i32)> = finials.into_iter().copied().collect();
+        assert!(
+            finials.contains(&(x - 1, y - 1)),
+            "a finial pixel at the top left corner's outside"
+        );
+        assert!(
+            finials.contains(&(x + w / 2, y - 1)),
+            "a dot above the top edge"
+        );
+        assert!(
+            finials.contains(&(x - 1, y + h / 2)),
+            "a dot left of the left edge"
+        );
     }
 
     #[test]

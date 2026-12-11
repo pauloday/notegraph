@@ -12,6 +12,7 @@
 //! Among the fixed settings, `chrome_border` picks the [`BorderTheme`]
 //! (rounded or square) of the chrome; the map's notes and groups take
 //! theirs from their node's `notegraphBorder` field, rounded by default
+//! (a node may also ask for `fancy`, an ornate frame)
 //! (panels, menus, dialogs, scrollbars).
 //!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
@@ -676,7 +677,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
         (BORDER_WIDTH, Kind::Number),
-        (CHROME_BORDER, Kind::Choice(BorderTheme::NAMES)),
+        (CHROME_BORDER, Kind::Choice(BorderTheme::CHROME_NAMES)),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
         (MAX_VISIBLE_SECTIONS, Kind::Number),
@@ -1605,15 +1606,21 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
+    /// An ornate picture frame: rounded corners with finials drawn
+    /// outside them, never inside the border. Notes and groups only.
+    Fancy,
 }
 
 impl BorderTheme {
     /// Every theme, in [`BorderTheme::NAMES`] order.
-    pub const ALL: [BorderTheme; 2] = [Self::Rounded, Self::Square];
+    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Fancy];
 
     /// The themes' names, as stored in a setting and offered in the
     /// settings view's list.
-    pub const NAMES: &'static [&'static str] = &["rounded", "square"];
+    pub const NAMES: &'static [&'static str] = &["rounded", "square", "fancy"];
+
+    /// The themes the chrome may take: fancy is for notes and groups.
+    pub const CHROME_NAMES: &'static [&'static str] = &["rounded", "square"];
 
     /// The theme's name, as stored in a setting.
     pub fn name(self) -> &'static str {
@@ -2541,7 +2548,8 @@ mod tests {
         );
         assert_eq!(
             kind_of(CHROME_BORDER),
-            Some(Kind::Choice(BorderTheme::NAMES))
+            Some(Kind::Choice(BorderTheme::CHROME_NAMES)),
+            "the chrome stays rounded or square; fancy is for notes and groups"
         );
         assert!(
             !kind_of(CHROME_BORDER).unwrap().is_typed(),

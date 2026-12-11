@@ -124,22 +124,21 @@ impl App {
         self.changed(now);
     }
 
-    /// Gives `page` its own border theme, or the default (rounded)
-    /// back when `None`. A page in a linked canvas is
+    /// Gives `page` its own border theme. A page in a linked canvas is
     /// changed in that canvas's file.
-    fn set_note_border(&mut self, page: Option<NodeId>, theme: Option<BorderTheme>, now: Instant) {
+    fn set_note_border(&mut self, page: Option<NodeId>, theme: BorderTheme, now: Instant) {
         let Some(page) = page else {
             return;
         };
         if let Some(note) = self.file.document.page_mut(&page) {
-            note.set_border(theme);
+            note.set_border(Some(theme));
         } else if let Some(other) = self
             .others
             .iter_mut()
             .find(|o| o.canvas.document.page(&page).is_some())
         {
             if let Some(note) = other.canvas.document.page_mut(&page) {
-                note.set_border(theme);
+                note.set_border(Some(theme));
             }
             if !self.linked_dirty.contains(&other.id) {
                 self.linked_dirty.push(other.id.clone());
@@ -357,7 +356,7 @@ impl App {
             MenuAction::NoteBorder(theme) => self.set_note_border(page, theme, now),
             MenuAction::GroupBorder(theme) => {
                 if let Some(group) = self.menu_group.take() {
-                    self.file.document.set_group_border(&group, theme);
+                    self.file.document.set_group_border(&group, Some(theme));
                     self.changed(now);
                 }
             }

@@ -119,12 +119,10 @@ pub enum MenuAction {
     GroupLabel,
     /// Give the group the menu was opened in a layout kind.
     GroupKind(GroupKind),
-    /// Give the note the menu was opened on its own border theme, or
-    /// the default (rounded) back when `None`.
-    NoteBorder(Option<BorderTheme>),
-    /// Give the group the menu was opened in its own border theme, or
-    /// the default (rounded) back when `None`.
-    GroupBorder(Option<BorderTheme>),
+    /// Give the note the menu was opened on its own border theme.
+    NoteBorder(BorderTheme),
+    /// Give the group the menu was opened in its own border theme.
+    GroupBorder(BorderTheme),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
     /// Show every command there, one a row, to find by typing.
@@ -309,13 +307,9 @@ fn kind_row(current: GroupKind) -> Entry {
     Entry::Items(items)
 }
 
-/// A menu row choosing a border theme: `Border:`, then `default` (the
-/// built-in rounded), then each of [`BorderTheme::ALL`], the one equal
-/// to `current` in brackets.
-fn border_row(
-    current: Option<BorderTheme>,
-    action: fn(Option<BorderTheme>) -> MenuAction,
-) -> Entry {
+/// A menu row choosing a border theme: `Border:`, then each of
+/// [`BorderTheme::ALL`], the one equal to `current` in brackets.
+fn border_row(current: Option<BorderTheme>, action: fn(BorderTheme) -> MenuAction) -> Entry {
     let item = |label: String, action, enabled| Item {
         label,
         hint: String::new(),
@@ -323,13 +317,11 @@ fn border_row(
         enabled,
         swatch: None,
     };
-    let mut items = vec![item("Border:".to_owned(), action(current), false)];
-    let default = if current.is_none() {
-        "[default]".to_owned()
-    } else {
-        "default".to_owned()
-    };
-    items.push(item(default, action(None), true));
+    let mut items = vec![item(
+        "Border:".to_owned(),
+        action(current.unwrap_or_default()),
+        false,
+    )];
     for theme in BorderTheme::ALL {
         let name = theme.name();
         let label = if current == Some(theme) {
@@ -337,7 +329,7 @@ fn border_row(
         } else {
             name.to_owned()
         };
-        items.push(item(label, action(Some(theme)), true));
+        items.push(item(label, action(theme), true));
     }
     Entry::Items(items)
 }
@@ -3017,7 +3009,7 @@ mod tests {
         };
         let menu = Menu::map(&colors, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let actions = shown_actions(&menu);
-        for theme in [None, Some(BorderTheme::Rounded), Some(BorderTheme::Square)] {
+        for theme in BorderTheme::ALL {
             assert!(
                 actions.contains(&MenuAction::NoteBorder(theme)),
                 "the note menu offers {theme:?}"
@@ -3033,19 +3025,19 @@ mod tests {
         };
         let menu = Menu::map(&colors, None, None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let actions = shown_actions(&menu);
-        for theme in [None, Some(BorderTheme::Rounded), Some(BorderTheme::Square)] {
+        for theme in BorderTheme::ALL {
             assert!(
                 actions.contains(&MenuAction::GroupBorder(theme)),
                 "the group menu offers {theme:?}"
             );
         }
-        // The row marks the group's current theme in brackets.
+        // The row marks the group's current theme in brackets, and offers
+        // no way back to the default: a choice always sets the field.
         let Entry::Items(items) = &menu.entries[2] else {
             panic!("the third row is the border row")
         };
-        assert_eq!(items[0].label, "Border:");
-        assert_eq!(items[1].label, "default");
-        assert_eq!(items[3].label, "[square]", "the current one in brackets");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Border:", "rounded", "[square]", "fancy"]);
     }
 
     /// The commands `menu` shows, in order.
