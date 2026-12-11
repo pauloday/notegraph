@@ -52,6 +52,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Carpet => carpet,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
+        Wallpaper::Leaf => leaf,
         _ => return None,
     })
 }
@@ -1076,9 +1077,10 @@ const CARPET: i64 = 64;
 
 /// Carpet (light): a Turkish-carpet tile, mirrored each way: a dark frame
 /// with an important-colored inner line, a big lozenge medallion in the
-/// selection color with an important rim and dark core, quarter-medallions
-/// in the corners and a dot lattice in the info and important tints
-/// across the field.
+/// info color (the cool dominant) with a dark rim and ink-info core,
+/// quarter-medallions in the corners and a hexagonal dot lattice in the
+/// important tint across the field - a mix of hot and cool, slightly
+/// more cool.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (cx, cy) = (x.div_euclid(CARPET), y.div_euclid(CARPET));
     let h = hash(cx ^ 0xcafe, cy);
@@ -1097,14 +1099,14 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     // The central lozenge medallion.
     let d = u + v;
     if (d - (20.0 + wobble)).abs() < 0.9 {
-        return t.important;
+        return t.dark;
     }
     if d < 20.0 + wobble {
         if (d - 12.0).abs() < 0.8 {
-            return t.dark;
+            return t.ink_info;
         }
         if d < 12.0 {
-            return t.selection;
+            return t.info;
         }
         return t.ink_sel;
     }
@@ -1112,15 +1114,19 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let c = ((u - 22.0).powi(2) + (v - 22.0).powi(2)).sqrt();
     if u > 14.0 && v > 14.0 {
         if (c - 5.0).abs() < 0.8 {
-            return t.info;
+            return t.selection;
         }
         if c < 5.0 {
             return t.ink_info;
         }
     }
-    // A dot lattice across the field.
-    if u < 24.0 && v < 24.0 && u % 8.0 < 1.4 && v % 8.0 < 1.4 {
-        return t.ink_imp;
+    // A hexagonal dot lattice across the field.
+    if u < 24.0 && v < 24.0 {
+        let row = (v / 8.0).floor() as i64;
+        let off = if row % 2 == 1 { 4.0 } else { 0.0 };
+        if (u + off).rem_euclid(8.0) < 1.4 && v.rem_euclid(8.0) < 1.4 {
+            return t.ink_imp;
+        }
     }
     t.base
 }
@@ -1244,6 +1250,63 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
 
 /// Side of a shell's Voronoi cell, in texels.
 const SHELL_CELL: f32 = 90.0;
+
+/// Side of a leaf's Voronoi cell, in texels.
+const LEAF_CELL: f32 = 70.0;
+
+/// Leaf (light): the Voronoi grid drawn as leaf outlines, with a vane
+/// fractal running along each edge: the edge itself is the midrib, and
+/// diagonal veins branch off it, finer and finer. Mostly green (canvas
+/// color 4) with yellow (canvas color 3) veins.
+fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = (
+        (p.0 / LEAF_CELL).floor() as i64,
+        (p.1 / LEAF_CELL).floor() as i64,
+    );
+    let (mut d1, mut d2, mut s1, mut s2) = (f32::MAX, f32::MAX, (0.0, 0.0), (0.0, 0.0));
+    for j in gy - 1..=gy + 1 {
+        for i in gx - 1..=gx + 1 {
+            let h = hash(i ^ 0x1eaf, j);
+            let c = (
+                (i as f32 + 0.1 + 0.8 * unit(h)) * LEAF_CELL,
+                (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * LEAF_CELL,
+            );
+            let d = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+            if d < d1 {
+                (d2, d1, s2, s1) = (d1, d, s1, c);
+            } else if d < d2 {
+                (d2, s2) = (d, c);
+            }
+        }
+    }
+    let green = ALL_TONES[TONE_COUNT - 6 + 3];
+    let yellow = ALL_TONES[TONE_COUNT - 6 + 2];
+    let e = d2 - d1;
+    if e < 1.2 {
+        // The leaf's outline, the vane's midrib.
+        return t.deep;
+    }
+    // Along the edge and across it, for the veins.
+    let m = ((s1.0 + s2.0) / 2.0, (s1.1 + s2.1) / 2.0);
+    let (ex, ey) = (s2.0 - s1.0, s2.1 - s1.1);
+    let el = (ex * ex + ey * ey).sqrt().max(1e-3);
+    let along = ((p.0 - m.0) * ex + (p.1 - m.1) * ey) / el;
+    // The vane fractal: veins branch off the midrib at a diagonal, each
+    // order finer and shorter than the last.
+    for k in 0..3 {
+        let k = k as f32;
+        let f = 0.35 * (k + 1.0);
+        let v = ((along * f + e * f * 1.7 + 2.5 * k).rem_euclid(1.0) * 2.0 - 1.0).abs();
+        if v < 0.12 - 0.03 * k && e < 6.0 + 4.0 * k {
+            return yellow;
+        }
+    }
+    if e < 2.5 {
+        return t.mid;
+    }
+    green
+}
 
 /// Shell (light): a spiral shell in every Voronoi area, like the stumps
 /// but each cell a nautilus: an arm of a logarithmic spiral wound round
@@ -1592,9 +1655,11 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Fireball (dark): a continuous cloudy firestorm rather than a grid:
-/// billows of flame where the noise runs high, drawn in a hot core of
-/// the light and important colors with tongues in the important and
-/// info tints, over a dark ground, with sparse sparks beyond.
+/// seven octaves of self-warped noise, so even the quietest ground
+/// keeps a dithered, hatched grain and no flat neutral remains; billows
+/// of flame where the noise runs high, the hottest spots a little
+/// bigger and in the surface color, tongues in the important and info
+/// tints over a dark ground.
 fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Billows warped by themselves, so the fire stays cloudy and
@@ -1603,20 +1668,28 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
         fx + 18.0 * value_noise(fx / 90.0, fy / 90.0, 31),
         fy + 18.0 * value_noise(fx / 90.0, fy / 90.0, 32),
     );
-    let n = fbm(w.0 / 110.0, w.1 / 110.0, 77, 4);
-    let glow = fbm(fx / 34.0, fy / 34.0, 78, 3);
-    if n > 0.66 {
-        if glow > 0.62 {
-            t.light
+    let n = fbm(w.0 / 110.0, w.1 / 110.0, 77, 7);
+    let glow = fbm(fx / 34.0, fy / 34.0, 78, 5);
+    if n > 0.62 {
+        // The hottest spots, in the surface color where the glow peaks.
+        if glow > 0.58 {
+            t.base
         } else {
             t.important
         }
-    } else if n > 0.56 {
+    } else if n > 0.55 {
         t.ink_imp
     } else if n > 0.47 {
+        // Hatching in the mid band, dithered at its edges.
+        let hatch = (x + 2 * y).rem_euclid(5) < 2;
+        if hatch || bayer(x, y) < (n - 0.47) * 10.0 {
+            t.ink_info
+        } else {
+            t.ink_imp
+        }
+    } else if bayer(x, y) < (n - 0.38).max(0.0) * 5.0 {
+        // The ground is dithered, never flat.
         t.ink_info
-    } else if unit(hash(x ^ 0x5eed, y)) < 0.008 {
-        t.info
     } else {
         t.dark
     }
@@ -1677,7 +1750,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 35);
+        assert_eq!(count, 36);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
