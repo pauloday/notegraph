@@ -33,6 +33,8 @@ impl Mods {
 /// Shift turns movement into selection; Ctrl moves by words, or to the
 /// start or end of the page with Home and End. Ctrl+Z undoes; Ctrl+Y and
 /// Ctrl+Shift+Z redo. Tab and Shift+Tab move between table cells.
+/// Ctrl+Enter ticks a checkbox; Ctrl+Shift+Enter sorts the checkbox list
+/// around the cursor (again: back to the original order).
 pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditCommand> {
     let motion = match key {
         Key::Named(NamedKey::ArrowLeft) if mods.ctrl => Some(Motion::WordLeft),
@@ -57,6 +59,7 @@ pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditComm
     let command = match key {
         Key::Named(NamedKey::Backspace) => EditCommand::Backspace,
         Key::Named(NamedKey::Delete) => EditCommand::Delete,
+        Key::Named(NamedKey::Enter) if mods.ctrl && mods.shift => EditCommand::SortChecks,
         Key::Named(NamedKey::Enter) if mods.ctrl => EditCommand::ToggleCheck,
         Key::Named(NamedKey::Enter) => EditCommand::Newline,
         Key::Named(NamedKey::Tab) if mods.ctrl || mods.other() => return None,
@@ -610,6 +613,23 @@ mod tests {
         );
         let alt = CTRL_ALT;
         assert_eq!(command_for(&character("z"), None, alt), None);
+    }
+
+    #[test]
+    fn ctrl_enter_ticks_and_ctrl_shift_enter_sorts_checkboxes() {
+        let enter = Key::Named(NamedKey::Enter);
+        assert_eq!(
+            command_for(&enter, None, CTRL),
+            Some(EditCommand::ToggleCheck)
+        );
+        assert_eq!(
+            command_for(&enter, None, CTRL_SHIFT),
+            Some(EditCommand::SortChecks)
+        );
+        assert_eq!(
+            command_for(&enter, Some("\n"), NONE),
+            Some(EditCommand::Newline)
+        );
     }
 
     #[test]

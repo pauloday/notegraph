@@ -55,6 +55,8 @@ not arranged yet.
 - Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
   press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
   it into a task; with several paragraphs selected, each becomes a task).
+  Ctrl+Shift+Enter sorts the checkbox list around the cursor (again, back
+  to the original order).
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells
   (Tab past the end adds a row), Enter adds a row and Enter on an empty

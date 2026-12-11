@@ -792,7 +792,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     (`- [ ] `). With a selection spanning several paragraphs, Ctrl+Enter
     turns each of them into an open task instead (`Page::checklist_lines`),
     leaving tasks already ticked alone. A click on the box toggles it.
-    Enter after a task starts an open one. The text stays plain markdown
+    Enter after a task starts an open one. Ctrl+Shift+Enter sorts the
+    run of unordered tasks around the cursor by its text
+    (`Page::sort_checks`), keeping each paragraph's key so links follow
+    it; pressed again on the same run, it restores the original order.
+    Numbered items and plain bullets are left alone. The text stays plain
+    markdown
     task-list syntax.
   - Italic and bold italic use the family's own faces (else its upright
     ones, slanted). They are loaded the first time a note draws them,

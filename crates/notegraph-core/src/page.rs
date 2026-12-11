@@ -81,6 +81,9 @@ pub struct Page {
     cell: Option<Cell>,
     /// The input file and sessions of a log note.
     log: Option<Log>,
+    /// The checkbox items' keys and texts as they were before the last
+    /// sort, so a second sort puts them back; `None` when not sorted.
+    unsorted: Option<Vec<(ParagraphKey, String)>>,
 }
 
 impl Page {
@@ -99,6 +102,7 @@ impl Page {
             color: None,
             cell: None,
             log: None,
+            unsorted: None,
         }
     }
 
@@ -281,6 +285,9 @@ impl Page {
             EditCommand::NextCell => self.next_cell(),
             EditCommand::ToggleCheck => {
                 self.edit_check(self.cursor().line, true);
+            }
+            EditCommand::SortChecks => {
+                self.sort_checks();
             }
             EditCommand::PreviousCell => self.previous_cell(),
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
@@ -490,6 +497,82 @@ impl Page {
             }
         });
         done
+    }
+
+    /// Sorts the run of unordered checkbox items (`- [ ]` / `- [x] `)
+    /// around the cursor by their text after the box, or — when that
+    /// run is the one the last sort left — puts the items back in the
+    /// order kept from before it. Numbered items, plain bullets,
+    /// headings and table rows are left alone. Each paragraph keeps its
+    /// key, so links follow it, and the cursor stays on its paragraph.
+    /// One undo step either way. Returns whether anything changed.
+    pub fn sort_checks(&mut self) -> bool {
+        let mut done = false;
+        self.guarded(|page| done = page.sort_checks_unguarded());
+        done
+    }
+
+    fn sort_checks_unguarded(&mut self) -> bool {
+        let line = self.cursor().line;
+        if !self.is_check_item(line) {
+            return false;
+        }
+        // The run of checkbox items around the cursor.
+        let mut start = line;
+        while start > self.body_start() && self.is_check_item(start - 1) {
+            start -= 1;
+        }
+        let last = self.buffer.line_count() - 1;
+        let mut end = line;
+        while end < last && self.is_check_item(end + 1) {
+            end += 1;
+        }
+        let pairs: Vec<(ParagraphKey, String)> = (start..=end)
+            .map(|l| (self.key(l), self.buffer.line(l).to_owned()))
+            .collect();
+        // A second sort of the same run restores the kept order: same
+        // paragraphs, whatever order they are in now.
+        let restore = self.unsorted.as_ref().is_some_and(|kept| {
+            kept.len() == pairs.len()
+                && kept
+                    .iter()
+                    .all(|(key, _)| pairs.iter().any(|(other, _)| other == key))
+        });
+        let (next, unsorted) = if restore {
+            (self.unsorted.clone().unwrap(), None)
+        } else {
+            let mut sorted = pairs.clone();
+            sorted.sort_by(|a, b| {
+                check_text(&a.1)
+                    .to_lowercase()
+                    .cmp(&check_text(&b.1).to_lowercase())
+                    .then_with(|| check_text(&a.1).cmp(&check_text(&b.1)))
+            });
+            (sorted, Some(pairs))
+        };
+        let cursor = self.cursor();
+        let cursor_key = self.key(cursor.line);
+        self.buffer.step(|b| {
+            b.set_lines_with_keys(start, next);
+            if let Some(at) = (start..=end).find(|&l| b.key(l) == cursor_key) {
+                b.set_cursor(Cursor {
+                    line: at,
+                    col: cursor.col.min(b.line_len(at)),
+                });
+            }
+        });
+        self.preferred_column = None;
+        self.unsorted = unsorted;
+        true
+    }
+
+    /// Whether `line` is an unordered checkbox item (`- [ ]` or `- [x] `).
+    fn is_check_item(&self, line: usize) -> bool {
+        if line < self.body_start() || line >= self.buffer.line_count() || self.is_table_row(line) {
+            return false;
+        }
+        let paragraph = markdown::parse(self.buffer.line(line));
+        paragraph.check.is_some() && matches!(paragraph.block, markdown::Block::Bullet { .. })
     }
 
     fn edit_check(&mut self, line: usize, toggle: bool) -> bool {
@@ -1296,6 +1379,12 @@ impl Page {
 /// The marker the list item after one in `text` starts with, with its
 /// indent and the space after it: the same bullet, or the next number.
 /// `None` if `text` is not a list item.
+/// A checkbox item's text after its marker and box, which it sorts by.
+fn check_text(line: &str) -> String {
+    let hang = markdown::parse(line).hang;
+    line.chars().skip(hang).collect()
+}
+
 fn next_list_marker(text: &str) -> Option<String> {
     let paragraph = markdown::parse(text);
     let marker: String = match paragraph.check {
@@ -1642,6 +1731,96 @@ mod tests {
         // Each toggle is one undo step.
         p.apply(EditCommand::Undo, 80);
         assert_eq!(p.buffer().line(4), "jam");
+    }
+
+    #[test]
+    fn sort_checks_sorts_then_restores_the_checkbox_list() {
+        let mut p = page(
+            "T",
+            &[
+                "intro",
+                "- [ ] zebra",
+                "- [x] Apple",
+                "- [ ] mango",
+                "1. [ ] numbered",
+                "- plain bullet",
+                "outro",
+            ],
+        );
+        p.set_cursor(at(2, 6));
+        // Only the run of unordered checkbox items sorts, by the text
+        // after the box, case-insensitively; the cursor stays on its
+        // paragraph.
+        assert!(p.sort_checks());
+        let lines: Vec<&str> = (0..p.buffer().line_count())
+            .map(|l| p.buffer().line(l))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "T",
+                "intro",
+                "- [x] Apple",
+                "- [ ] mango",
+                "- [ ] zebra",
+                "1. [ ] numbered",
+                "- plain bullet",
+                "outro"
+            ]
+        );
+        assert_eq!(p.cursor().line, 4, "the cursor followed its item");
+        // Again on the same run: back to the original order.
+        assert!(p.sort_checks());
+        let lines: Vec<&str> = (0..p.buffer().line_count())
+            .map(|l| p.buffer().line(l))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "T",
+                "intro",
+                "- [ ] zebra",
+                "- [x] Apple",
+                "- [ ] mango",
+                "1. [ ] numbered",
+                "- plain bullet",
+                "outro"
+            ]
+        );
+        assert_eq!(p.cursor().line, 2);
+        // And a third time sorts again.
+        assert!(p.sort_checks());
+        assert_eq!(p.buffer().line(2), "- [x] Apple");
+        // Each sort is one undo step.
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.buffer().line(2), "- [ ] zebra");
+    }
+
+    #[test]
+    fn sort_checks_keeps_paragraph_keys_with_their_lines() {
+        let mut p = page("T", &["- [ ] b", "- [ ] a"]);
+        let (key_b, key_a) = (p.key(1), p.key(2));
+        p.set_cursor(at(1, 0));
+        assert!(p.sort_checks());
+        assert_eq!(p.buffer().line(1), "- [ ] a");
+        assert_eq!(p.buffer().line(2), "- [ ] b");
+        assert_eq!(p.key(1), key_a, "links follow the paragraph, not the line");
+        assert_eq!(p.key(2), key_b);
+    }
+
+    #[test]
+    fn sort_checks_ignores_paragraphs_without_checkbox_items() {
+        let mut p = page("T", &["- [ ] only", "plain", "- bullet", "1. [ ] num"]);
+        for line in [0, 2, 3, 4] {
+            p.set_cursor(at(line, 0));
+            assert!(!p.sort_checks(), "line {line}");
+        }
+        assert_eq!(p.buffer().line(1), "- [ ] only");
+        // A single-item run sorts to itself but still cycles.
+        p.set_cursor(at(1, 0));
+        assert!(p.sort_checks());
+        assert!(p.sort_checks());
+        assert_eq!(p.buffer().line(1), "- [ ] only");
     }
 
     #[test]

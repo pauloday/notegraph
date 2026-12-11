@@ -41,6 +41,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
             "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",
+            "Ctrl+Shift+Enter: sort the list of checkboxes around the cursor by its text; again, back to the original order.",
             "Ctrl+D / Ctrl+Shift+D: the paragraph as its own note (linked / unlinked).",
             "Ctrl+T: the checklist, every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes.",
             "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
