@@ -1017,7 +1017,7 @@ const MANDALA: i64 = 72;
 /// the surface; the second-biggest ring, the smooth circle, is one of
 /// the border, background or selection colors, chosen at random per
 /// tile, and the heart and the ring of dots inside it take a random one
-/// of the six canvas preset colors (`color_1` to `color_6`), per tile.
+/// of the six canvas preset colors (`"1"` to `"6"`), per tile.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
@@ -1257,7 +1257,7 @@ const LEAF_CELL: f32 = 70.0;
 /// Leaf (light): the Voronoi grid drawn as leaf outlines, with a vane
 /// fractal running along each edge: the edge itself is the midrib, and
 /// diagonal veins branch off it, finer and finer. Mostly green (canvas
-/// color 4) with yellow (canvas color 3) veins.
+/// color `"4"`) with yellow (canvas color `"3"`) veins.
 fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
     let (gx, gy) = (
@@ -1655,11 +1655,9 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Fireball (dark): a continuous cloudy firestorm rather than a grid:
-/// seven octaves of self-warped noise, so even the quietest ground
-/// keeps a dithered, hatched grain and no flat neutral remains; billows
-/// of flame where the noise runs high, the hottest spots a little
-/// bigger and in the surface color, tongues in the important and info
-/// tints over a dark ground.
+/// seven octaves of self-warped noise, banded from the lightest tone to
+/// the darkest and never back - even bands solid, odd bands dithered
+/// into the next darker one, so the fire only ever cools as it spreads.
 fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Billows warped by themselves, so the fire stays cloudy and
@@ -1670,28 +1668,19 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     );
     let n = fbm(w.0 / 110.0, w.1 / 110.0, 77, 7);
     let glow = fbm(fx / 34.0, fy / 34.0, 78, 5);
-    if n > 0.62 {
-        // The hottest spots, in the surface color where the glow peaks.
-        if glow > 0.58 {
-            t.base
-        } else {
-            t.important
-        }
-    } else if n > 0.55 {
-        t.ink_imp
-    } else if n > 0.47 {
-        // Hatching in the mid band, dithered at its edges.
-        let hatch = (x + 2 * y).rem_euclid(5) < 2;
-        if hatch || bayer(x, y) < (n - 0.47) * 10.0 {
-            t.ink_info
-        } else {
-            t.ink_imp
-        }
-    } else if bayer(x, y) < (n - 0.38).max(0.0) * 5.0 {
-        // The ground is dithered, never flat.
-        t.ink_info
+    // One brightness axis, lightest to darkest; the glow only nudges it.
+    let n = n * 0.85 + glow * 0.15;
+    // Ordered lightest to darkest: the surface color at the hot core,
+    // then the important and info tints down to the dark ground.
+    let levels = [t.base, t.important, t.ink_imp, t.ink_info, t.dark];
+    let band = (n * (levels.len() as f32 - 1.0)).clamp(0.0, levels.len() as f32 - 1.0 - 1e-6);
+    let i = band.floor() as usize;
+    let f = band - i as f32;
+    // Alternate solid and dithered bands, always toward the darker tone.
+    if i.is_multiple_of(2) || bayer(x, y) < f {
+        levels[i]
     } else {
-        t.dark
+        levels[i + 1]
     }
 }
 

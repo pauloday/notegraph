@@ -84,7 +84,7 @@ pub(crate) const TONES: Tones = Tones {
 };
 
 /// How many tones there are: the theme's colors and blends of them, then
-/// the six canvas preset colors (`color_1` to `color_6`).
+/// the six canvas preset colors (`"1"` to `"6"`).
 pub(crate) const TONE_COUNT: usize = 23;
 
 /// Every tone's index, for textures that pick a color at random.
