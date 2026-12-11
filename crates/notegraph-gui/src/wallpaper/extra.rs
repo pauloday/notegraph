@@ -1073,16 +1073,16 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Circumradius of the carpet's kagome hexagons, in texels: big, so the
-/// lattice reads zoomed in.
-const KAGOME_R: f32 = 40.0;
+/// lattice reads zoomed well in.
+const KAGOME_R: f32 = 64.0;
 
 /// Carpet (light): a kagome lattice over the whole plane - the edges of
-/// a hexagonal tiling, so hexagons with triangles between them. Each
-/// hexagon carries concentric hex rings alternating two cool tones (the
-/// info tint and the canvas cyan) round a light core, the lattice is a
-/// double deep line, the triangle pockets between hexagons are ink-info,
-/// and each kagome vertex gets a small hot dot: intricate, and
-/// predominantly cool with a touch of warm.
+/// a hexagonal tiling, so hexagons with triangles between them. The
+/// hexagons are mostly the surface color, with thin concentric hex rings
+/// in two cool tones (the info tint and the canvas cyan) round an info
+/// core; the lattice is a double deep line, the triangle pockets between
+/// hexagons are ink-info, and each kagome vertex gets a small hot dot:
+/// intricate, cool-accented on a surface ground.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     // Nearest two hexagon centers of the flat-top hex tiling.
@@ -1110,30 +1110,35 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
         }
     }
     // The lattice lines: a double hexagon edge in the deep tone.
-    if (best - AP).abs() < 1.2 || (best - (AP - 4.0)).abs() < 0.9 {
+    if (best - AP).abs() < 1.6 || (best - (AP - 6.0)).abs() < 1.2 {
         return t.deep;
     }
     // The kagome vertices, where three hexagons meet: a small hot dot.
-    if second - best < 0.9 && best > AP - 2.0 && best < AP + 0.5 {
+    if second - best < 1.2 && best > AP - 3.0 && best < AP + 0.6 {
         return t.important;
     }
     // The triangle pockets between the hexagons.
-    if second - best < 2.5 && best > AP - 6.0 {
+    if second - best < 3.5 && best > AP - 9.0 {
         return t.ink_info;
     }
-    // The hexagon interior: a light core, then concentric hex rings
-    // alternating the two cool tones, the phase flipped per hexagon.
+    // The hexagon interior: an info core, then thin concentric hex rings
+    // alternating the two cool tones on the surface ground.
     let cyan = ALL_TONES[TONE_COUNT - 6 + 4];
-    if best < AP * 0.16 {
-        return t.light;
+    if best < AP * 0.14 {
+        return t.info;
     }
-    let ring = (best / (AP * 0.21)) as i64;
-    let cool_first = unit(h) < 0.5;
-    if (ring % 2 == 0) == cool_first {
-        t.info
-    } else {
-        cyan
+    let ring = best / (AP * 0.22);
+    let frac = ring - ring.floor();
+    if frac < 0.09 {
+        let ring = ring.floor() as i64;
+        let cool_first = unit(h) < 0.5;
+        return if (ring % 2 == 0) == cool_first {
+            t.info
+        } else {
+            cyan
+        };
     }
+    t.base
 }
 
 // ------------------------------------------------- fractal lightning and more
