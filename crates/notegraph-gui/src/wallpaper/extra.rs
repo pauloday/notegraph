@@ -1655,10 +1655,9 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Fireball (dark): a continuous cloudy firestorm rather than a grid:
-/// seven octaves of self-warped noise, banded from the lightest tone to
-/// the darkest and never back - every band bayer-dithered into the next
-/// darker one, so the edges stay soft and the fire only ever cools as it
-/// spreads.
+/// seven octaves of self-warped noise, banded from the surface color at
+/// the hot core through dithered and solid octaves of yellow, orange and
+/// red down to the ink ground, never getting light again.
 fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Billows warped by themselves, so the fire stays cloudy and
@@ -1671,22 +1670,36 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     let glow = fbm(fx / 34.0, fy / 34.0, 78, 5);
     // One brightness axis, lightest to darkest; the glow only nudges it.
     let n = n * 0.85 + glow * 0.15;
-    // Ordered lightest to darkest: the surface color at the hot core,
-    // then the important and info tints down to the ink ground, the
-    // darkest tone, so nothing light hides at the dark end.
-    let levels = [t.base, t.important, t.ink_imp, t.ink_info, t.ink];
-    // The lightest band runs about 10% wider.
-    let band =
-        ((n + 0.025) * (levels.len() as f32 - 1.0)).clamp(0.0, levels.len() as f32 - 1.0 - 1e-6);
-    let i = band.floor() as usize;
-    let f = band - i as f32;
-    // Every band dithers into the next darker one, so the edges stay
-    // soft and the fire only ever cools as it spreads.
-    if bayer(x, y) < f {
-        levels[i]
-    } else {
-        levels[i + 1]
+    // The fire's colors from the hot core out: surface, then the
+    // canvas yellow, orange and red, down to the ink ground. Each color
+    // is a solid octave a third the size of the dithered octave that
+    // follows it into the next color; surface's share is about 10%
+    // smaller than the others'.
+    let red = ALL_TONES[TONE_COUNT - 6];
+    let orange = ALL_TONES[TONE_COUNT - 6 + 1];
+    let yellow = ALL_TONES[TONE_COUNT - 6 + 2];
+    let segs: [(f32, u8, u8); 4] = [
+        (0.9, t.base, yellow),
+        (1.0, yellow, orange),
+        (1.0, orange, red),
+        (1.0, red, t.ink),
+    ];
+    let ground = 0.75f32;
+    let total: f32 = segs.iter().map(|(w, _, _)| w).sum::<f32>() + ground;
+    // Cold coordinate: 0 at the hottest, `total` at the end of the ink.
+    let c = (1.0 - n.clamp(0.0, 1.0)) * total;
+    let mut acc = 0.0;
+    for (w, solid, next) in segs {
+        if c < acc + w {
+            let f = (c - acc) / w;
+            if f < 0.25 || bayer(x, y) < (f - 0.25) / 0.75 {
+                return solid;
+            }
+            return next;
+        }
+        acc += w;
     }
+    t.ink
 }
 
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
