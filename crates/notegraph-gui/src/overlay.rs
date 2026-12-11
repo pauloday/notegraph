@@ -22,8 +22,9 @@ pub(crate) const PICKER_TOP: f32 = 48.0;
 const PICKER_PAD: f32 = 10.0;
 const SCROLLBAR_WIDTH: f32 = 4.0;
 const STATUS_PAD: f32 = 8.0;
-/// Rows of the picker list shown at once.
-const PICKER_ROWS: usize = 8;
+/// Rows of the picker list shown at once: enough to show every
+/// wallpaper column at once.
+const PICKER_ROWS: usize = 15;
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3590,10 +3591,10 @@ mod tests {
         );
         // Moving the selection keeps it in view.
         let mut picker = Picker::new("pick one", items, false, "");
-        for _ in 0..12 {
+        for _ in 0..20 {
             picker.apply(EditCommand::Move(Motion::Down));
         }
-        assert_eq!(picker.scroll, 12 + 1 - PICKER_ROWS);
+        assert_eq!(picker.scroll, 20 + 1 - PICKER_ROWS);
     }
 
     /// A list picker over three notes, payloads 1 to 3.
