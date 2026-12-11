@@ -1346,10 +1346,10 @@ pub enum Wallpaper {
     Fireball,
     /// A spiral shell in every Voronoi area.
     Shell,
+    /// A green triangular line grid with dots at the crossings.
+    Lattice,
     /// Meandering blue stream lines from a flow-bent noise field.
-    Rivers,
-    /// Green lichen colonies filling Voronoi cells.
-    Lichen,
+    Ice,
 }
 
 impl Wallpaper {
@@ -1394,8 +1394,8 @@ impl Wallpaper {
         Wallpaper::Pegboard,
         Wallpaper::Fireball,
         Wallpaper::Shell,
-        Wallpaper::Rivers,
-        Wallpaper::Lichen,
+        Wallpaper::Ice,
+        Wallpaper::Lattice,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
     const TEXTURES: [&'static str; 42] = [
@@ -1439,8 +1439,8 @@ impl Wallpaper {
         "pegboard",
         "fireball",
         "shell",
-        "rivers",
-        "lichen",
+        "ice",
+        "lattice",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
     const CATEGORIES: [&'static str; 42] = [
@@ -1485,13 +1485,13 @@ impl Wallpaper {
         "Natural",
         "Natural",
         "Natural",
-        "Natural",
+        "Abstract",
     ];
     /// The background picker's columns, in order: the textures'
     /// categories, then [`Wallpaper::COLOR_CATEGORY`].
-    pub const CATEGORY_ORDER: [&'static str; 4] = ["Artificial", "Natural", "Abstract", "color"];
+    pub const CATEGORY_ORDER: [&'static str; 4] = ["Artificial", "Natural", "Abstract", "Color"];
     /// The category of the plain colors.
-    pub const COLOR_CATEGORY: &'static str = "color";
+    pub const COLOR_CATEGORY: &'static str = "Color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
@@ -1536,8 +1536,8 @@ impl Wallpaper {
         "pegboard",
         "fireball",
         "shell",
-        "rivers",
-        "lichen",
+        "ice",
+        "lattice",
         "background",
         "surface",
         "text",
@@ -2387,8 +2387,8 @@ mod tests {
         assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
         assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
-        assert_eq!(kind.next("shell").as_deref(), Some("rivers"));
-        assert_eq!(kind.next("lichen").as_deref(), Some("background"));
+        assert_eq!(kind.next("shell").as_deref(), Some("ice"));
+        assert_eq!(kind.next("lattice").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

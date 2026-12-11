@@ -51,8 +51,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
-        Wallpaper::Rivers => rivers,
-        Wallpaper::Lichen => lichen,
+        Wallpaper::Ice => ice,
+        Wallpaper::Lattice => lattice,
         _ => return None,
     })
 }
@@ -1586,11 +1586,11 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     t.ink
 }
 
-/// Rivers (dark): a flow field bends the sampling, so contour bands of
-/// one noise field become meandering streams: the info tint as the main
-/// channels, the canvas cyan as wider shallows, dithered into the dark
-/// blue ground.
-fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
+/// Ice (dark): a flow field bends the sampling, so contour bands of
+/// one noise field become meandering frozen streams: the info tint as
+/// the main channels, the canvas cyan as wider sheets, dithered into
+/// the dim ground.
+fn ice(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     let ang = value_noise(fx / 140.0, fy / 140.0, 301) * TAU;
     let (ax, ay) = (fx + 26.0 * ang.cos(), fy + 26.0 * ang.sin());
@@ -1608,35 +1608,25 @@ fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
     } else if band < 0.4 && bayer(x, y) < (band - 0.3) * 10.0 {
         t.ink_info
     } else {
-        t.ink
+        t.faint
     }
 }
 
-/// Side of a lichen colony's Voronoi cell, in texels.
-const LICHEN_CELL: f32 = 46.0;
-
-/// Lichen (light): Voronoi cells as colonies: the rim in the deep tone,
-/// inside a radial canvas-green fill fading from the cell's centre,
-/// broken by blotches so patches look organic, on a pale ground.
-fn lichen(x: i64, y: i64, t: &Tones) -> u8 {
-    let p = (x as f32 + 0.5, y as f32 + 0.5);
-    let (d1, d2, (i, j)) = voronoi(p, LICHEN_CELL, 0x1c4e);
-    if d2 - d1 < 1.2 {
-        return t.deep;
-    }
-    let h = hash(i ^ 0x1c4e, j);
-    let c = (
-        (i as f32 + 0.1 + 0.8 * unit(h)) * LICHEN_CELL,
-        (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * LICHEN_CELL,
-    );
-    let r = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
-    let blotch = value_noise(p.0 / 9.0, p.1 / 9.0, 401) * 0.25;
-    let g = (1.0 - r / 30.0).clamp(0.0, 1.0) - blotch;
+/// Lattice (light): a triangular line grid over the whole plane in the
+/// canvas green, with a deep dot at each crossing, on a pale ground.
+fn lattice(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let spacing = 14.0f32;
+    let line = |a: f32| {
+        let m = (fx * a.cos() + fy * a.sin()).rem_euclid(spacing);
+        m.min(spacing - m)
+    };
+    let ds = [line(0.0), line(PI / 3.0), line(2.0 * PI / 3.0)];
     let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    if g > 0.4 {
+    if ds.iter().filter(|&&d| d < 0.9).count() >= 2 {
+        t.deep
+    } else if ds.iter().any(|&d| d < 0.9) {
         green
-    } else if g > 0.15 && bayer(x, y) < (g - 0.15) * 4.0 {
-        t.mid
     } else {
         t.light
     }
