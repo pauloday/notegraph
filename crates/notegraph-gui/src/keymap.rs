@@ -111,8 +111,8 @@ pub fn shortcut_for(key: &Key, ctrl: bool) -> Option<Shortcut> {
 pub enum Command {
     /// A menu action, which the menus and the palette list.
     Menu(MenuAction),
-    /// Cycle the editor's focus mode: off, text only, text with the
-    /// note's background.
+    /// Cycle the editor's focus mode: off, framed in the note's color,
+    /// framed in the wallpaper.
     FocusMode,
 }
 
@@ -210,9 +210,9 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "a link from this paragraph to a note (again or Esc cancels)",
     },
     CommandKey {
-        key: "F11",
+        key: "Ctrl+R",
         action: Command::FocusMode,
-        does: "focus mode: text only, then with the note's background, and back",
+        does: "focus mode: framed, then wallpaper, and back",
     },
 ];
 
@@ -683,10 +683,7 @@ mod tests {
             command_key(&Key::Named(NamedKey::F1), NONE),
             Some(Command::Menu(MenuAction::Help))
         );
-        assert_eq!(
-            command_key(&Key::Named(NamedKey::F11), NONE),
-            Some(Command::FocusMode)
-        );
+        assert_eq!(command_key(&character("r"), CTRL), Some(Command::FocusMode));
         // Editing keys are not commands.
         assert_eq!(command_key(&character("c"), CTRL), None);
         assert_eq!(command_key(&character("z"), CTRL), None);
@@ -810,12 +807,12 @@ mod tests {
 
     #[test]
     fn the_focus_mode_key_resolves_and_can_be_remapped() {
-        let f11 = Key::Named(NamedKey::F11);
+        let ctrl_r = character("r");
         let keys = KeyBindings::default();
-        assert_eq!(resolve(&f11, NONE, &keys), Some(Command::FocusMode));
-        assert_eq!(key_for_command(&Command::FocusMode, &keys), "F11");
+        assert_eq!(resolve(&ctrl_r, CTRL, &keys), Some(Command::FocusMode));
+        assert_eq!(key_for_command(&Command::FocusMode, &keys), "Ctrl+R");
         assert_eq!(action_name(&Command::FocusMode), Some("focus_mode"));
-        // A keys.focus_mode override moves the command off F11.
+        // A keys.focus_mode override moves the command off Ctrl+R.
         let mut keys = KeyBindings::default();
         assert!(keys.set("focus_mode", "ctrl+alt+f"));
         let ctrl_alt_f = Mods {
@@ -827,9 +824,9 @@ mod tests {
             resolve(&character("f"), ctrl_alt_f, &keys),
             Some(Command::FocusMode)
         );
-        assert_eq!(resolve(&f11, NONE, &keys), None);
+        assert_eq!(resolve(&ctrl_r, CTRL, &keys), None);
         assert_eq!(key_for_command(&Command::FocusMode, &keys), "Ctrl+Alt+F");
-        assert!(key_settings().contains(&("focus_mode", "F11")));
+        assert!(key_settings().contains(&("focus_mode", "Ctrl+R")));
     }
 
     #[test]

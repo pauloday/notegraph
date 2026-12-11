@@ -169,7 +169,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     scrolled note's `scroll`), the settings view's `settings_cursor`,
     the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
     pinned note's top left corner as a fraction of the window), and the
-    editor's `focus` (`text_only` or `text_with_background`; absent when
+    editor's `focus` (`framed` or `wallpaper`; absent when
     off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
@@ -269,17 +269,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   is on its right edge. It is a `surface` thumb on a `background` track,
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
-- **Focus mode** (F11, cycling off, text only, text with the note's
-  background): the gutter, the right panel, the top bar and the
+- **Focus mode** (Ctrl+R, cycling off, framed, wallpaper): the gutter,
+  the right panel, the top bar and the
   scrollbars are hidden, and the main note's text column is centred in
   the window at a comfortable measure (70 columns, narrower in a small
-  window) and scrolls with the wheel as usual. The text-only variant
-  draws the text directly on the backdrop; the background variant frames
-  the column in the note's own color (or `surface`) with a `border`
-  outline. Hit testing follows the same branch, so only the column's text
-  is clickable. The mode stays until F11 is pressed again — editing and
+  window) and scrolls with the wheel as usual. The framed variant fills
+  the column's frame with the note's own color (or `surface`) and strokes
+  it in that color; the wallpaper variant fills the frame with the
+  canvas wallpaper. Outside the frame the `focus_bg` setting says what
+  is drawn: the `surface` color (the default) or the wallpaper. Hit
+  testing follows the same branch, so only the column's text
+  is clickable. The mode stays until Ctrl+R is pressed again — editing and
   navigation do not leave it — and it is kept in `notegraph.state` as
-  `focus`.
+  `focus` (`framed` or `wallpaper`).
 - **Borders.** The gutter, the top bar, the section headers (which run
   across the right scrollbar's column from the gutter) and the scrollbar
   thumbs are drawn as one surface shape.
@@ -532,6 +534,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   while picking), Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
   background, and back).
+  Ctrl+Alt+G select every note in the group under the pointer
+  (on the map), Ctrl+R focus mode (framed in the note's color, then in
+  the wallpaper, and back).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
@@ -683,6 +688,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     `background`, `surface` and `text`, as the map's "Background…" does;
     its hint says another color can be typed by name or code, and Enter
     uses it.
+  - `focus_bg` (`surface` or `wallpaper`, default `surface`; a click on
+    the value switches it): what focus mode draws outside the note's
+    frame, the surface color or the map's wallpaper (`settings_bg`).
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
@@ -1293,7 +1301,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (`3w`; in the main panel `G` also scrolls so the last line sits
     halfway down); `i a I A o O` insert; `x X D C s`; `r` and a character to
     replace the one under the cursor (`3rx` three); `p P` put (after `yy` or
-    `dd`, as a paragraph of its own below or above); `u` and Ctrl+R; `d`,
+    `dd`, as a paragraph of its own below or above); `u` (redo is Ctrl+Y
+    or Ctrl+Shift+Z, as without vim; Ctrl+R is focus mode); `d`,
     `c`, `y` with a motion, or doubled for whole paragraphs; Esc is the
     app's Escape (collapse a section, drop an empty note). Other keys and
     Ctrl chords (Ctrl+C, Ctrl+S, the arrows) work as without vim.

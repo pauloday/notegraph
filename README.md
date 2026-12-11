@@ -171,7 +171,7 @@ not arranged yet.
   paragraph as its own note (linked or not), Ctrl+L a link from the current
   paragraph to a note (again or Esc cancels),
   Ctrl+Alt+G selects every note in the group under the pointer,
-  F11 focus mode (text only, then with the note's background, and back);
+  Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). Settings' "+ Script shortcut" link
@@ -206,7 +206,9 @@ not arranged yet.
   desktops: `starfield` (the default, a fresh stretch each time the map
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu), `border_width`,
+  one, or use "Background…" in the map's right-click menu), `focus_bg`
+  (what focus mode draws outside the note's frame: `surface` (the
+  default) or `wallpaper`; click the value to switch it), `border_width`,
   `note_width` and `note_height` (the map's notes, in percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight

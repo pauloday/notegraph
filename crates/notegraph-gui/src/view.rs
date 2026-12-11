@@ -24,8 +24,9 @@
 //! With a single note there is no right panel.
 //!
 //! In focus mode ([`Scene::focus_mode`]) none of that chrome is drawn:
-//! the main note's text column is centred in the window — directly on
-//! the backdrop, or framed in the note's background — and only it is
+//! the main note's text column is centred in the window, its frame
+//! filled with the note's own color or with the canvas wallpaper, over
+//! whatever [`Scene::focus_bg`] draws outside it — and only it is
 //! hit.
 
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::session::FocusMode;
+use notegraph_core::settings::{FocusBg, Wallpaper};
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
@@ -46,6 +48,7 @@ use crate::fonts;
 use crate::link::{draw_link, LinkFont};
 use crate::outline::Outline;
 use crate::text::{Bitmap, FontError, FontFace};
+use crate::wallpaper;
 
 /// Text size in logical pixels for tests.
 #[cfg(test)]
@@ -1159,6 +1162,8 @@ pub struct Scene<'a> {
     pub vim: Option<char>,
     /// The map's background texture.
     pub wallpaper: notegraph_core::settings::Wallpaper,
+    /// What focus mode draws outside the note's frame.
+    pub focus_bg: notegraph_core::settings::FocusBg,
     /// A color shown in place of a note's or link's own while it is
     /// hovered in the right-click menu.
     pub recolor: Option<Recolor<'a>>,
@@ -1590,6 +1595,9 @@ pub struct Screen {
     /// The pin links as last drawn: their width depends on the info font,
     /// so they are hit-tested where they were drawn.
     pins: Vec<(Hit, Rect)>,
+    /// The wallpaper's texel tones, kept between frames while focus mode
+    /// draws the wallpaper.
+    wallpaper_cache: wallpaper::Cache,
 }
 
 impl Screen {
@@ -2532,10 +2540,12 @@ impl Screen {
     }
 
     /// Focus mode: the text column centred, with no gutter, panels or
-    /// scrollbars. `TextWithBackground` frames the column in the note's
-    /// own background; `TextOnly` draws the text on the backdrop.
+    /// scrollbars. `Framed` fills the frame with the note's own color
+    /// and strokes it in that color; `Wallpaper` fills it with the map's
+    /// wallpaper. Outside the frame, [`Scene::focus_bg`] says what is
+    /// drawn.
     fn draw_focus(
-        &self,
+        &mut self,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
         scene: &Scene,
@@ -2544,19 +2554,53 @@ impl Screen {
         let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
             return;
         };
-        if scene.focus_mode == FocusMode::TextWithBackground {
-            let theme = scene.theme;
-            let fill = note_color(scene, page).unwrap_or(theme.surface.0);
-            frame.clip.fill(canvas, fill);
-            let bw = border_width(scene.metrics) as i32;
-            canvas.stroke_rect(
-                frame.clip.x as i32,
-                frame.clip.y as i32,
-                frame.clip.w as i32,
-                frame.clip.h as i32,
-                bw,
-                theme.border.0,
+        let theme = scene.theme;
+        let texel = scene.metrics.px(1.0).max(1.0) as i32;
+        // Outside the frame: the surface, or the map's wallpaper over it.
+        canvas.clear(theme.surface.0);
+        if scene.focus_bg == FocusBg::Wallpaper {
+            wallpaper::draw(
+                canvas,
+                &mut self.wallpaper_cache,
+                scene.wallpaper,
+                theme,
+                texel,
+                ((0.0, 0.0), (0, 0)),
             );
+        }
+        match scene.focus_mode {
+            FocusMode::Framed => {
+                let color = note_color(scene, page);
+                frame.clip.fill(canvas, color.unwrap_or(theme.surface.0));
+                let bw = border_width(scene.metrics) as i32;
+                canvas.stroke_rect(
+                    frame.clip.x as i32,
+                    frame.clip.y as i32,
+                    frame.clip.w as i32,
+                    frame.clip.h as i32,
+                    bw,
+                    color.unwrap_or(theme.border.0),
+                );
+            }
+            FocusMode::Wallpaper => match scene.wallpaper {
+                // A plain color fills the frame directly: wallpaper::draw
+                // would clear the whole canvas, clip or not.
+                Wallpaper::Solid(fill) => frame.clip.fill(canvas, fill.color(theme).0),
+                _ => {
+                    frame.clip.fill(canvas, theme.surface.0);
+                    frame.clip.clip(canvas);
+                    wallpaper::draw(
+                        canvas,
+                        &mut self.wallpaper_cache,
+                        scene.wallpaper,
+                        theme,
+                        texel,
+                        ((0.0, 0.0), (0, 0)),
+                    );
+                    canvas.reset_clip();
+                }
+            },
+            FocusMode::Off => {}
         }
         let area = self.area(&frame, page, &text);
         let focused = scene.focus == Focus::Pane(Pane::Primary);
@@ -3457,6 +3501,7 @@ mod tests {
             link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            focus_bg: notegraph_core::settings::FocusBg::Surface,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -5524,7 +5569,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::TextOnly,
+            focus_mode: FocusMode::Framed,
             ..base.clone()
         };
         let screen = Screen::default();
@@ -5553,7 +5598,7 @@ mod tests {
         // 26 columns fit, centred with 4 pixels to spare each side.
         let narrow = Scene {
             width: 300.0,
-            focus_mode: FocusMode::TextOnly,
+            focus_mode: FocusMode::Framed,
             ..base.clone()
         };
         let frame = screen.frame(&narrow, Pane::Primary).unwrap();
@@ -5570,7 +5615,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::TextWithBackground,
+            focus_mode: FocusMode::Wallpaper,
             ..base.clone()
         };
         let screen = Screen::default();
@@ -5607,7 +5652,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::TextOnly,
+            focus_mode: FocusMode::Framed,
             ..base.clone()
         };
         let mut screen = Screen::default();
@@ -5619,6 +5664,98 @@ mod tests {
         // Off: the wheel over the main panel scrolls it, as usual.
         screen.scroll_by(&base, 10.0, 300.0, 10.0);
         assert!(screen.scroll(&base, Panel::Main) > 0.0);
+    }
+
+    #[test]
+    fn focus_mode_draws_the_frame_and_what_is_outside_it() {
+        let m = test_metrics();
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        // Framed: the frame filled and stroked in the note's own color,
+        // the surface outside it (the default focus_bg).
+        let framed = Scene {
+            focus_mode: FocusMode::Framed,
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        let frame = screen.frame(&framed, Pane::Primary).unwrap().clip;
+        // A strip of the frame below the text, and the margin left of it.
+        let inner = Rect {
+            x: frame.x + 4.0,
+            y: 400.0,
+            w: frame.w - 8.0,
+            h: 100.0,
+        };
+        let outside = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: frame.x - 4.0,
+            h: base.height,
+        };
+        let note = theme.canvas[1].0;
+        let mut screen = Screen::default();
+        let pixels = render(&framed, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(
+            only(&pixels, framed.width, inner, note),
+            "the frame filled in the note's color"
+        );
+        assert!(
+            any_in(
+                &pixels,
+                framed.width,
+                Rect {
+                    x: frame.x,
+                    y: 0.0,
+                    w: 3.0,
+                    h: frame.h
+                },
+                note
+            ),
+            "the frame stroked in the note's color"
+        );
+        assert!(
+            only(&pixels, framed.width, outside, theme.surface.0),
+            "the surface outside the frame"
+        );
+        // Wallpaper: the frame filled with the map's wallpaper, the
+        // surface outside it.
+        let textured = Scene {
+            focus_mode: FocusMode::Wallpaper,
+            wallpaper: Wallpaper::Weave,
+            ..base.clone()
+        };
+        let mut screen = Screen::default();
+        let pixels = render(&textured, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(
+            !only(&pixels, textured.width, inner, theme.surface.0),
+            "the wallpaper in the frame"
+        );
+        assert!(
+            only(&pixels, textured.width, outside, theme.surface.0),
+            "the surface outside the frame"
+        );
+        // focus_bg wallpaper: the wallpaper outside the frame too, while
+        // the frame stays in the note's color.
+        let all_wallpaper = Scene {
+            focus_mode: FocusMode::Framed,
+            wallpaper: Wallpaper::Weave,
+            focus_bg: FocusBg::Wallpaper,
+            ..base.clone()
+        };
+        let mut screen = Screen::default();
+        let pixels = render(&all_wallpaper, &mut fonts, &mut screen, &Hit::Nothing);
+        assert!(
+            only(&pixels, all_wallpaper.width, inner, note),
+            "the frame still in the note's color"
+        );
+        assert!(
+            !only(&pixels, all_wallpaper.width, outside, theme.surface.0),
+            "the wallpaper outside the frame"
+        );
     }
 
     #[test]
