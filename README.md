@@ -147,7 +147,9 @@ not arranged yet.
   Enter runs, and typing finds any command, even ones the menu does not
   show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
   the command palette: every command there, one a row, to find by
-  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
+  last note (held and pressed again: the index list, release to open),
+  Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
   a file, Ctrl+, settings, Ctrl+D the current paragraph as its own note
