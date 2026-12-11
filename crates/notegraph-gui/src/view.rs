@@ -6379,6 +6379,126 @@ mod tests {
     }
 
     #[test]
+    fn group_borders_are_drawn_per_kind_solid_double_dashed_dotted() {
+        use notegraph_core::grid::{self, GroupKind};
+        let (mut doc, root, _, _) = grid_document();
+        let cells = grid::cells(&doc);
+        let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        // The group's box, the same whatever its kind; the window is
+        // 1000x600 in tests.
+        let rect = view.groups(&scene(&doc, &ws, &m, &theme))[0].1;
+        let (w, h) = (1000usize, 600usize);
+        let bw = crate::graph::frame_width(&m) as usize;
+        let dash = m.px(DASH) as usize;
+        let color = theme.border.0;
+        // Across the box's top edge: how many pixels are filled, the
+        // longest filled run, and how many rows the line is thick.
+        let mut stats = Vec::new();
+        for kind in GroupKind::ALL {
+            doc.set_group_kind(&g, kind);
+            let scene = scene(&doc, &ws, &m, &theme);
+            let groups = view.groups(&scene);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw_group_borders(&mut canvas, &scene, &groups, None, bw as f32);
+            let y = rect.y.round() as usize;
+            let x0 = rect.x.round() as usize;
+            let x1 = rect.right().round() as usize;
+            // The edge's interior, clear of the vertical edges' corners.
+            let ix0 = x0 + 2 * bw;
+            let ix1 = x1 - 2 * bw;
+            let mut filled = 0;
+            let mut run = 0;
+            let mut longest = 0;
+            for x in ix0..ix1 {
+                if pixels[y * w + x] == color {
+                    filled += 1;
+                    run += 1;
+                    longest = longest.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            let thick = (y..y + 2 * bw + 2)
+                .filter(|&yy| (ix0..ix1).any(|x| pixels[yy * w + x] == color))
+                .count();
+            stats.push((kind, filled, ix1 - ix0, longest, thick));
+        }
+        let by = |kind| stats.iter().find(|(k, ..)| *k == kind).unwrap();
+        // Freeform: one solid line as thick as the border width.
+        assert_eq!(
+            by(GroupKind::Freeform),
+            &(
+                GroupKind::Freeform,
+                by(GroupKind::Freeform).1,
+                by(GroupKind::Freeform).2,
+                by(GroupKind::Freeform).1,
+                bw
+            ),
+            "solid, full width"
+        );
+        // Row: a double line, twice as thick.
+        assert_eq!(by(GroupKind::Row).4, 2 * bw, "double line");
+        assert_eq!(by(GroupKind::Row).3, by(GroupKind::Row).1, "full width");
+        // Column: dashed, so gaps and runs no longer than a dash.
+        assert!(by(GroupKind::Column).1 < by(GroupKind::Column).2, "gaps");
+        assert!(by(GroupKind::Column).3 <= dash, "dashes");
+        // Stack: dotted, runs no longer than the border width.
+        assert!(by(GroupKind::Stack).1 < by(GroupKind::Stack).2, "gaps");
+        assert!(by(GroupKind::Stack).3 <= bw, "dots");
+    }
+
+    #[test]
+    fn notes_in_a_group_are_placed_within_its_box_per_the_groups_kind() {
+        use notegraph_core::grid::{self, Cell, GroupKind};
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let a = doc.create_linked_page(&root, 1).unwrap();
+        let b = doc.create_linked_page(&root, 2).unwrap();
+        // Scattered over a 3x2 box: root (0,0), a (1,0), b (2,1).
+        grid::move_note(&mut doc, &b, Cell { col: 2, row: 1 });
+        let (g, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 2, row: 1 });
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let at = |doc: &Document, ids: [&NodeId; 3]| {
+            let scene = scene(doc, &ws, &m, &theme);
+            let nodes = view.nodes(&scene);
+            ids.map(|id| nodes.iter().find(|n| &n.page == id).unwrap().rect)
+        };
+        // Freeform: the notes stay at their own cells, b below the others.
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert_eq!(r.y, n.y);
+        assert!(c.y > n.y, "b on the row below");
+        // Row: all across the box's top row, left-to-right.
+        doc.set_group_kind(&g, GroupKind::Row);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert!(r.y == n.y && n.y == c.y, "one row: {r:?} {n:?} {c:?}");
+        assert!(r.x < n.x && n.x < c.x, "left-to-right");
+        // Column: down the box's left, top-to-bottom.
+        doc.set_group_kind(&g, GroupKind::Column);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert_eq!(r.x, n.x, "root and a in the left column");
+        assert!(n.y > r.y, "a below root");
+        assert!(c.y == r.y && c.x > r.x, "b wraps to the next column");
+        // Stack: all piled at the box's top left cell.
+        doc.set_group_kind(&g, GroupKind::Stack);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert!(
+            r.x == n.x && n.x == c.x && r.y == n.y && n.y == c.y,
+            "one pile"
+        );
+    }
+
+    #[test]
     fn in_overflow_only_the_visible_sections_show_bodies_ordered_by_the_stack() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();

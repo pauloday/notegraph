@@ -77,6 +77,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, make its checklist or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
             "Ctrl+G (or Checklist in a group's menu): one checklist note in the group under the cursor, a - [ ] line per note in it, each line linked to its note; run again, the same note is updated.",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "A group's name sits on its border: click it to type a new one, Enter or Esc when done. Its kind sets how its notes sit in the box (a row across the top, a column down the left, a stack piled at the top left) and its border's style.",
         ],
     ),
 ];

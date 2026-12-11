@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::buffer::ParagraphKey;
-use crate::grid::{Cell, Group};
+use crate::grid::{Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::page::Page;
 use crate::settings::Wallpaper;
@@ -131,6 +131,13 @@ impl Document {
     pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.color = color;
+        }
+    }
+
+    /// Gives group `id` its layout [`GroupKind`].
+    pub fn set_group_kind(&mut self, id: &NodeId, kind: GroupKind) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.kind = kind;
         }
     }
 

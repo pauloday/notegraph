@@ -3,6 +3,7 @@
 //! fuzzy list [`ListPicker`]), the settings editor and the status message.
 
 use notegraph_core::fuzzy;
+use notegraph_core::grid::GroupKind;
 use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 
 use crate::canvas::Canvas;
@@ -97,6 +98,8 @@ pub enum MenuAction {
     GroupBackground,
     /// Type a name for the group the menu was opened in.
     GroupLabel,
+    /// Give the group the menu was opened in a layout kind.
+    GroupKind(GroupKind),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
     /// Split the selected note's grid cell on the map into two, side by
@@ -230,6 +233,33 @@ fn finds(query: &str, text: &str) -> bool {
     query
         .split_whitespace()
         .all(|word| text.contains(&word.to_lowercase()))
+}
+
+/// A menu row choosing a group's layout kind: `Kind:`, then each of
+/// [`GroupKind::ALL`], the one equal to `current` in brackets.
+fn kind_row(current: GroupKind) -> Entry {
+    let item = |label: String, action, enabled| Item {
+        label,
+        hint: String::new(),
+        action,
+        enabled,
+        swatch: None,
+    };
+    let mut items = vec![item(
+        "Kind:".to_owned(),
+        MenuAction::GroupKind(current),
+        false,
+    )];
+    for kind in GroupKind::ALL {
+        let name = kind.name().unwrap_or("freeform");
+        let label = if kind == current {
+            format!("[{name}]")
+        } else {
+            name.to_owned()
+        };
+        items.push(item(label, MenuAction::GroupKind(kind), true));
+    }
+    Entry::Items(items)
 }
 
 /// A color choice drawn in a menu row.
@@ -372,6 +402,8 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
+    /// The kind of the group the menu was opened on, for its kind row.
+    pub group_kind: Option<GroupKind>,
     /// Add an "Unlink canvas" item for a linked canvas in the canvas
     /// overview.
     pub unlink: bool,
@@ -1087,6 +1119,7 @@ impl Menu {
                 "Group",
                 vec![
                     color_row(color.as_deref(), MenuAction::GroupColor),
+                    kind_row(colors.group_kind.unwrap_or_default()),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Checklist", MenuAction::GroupChecklist),
@@ -2904,6 +2937,7 @@ mod tests {
         let colors = ColorChoices {
             note: Some(None),
             group: Some(Some("4".into())),
+            group_kind: Some(GroupKind::Column),
             ..ColorChoices::default()
         };
         let note = MapNote {
@@ -3009,6 +3043,12 @@ mod tests {
         menu.right();
         assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(Some(1))));
         menu.move_rows(1);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::GroupKind(GroupKind::Freeform)),
+            "the kind row follows the color row"
+        );
+        menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
         menu.left();
         assert_eq!(menu.open, None, "Left at a row's start goes back");
@@ -3016,7 +3056,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(3);
+        menu.move_rows(4);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -3218,6 +3258,7 @@ mod tests {
         );
         let in_group = ColorChoices {
             group: Some(Some("2".into())),
+            group_kind: Some(GroupKind::Row),
             ..ColorChoices::default()
         };
         let menu = Menu::map(&in_group, None, None, true, 0.0, 0.0, 800.0, 600.0, &m);
@@ -3226,6 +3267,29 @@ mod tests {
         assert!(offered.contains(&MenuAction::DeleteGroup));
         assert!(offered.contains(&MenuAction::GroupBackground));
         assert!(offered.contains(&MenuAction::GroupLabel));
+        for kind in GroupKind::ALL {
+            assert!(
+                offered.contains(&MenuAction::GroupKind(kind)),
+                "the kind row offers {kind:?}"
+            );
+        }
+        // The kind row marks the current kind in brackets.
+        let kind_row = menu
+            .entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Items(items)
+                    if items
+                        .iter()
+                        .any(|i| i.action == MenuAction::GroupKind(GroupKind::Row)) =>
+                {
+                    Some(items)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let labels: Vec<_> = kind_row.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Kind:", "freeform", "[row]", "column", "stack"]);
         assert!(!actions(&full).contains(&MenuAction::DeleteGroup));
         assert!(!actions(&full).contains(&MenuAction::GroupBackground));
     }
@@ -3237,6 +3301,7 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
+            group_kind: None,
             unlink: false,
         };
         let colored = MenuSpec { colors, ..spec() };

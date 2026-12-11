@@ -41,7 +41,10 @@
 //! keeping their other fields (`background`, ...). A
 //! group's `notegraphBackground` (string) is its own map background, a
 //! name `settings_bg` takes; the standard `background`, an image, is
-//! left alone. This module is the one mapping layer between those node
+//! left alone. A group's `notegraphKind` (string: `row`, `column` or
+//! `stack`) is its layout [`grid::GroupKind`], written only when not the
+//! default: absent or unknown reads as freeform, so files saved before
+//! kinds existed, or by newer builds, still load. This module is the one mapping layer between those node
 //! fields and [`grid::Group`]'s, on top of the group queries in
 //! [`crate::grid`] (`notes_in_group`, `group_at`, `groups_of`,
 //! `set_group_label`, `set_group_color`).
@@ -63,7 +66,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use crate::document::{Document, End, Link, LinkId};
-use crate::grid::{self, Cell, Group};
+use crate::grid::{self, Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session as LogSession};
 use crate::page::Page;
@@ -97,7 +100,7 @@ const PAGE_FIELDS: [&str; 11] = [
     "sessions",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
-const GROUP_FIELDS: [&str; 9] = [
+const GROUP_FIELDS: [&str; 10] = [
     "id",
     "type",
     "x",
@@ -107,6 +110,7 @@ const GROUP_FIELDS: [&str; 9] = [
     "color",
     "label",
     "notegraphBackground",
+    "notegraphKind",
 ];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
@@ -362,6 +366,9 @@ impl Canvas {
         if let Some(background) = group.background {
             node.insert("notegraphBackground".into(), json!(background.name()));
         }
+        if let Some(kind) = group.kind.name() {
+            node.insert("notegraphKind".into(), json!(kind));
+        }
         Value::Object(node)
     }
 
@@ -557,6 +564,10 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
         .get("notegraphBackground")
         .and_then(Value::as_str)
         .and_then(Wallpaper::parse);
+    group.kind = fields
+        .get("notegraphKind")
+        .and_then(Value::as_str)
+        .map_or(GroupKind::Freeform, GroupKind::from_name);
     let extra = fields
         .iter()
         .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
@@ -1020,6 +1031,69 @@ mod tests {
         // Saving and loading again is stable.
         let again = Canvas::from_json(&loaded.to_json()).unwrap();
         assert_eq!(grid::cells(&again.document), cells);
+    }
+
+    #[test]
+    fn group_kinds_round_trip_and_missing_or_unknown_read_as_freeform() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
+        // The default kind is left out of the file, so old files load
+        // the same way.
+        let value: Value = serde_json::from_str(&Canvas::new(doc.clone()).to_json()).unwrap();
+        assert!(
+            value["nodes"][0].get("notegraphKind").is_none(),
+            "freeform is not written"
+        );
+        assert_eq!(
+            Canvas::from_json(&Canvas::new(doc.clone()).to_json())
+                .unwrap()
+                .document
+                .group(&id)
+                .unwrap()
+                .kind,
+            grid::GroupKind::Freeform
+        );
+        // Each kind is written under its name and reads back.
+        for kind in grid::GroupKind::ALL {
+            let mut doc = doc.clone();
+            grid::set_group_kind(&mut doc, &id, kind);
+            let json = Canvas::new(doc).to_json();
+            let value: Value = serde_json::from_str(&json).unwrap();
+            match kind.name() {
+                Some(name) => assert_eq!(value["nodes"][0]["notegraphKind"], name),
+                None => assert!(value["nodes"][0].get("notegraphKind").is_none()),
+            }
+            let loaded = Canvas::from_json(&json).unwrap();
+            let group = loaded.document.group(&id).unwrap();
+            assert_eq!(group.kind, kind);
+            assert_eq!(
+                grid::notes_in_group(&loaded.document, group),
+                vec![root.clone()]
+            );
+        }
+        // A file from before kinds existed (or a newer build's unknown
+        // kind) reads as freeform.
+        let old = r#"{"nodes":[
+            {"id":"g","type":"group","x":-120,"y":-60,"width":1160,"height":400},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"title":"A","text":""},
+            {"id":"b","type":"text","x":640,"y":0,"width":400,"height":60,"title":"B","text":""}],
+            "edges":[],"notegraph":{"grid":{"width":640,"height":400}}}"#;
+        let canvas = Canvas::from_json(old).unwrap();
+        assert_eq!(
+            canvas.document.groups()[0].kind,
+            grid::GroupKind::Freeform,
+            "no notegraphKind: the default"
+        );
+        let mut weird = serde_json::from_str::<Value>(old).unwrap();
+        weird["nodes"][0]["notegraphKind"] = json!("spiral");
+        let canvas = Canvas::from_json(&weird.to_string()).unwrap();
+        assert_eq!(
+            canvas.document.groups()[0].kind,
+            grid::GroupKind::Freeform,
+            "an unknown kind: the default"
+        );
     }
 
     #[test]
