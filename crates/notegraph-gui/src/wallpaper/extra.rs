@@ -51,6 +51,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Carpet => carpet,
         Wallpaper::Fireball => fireball,
+        Wallpaper::Shell => shell,
         _ => return None,
     })
 }
@@ -1241,6 +1242,46 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+/// Side of a shell's Voronoi cell, in texels.
+const SHELL_CELL: f32 = 90.0;
+
+/// Shell (light): a spiral shell in every Voronoi area, like the stumps
+/// but each cell a nautilus: an arm of a logarithmic spiral wound round
+/// the cell's own centre, banded in the dark and mid tones on a pale
+/// ground, with a dark core.
+fn shell(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (d1, d2, (i, j)) = voronoi(p, SHELL_CELL, 0x5e11);
+    if d2 - d1 < 1.0 {
+        return t.mid;
+    }
+    // The shell's centre, as `voronoi` placed it.
+    let h = hash(i ^ 0x5e11, j);
+    let c = (
+        (i as f32 + 0.1 + 0.8 * unit(h)) * SHELL_CELL,
+        (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * SHELL_CELL,
+    );
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    let r = d1.max(1.0);
+    if r < 2.0 {
+        return t.deep;
+    }
+    let th = dy.atan2(dx) + unit(h >> 24) * TAU;
+    // The spiral arm: in log-radius against angle space it is a line,
+    // so band on (ln r - growth * theta) and wobble it a little.
+    let growth = 0.22 + 0.08 * unit(h >> 32);
+    let wob = 0.25 * value_noise(th.cos() * 2.0 + 5.0, th.sin() * 2.0, 191);
+    let s = r.ln() - growth * th + wob;
+    let band = s.rem_euclid(0.55);
+    if band < 0.16 {
+        t.dark
+    } else if band < 0.3 {
+        t.mid
+    } else {
+        t.light
+    }
+}
+
 /// Newton (dark): Newton's method run from every texel towards the
 /// roots scattered about it, one to a cell, each weighed down the further
 /// it lies, so the plane splits into the basins of the roots it is drawn
@@ -1550,40 +1591,31 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Side of a fireball's cell, in texels: each holds one explosion.
-const BLAST: i64 = 96;
-
-/// Fireball (dark): a flame-y explosion in each cell: a hot core of the
-/// light and important colors, tongues of flame licking outward in the
-/// important and info tints over a dark ground, with sparks beyond.
+/// Fireball (dark): a continuous cloudy firestorm rather than a grid:
+/// billows of flame where the noise runs high, drawn in a hot core of
+/// the light and important colors with tongues in the important and
+/// info tints, over a dark ground, with sparse sparks beyond.
 fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
-    let (cx, cy) = (x.div_euclid(BLAST), y.div_euclid(BLAST));
-    let h = hash(cx ^ 0xfa11, cy);
-    let c = (
-        (cx as f32 + 0.5) * BLAST as f32 + (unit(h) - 0.5) * 20.0,
-        (cy as f32 + 0.5) * BLAST as f32 + (unit(h >> 8) - 0.5) * 20.0,
+    let (fx, fy) = (x as f32, y as f32);
+    // Billows warped by themselves, so the fire stays cloudy and
+    // continuous across the whole plane.
+    let w = (
+        fx + 18.0 * value_noise(fx / 90.0, fy / 90.0, 31),
+        fy + 18.0 * value_noise(fx / 90.0, fy / 90.0, 32),
     );
-    let (dx, dy) = (x as f32 + 0.5 - c.0, y as f32 + 0.5 - c.1);
-    let r = (dx * dx + dy * dy).sqrt();
-    let th = dy.atan2(dx);
-    // Tongues of flame: the blast radius wobbles with angle and noise,
-    // so the rim licks outward in points.
-    let wob = value_noise(th.cos() * 1.5 + 7.0, th.sin() * 1.5 + 3.0, 11)
-        + 0.35 * value_noise(th.cos() * 4.0, th.sin() * 4.0, 23);
-    let rim = 24.0 + 14.0 * wob;
-    if r < rim * 0.28 {
-        return t.light;
-    }
-    if r < rim * 0.5 {
-        return t.important;
-    }
-    if r < rim * 0.75 {
-        return t.ink_imp;
-    }
-    if r < rim {
-        return t.ink_info;
-    }
-    if unit(hash(x ^ 0x5eed, y ^ (cx + cy))) < 0.01 {
+    let n = fbm(w.0 / 110.0, w.1 / 110.0, 77, 4);
+    let glow = fbm(fx / 34.0, fy / 34.0, 78, 3);
+    if n > 0.66 {
+        if glow > 0.62 {
+            t.light
+        } else {
+            t.important
+        }
+    } else if n > 0.56 {
+        t.ink_imp
+    } else if n > 0.47 {
+        t.ink_info
+    } else if unit(hash(x ^ 0x5eed, y)) < 0.008 {
         t.info
     } else {
         t.dark
@@ -1645,7 +1677,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 34);
+        assert_eq!(count, 35);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
