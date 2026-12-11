@@ -24,10 +24,8 @@
 //! With a single note there is no right panel.
 //!
 //! In focus mode ([`Scene::focus_mode`]) none of that chrome is drawn:
-//! the main note's text column is centred in the window, its frame
-//! filled with the note's own color or with the canvas wallpaper, over
-//! whatever [`Scene::focus_bg`] draws outside it — and only it is
-//! hit.
+//! the main note's text column is centred in the window on a plain
+//! background.
 
 use std::collections::HashMap;
 
@@ -35,7 +33,6 @@ use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::session::FocusMode;
-use notegraph_core::settings::FocusBg;
 use notegraph_core::table;
 use notegraph_core::{
     settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
@@ -49,7 +46,6 @@ use crate::fonts;
 use crate::link::{draw_link, LinkFont};
 use crate::outline::Outline;
 use crate::text::{Bitmap, FontError, FontFace};
-use crate::wallpaper;
 
 /// Text size in logical pixels for tests.
 #[cfg(test)]
@@ -1179,8 +1175,6 @@ pub struct Scene<'a> {
     pub vim: Option<char>,
     /// The map's background texture.
     pub wallpaper: notegraph_core::settings::Wallpaper,
-    /// What focus mode draws outside the note's frame.
-    pub focus_bg: notegraph_core::settings::FocusBg,
     /// A color shown in place of a note's or link's own while it is
     /// hovered in the right-click menu.
     pub recolor: Option<Recolor<'a>>,
@@ -1612,9 +1606,6 @@ pub struct Screen {
     /// The pin links as last drawn: their width depends on the info font,
     /// so they are hit-tested where they were drawn.
     pins: Vec<(Hit, Rect)>,
-    /// The wallpaper's texel tones, kept between frames while focus mode
-    /// draws the wallpaper.
-    wallpaper_cache: wallpaper::Cache,
 }
 
 impl Screen {
@@ -1822,19 +1813,19 @@ impl Screen {
         })
     }
 
-    /// The editor's frame in focus mode: a page about 80% of the window
-    /// wide, centred in it, with the usual padding inside.
+    /// The editor's frame in focus mode: a column about 80% of the
+    /// window wide, centred, running the window's full height, with the
+    /// usual padding inside.
     fn focus_frame(&self, scene: &Scene) -> Option<Frame> {
         let m = scene.metrics;
         scene.primary()?;
         let pad = m.px(PADDING);
         let w = (scene.width * 0.8).round();
-        let h = (scene.height * 0.9).round();
         let clip = Rect {
             x: ((scene.width - w) / 2.0).round(),
-            y: ((scene.height - h) / 2.0).round(),
+            y: 0.0,
             w,
-            h,
+            h: scene.height,
         };
         let fit = ((w - 2.0 * pad) / m.advance).floor().max(0.0) as usize;
         let columns = fit.clamp(MIN_COLUMNS, FOCUS_COLUMNS);
@@ -2561,11 +2552,8 @@ impl Screen {
         );
     }
 
-    /// Focus mode: a page centred in the window, with no gutter, panels
-    /// or scrollbars. The page is the background color, like the editor
-    /// panels, with a border-colored border. Outside the page,
-    /// [`Scene::focus_bg`] says what is drawn: the surface, or the map's
-    /// wallpaper.
+    /// Focus mode: the text column centred and full height, on nothing
+    /// but the background color - no gutter, panels, scrollbars or frame.
     fn draw_focus(
         &mut self,
         canvas: &mut Canvas,
@@ -2577,34 +2565,8 @@ impl Screen {
             return;
         };
         let theme = scene.theme;
-        let texel = scene.metrics.px(1.0).max(1.0) as i32;
-        // Outside the frame: the surface, or the map's wallpaper over it.
-        canvas.clear(theme.surface.0);
-        if scene.focus_bg == FocusBg::Wallpaper {
-            wallpaper::draw(
-                canvas,
-                &mut self.wallpaper_cache,
-                scene.wallpaper,
-                theme,
-                texel,
-                ((0.0, 0.0), (0, 0)),
-            );
-        }
-        // The page: the background color like the editor panels,
-        // stroked in the border color.
-        frame.clip.fill(canvas, theme.background.0);
-        let bw = border_width(scene.metrics) as i32;
-        canvas.stroke_border(
-            (
-                frame.clip.x as i32,
-                frame.clip.y as i32,
-                frame.clip.w as i32,
-                frame.clip.h as i32,
-            ),
-            bw,
-            scene.metrics.borders().notes,
-            theme.border.0,
-        );
+        // Nothing but the background color.
+        canvas.clear(theme.background.0);
         let area = self.area(&frame, page, &text);
         let focused = scene.focus == Focus::Pane(Pane::Primary);
         let cursor = focused && cursor_visible;
@@ -3517,7 +3479,6 @@ mod tests {
             link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
-            focus_bg: notegraph_core::settings::FocusBg::Surface,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -5585,7 +5546,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::Framed,
+            focus_mode: FocusMode::On,
             ..base.clone()
         };
         let screen = Screen::default();
@@ -5597,9 +5558,9 @@ mod tests {
             frame.clip,
             Rect {
                 x: 100.0,
-                y: 30.0,
+                y: 0.0,
                 w: 800.0,
-                h: 540.0
+                h: 600.0
             }
         );
         assert_eq!(frame.x, 100.0 + 16.0);
@@ -5610,11 +5571,11 @@ mod tests {
         let normal = screen.frame(&base, Pane::Primary).unwrap();
         assert_eq!(normal.clip.x, 0.0);
         assert_ne!(normal.clip, frame.clip);
-        // A narrow window narrows the page rather than overflowing:
+        // A narrow window narrows the column rather than overflowing:
         // 80% of 300 is 240 wide, centred with 30 pixels each side.
         let narrow = Scene {
             width: 300.0,
-            focus_mode: FocusMode::Framed,
+            focus_mode: FocusMode::On,
             ..base.clone()
         };
         let frame = screen.frame(&narrow, Pane::Primary).unwrap();
@@ -5622,9 +5583,9 @@ mod tests {
             frame.clip,
             Rect {
                 x: 30.0,
-                y: 30.0,
+                y: 0.0,
                 w: 240.0,
-                h: 540.0
+                h: 600.0
             }
         );
         assert!(frame.columns < FOCUS_COLUMNS);
@@ -5638,7 +5599,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::Wallpaper,
+            focus_mode: FocusMode::On,
             ..base.clone()
         };
         let screen = Screen::default();
@@ -5675,7 +5636,7 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         let focused = Scene {
-            focus_mode: FocusMode::Framed,
+            focus_mode: FocusMode::On,
             ..base.clone()
         };
         let mut screen = Screen::default();
@@ -5699,9 +5660,9 @@ mod tests {
         let theme = Theme::default();
         let base = scene(&doc, &ws, &m, &theme);
         // Framed: the frame filled and stroked in the note's own color,
-        // the surface outside it (the default focus_bg).
+        // the background color everywhere.
         let framed = Scene {
-            focus_mode: FocusMode::Framed,
+            focus_mode: FocusMode::On,
             ..base.clone()
         };
         let screen = Screen::default();
@@ -5721,12 +5682,17 @@ mod tests {
         };
         let mut screen = Screen::default();
         let pixels = render(&framed, &mut fonts, &mut screen, &Hit::Nothing);
+        // Nothing but the background color, anywhere outside the text.
         assert!(
             only(&pixels, framed.width, inner, theme.background.0),
-            "the page filled in the background color"
+            "the column in the background color"
         );
         assert!(
-            any_in(
+            only(&pixels, framed.width, outside, theme.background.0),
+            "the background color outside the column too"
+        );
+        assert!(
+            !any_in(
                 &pixels,
                 framed.width,
                 Rect {
@@ -5737,48 +5703,26 @@ mod tests {
                 },
                 theme.border.0
             ),
-            "the page stroked in the border color"
+            "no border stroked"
         );
-        assert!(
-            only(&pixels, framed.width, outside, theme.surface.0),
-            "the surface outside the page"
-        );
-        // The page is about 80% of the window wide and centred.
+        // The column is about 80% of the window wide, centred, and runs
+        // the full height.
         assert!((frame.w - framed.width * 0.8).abs() < 1.0);
         assert!((frame.x - (framed.width - frame.w) / 2.0).abs() < 1.0);
-        // Wallpaper focus mode: the same note-colored page.
+        assert_eq!(frame.y, 0.0);
+        assert_eq!(frame.h, framed.height);
+        // Even with a wallpaper set, focus mode draws only the
+        // background color.
         let textured = Scene {
-            focus_mode: FocusMode::Wallpaper,
+            focus_mode: FocusMode::On,
             wallpaper: Wallpaper::Weave,
             ..base.clone()
         };
         let mut screen = Screen::default();
         let pixels = render(&textured, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(
-            only(&pixels, textured.width, inner, theme.background.0),
-            "the page still in the background color"
-        );
-        assert!(
-            only(&pixels, textured.width, outside, theme.surface.0),
-            "the surface outside the page"
-        );
-        // focus_bg wallpaper: the wallpaper outside the page too, while
-        // the page stays in the note's color.
-        let all_wallpaper = Scene {
-            focus_mode: FocusMode::Framed,
-            wallpaper: Wallpaper::Weave,
-            focus_bg: FocusBg::Wallpaper,
-            ..base.clone()
-        };
-        let mut screen = Screen::default();
-        let pixels = render(&all_wallpaper, &mut fonts, &mut screen, &Hit::Nothing);
-        assert!(
-            only(&pixels, all_wallpaper.width, inner, theme.background.0),
-            "the page still in the background color"
-        );
-        assert!(
-            !only(&pixels, all_wallpaper.width, outside, theme.surface.0),
-            "the wallpaper outside the page"
+            only(&pixels, textured.width, outside, theme.background.0),
+            "the wallpaper is not drawn in focus mode"
         );
     }
 

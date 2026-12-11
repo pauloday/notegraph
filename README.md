@@ -206,9 +206,7 @@ not arranged yet.
   desktops: `starfield` (the default, a fresh stretch each time the map
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
-  one, or use "Background…" in the map's right-click menu), `focus_bg`
-  (what focus mode draws outside the note's frame: `surface` (the
-  default) or `wallpaper`; click the value to switch it), `border_width`,
+  one, or use "Background…" in the map's right-click menu), `border_width`,
   `note_width` and `note_height` (the map's notes, in percent of the window),
   one, or use "Background…" in the map's right-click menu), `border_width`,
   `note_border`, `group_border` and `chrome_border` (the border style of

@@ -63,18 +63,16 @@ impl View {
 }
 
 /// The editor's focus mode: the panels' chrome hidden and the text
-/// column centred. Editor-local state, kept in the session so it comes
-/// back, but not a `View` of its own (the editor stays the view).
+/// column centred on a plain background. Editor-local state, kept in
+/// the session so it comes back, but not a `View` of its own (the
+/// editor stays the view).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FocusMode {
     /// The panels, as usual.
     #[default]
     Off,
-    /// The note's frame filled with the note's own color and stroked in
-    /// that color.
-    Framed,
-    /// The note's frame filled with the canvas wallpaper.
-    Wallpaper,
+    /// The text column centred on the background color, nothing else.
+    On,
 }
 
 impl FocusMode {
@@ -83,28 +81,24 @@ impl FocusMode {
     fn name(&self) -> Option<&'static str> {
         match self {
             FocusMode::Off => None,
-            FocusMode::Framed => Some("framed"),
-            FocusMode::Wallpaper => Some("wallpaper"),
+            FocusMode::On => Some("on"),
         }
     }
 
     /// The mode a saved name reads as; one this build does not know
-    /// reads as `Off`.
+    /// reads as `Off`. Older names ("framed", "wallpaper") read as `On`.
     fn from_name(name: &str) -> Self {
         match name {
-            "framed" => FocusMode::Framed,
-            "wallpaper" => FocusMode::Wallpaper,
+            "on" | "framed" | "wallpaper" => FocusMode::On,
             _ => FocusMode::Off,
         }
     }
 
-    /// The next mode when the focus key is pressed: the cycle
-    /// Off -> Framed -> Wallpaper -> Off.
+    /// The next mode when the focus key is pressed: Off -> On -> Off.
     pub fn next(&self) -> Self {
         match self {
-            FocusMode::Off => FocusMode::Framed,
-            FocusMode::Framed => FocusMode::Wallpaper,
-            FocusMode::Wallpaper => FocusMode::Off,
+            FocusMode::Off => FocusMode::On,
+            FocusMode::On => FocusMode::Off,
         }
     }
 }
@@ -320,7 +314,7 @@ mod tests {
                 note: NodeId::from("a"),
                 at: (0.25, 0.5),
             }],
-            focus: FocusMode::Wallpaper,
+            focus: FocusMode::On,
         }
     }
 
@@ -380,43 +374,39 @@ mod tests {
     }
 
     #[test]
-    fn focus_mode_round_trips_and_older_files_read_as_off() {
-        for (mode, name) in [
-            (FocusMode::Framed, "framed"),
-            (FocusMode::Wallpaper, "wallpaper"),
-        ] {
-            let session = Session {
-                focus: mode,
-                ..Session::default()
-            };
-            let value = session.to_value();
-            assert_eq!(value["focus"], json!(name));
-            assert_eq!(Session::from_value(&value), session);
+    fn focus_mode_round_trips_and_older_files_read_as_on() {
+        let session = Session {
+            focus: FocusMode::On,
+            ..Session::default()
+        };
+        let value = session.to_value();
+        assert_eq!(value["focus"], json!("on"));
+        assert_eq!(Session::from_value(&value), session);
+        // The names of the modes this build replaced read as On.
+        for legacy in ["framed", "wallpaper"] {
+            assert_eq!(
+                Session::from_value(&json!({"focus": legacy})).focus,
+                FocusMode::On,
+                "{legacy}"
+            );
         }
         // Off is the fresh start: no `focus` written at all.
         assert_eq!(Session::default().to_value(), json!({}));
-        // Missing or unknown names read as Off, as do the names of the
-        // modes this build replaced.
+        // Missing or unknown names read as Off.
         for odd in [
             json!({}),
             json!({"focus": null}),
             json!({"focus": "wide"}),
             json!({"focus": "text_only"}),
-            json!({"focus": "text_with_background"}),
         ] {
             assert_eq!(Session::from_value(&odd).focus, FocusMode::Off, "{odd}");
         }
-        assert_eq!(
-            Session::from_value(&json!({"focus": "framed"})).focus,
-            FocusMode::Framed
-        );
     }
 
     #[test]
-    fn focus_mode_cycles_off_framed_wallpaper() {
-        assert_eq!(FocusMode::Off.next(), FocusMode::Framed);
-        assert_eq!(FocusMode::Framed.next(), FocusMode::Wallpaper);
-        assert_eq!(FocusMode::Wallpaper.next(), FocusMode::Off);
+    fn focus_mode_cycles_off_on() {
+        assert_eq!(FocusMode::Off.next(), FocusMode::On);
+        assert_eq!(FocusMode::On.next(), FocusMode::Off);
     }
 
     #[test]

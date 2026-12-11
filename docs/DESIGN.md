@@ -275,11 +275,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   the right panel, the top bar and the
   scrollbars are hidden, and the main note's text column is centred in
   the window at a comfortable measure (70 columns, narrower in a small
-  window) and scrolls with the wheel as usual. The framed variant fills
-  the column's frame with the note's own color (or `surface`) and strokes
-  it in that color; the wallpaper variant fills the frame with the
-  canvas wallpaper. Outside the frame the `focus_bg` setting says what
-  is drawn: the `surface` color (the default) or the wallpaper. Hit
+  window) and scrolls with the wheel as usual. The column runs the
+  window's full height on nothing but the `background` color - no
+  frame or border. Hit
   testing follows the same branch, so only the column's text
   is clickable. The mode stays until Ctrl+R is pressed again — editing and
   navigation do not leave it — and it is kept in `notegraph.state` as
@@ -692,9 +690,6 @@ prompt, verbatim). This document summarizes the design derived from it.
     `background`, `surface` and `text`, as the map's "Background…" does;
     its hint says another color can be typed by name or code, and Enter
     uses it.
-  - `focus_bg` (`surface` or `wallpaper`, default `surface`; a click on
-    the value switches it): what focus mode draws outside the note's
-    frame, the surface color or the map's wallpaper (`settings_bg`).
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
