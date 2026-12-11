@@ -1341,10 +1341,53 @@ pub enum Wallpaper {
     Chladni,
     /// Bitwise arithmetic of the coordinates.
     Bitfield,
+    /// A drafting grid, dotted fine and drawn coarse, with circles,
+    /// centre marks and framed parts here and there.
+    Blueprint,
+    /// A three-to-one twill of indigo warp over pale weft, faded along
+    /// worn stretches.
+    Denim,
+    /// A retro-futurist scene fixed in the world: a striped sun over the
+    /// horizon and a perspective grid of neon lines below it.
+    Synthwave,
+    /// A sparse scatter of dashes in the info color over faint speckle.
+    Sprinkles,
+    /// Sonar rings in the info tint spreading from scattered sources,
+    /// fading with distance.
+    Signal,
+    /// Glowing shop-sign segments in the info and important tints, with
+    /// halos, on a dark ground.
+    Neon,
+    /// Carbon fiber cloth: a two-by-two twill of glossy dark tows.
+    Carbon,
+    /// A workshop pegboard: a pale board pierced by a grid of holes.
+    Pegboard,
+    /// Curtains of light in the sky, wide bands swaying with height,
+    /// brightest along their cores.
+    Aurora,
+    /// A night ground with soft glowing specks drifting in loose swarms.
+    Fireflies,
+    /// Sparks drifting sideways as they rise, each a warm core in a halo.
+    Embers,
+    /// A slow warped gradient: an info-tinted sky above a band of
+    /// important-colored glow.
+    Sunset,
+    /// Scattered ornate blossoms: a double ring of eight petals round a
+    /// dark heart, with a leaf pair below.
+    Posy,
+    /// A sparse poppy head, a bright disc round a dark centre on a short
+    /// stem, in a pale field.
+    Poppies,
+    /// Fractal lightning bolts running down through the night sky, a
+    /// bright core in a soft glow.
+    Storm,
+    /// Fractal bolts as dark branching cracks in a pale surface, like
+    /// lightning frozen in sand.
+    Fulgurite,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 41] = [
+    pub const ALL: [Wallpaper; 57] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1386,9 +1429,25 @@ impl Wallpaper {
         Wallpaper::Lyapunov,
         Wallpaper::Chladni,
         Wallpaper::Bitfield,
+        Wallpaper::Blueprint,
+        Wallpaper::Denim,
+        Wallpaper::Synthwave,
+        Wallpaper::Sprinkles,
+        Wallpaper::Signal,
+        Wallpaper::Neon,
+        Wallpaper::Carbon,
+        Wallpaper::Pegboard,
+        Wallpaper::Aurora,
+        Wallpaper::Fireflies,
+        Wallpaper::Embers,
+        Wallpaper::Sunset,
+        Wallpaper::Posy,
+        Wallpaper::Poppies,
+        Wallpaper::Storm,
+        Wallpaper::Fulgurite,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 41] = [
+    const TEXTURES: [&'static str; 57] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1430,9 +1489,25 @@ impl Wallpaper {
         "lyapunov",
         "chladni",
         "bitfield",
+        "blueprint",
+        "denim",
+        "synthwave",
+        "sprinkles",
+        "signal",
+        "neon",
+        "carbon",
+        "pegboard",
+        "aurora",
+        "fireflies",
+        "embers",
+        "sunset",
+        "posy",
+        "poppies",
+        "storm",
+        "fulgurite",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 41] = [
+    const CATEGORIES: [&'static str; 57] = [
         "Abstract",
         "Artificial",
         "Abstract",
@@ -1474,6 +1549,22 @@ impl Wallpaper {
         "Abstract",
         "Abstract",
         "Abstract",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Artificial",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Natural",
+        "Natural",
     ];
     /// The background picker's columns, in order: the textures'
     /// categories, then [`Wallpaper::COLOR_CATEGORY`].
@@ -1491,18 +1582,15 @@ impl Wallpaper {
         "starfield",
         "granite",
         "static",
-        "woodgrain",
         "topo",
         "circuit",
         "metropolis",
-        "blueprint",
         "arcade",
         "ripples",
         "quasicrystal",
         "turing",
         "fizz",
         "truchet",
-        "denim",
         "terrazzo",
         "parquet",
         "dunes",
@@ -1515,25 +1603,11 @@ impl Wallpaper {
         "cobbles",
         "tartan",
         "gears",
-        "synthwave",
-        "fireflies",
         "moire",
         "ulam",
-        "aurora",
-        "sprinkles",
-        "signal",
-        "embers",
-        "berries",
-        "poppies",
-        "neon",
-        "sunset",
-        "holly",
         "damask",
         "briar",
-        "posy",
         "mandala",
-        "storm",
-        "fulgurite",
         "mosaic",
         "stump",
         "maze",
@@ -1542,6 +1616,22 @@ impl Wallpaper {
         "lyapunov",
         "chladni",
         "bitfield",
+        "blueprint",
+        "denim",
+        "synthwave",
+        "sprinkles",
+        "signal",
+        "neon",
+        "carbon",
+        "pegboard",
+        "aurora",
+        "fireflies",
+        "embers",
+        "sunset",
+        "posy",
+        "poppies",
+        "storm",
+        "fulgurite",
         "background",
         "surface",
         "text",
@@ -2429,14 +2519,18 @@ mod tests {
         let kind = kind_of(SETTINGS_BG).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
-        assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
-        assert_eq!(kind.next("bitfield").as_deref(), Some("background"));
+        assert_eq!(kind.next("static").as_deref(), Some("topo"));
+        assert_eq!(kind.next("bitfield").as_deref(), Some("blueprint"));
+        assert_eq!(kind.next("fulgurite").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
         assert_eq!(Kind::Number.next("3"), None);
         for wallpaper in Wallpaper::ALL {
             assert_eq!(Wallpaper::parse(&wallpaper.name()), Some(wallpaper));
+        }
+        for name in Wallpaper::NAMES {
+            assert!(Wallpaper::parse(name).is_some(), "{name} does not parse");
         }
         let mut values = Values::new();
         values.insert(SETTINGS_BG.into(), "weave".into());
@@ -2454,6 +2548,20 @@ mod tests {
             values.insert(SETTINGS_BG.into(), dropped.into());
             let settings = Settings::from_values(&values, &Values::new());
             assert_eq!(settings.wallpaper, Wallpaper::Starfield, "a dropped one");
+        }
+    }
+
+    #[test]
+    fn every_texture_category_but_colors_has_the_same_number_of_wallpapers() {
+        let mut counts: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        for wallpaper in Wallpaper::ALL {
+            *counts.entry(wallpaper.category()).or_default() += 1;
+        }
+        assert!(!counts.contains_key(Wallpaper::COLOR_CATEGORY));
+        let (first, count) = counts.iter().next().unwrap();
+        for (category, n) in &counts {
+            assert_eq!(n, count, "{category} has {n}, {first} has {count}");
         }
     }
 
