@@ -1129,6 +1129,11 @@ impl App {
     /// expanded section (unless it is pinned), or closes the main note if
     /// it is empty, deleting it with its links. Otherwise it does nothing.
     fn escape(&mut self, now: Instant) {
+        if self.focus_mode != FocusMode::Off {
+            self.focus_mode = FocusMode::Off;
+            self.after_input(now);
+            return;
+        }
         if self.label.is_some() {
             self.leave_label();
         } else if self.expanded.is_some() {

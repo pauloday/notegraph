@@ -171,7 +171,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     scrolled note's `scroll`), the settings view's `settings_cursor`,
     the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
     pinned note's top left corner as a fraction of the window), and the
-    editor's `focus` (`framed` or `wallpaper`; absent when
+    editor's `focus` (`on`; absent when
     off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
@@ -271,7 +271,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   is on its right edge. It is a `surface` thumb on a `background` track,
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
-- **Focus mode** (Ctrl+R, cycling off, framed, wallpaper): the gutter,
+- **Focus mode** (Ctrl+R or Esc toggles it off): the gutter,
   the right panel, the top bar and the
   scrollbars are hidden, and the main note's text column is centred in
   the window at a comfortable measure (70 columns, narrower in a small
@@ -279,9 +279,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   window's full height on nothing but the `background` color - no
   frame or border. Hit
   testing follows the same branch, so only the column's text
-  is clickable. The mode stays until Ctrl+R is pressed again — editing and
+  is clickable. The mode stays until Ctrl+R or Esc is pressed — editing and
   navigation do not leave it — and it is kept in `notegraph.state` as
-  `focus` (`framed` or `wallpaper`).
+  `focus` (`on`; older `framed`/`wallpaper` values read as `on`).
 - **Borders.** The gutter, the top bar, the section headers (which run
   across the right scrollbar's column from the gutter) and the scrollbar
   thumbs are drawn as one surface shape.
@@ -534,11 +534,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   a link from the current paragraph to a note via the menu (see *Add link*;
   Esc or the chord again cancels, the source paragraph stays marked
   while picking), Ctrl+Alt+G select every note in the group under the pointer
-  (on the map), F11 focus mode (text only, then with the note's
-  background, and back).
+  (on the map), F11 focus mode (on, and back).
   Ctrl+Alt+G select every note in the group under the pointer
-  (on the map), Ctrl+R focus mode (framed in the note's color, then in
-  the wallpaper, and back).
+  (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
