@@ -1225,8 +1225,9 @@ const MANDALA: i64 = 72;
 /// inner eight petals and a heart, drawn in the border and mid tones on
 /// the surface; the heart and the ring of dots inside the scalloped
 /// circle take a random color from the whole palette — every theme
-/// color and the six canvas preset colors — per tile; the smooth circle
-/// itself is another random palette color, per tile.
+/// color and the six canvas preset colors — per tile; the second-biggest
+/// ring, the smooth circle, is one of the border, background or
+/// selection colors, chosen at random per tile.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
@@ -1234,8 +1235,9 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let h = hash(cx ^ 0x1a4d, cy);
     // This tile's accent: any tone, at random.
     let accent = ALL_TONES[((h >> 24) as usize) % TONE_COUNT];
-    // The smooth circle: another random palette color.
-    let circle = ALL_TONES[((h >> 32) as usize) % TONE_COUNT];
+    // The smooth circle (the second-biggest ring): border, background
+    // or selection, chosen at random.
+    let circle = [t.dark, t.light, t.selection][((h >> 32) as usize) % 3];
     let c = (
         (cx as f32 + 0.5) * MANDALA as f32 - off as f32 + (unit(h) - 0.5) * 6.0,
         (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
