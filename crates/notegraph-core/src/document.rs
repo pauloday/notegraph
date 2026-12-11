@@ -61,6 +61,8 @@ pub struct Document {
     pages: Vec<Page>,
     links: Vec<Link>,
     next_link: u32,
+    /// Bumped by every mutation, so views can cache what they derive.
+    version: u64,
     /// Boxes round cells of the grid, drawn behind the notes.
     groups: Vec<Group>,
 }
@@ -82,6 +84,7 @@ impl Document {
     /// Adds an existing page, keeping its id: for moving a note from
     /// another canvas file.
     pub fn add_page(&mut self, page: Page) {
+        self.version += 1;
         self.pages.push(page);
     }
 
@@ -93,6 +96,7 @@ impl Document {
             pages,
             links: Vec::new(),
             next_link: 0,
+            version: 0,
             groups: Vec::new(),
         }
     }
@@ -107,11 +111,13 @@ impl Document {
 
     /// Adds `group`, under any it overlaps.
     pub fn add_group(&mut self, group: Group) {
+        self.version += 1;
         self.groups.push(group);
     }
 
     /// Removes group `id`, never the notes in it. Whether it existed.
     pub fn remove_group(&mut self, id: &NodeId) -> bool {
+        self.version += 1;
         let before = self.groups.len();
         self.groups.retain(|g| g.id != *id);
         self.groups.len() != before
@@ -124,6 +130,7 @@ impl Document {
 
     /// Gives group `id` its own background, or the map's (`None`).
     pub fn set_group_background(&mut self, id: &NodeId, background: Option<Wallpaper>) {
+        self.version += 1;
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.background = background;
         }
@@ -131,6 +138,7 @@ impl Document {
 
     /// Names group `id` (`None` or blank: no name).
     pub fn set_group_label(&mut self, id: &NodeId, label: Option<String>) {
+        self.version += 1;
         let label = label.filter(|l| !l.trim().is_empty());
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.label = label;
@@ -138,6 +146,7 @@ impl Document {
     }
 
     pub fn set_group_color(&mut self, id: &NodeId, color: Option<String>) {
+        self.version += 1;
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.color = color;
         }
@@ -145,9 +154,15 @@ impl Document {
 
     /// Gives group `id` its layout [`GroupKind`].
     pub fn set_group_kind(&mut self, id: &NodeId, kind: GroupKind) {
+        self.version += 1;
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.kind = kind;
         }
+    }
+
+    /// How many times the document has been mutated.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn pages(&self) -> &[Page] {
@@ -220,11 +235,13 @@ impl Document {
     }
 
     pub fn page_mut(&mut self, id: &NodeId) -> Option<&mut Page> {
+        self.version += 1;
         self.pages.iter_mut().find(|p| p.id() == id)
     }
 
     /// Adds an empty log note (see [`crate::log`]) and returns its id.
     pub fn create_log_page(&mut self) -> NodeId {
+        self.version += 1;
         let id = NodeId::generate();
         self.pages.push(Page::new_log(id.clone(), String::new()));
         id
@@ -232,6 +249,7 @@ impl Document {
 
     /// Adds an empty file note (see [`crate::log`]) and returns its id.
     pub fn create_file_page(&mut self) -> NodeId {
+        self.version += 1;
         let id = NodeId::generate();
         self.pages.push(Page::new_file(id.clone(), String::new()));
         id
@@ -239,6 +257,7 @@ impl Document {
 
     /// Adds an empty page and returns its id.
     pub fn create_page(&mut self) -> NodeId {
+        self.version += 1;
         let id = NodeId::generate();
         self.pages.push(Page::new(id.clone()));
         id
@@ -381,11 +400,13 @@ impl Document {
 
     /// Removes link `id`, returning it.
     pub fn remove_link(&mut self, id: LinkId) -> Option<Link> {
+        self.version += 1;
         let index = self.links.iter().position(|l| l.id == id)?;
         Some(self.links.remove(index))
     }
 
     pub fn set_label(&mut self, id: LinkId, label: &str) {
+        self.version += 1;
         if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
             link.label = label.to_owned();
         }
@@ -393,6 +414,7 @@ impl Document {
 
     /// Gives link `id` `color` (see [`Link::color`]), or none.
     pub fn set_link_color(&mut self, id: LinkId, color: Option<String>) {
+        self.version += 1;
         if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
             link.color = color;
         }
@@ -401,6 +423,7 @@ impl Document {
     /// Creates an empty page linked (as a whole) to paragraph `line` of
     /// `from`, and returns its id.
     pub fn create_linked_page(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
+        self.version += 1;
         self.end_at(from, line)?;
         let target = self.create_page();
         self.add_link((from, line), (&target, 0), "");
@@ -511,6 +534,7 @@ impl Document {
 
     /// Deletes page `id` and every link to it. Returns whether it existed.
     pub fn delete_page(&mut self, id: &NodeId) -> bool {
+        self.version += 1;
         let before = self.pages.len();
         self.pages.retain(|p| p.id() != id);
         if self.pages.len() == before {
@@ -558,6 +582,20 @@ mod tests {
         assert!(doc.group(&NodeId::from("other")).is_none());
         doc.set_group_label(&id, Some("  ".into()));
         assert_eq!(doc.groups()[0].label, None);
+    }
+
+    #[test]
+    fn every_mutation_bumps_the_version() {
+        let mut doc = Document::new();
+        let v = doc.version();
+        let id = doc.create_page();
+        assert!(doc.version() > v);
+        let v = doc.version();
+        doc.page_mut(&id).unwrap().insert("hi");
+        assert!(doc.version() > v, "a page edit bumps it");
+        let v = doc.version();
+        doc.set_group_label(&id, Some("g".into()));
+        assert!(doc.version() > v);
     }
 
     #[test]
