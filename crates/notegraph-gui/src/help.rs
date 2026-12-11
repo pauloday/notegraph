@@ -36,7 +36,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Editor keys:",
         &[
-            "Ctrl+H/J/K/L: move the cursor left, down, up, right, like the arrows.",
+            "Ctrl+H/J/K/L: move the cursor focus between the panels — H/L left/right (main note, section), J/K down/up the sections.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
             "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",

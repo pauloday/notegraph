@@ -9,7 +9,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::App;
-use crate::view::Pane;
+use crate::view::{Focus, Pane};
 
 /// `event` as vim sees it, with Ctrl held (`ctrl`) or Alt or Super
 /// (`other`).
@@ -38,8 +38,10 @@ impl App {
     /// previous section, or in the main panel to the next and previous
     /// linked paragraph. (Ctrl+L is a command key: it links the current
     /// paragraph, see `keymap::COMMAND_KEYS`.) Ctrl+H/J/K/L move the
-    /// cursor geometrically, like the arrows. Returns whether `event`
-    /// was one of them.
+    /// cursor focus geometrically between the panels — H and L left and
+    /// right (the main panel, the expanded section), J and K down and up
+    /// the right panel's sections — never via links. Returns whether
+    /// `event` was one of them.
     pub(super) fn panel_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
         if !mods.ctrl || mods.other() {
@@ -48,15 +50,60 @@ impl App {
         let Key::Character(c) = &event.logical_key else {
             return false;
         };
-        let motion = match c.to_ascii_lowercase().as_str() {
-            "h" => Motion::Left,
-            "j" => Motion::Down,
-            "k" => Motion::Up,
-            "l" => Motion::Right,
+        let key = c.to_ascii_lowercase();
+        match key.as_str() {
+            "h" | "j" | "k" | "l" => self.move_focus(&key, now),
             _ => return false,
-        };
-        self.edit(EditCommand::Move(motion), now);
+        }
         true
+    }
+
+    /// Moves the cursor focus one panel over, geometrically: `h` to the
+    /// panel left (the main note), `l` to the panel right (the expanded
+    /// section, expanding the first one if none is), `j`/`k` down/up the
+    /// right panel's sections.
+    fn move_focus(&mut self, key: &str, now: Instant) {
+        self.leave_label();
+        let scene = self.scene();
+        let count = scene.shown().len();
+        let expanded = scene.expanded_section();
+        match key {
+            "h" => {
+                if self.expanded.is_some() && !self.pinned() {
+                    self.collapse();
+                }
+                self.focus = Focus::Pane(Pane::Primary);
+            }
+            "l" => match expanded {
+                Some(_) => self.focus = Focus::Pane(Pane::Section),
+                None if count > 0 => self.expand(0, now),
+                None => return self.after_input(now),
+            },
+            "j" | "k" => {
+                if count == 0 {
+                    return self.after_input(now);
+                }
+                let index = match (&self.focus, expanded) {
+                    (Focus::Pane(Pane::Section), Some(i)) => {
+                        if key == "j" {
+                            (i + 1).min(count - 1)
+                        } else {
+                            i.saturating_sub(1)
+                        }
+                    }
+                    _ => {
+                        if key == "j" {
+                            0
+                        } else {
+                            count - 1
+                        }
+                    }
+                };
+                self.expand(index, now);
+            }
+            _ => return,
+        }
+        self.after_input(now);
     }
 
     /// Handles `event` with vim keys in a focused editor. Returns whether
