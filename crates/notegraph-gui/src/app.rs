@@ -255,12 +255,10 @@ enum Target {
     Band(f32, f32),
 }
 
-/// A note resize started from the map's menu: the pointer previews the
+/// A note resize started from the map's menu: the pointer previews a
 /// size and a click sets it.
 pub(super) struct Resizing {
     pub page: NodeId,
-    pub grow: bool,
-    pub horizontal: bool,
 }
 
 pub struct App {
@@ -282,8 +280,7 @@ pub struct App {
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
-    /// While a note is resized from the map's menu: the note, whether it
-    /// grows or shrinks, and whether width or height.
+    /// While a note is resized from the map's menu.
     resizing: Option<Resizing>,
     /// While a rubber-band drag selects notes on the map: where the
     /// pointer was pressed, once it has been.
@@ -716,7 +713,7 @@ impl App {
         let resizing = self
             .resizing
             .as_ref()
-            .and_then(|r| self.resize_preview(r).map(|span| (&r.page, span)));
+            .and_then(|r| self.resize_preview(r).map(|size| (&r.page, size)));
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,

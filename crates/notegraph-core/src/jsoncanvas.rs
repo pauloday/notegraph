@@ -15,10 +15,9 @@
 //! - top-level `notegraph.grid` (object, `width` and `height`): present
 //!   once notes are arranged by hand (see [`crate::grid`]); each page
 //!   node's `x` and `y` are then its cell's column and row times these.
-//!   A page node may also carry `notegraphDimensions` (object, `width`
-//!   and `height` in grid cells), the note's size when it spans more than
-//!   one cell (see [`crate::grid::resize_note`]); the default 1x1 is left
-//!   out.
+//!   A page node resized by hand carries `notegraphDimensions: true` and
+//!   its own `width`/`height` in canvas units (see [`crate::grid`]); the
+//!   flag keeps the map's width/height settings from resizing it again.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
 //! - top-level `canvases`, `link_edges` and `canvasLayout` (arrays): the
@@ -246,15 +245,19 @@ impl Canvas {
                         });
                         page.set_cell(cell);
                     }
-                    if let Some(dims) = node.get("notegraphDimensions").and_then(Value::as_object) {
-                        let span = dims
+                    // A resized note is flagged and sized by its own
+                    // width/height.
+                    if node
+                        .get("notegraphDimensions")
+                        .is_some_and(|f| !f.is_null())
+                    {
+                        let dims = node
                             .get("width")
                             .and_then(Value::as_i64)
-                            .zip(dims.get("height").and_then(Value::as_i64))
-                            .filter(|(w, h)| *w >= 1 && *h >= 1)
-                            .map(|(w, h)| crate::grid::Span::new(w, h));
-                        if let Some(span) = span {
-                            page.set_span(span);
+                            .zip(node.get("height").and_then(Value::as_i64))
+                            .filter(|(w, h)| *w >= 1 && *h >= 1);
+                        if let Some(dims) = dims {
+                            page.set_dimensions(Some(dims));
                         }
                     }
                     canvas.extra_page_fields.insert(page.id().clone(), extra);
@@ -425,19 +428,22 @@ impl Canvas {
         }
         node.insert("x".into(), json!(rect.x));
         node.insert("y".into(), json!(rect.y));
-        node.insert("width".into(), json!(rect.width));
-        node.insert("height".into(), json!(rect.height));
+        // A resized note keeps its own size in the node's dimensions,
+        // flagged so the map's width/height settings leave it alone.
+        let (width, height) = match page.dimensions() {
+            Some((w, h)) => (w, h),
+            None => (rect.width, rect.height),
+        };
+        node.insert("width".into(), json!(width));
+        node.insert("height".into(), json!(height));
+        if page.dimensions().is_some() {
+            node.insert("notegraphDimensions".into(), json!(true));
+        }
         if !page.title().is_empty() {
             node.insert("title".into(), json!(page.title()));
         }
         if let Some(color) = page.color() {
             node.insert("color".into(), json!(color));
-        }
-        if page.span() != crate::grid::Span::ONE {
-            node.insert(
-                "notegraphDimensions".into(),
-                json!({ "width": page.span().cols, "height": page.span().rows }),
-            );
         }
         Value::Object(node)
     }
@@ -833,6 +839,7 @@ fn collapse_id_arrays(json: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]
@@ -965,16 +972,16 @@ mod tests {
     }
 
     #[test]
-    fn notegraph_dimensions_round_trip_and_the_default_is_left_out() {
+    fn a_resized_notes_flag_and_dimensions_round_trip() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
         let a = doc.create_linked_page(&root, 1).unwrap();
         doc.page_mut(&a).unwrap().insert("A");
-        grid::move_note(&mut doc, &root, Cell { col: 0, row: 0 });
-        grid::move_note(&mut doc, &a, Cell { col: 1, row: 0 });
-        grid::resize_note(&mut doc, &root, grid::Span::new(2, 1));
-        assert_eq!(doc.page(&root).unwrap().span(), grid::Span::new(2, 1));
+        grid::move_note(&mut doc, &a, Cell { col: 2, row: 0 });
+        doc.page_mut(&root)
+            .unwrap()
+            .set_dimensions(Some((900, 300)));
         let json = Canvas::new(doc).to_json();
         let value: Value = serde_json::from_str(&json).unwrap();
         let node = value["nodes"]
@@ -983,24 +990,25 @@ mod tests {
             .iter()
             .find(|n| n["id"] == root.as_str())
             .unwrap();
-        assert_eq!(
-            node["notegraphDimensions"],
-            json!({ "width": 2, "height": 1 }),
-            "only the resized note carries it"
-        );
+        assert_eq!(node["notegraphDimensions"], json!(true), "the flag");
+        assert_eq!(node["width"], json!(900), "the size is the node's own");
+        assert_eq!(node["height"], json!(300));
         let other = value["nodes"]
             .as_array()
             .unwrap()
             .iter()
             .find(|n| n["id"] == a.as_str())
             .unwrap();
-        assert!(other.get("notegraphDimensions").is_none());
+        assert!(
+            other.get("notegraphDimensions").is_none(),
+            "unresized: no flag"
+        );
         let loaded = Canvas::from_json(&json).unwrap();
         let page = loaded.document.page(&root).unwrap();
-        assert_eq!(page.cell(), Some(Cell { col: 0, row: 0 }));
-        assert_eq!(page.span(), grid::Span::new(2, 1));
-        assert_eq!(loaded.document.page(&a).unwrap().span(), grid::Span::ONE);
-        // And it writes back the same.
+        assert_eq!(page.dimensions(), Some((900, 300)));
+        assert_eq!(page.cell(), Some(Cell { col: 0, row: 0 }), "the cell stays");
+        assert_eq!(loaded.document.page(&a).unwrap().dimensions(), None);
+        // Writes back the same.
         let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
         let node = again["nodes"]
             .as_array()
@@ -1008,14 +1016,13 @@ mod tests {
             .iter()
             .find(|n| n["id"] == root.as_str())
             .unwrap();
-        assert_eq!(
-            node["notegraphDimensions"],
-            json!({ "width": 2, "height": 1 })
-        );
-        // Resizing back to 1x1 drops the field; a hand-written nonsense
-        // value reads as the default.
+        assert_eq!(node["notegraphDimensions"], json!(true));
+        assert_eq!(node["width"], json!(900));
+        assert_eq!(node["height"], json!(300));
+        // Clearing the size drops the flag; a flag without valid
+        // dimensions reads as unresized.
         let mut doc = loaded.document;
-        grid::resize_note(&mut doc, &root, grid::Span::ONE);
+        doc.page_mut(&root).unwrap().set_dimensions(None);
         let plain: Value = serde_json::from_str(&Canvas::new(doc).to_json()).unwrap();
         let node = plain["nodes"]
             .as_array()
@@ -1025,11 +1032,11 @@ mod tests {
             .unwrap();
         assert!(node.get("notegraphDimensions").is_none());
         let mut value: Value = serde_json::from_str(&json).unwrap();
-        value["nodes"][0]["notegraphDimensions"] = json!({ "width": 0, "height": -3 });
+        value["nodes"][0]["width"] = json!(-5);
         let loaded = Canvas::from_json(&value.to_string()).unwrap();
         assert_eq!(
-            loaded.document.page(&root).unwrap().span(),
-            grid::Span::ONE,
+            loaded.document.page(&root).unwrap().dimensions(),
+            None,
             "invalid dimensions are ignored"
         );
     }

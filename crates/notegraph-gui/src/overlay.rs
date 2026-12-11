@@ -87,14 +87,8 @@ pub enum MenuAction {
     Pin,
     /// Let it move with the map again.
     Unpin,
-    /// Shrink the note's width by a cell, previewed as the pointer moves.
-    ShrinkWidth,
-    /// Shrink the note's height by a cell, previewed as the pointer moves.
-    ShrinkHeight,
-    /// Grow the note's width by a cell, previewed as the pointer moves.
-    GrowWidth,
-    /// Grow the note's height by a cell, previewed as the pointer moves.
-    GrowHeight,
+    /// Resize the note: the pointer previews a rectangle, a click sets it.
+    ResizeNote,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -186,7 +180,7 @@ fn canvas_row() -> Entry {
     )
 }
 
-/// A row of choices under a dim title ("Shrink:", "Grow:", "Canvas:"):
+/// A row of choices under a dim title ("Canvas:"):
 /// the title, then each choice centred in the space after it, with a
 /// bar between them (see [`headed_choices`]).
 fn choice_row(title: &str, choices: &[(&str, MenuAction)]) -> Entry {
@@ -402,9 +396,9 @@ fn row_bar(items: &[Item]) -> &'static str {
     }
 }
 
-/// Whether `items` is a choice row under a dim title ("Canvas:",
-/// "Shrink:", "Grow:"): a disabled heading, then the choices, which
-/// are centred in the space after the title, with a bar between them.
+/// Whether `items` is a choice row under a dim title ("Canvas:"): a
+/// disabled heading, then the choices, which are centred in the space
+/// after the title, with a bar between them.
 fn headed_choices(items: &[Item]) -> bool {
     match items {
         [head, rest @ ..] if rest.len() >= 2 => {
@@ -412,17 +406,9 @@ fn headed_choices(items: &[Item]) -> bool {
                 && !head.enabled
                 && head.swatch.is_none()
                 && rest.iter().all(|i| i.enabled && i.swatch.is_none())
-                && rest.iter().all(|i| {
-                    matches!(
-                        i.action,
-                        MenuAction::NewCanvas
-                            | MenuAction::LinkCanvas
-                            | MenuAction::ShrinkWidth
-                            | MenuAction::ShrinkHeight
-                            | MenuAction::GrowWidth
-                            | MenuAction::GrowHeight
-                    )
-                })
+                && rest
+                    .iter()
+                    .all(|i| matches!(i.action, MenuAction::NewCanvas | MenuAction::LinkCanvas))
         }
         _ => false,
     }
@@ -1187,20 +1173,7 @@ impl Menu {
             };
             first.extend([
                 pin,
-                choice_row(
-                    "Shrink:",
-                    &[
-                        ("Width", MenuAction::ShrinkWidth),
-                        ("Height", MenuAction::ShrinkHeight),
-                    ],
-                ),
-                choice_row(
-                    "Grow:",
-                    &[
-                        ("Width", MenuAction::GrowWidth),
-                        ("Height", MenuAction::GrowHeight),
-                    ],
-                ),
+                item("Resize", MenuAction::ResizeNote),
                 delete_item(Some(note.title)),
             ]);
         }
@@ -2922,10 +2895,7 @@ mod tests {
             actions(&on_note),
             [
                 MenuAction::Pin,
-                MenuAction::ShrinkWidth,
-                MenuAction::ShrinkHeight,
-                MenuAction::GrowWidth,
-                MenuAction::GrowHeight,
+                MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
@@ -3140,10 +3110,7 @@ mod tests {
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::Pin,
-                MenuAction::ShrinkWidth,
-                MenuAction::ShrinkHeight,
-                MenuAction::GrowWidth,
-                MenuAction::GrowHeight,
+                MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
@@ -3269,10 +3236,7 @@ mod tests {
         let m = metrics();
         let menu = Menu::map(
             &ColorChoices::default(),
-            Some(MapNote {
-                title: "A",
-                pinned: false,
-            }),
+            None,
             None,
             false,
             0.0,
@@ -3284,15 +3248,15 @@ mod tests {
         let shrink = menu
             .entries
             .iter()
-            .position(|e| matches!(e, Entry::Items(items) if headed_choices(items) && items[0].label.starts_with("Shrink:")))
-            .expect("the note menu has a Shrink: row");
+            .position(|e| matches!(e, Entry::Items(items) if headed_choices(items) && items[0].label.starts_with("Canvas:")))
+            .expect("the map menu has a Canvas: row");
         let cmds: Vec<_> = menu
             .commands()
             .filter(|(row, _, _)| *row == shrink)
             .collect();
         assert_eq!(cmds.len(), 3, "the title and the two choices");
         assert_eq!(cmds[0].2, 0..7, "the dim title first");
-        let opts = 5 + ROW_BAR.len() + 6; // "Width | Height"
+        let opts = 3 + ROW_BAR.len() + 4; // "New | Link"
         let after = menu.columns.saturating_sub(7 + 1);
         assert_eq!(
             cmds[1].2.start,

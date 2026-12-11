@@ -338,10 +338,7 @@ impl App {
                 self.pins.retain(|p| Some(&p.note) != page.as_ref());
                 self.request_redraw();
             }
-            MenuAction::ShrinkWidth => self.start_resize(page, false, true),
-            MenuAction::ShrinkHeight => self.start_resize(page, false, false),
-            MenuAction::GrowWidth => self.start_resize(page, true, true),
-            MenuAction::GrowHeight => self.start_resize(page, true, false),
+            MenuAction::ResizeNote => self.start_resize(page),
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.remove_group(&group);

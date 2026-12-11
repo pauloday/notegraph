@@ -1083,6 +1083,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     zoom. Esc clears the selection (before stepping out as usual), and
     dragging a selected note — or `m` + direction keys — moves the whole
     selection together, as does `dd`, which asks before deleting them all.
+  - *Resizing notes.* A note's right-click menu offers "Resize". Choosing
+    it starts a preview: an inverted rectangle grows from the note's top
+    left corner as the pointer moves, snapped to a grid of 10 canvas units
+    and never smaller than the note's regular size for the current
+    width/height settings; a click sets the size, Esc or right-click
+    cancels. Resizing changes the node's JSON Canvas `width`/`height`
+    directly (never its grid cell), marked with a `notegraphDimensions`
+    flag that keeps the map's Width:/Height: percent options from
+    resizing it again. Groups are unaffected: a group is still exactly
+    the notes whose cells its box holds. The file is saved immediately,
+    and the change undoes like a move.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
@@ -1185,8 +1196,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
-    "Pin" ("Unpin" once pinned), "Shrink:" and "Grow:" rows with "Width"
-    and "Height" choices (see *Resizing notes*) and "Delete "title"…" (confirmed in a
+    "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
+    "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
@@ -1196,9 +1207,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     and "Settings". "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's
-    `settings_bg`) or the list closes. The "Canvas:", "Shrink:" and
-    "Grow:" choice rows are drawn alike: the dim title, then the choices
-    centred in the space after it with a bar between them. Closing any
+    `settings_bg`) or the list closes. The "Canvas:" choice row is drawn
+    with its choices centred in the space after the title, a bar between
+    them. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
   - *Pins.* A pinned note stays where it was on screen, its top left

@@ -255,9 +255,10 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
-    /// While a note is resized from the menu: the note and the span the
-    /// pointer previews, its box drawn stretched over the cells.
-    pub resizing: Option<(&'a NodeId, grid::Span)>,
+    /// While a note is resized from the menu: the note and the size the
+    /// pointer previews, in canvas units, drawn as an inverted rectangle
+    /// from the note's top left corner.
+    pub resizing: Option<(&'a NodeId, (i64, i64))>,
     /// The notes selected on the map, drawn with a highlight frame.
     pub selected: &'a [NodeId],
     /// While a rubber-band drag selects notes: the rectangle dragged so
@@ -862,36 +863,26 @@ impl GraphView {
 
     /// The notes and the groups' boxes on screen.
     fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
-        self.layout_resized(scene, None)
-    }
-
-    /// [`Self::layout`], with note `resize`'s span replaced, for the
-    /// resize preview.
-    fn layout_resized(
-        &self,
-        scene: &Scene,
-        resize: Option<(&NodeId, grid::Span)>,
-    ) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
+        let w = self.node_width(scene);
         let stage = self.stage();
         let pages = scene.document.pages().iter();
         // Every stage keeps to the grid of cells: notes are moved on it
         // in the overviews, and once arranged by hand at every zoom.
         let cells = grid::cells(scene.document);
         let units = node_units(scene);
-        // A resized note's span (the preview) or its own.
-        let mut spans = grid::spans(scene.document);
-        if let Some((page, span)) = resize {
-            spans.insert(page.clone(), span);
-        }
-        // A note's width on screen: its span's cells wide, so a resized
-        // note's text wraps to its wider box.
-        let w = self.node_width(scene);
-        let width_of = |id: &NodeId| {
-            let cols = spans.get(id).copied().unwrap_or(grid::Span::ONE).cols;
-            w * cols as f32 + (cols - 1) as f32 * COLUMN_GAP as f32 * scale
+        // A note resized by hand is drawn at its own width and height;
+        // its text wraps to the wider box.
+        let dims = |id: &NodeId| scene.document.page(id).and_then(|p| p.dimensions());
+        let stage_scale = match stage {
+            Stage::Full => self.text_scale(scene),
+            _ => self.zoom,
+        };
+        let width_of = |id: &NodeId| match dims(id) {
+            Some((dw, _)) => dw as f32 * unit(scene.metrics) * stage_scale,
+            None => w,
         };
         // Notes are placed by their height at full size, so zooming only
         // scales where they are; in the overview, all alike, by the
@@ -903,11 +894,22 @@ impl GraphView {
                     (page.id(), page_layout(page, columns, m))
                 })
                 .collect();
-            let heights = texts
+            let mut heights = texts
                 .iter()
                 .map(|(id, text)| (*id, text.height + 2.0 * pad))
-                .collect();
-            let (slots, tall) = full_heights(scene, &heights, self.zoom);
+                .collect::<HashMap<_, _>>();
+            // A resized note's height is its own, not its text's.
+            for page in scene.document.pages() {
+                if let Some((_, dh)) = page.dimensions() {
+                    heights.insert(page.id(), dh as f32 * unit(scene.metrics));
+                }
+            }
+            let (mut slots, tall) = full_heights(scene, &heights, self.zoom);
+            for page in scene.document.pages() {
+                if let Some((_, dh)) = page.dimensions() {
+                    slots.insert(page.id(), dh);
+                }
+            }
             (texts, slots, tall)
         } else {
             // All alike in size, each showing its title alone, as large
@@ -927,9 +929,7 @@ impl GraphView {
         };
         // Notes in a row/column/stack group are placed per its kind
         // within its box; the boxes themselves keep to their cells.
-        let places = table_layout(&grid::kind_cells(scene.document), &spans, units, |id| {
-            slots[id]
-        });
+        let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
         let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
         let (places, groups) = (places, groups);
         let groups = groups
@@ -975,20 +975,20 @@ impl GraphView {
                         (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0)
                     }
                 };
-                // A note spanning rows is drawn down to the last row it
-                // covers; its width is its span's cells wide.
-                let span = spans.get(page.id()).copied().unwrap_or(grid::Span::ONE);
-                let h = if span.rows > 1 {
-                    (place.height as f32 * scale).round()
-                } else {
-                    h
+                // A note resized by hand is drawn at its own size.
+                let (w, h) = match page.dimensions() {
+                    Some((dw, dh)) => (
+                        (dw as f32 * unit(scene.metrics) * stage_scale).round(),
+                        (dh as f32 * unit(scene.metrics) * stage_scale).round(),
+                    ),
+                    None => (width_of(page.id()).round(), h),
                 };
                 Some(Node {
                     page: page.id().clone(),
                     rect: Rect {
                         x: (self.origin.0 + place.x as f32 * scale).round(),
                         y: (self.origin.1 + place.y as f32 * scale).round(),
-                        w: (place.width as f32 * scale).round(),
+                        w,
                         h,
                     },
                     text,
@@ -1544,6 +1544,33 @@ impl GraphView {
         }
     }
 
+    /// The size the pointer at (`x`, `y`) previews for resizing note
+    /// `page`, in canvas units: from the note's top left corner to the
+    /// pointer, snapped to [`RESIZE_SNAP`] cells, at least the note's
+    /// regular size.
+    pub fn resize_preview(
+        &self,
+        scene: &Scene,
+        page: &NodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<(i64, i64)> {
+        let node = self.nodes(scene).into_iter().find(|n| &n.page == page)?;
+        let scale = unit(scene.metrics) * self.zoom;
+        let canvas = |v: f32, origin: f32| ((v - origin) / scale) as i64;
+        let px = canvas(x, self.origin.0);
+        let py = canvas(y, self.origin.1);
+        let note = scene.document.page(page)?;
+        let (min_w, min_h) = regular_note_size(scene, note);
+        let snap = |v: i64, min: i64| {
+            ((v as f64 / RESIZE_SNAP as f64).round() as i64 * RESIZE_SNAP).max(min)
+        };
+        Some((
+            snap(px - canvas(node.rect.x, self.origin.0), min_w),
+            snap(py - canvas(node.rect.y, self.origin.1), min_h),
+        ))
+    }
+
     /// The grid cell under the screen point (`x`, `y`), for placing a
     /// new note there: the canvas point's snap cell, the inverse of the
     /// layout's math (see [`grid::drop_cell`]). A note moved there swaps
@@ -1982,29 +2009,18 @@ impl GraphView {
         if let Some(marked) = &highlight {
             self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
         }
-        // A note being resized: its box drawn stretched to the span the
-        // pointer previews, dashed in the selection color.
-        if let Some((page, span)) = editing.resizing {
-            if let Some(node) = self
-                .layout_resized(scene, Some((page, span)))
-                .0
-                .into_iter()
-                .find(|n| &n.page == page)
-            {
-                let shown = node.rect.intersect(&window);
-                if shown.w > 0.0 && shown.h > 0.0 {
-                    canvas.dashed_rect(
-                        (
-                            shown.x.round() as i32,
-                            shown.y.round() as i32,
-                            shown.w.round() as i32,
-                            shown.h.round() as i32,
-                        ),
-                        bw.round() as i32,
-                        m.px(DASH).max(1.0) as i32,
-                        theme.selection.0,
-                        theme.background.0,
-                    );
+        // A note being resized: an inverted rectangle from its top
+        // left corner to the size the pointer previews, as drawing a
+        // group's box inverts the cells it would cover.
+        if let Some((page, (w, h))) = editing.resizing {
+            if let Some(node) = nodes.iter().find(|n| &n.page == page) {
+                let scale = unit(scene.metrics) * self.zoom;
+                let x = node.rect.x.round() as i32;
+                let y = node.rect.y.round() as i32;
+                let w = (w as f32 * scale).round() as i32;
+                let h = (h as f32 * scale).round() as i32;
+                if w > 0 && h > 0 {
+                    canvas.invert_rect(x, y, w, h);
                 }
             }
         }
@@ -2537,6 +2553,22 @@ fn overview_heights<'a>(scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
 /// Physical pixels to one canvas unit at full size.
 fn unit(m: &Metrics) -> f32 {
     m.px(1000.0) / 1000.0
+}
+
+/// The snap grid's cell for resizing a note, in canvas units: half the
+/// minimum width a note can be resized to.
+pub const RESIZE_SNAP: i64 = 10;
+
+/// A note's regular size in canvas units at full size: the width the
+/// `note_width` setting gives, and its text's height, capped by the
+/// `note_height` setting. The smallest a resize may make it.
+pub fn regular_note_size(scene: &Scene, page: &Page) -> (i64, i64) {
+    let m = scene.metrics;
+    let pad = m.px(NODE_PAD);
+    let columns = text_columns((node_units(scene) as f32 * unit(m)).ceil(), pad, m);
+    let text = crate::view::page_layout(page, columns, m);
+    let h = (((text.height + 2.0 * pad) / unit(m)).ceil() as i64).min(max_note_height(scene));
+    (node_units(scene), h)
 }
 
 /// A note's width at full size, in canvas units: the `note_width`
@@ -4270,21 +4302,54 @@ mod tests {
     }
 
     #[test]
-    fn a_resized_note_is_drawn_over_its_span_and_its_text_rewraps() {
+    fn a_note_with_dimensions_is_drawn_at_its_own_size() {
+        let (mut doc, ids, _) = gridded_document();
+        doc.page_mut(&ids[0])
+            .unwrap()
+            .set_dimensions(Some((900, 300)));
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let scale = unit(&m) * view.zoom;
+        assert_eq!(nodes[0].rect.w, (900.0 * scale).round(), "its own width");
+        assert_eq!(nodes[0].rect.h, (300.0 * scale).round(), "its own height");
+        assert_eq!(
+            nodes[1].rect.w,
+            view.node_width(&scene),
+            "the others regular"
+        );
+    }
+
+    #[test]
+    fn the_resize_preview_snaps_to_ten_units_and_never_below_regular() {
         let (doc, ids, _) = gridded_document();
         let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
         let m = crate::view::test_metrics();
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let view = GraphView::new(&scene);
-        let plain = view.nodes(&scene);
-        let w = plain[0].rect.w;
-        let (resized, _) = view.layout_resized(&scene, Some((&ids[0], grid::Span::new(3, 1))));
-        let cols = crate::graph::COLUMN_GAP as f32 * unit(scene.metrics) * view.zoom;
-        assert_eq!(resized[0].rect.w, w * 3.0 + 2.0 * cols, "three cells wide");
-        let (tall, _) = view.layout_resized(&scene, Some((&ids[0], grid::Span::new(1, 2))));
-        assert!(tall[0].rect.h > plain[0].rect.h, "drawn down over two rows");
-        assert_eq!(plain[0].rect.w, w, "the plain layout is unchanged");
+        let node = view
+            .nodes(&scene)
+            .into_iter()
+            .find(|n| n.page == ids[0])
+            .unwrap();
+        let scale = unit(&m) * view.zoom;
+        // A pointer 257 canvas units right and 103 down of the note's top
+        // left snaps to 260x100.
+        let size = view.resize_preview(
+            &scene,
+            &ids[0],
+            node.rect.x + 257.0 * scale,
+            node.rect.y + 103.0 * scale,
+        );
+        let (min_w, min_h) = regular_note_size(&scene, scene.document.page(&ids[0]).unwrap());
+        assert_eq!(size, Some(((260).max(min_w), (100).max(min_h))));
+        // A pointer inside the note's own top left previews the regular size.
+        let size = view.resize_preview(&scene, &ids[0], node.rect.x + 3.0, node.rect.y + 3.0);
+        assert_eq!(size, Some((min_w, min_h)));
     }
 
     #[test]

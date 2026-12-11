@@ -276,12 +276,11 @@ impl App {
         self.save();
     }
 
-    /// Starts resizing the note the map's menu was opened on: `grow`
-    /// widens or heightens it, `horizontal` picks width over height. The
-    /// pointer then previews the size and a click sets it (see
-    /// [`Self::resize_preview`] and [`Self::apply_resize`]). Only notes in
-    /// the open file are resized.
-    pub(super) fn start_resize(&mut self, page: Option<NodeId>, grow: bool, horizontal: bool) {
+    /// Starts resizing the note the map's menu was opened on: the pointer
+    /// then previews a size as an inverted rectangle from the note's top
+    /// left corner, and a click sets it (see [`Self::resize_preview`] and
+    /// [`Self::apply_resize`]). Only notes in the open file are resized.
+    pub(super) fn start_resize(&mut self, page: Option<NodeId>) {
         let Some(page) = page else {
             return;
         };
@@ -289,11 +288,7 @@ impl App {
             self.set_status("Only notes in the open file can be resized");
             return;
         }
-        self.resizing = Some(super::Resizing {
-            page,
-            grow,
-            horizontal,
-        });
+        self.resizing = Some(super::Resizing { page });
         if let Some(view) = self.map.take() {
             self.enter_mode(Mode::Graph(view));
         }
@@ -302,69 +297,37 @@ impl App {
         self.request_redraw();
     }
 
-    /// The span the pointer previews for the resize `r`: the cells from the
-    /// note's anchor to the cell under the pointer, grown or shrunk to at
-    /// least the note's current size in that dimension.
-    pub(super) fn resize_preview(&self, r: &super::Resizing) -> Option<grid::Span> {
+    /// The size the pointer previews for the resize `r`, in canvas
+    /// units, snapped to the resize snap grid (see
+    /// [`crate::graph::GraphView::resize_preview`]).
+    pub(super) fn resize_preview(&self, r: &super::Resizing) -> Option<(i64, i64)> {
         let view = match &self.mode {
             Mode::Graph(view) => view,
             _ => self.map.as_ref()?,
         };
         let scene = self.scene();
         let (x, y) = self.pointer_xy();
-        let target = view.cell_under(&scene, x, y);
-        let cells = grid::cells(scene.document);
-        let anchor = *cells.get(&r.page)?;
-        let current = grid::spans(scene.document)
-            .get(&r.page)
-            .copied()
-            .unwrap_or(grid::Span::ONE);
-        let span = if r.horizontal {
-            let cols = (target.col - anchor.col + 1).max(1);
-            let cols = if r.grow {
-                cols.max(current.cols)
-            } else {
-                cols.min(current.cols)
-            };
-            grid::Span::new(cols, current.rows)
-        } else {
-            let rows = (target.row - anchor.row + 1).max(1);
-            let rows = if r.grow {
-                rows.max(current.rows)
-            } else {
-                rows.min(current.rows)
-            };
-            grid::Span::new(current.cols, rows)
-        };
-        Some(span)
+        view.resize_preview(&scene, &r.page, x, y)
     }
 
     /// Sets the note being resized to the pointer's preview size, saving
-    /// the file at once; the change can be undone like a move.
+    /// the file at once; the change can be undone like a move. The size
+    /// goes straight into the note's JSON Canvas `width`/`height`, flagged
+    /// `notegraphDimensions`.
     pub(super) fn apply_resize(&mut self, now: Instant) {
         let Some(r) = self.resizing.take() else {
             return;
         };
-        let Some(span) = self.resize_preview(&r) else {
+        let Some(size) = self.resize_preview(&r) else {
             return self.request_redraw();
         };
         let before = grid::places(&self.file.document);
-        let Some(shift) = grid::resize_note(&mut self.file.document, &r.page, span) else {
+        let Some(page) = self.file.document.page_mut(&r.page) else {
             return self.request_redraw();
         };
+        page.set_dimensions(Some(size));
         self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
-        if let Mode::Graph(view) = &self.mode {
-            let mut view = view.clone();
-            view.follow_shift(&self.scene(), shift);
-            self.enter_mode(Mode::Graph(view));
-        }
-        let size = match (span.cols > 1, span.rows > 1) {
-            (true, true) => format!("{}x{} cells", span.cols, span.rows),
-            (true, false) => format!("{} cells wide", span.cols),
-            (false, true) => format!("{} cells tall", span.rows),
-            (false, false) => "one cell".to_owned(),
-        };
-        self.set_status(format!("Note is now {size}"));
+        self.set_status(format!("Note is now {}x{}", size.0, size.1));
         self.changed(now);
     }
 

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
-use crate::grid::{Cell, Span};
+use crate::grid::Cell;
 use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session};
 use crate::markdown;
@@ -79,9 +79,10 @@ pub struct Page {
     color: Option<String>,
     /// Where the note was put on the grid by hand, if it was.
     cell: Option<Cell>,
-    /// How many cells the note spans across and down from its cell
-    /// (one, unless cells were merged; see [`crate::grid`]).
-    span: Span,
+    /// The note's own size in canvas units, when it was resized by hand
+    /// (see [`crate::grid`]); `None` for the regular size the map's
+    /// width and height settings give.
+    dimensions: Option<(i64, i64)>,
     /// The input file and sessions of a log note.
     log: Option<Log>,
 }
@@ -101,7 +102,7 @@ impl Page {
             preferred_column: None,
             color: None,
             cell: None,
-            span: Span::ONE,
+            dimensions: None,
             log: None,
         }
     }
@@ -137,23 +138,20 @@ impl Page {
         self.cell
     }
 
-    /// Gives the note its cell; leaving it automatic (`None`) also
-    /// drops any span, since automatic cells are single.
     pub fn set_cell(&mut self, cell: Option<Cell>) {
         self.cell = cell;
-        if cell.is_none() {
-            self.span = Span::ONE;
-        }
     }
 
-    /// How many cells the note spans across and down from its cell (see
-    /// [`crate::grid`]).
-    pub fn span(&self) -> Span {
-        self.span
+    /// The note's own size in canvas units (width, height), when it was
+    /// resized by hand; `None` for the regular size. The file keeps the
+    /// size in the node's `width`/`height` and marks it with a
+    /// `notegraphDimensions` flag (see [`crate::jsoncanvas`]).
+    pub fn dimensions(&self) -> Option<(i64, i64)> {
+        self.dimensions
     }
 
-    pub fn set_span(&mut self, span: Span) {
-        self.span = span;
+    pub fn set_dimensions(&mut self, dimensions: Option<(i64, i64)>) {
+        self.dimensions = dimensions;
     }
 
     pub fn id(&self) -> &NodeId {
