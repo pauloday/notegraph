@@ -1072,64 +1072,58 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     t.base
 }
 
-/// Side of a carpet tile, in texels.
-const CARPET: i64 = 64;
+/// Circumradius of the carpet's kagome hexagons, in texels.
+const KAGOME_R: f32 = 16.0;
 
-/// Carpet (light): a Turkish-carpet tile, mirrored each way: a hexagonal
-/// frame, dark outside an important-colored line, a big lozenge medallion
-/// in the info color (the cool dominant) with a dark rim and ink-info
-/// core, quarter-medallions in the corners and a hexagonal dot lattice
-/// across the field - a mix of hot and cool, slightly more cool.
+/// Carpet (light): a kagome lattice over the whole plane - the edges of
+/// a hexagonal tiling, so hexagons with triangles between them. The
+/// hexagons alternate two cool fills (the info tint and the canvas
+/// cyan), the lattice lines are deep, and the kagome vertices get a
+/// small hot dot: predominantly cool with a touch of warm.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
-    let (cx, cy) = (x.div_euclid(CARPET), y.div_euclid(CARPET));
-    let h = hash(cx ^ 0xcafe, cy);
-    let wobble = (unit(h >> 8) - 0.5) * 3.0;
-    // Folded into the quadrant about the tile's centre.
-    let u = (x.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
-    let v = (y.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
-    // The frame: a hexagonal border, dark outside a red line.
-    let hex = u
-        .max((0.5 * u + 0.8660254 * v).abs())
-        .max((0.5 * u - 0.8660254 * v).abs());
-    if hex > 26.0 {
-        return t.dark;
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    // Nearest two hexagon centers of the flat-top hex tiling.
+    const AP: f32 = KAGOME_R * 0.8660254;
+    let (sx, sy) = (1.5 * KAGOME_R, KAGOME_R * 1.7320508);
+    let i0 = (fx / sx).round() as i64;
+    let j0 = (fy / sy - 0.5 * (i0 & 1) as f32).round() as i64;
+    let (mut best, mut second, mut h) = (f32::MAX, f32::MAX, 0u64);
+    for di in -1..=1 {
+        for dj in -1..=1 {
+            let (i, j) = (i0 + di, j0 + dj);
+            let (dx, dy) = (
+                fx - sx * i as f32,
+                fy - sy * (j as f32 + 0.5 * (i & 1) as f32),
+            );
+            let hr = dx
+                .abs()
+                .max((0.5 * dx + 0.8660254 * dy).abs())
+                .max((0.5 * dx - 0.8660254 * dy).abs());
+            if hr < best {
+                (second, best, h) = (best, hr, hash(i ^ 0xc0ffee, j));
+            } else if hr < second {
+                second = hr;
+            }
+        }
     }
-    if hex > 23.5 {
+    // The lattice lines: the hexagon edges.
+    if (best - AP).abs() < 0.8 {
+        return t.deep;
+    }
+    // The kagome vertices, where three hexagons meet: a small hot dot.
+    if second - best < 1.2 && best > AP - 2.5 && best < AP + 0.5 {
         return t.important;
     }
-    // The central lozenge medallion.
-    let d = u + v;
-    if (d - (20.0 + wobble)).abs() < 0.9 {
-        return t.dark;
+    // The hexagon fills, alternating two cool tones per hexagon.
+    let cyan = ALL_TONES[TONE_COUNT - 6 + 4];
+    if best < AP * 0.45 {
+        return t.light;
     }
-    if d < 20.0 + wobble {
-        if (d - 12.0).abs() < 0.8 {
-            return t.ink_info;
-        }
-        if d < 12.0 {
-            return t.info;
-        }
-        return t.ink_sel;
+    if unit(h) < 0.5 {
+        t.info
+    } else {
+        cyan
     }
-    // Quarter-medallions in the corners.
-    let c = ((u - 18.0).powi(2) + (v - 18.0).powi(2)).sqrt();
-    if u > 12.0 && v > 12.0 {
-        if (c - 5.0).abs() < 0.8 {
-            return t.selection;
-        }
-        if c < 5.0 {
-            return t.ink_info;
-        }
-    }
-    // A hexagonal dot lattice across the field.
-    if u < 24.0 && v < 24.0 {
-        let row = (v / 8.0).floor() as i64;
-        let off = if row % 2 == 1 { 4.0 } else { 0.0 };
-        if (u + off).rem_euclid(8.0) < 1.4 && v.rem_euclid(8.0) < 1.4 {
-            return t.ink_imp;
-        }
-    }
-    t.base
 }
 
 // ------------------------------------------------- fractal lightning and more
