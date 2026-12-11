@@ -1079,10 +1079,10 @@ const KAGOME_R: f32 = 64.0;
 /// Carpet (light): a kagome lattice over the whole plane - the edges of
 /// a hexagonal tiling, so hexagons with triangles between them. The
 /// hexagons are mostly the surface color, with thin concentric hex rings
-/// alternating red and purple round a small solid orange core; the
-/// lattice border is the border color, the triangle pockets between
-/// hexagons are ink-info, and each kagome vertex gets a small hot dot:
-/// intricate, on a surface ground.
+/// alternating green and purple round a small solid yellow core; the
+/// lattice border is the mid tone, the triangle pockets between hexagons
+/// are ink-info, and each kagome vertex gets a small hot dot: intricate,
+/// on a surface ground.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     // Nearest two hexagon centers of the flat-top hex tiling.
@@ -1109,9 +1109,9 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
             }
         }
     }
-    // The lattice border: a double hexagon edge in the border color.
+    // The lattice border: a double hexagon edge in the mid tone.
     if (best - AP).abs() < 1.6 || (best - (AP - 6.0)).abs() < 1.2 {
-        return t.dark;
+        return t.mid;
     }
     // The kagome vertices, where three hexagons meet: a small hot dot.
     if second - best < 1.2 && best > AP - 3.0 && best < AP + 0.6 {
@@ -1121,22 +1121,22 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     if second - best < 3.5 && best > AP - 9.0 {
         return t.ink_info;
     }
-    // The hexagon interior: a small solid orange core, then thin
-    // concentric hex rings alternating red and purple on the surface
+    // The hexagon interior: a small solid yellow core, then thin
+    // concentric hex rings alternating green and purple on the surface
     // ground.
-    let red = ALL_TONES[TONE_COUNT - 6];
-    let orange = ALL_TONES[TONE_COUNT - 6 + 1];
+    let green = ALL_TONES[TONE_COUNT - 6 + 3];
+    let yellow = ALL_TONES[TONE_COUNT - 6 + 2];
     let purple = ALL_TONES[TONE_COUNT - 6 + 5];
-    if best < AP * 0.112 {
-        return orange;
+    if best < AP * 0.0896 {
+        return yellow;
     }
     let ring = best / (AP * 0.22);
     let frac = ring - ring.floor();
     if frac < 0.09 {
         let ring = ring.floor() as i64;
-        let red_first = unit(h) < 0.5;
-        return if (ring % 2 == 0) == red_first {
-            red
+        let green_first = unit(h) < 0.5;
+        return if (ring % 2 == 0) == green_first {
+            green
         } else {
             purple
         };
