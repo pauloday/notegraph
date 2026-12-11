@@ -247,6 +247,10 @@ pub struct Editing<'a> {
     /// The linked canvas the selected note, or the group being dragged,
     /// is in; `None` for the open file.
     pub canvas: Option<&'a NodeId>,
+    /// While a note is dragged over this canvas in an overview: the
+    /// cell it would land in here, highlighted with the snap grid (the
+    /// canvas the drag may cross into, not necessarily the source).
+    pub drop_cell: Option<Cell>,
     /// Which notes to draw: all (`None`); all but the pinned ones, with
     /// everything else (`Some(false)`); or the pinned ones alone
     /// (`Some(true)`), drawn over every canvas.
@@ -1552,6 +1556,14 @@ impl GraphView {
             },
             None => editing.clone(),
         };
+        // Where a note being dragged would land, in whichever canvas it
+        // is over: the target canvas shows the snap grid and the cell.
+        let drop = editing.moving.and_then(|offset| {
+            let from = editing.canvas.cloned().unwrap_or_else(|| NodeId::from(""));
+            editing
+                .note
+                .and_then(|note| self.drop_target(scene, &from, Dragged::Note(note), offset))
+        });
         // Pinned notes of every canvas over all the rest, when any is.
         let layers: &[Option<bool>] = match scene.pins.is_empty() {
             true => &[None],
@@ -1560,18 +1572,28 @@ impl GraphView {
         for &layer in layers {
             for shown in &quiet {
                 let (view, sub) = self.canvas_view(scene, shown);
+                let cell = match &drop {
+                    Some((to, cell)) if *to == shown.id => Some(*cell),
+                    _ => None,
+                };
                 let plain = Editing {
                     layer,
+                    drop_cell: cell,
                     ..Editing::default()
                 };
                 view.draw_contents(canvas, fonts, &sub, &plain);
             }
+            let own_cell = match &drop {
+                Some((to, cell)) if to.as_str().is_empty() => Some(*cell),
+                _ => None,
+            };
             self.draw_contents(
                 canvas,
                 fonts,
                 scene,
                 &Editing {
                     layer,
+                    drop_cell: own_cell,
                     ..own.clone()
                 },
             );
@@ -1697,8 +1719,11 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        let grid_shown =
-            !top && overview && (editing.moving.is_some() || editing.grouping.is_some());
+        let grid_shown = !top
+            && overview
+            && (editing.moving.is_some()
+                || editing.grouping.is_some()
+                || editing.drop_cell.is_some());
         // The cells the drag would land on, highlighted once the notes
         // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
@@ -1706,7 +1731,13 @@ impl GraphView {
             // A pinned note moves its pin, not into a cell.
             let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
-                let target = self.drop_cell(scene, note, offset);
+                // In another canvas the target cell comes ready-made.
+                let target = editing
+                    .drop_cell
+                    .or_else(|| self.drop_cell(scene, note, offset));
+                highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
+            } else if editing.drop_cell.is_some() {
+                let target = editing.drop_cell;
                 highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
             } else if editing.grouping.is_some() {
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
