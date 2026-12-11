@@ -1136,6 +1136,26 @@ prompt, verbatim). This document summarizes the design derived from it.
     Placement is deterministic — a pure function of the layout and zoom,
     recomputed each frame at trivial cost — so frames and tests are
     stable.
+    under the notes; a label sits over the middle of its curve in a box
+    framed in the link's color, padded by 8 logical pixels, in the info
+    face and `text`. A label keeps 16 logical pixels clear of every note:
+    it wraps (at 8 to 40 columns) to the room between the notes it joins,
+    and should it still touch a note it moves up or down, in half-box
+    steps, to the nearest place clear of them all. A label that would
+    then be out of the window, or on an earlier label, slides along its
+    curve, out from the middle, to the first place wholly in the window
+    clear of notes and other labels, so a link in sight shows its label
+    when it can (`graph::place_labels`).
+    At full size all the links between the same two notes share one
+    curve, drawn between the pair's closest paragraph anchors in the
+    first of those links' color (`graph::pair_curves`); a pair of more
+    than one link carries a small `×N` badge over the middle of the
+    curve, and the labels keep clear of it. Every link's label is still
+    drawn and placed on its own curve as above. A click on a shared
+    curve steps to the next of its links' labels, cycling round
+    (`graph::cycle_link`), so each link stays reachable without its
+    label; a click on a label edits that link directly. In the overviews
+    every link keeps its own curve, as before.
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,
