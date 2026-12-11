@@ -86,10 +86,10 @@ impl FocusMode {
     }
 
     /// The mode a saved name reads as; one this build does not know
-    /// reads as `Off`. Older names ("framed", "wallpaper") read as `On`.
+    /// reads as `Off`.
     fn from_name(name: &str) -> Self {
         match name {
-            "on" | "framed" | "wallpaper" => FocusMode::On,
+            "on" => FocusMode::On,
             _ => FocusMode::Off,
         }
     }
@@ -374,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_mode_round_trips_and_older_files_read_as_on() {
+    fn focus_mode_round_trips_and_unknown_names_read_as_off() {
         let session = Session {
             focus: FocusMode::On,
             ..Session::default()
@@ -382,14 +382,6 @@ mod tests {
         let value = session.to_value();
         assert_eq!(value["focus"], json!("on"));
         assert_eq!(Session::from_value(&value), session);
-        // The names of the modes this build replaced read as On.
-        for legacy in ["framed", "wallpaper"] {
-            assert_eq!(
-                Session::from_value(&json!({"focus": legacy})).focus,
-                FocusMode::On,
-                "{legacy}"
-            );
-        }
         // Off is the fresh start: no `focus` written at all.
         assert_eq!(Session::default().to_value(), json!({}));
         // Missing or unknown names read as Off.
@@ -398,6 +390,8 @@ mod tests {
             json!({"focus": null}),
             json!({"focus": "wide"}),
             json!({"focus": "text_only"}),
+            json!({"focus": "framed"}),
+            json!({"focus": "wallpaper"}),
         ] {
             assert_eq!(Session::from_value(&odd).focus, FocusMode::Off, "{odd}");
         }

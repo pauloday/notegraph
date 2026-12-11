@@ -685,8 +685,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     more are shown, the rest are titlebars only, and the sections are
     ordered like a stack by how recently each was expanded from a
     titlebar to one of the visible ones (most recent first).
-  - `settings_bg` (called `wallpaper` before, which is still read and
-    renamed when the settings are next saved): the map's background (see
+  - `settings_bg`: the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`) or a plain
     color: a color setting's name (`background`, `text`, `color_3`, …) or

@@ -40,8 +40,6 @@ pub const DIM_OTHERS: &str = "dim_others";
 pub const VIM: &str = "vim";
 pub const PANEL_HELP: &str = "panel_help";
 pub const SETTINGS_BG: &str = "settings_bg";
-/// What [`SETTINGS_BG`] was called before, still read from older files.
-const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const NOTE_BORDER: &str = "note_border";
 pub const GROUP_BORDER: &str = "group_border";
@@ -213,18 +211,15 @@ pub const COLORS: &[ColorKey] =
 pub const CANVAS_COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "cyan", "purple"];
 
 /// The canvas preset a color name refers to: its name (`"red"` to
-/// `"purple"`), the JSON Canvas spec's `"1"` to `"6"`, or the legacy
-/// `"color_1"` to `"color_6"` still read from older files.
+/// `"purple"`) or the JSON Canvas spec's `"1"` to `"6"`.
 fn canvas_index(name: &str) -> Option<usize> {
     if let Some(i) = CANVAS_COLORS.iter().position(|n| *n == name) {
         return Some(i);
     }
-    if let Some(n) = name.parse::<usize>().ok().filter(|n| (1..=6).contains(n)) {
-        return Some(n - 1);
-    }
-    let legacy = name.strip_prefix("color_")?;
-    let n = legacy.parse::<usize>().ok()?;
-    (1..=6).contains(&n).then_some(n - 1)
+    name.parse::<usize>()
+        .ok()
+        .filter(|n| (1..=6).contains(n))
+        .map(|n| n - 1)
 }
 
 const FONTS_COMMENT: &str = "\
@@ -844,10 +839,7 @@ pub fn view_text_with_keys(
     .map(str::to_owned)
     .collect();
     let value = |name: &str| {
-        let stored = |values: &Values| {
-            let legacy = (name == SETTINGS_BG).then(|| values.get(LEGACY_SETTINGS_BG));
-            values.get(name).or(legacy.flatten()).and_then(value_text)
-        };
+        let stored = |values: &Values| values.get(name).and_then(value_text);
         let text = stored(values)
             .or_else(|| stored(defaults))
             .unwrap_or_else(|| default_value(name, keys));
@@ -1000,9 +992,6 @@ pub fn store_with_keys(text: &str, values: &mut Values, defaults: &Values, keys:
 }
 
 fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
-    if s.name == SETTINGS_BG {
-        values.remove(LEGACY_SETTINGS_BG);
-    }
     // A key chord is stored in its canonical form, a script shortcut's
     // chord likewise; an empty script shortcut is removed.
     let value = match s.kind {
@@ -2442,19 +2431,6 @@ mod tests {
     }
 
     #[test]
-    fn the_map_background_was_once_called_wallpaper() {
-        let mut values = Values::new();
-        values.insert(LEGACY_SETTINGS_BG.into(), "weave".into());
-        let settings = Settings::from_values(&values, &Values::new());
-        assert_eq!(settings.wallpaper, Wallpaper::Weave);
-        let text = view_text(Scope::File, &values, &Values::new());
-        assert!(text.contains("settings_bg: weave"));
-        store(&text.replace("weave", "arcs"), &mut values, &Values::new());
-        assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
-        assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
-    }
-
-    #[test]
     fn the_view_shows_stored_values_and_defaults_for_the_rest() {
         let values: Values = serde_json::from_value(serde_json::json!({
             "font_size": 20,
@@ -2790,11 +2766,6 @@ mod tests {
             parse("3: #010203").theme.canvas[2],
             Color(0x010203),
             "spec id"
-        );
-        assert_eq!(
-            parse("color_3: #010203").theme.canvas[2],
-            Color(0x010203),
-            "legacy name"
         );
         let theme = Theme::default();
         assert_eq!(theme.canvas_color("1"), Some(theme.canvas[0]));
