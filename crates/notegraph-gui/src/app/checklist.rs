@@ -122,7 +122,7 @@ impl App {
             Key::Named(NamedKey::Escape) => ListKey::Escape,
             Key::Named(NamedKey::Enter) => ListKey::Enter,
             Key::Named(NamedKey::Space) => ListKey::Action,
-            _ => match self.command(event) {
+            _ => match self.dialog_motion(event).or_else(|| self.command(event)) {
                 Some(command) => ListKey::Edit(command),
                 None => {
                     self.enter_mode(Mode::Checklist(picker));

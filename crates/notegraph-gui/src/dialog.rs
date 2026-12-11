@@ -1,7 +1,6 @@
 //! The desktop's dialogs, run as separate processes so they cost no
 //! memory until used: `kdialog` (KDE), else `zenity` (GNOME and others).
-//! The file choosers pick `.canvas` files; [`confirm`] asks a yes/no
-//! question.
+//! The file choosers pick `.canvas` files.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,40 +120,6 @@ pub fn choose_input_file(dir: &Path, existing: bool) -> Result<Option<PathBuf>, 
     }
 }
 
-/// Asks a yes/no `question`. `Ok(true)` means yes, `Ok(false)` no or
-/// cancel. Blocks until the dialog closes.
-pub fn confirm(question: &str) -> Result<bool, String> {
-    let kdialog = Command::new("kdialog")
-        .args(["--title", "notegraph", "--yesno", question])
-        .output();
-    let output = match kdialog {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Command::new("zenity")
-            .args([
-                "--question",
-                "--title=notegraph",
-                &format!("--text={question}"),
-            ])
-            .output(),
-        other => other,
-    };
-    match output {
-        Ok(output) => {
-            log_dialog_stderr(&output);
-            Ok(confirmed(&output))
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            Err("no confirm dialog found: install kdialog or zenity".into())
-        }
-        Err(err) => Err(format!("confirm dialog failed: {err}")),
-    }
-}
-
-/// Whether a question dialog's exit status was "yes": kdialog and
-/// zenity both exit 0 for the affirmative answer.
-fn confirmed(output: &Output) -> bool {
-    output.status.success()
-}
-
 /// Logs what a dialog printed to stderr when it exited non-success, so a
 /// process failure is told apart from the user cancelling.
 fn log_dialog_stderr(output: &Output) {
@@ -203,11 +168,5 @@ mod tests {
     fn cancel_or_empty_output_is_none() {
         assert_eq!(chosen_path(&output(1, "")), None);
         assert_eq!(chosen_path(&output(0, "\n")), None);
-    }
-
-    #[test]
-    fn a_question_dialogs_exit_status_says_yes_or_no() {
-        assert!(confirmed(&output(0, "")));
-        assert!(!confirmed(&output(1, "")));
     }
 }

@@ -77,7 +77,7 @@ impl App {
                 .map(|g| g.color.clone()),
             group_kind: group.and_then(|id| document.group(id)).map(|g| g.kind),
             note: page
-                .and_then(|id| document.page(id))
+                .and_then(|id| self.page_in_any_file(id))
                 .map(|p| p.color().map(str::to_owned)),
             link: link
                 .and_then(|l| l.doc())
@@ -88,7 +88,8 @@ impl App {
     }
 
     /// Gives `page` (or `link`) canvas preset color `preset`, or none.
-    /// Inter-canvas edges have no color, so they are left alone.
+    /// Inter-canvas edges have no color, so they are left alone. A page
+    /// in a linked canvas is recolored in that canvas's file.
     fn recolor(
         &mut self,
         page: Option<NodeId>,
@@ -98,8 +99,21 @@ impl App {
     ) {
         let color = preset.map(|n| n.to_string());
         if let Some(page) = page {
-            if let Some(page) = self.file.document.page_mut(&page) {
-                page.set_color(color);
+            if let Some(note) = self.file.document.page_mut(&page) {
+                note.set_color(color);
+            } else if let Some(other) = self
+                .others
+                .iter_mut()
+                .find(|o| o.canvas.document.page(&page).is_some())
+            {
+                if let Some(note) = other.canvas.document.page_mut(&page) {
+                    note.set_color(color);
+                }
+                if !self.linked_dirty.contains(&other.id) {
+                    self.linked_dirty.push(other.id.clone());
+                }
+            } else {
+                return;
             }
         } else if let Some(LinkRef::Doc(link)) = link {
             self.file.document.set_link_color(link, color);
@@ -341,10 +355,6 @@ impl App {
                     self.file.document.remove_group(&group);
                     self.changed(now);
                 }
-            }
-            MenuAction::GroupChecklist => {
-                let group = self.menu_group.take();
-                self.group_checklist(group, now);
             }
             MenuAction::NoteWidth(percent) => self.set_note_size(NOTE_WIDTH, percent),
             MenuAction::NoteHeight(percent) => self.set_note_size(NOTE_HEIGHT, percent),

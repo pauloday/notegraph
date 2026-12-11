@@ -988,7 +988,19 @@ impl App {
             return;
         };
         let before = page.buffer().lines().to_vec();
-        page.apply(command, columns);
+        if command == EditCommand::ToggleCheck {
+            // With a selection over more than one line, Ctrl+Enter turns
+            // each selected paragraph into a checklist item instead of
+            // toggling the cursor's.
+            match page.buffer().selection() {
+                Some((start, end)) if start.line < end.line => {
+                    page.checklist_lines(start.line, end.line);
+                }
+                _ => page.apply(command, columns),
+            }
+        } else {
+            page.apply(command, columns);
+        }
         if page.buffer().lines() == before.as_slice() {
             self.after_input(now);
         } else {
@@ -1610,6 +1622,23 @@ impl App {
         command_for(&event.logical_key, event.text.as_deref(), self.mods())
     }
 
+    /// Ctrl+H / Ctrl+J in a dialog: move left / down, like the arrow keys.
+    fn dialog_motion(&self, event: &KeyEvent) -> Option<EditCommand> {
+        let mods = self.mods();
+        if !mods.ctrl || mods.other() {
+            return None;
+        }
+        match &event.logical_key {
+            Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                Some(EditCommand::Move(Motion::Left))
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("j") => {
+                Some(EditCommand::Move(Motion::Down))
+            }
+            _ => None,
+        }
+    }
+
     /// Handles a key press in a picker.
     fn picker_key(&mut self, picker: &mut Picker, event: &KeyEvent) -> PickerKey {
         match &event.logical_key {
@@ -1623,6 +1652,7 @@ impl App {
                     picker.insert(&text);
                 }
             }
+            _ if let Some(command) = self.dialog_motion(event) => picker.apply(command),
             _ => {
                 if let Some(command) = self.command(event) {
                     picker.apply(command);
@@ -1663,7 +1693,7 @@ impl App {
                 self.enter_mode(Mode::Switcher { picker, held });
                 return;
             }
-            _ => match self.command(event) {
+            _ => match self.dialog_motion(event).or_else(|| self.command(event)) {
                 Some(command) => ListKey::Edit(command),
                 None => {
                     self.enter_mode(Mode::Switcher { picker, held });
@@ -2452,8 +2482,8 @@ impl App {
     }
 
     /// A key while the menu is open: typing finds commands, the arrows
-    /// (or Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one, Enter runs
-    /// it, Esc forgets what was typed and then closes the menu.
+    /// (or Ctrl+H, Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one,
+    /// Enter runs it, Esc forgets what was typed and then closes the menu.
     fn menu_key(
         &mut self,
         mut menu: Menu,
@@ -2492,6 +2522,7 @@ impl App {
             }
             _ if ctrl_letter("j") => menu.move_rows(1),
             _ if ctrl_letter("k") => menu.move_rows(-1),
+            _ if ctrl_letter("h") => menu.left(),
             _ if mods.ctrl || mods.other() => {}
             _ => {
                 if let Some(text) = event.text.as_deref() {

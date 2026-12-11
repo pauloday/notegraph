@@ -30,7 +30,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Menus:",
         &[
-            "Type to find a command, Up/Down or Ctrl+J/K and Left/Right to choose, Enter to run, Esc to clear or close.",
+            "Type to find a command, Up/Down or Ctrl+J/K and Left or Ctrl+H to choose, Enter to run, Esc to clear or close. Dialogs (pickers, the checklist, the switcher) take Ctrl+H/J as left/down too.",
         ],
     ),
     (
@@ -40,7 +40,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
-            "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task.",
+            "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",
             "Ctrl+D: the current paragraph as its own note (asked: linked to this one or not).",
             "Ctrl+T: the checklist, every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes.",
             "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
@@ -61,7 +61,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Map:",
         &[
-            "Drag to pan, wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
+            "Drag to pan, wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
             "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
             "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
             "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+G selects every note in the group under the pointer; Esc clears the selection. Selected notes are dashed; dragging or deleting acts on them all.",
@@ -76,8 +76,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note under the pointer.",
             "m then h j k l: move the note on the grid (Enter when done); u (or Ctrl+Z) undo a move at this zoom; gp pin; dd delete (the selection, when there is one); : palette.",
             "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+Alt+G selects every note in the group under the pointer; Esc clears the selection.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, make its checklist or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
-            "Ctrl+G the checklist (every checkbox in every note); Ctrl+Shift+G (or Checklist in a group's menu): one checklist note in the group under the cursor, a - [ ] line per note in it, each line linked to its note; run again, the same note is updated.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "Ctrl+G the checklist (every checkbox in every note).",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
             "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done. Its kind sets how its notes sit in the box (a row across the top, a column down the left, a stack piled at the top left) and its border's style.",

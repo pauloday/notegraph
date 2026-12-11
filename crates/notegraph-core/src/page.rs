@@ -266,7 +266,7 @@ impl Page {
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
             EditCommand::NextCell => self.next_cell(),
             EditCommand::ToggleCheck => {
-                self.toggle_check_unguarded(self.cursor().line);
+                self.edit_check(self.cursor().line, true);
             }
             EditCommand::PreviousCell => self.previous_cell(),
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
@@ -457,11 +457,28 @@ impl Page {
     /// changed anything: the title, headings and table rows have none.
     pub fn toggle_check(&mut self, line: usize) -> bool {
         let mut done = false;
-        let kept = self.guarded(|page| done = page.toggle_check_unguarded(line));
+        let kept = self.guarded(|page| done = page.edit_check(line, true));
         done && kept
     }
 
-    fn toggle_check_unguarded(&mut self, line: usize) -> bool {
+    /// Turns every paragraph in lines `from..=to` into an open task when
+    /// it is not one already: a list item without a checkbox gets an open
+    /// one after its marker, a plain paragraph becomes `- [ ] `, and a
+    /// paragraph that is a task already keeps its tick. The title,
+    /// headings and table rows are left alone. Returns whether anything
+    /// changed.
+    pub fn checklist_lines(&mut self, from: usize, to: usize) -> bool {
+        let mut done = false;
+        let last = self.buffer.line_count().saturating_sub(1);
+        self.guarded(|page| {
+            for line in from..=to.min(last) {
+                done |= page.edit_check(line, false);
+            }
+        });
+        done
+    }
+
+    fn edit_check(&mut self, line: usize, toggle: bool) -> bool {
         if line < self.body_start() || line >= self.buffer.line_count() || self.is_table_row(line) {
             return false;
         }
@@ -469,10 +486,11 @@ impl Page {
         let paragraph = markdown::parse(text);
         let mut chars: Vec<char> = text.chars().collect();
         let added = match (paragraph.check, paragraph.block) {
-            (Some(check), _) => {
+            (Some(check), _) if toggle => {
                 chars[check.col + 1] = if check.checked { ' ' } else { 'x' };
                 None
             }
+            (Some(_), _) => return false,
             (None, markdown::Block::Bullet { .. } | markdown::Block::Numbered) => {
                 Some((paragraph.hang, "[ ] "))
             }
@@ -1610,6 +1628,24 @@ mod tests {
         // Each toggle is one undo step.
         p.apply(EditCommand::Undo, 80);
         assert_eq!(p.buffer().line(4), "jam");
+    }
+
+    #[test]
+    fn checklist_lines_turns_each_paragraph_in_a_range_into_an_open_task() {
+        let mut p = page("T", &["- [x] milk", "* bread", "jam", "## Shop", "plain"]);
+        assert!(p.checklist_lines(1, 5));
+        // A task keeps its tick; a list item gets an open box after its
+        // marker; plain paragraphs become open tasks; a heading is left.
+        assert_eq!(p.buffer().line(1), "- [x] milk");
+        assert_eq!(p.buffer().line(2), "* [ ] bread");
+        assert_eq!(p.buffer().line(3), "- [ ] jam");
+        assert_eq!(p.buffer().line(4), "## Shop");
+        assert_eq!(p.buffer().line(5), "- [ ] plain");
+        // Running it again changes nothing.
+        assert!(!p.checklist_lines(1, 5));
+        // The title is never touched.
+        assert!(!p.checklist_lines(0, 0));
+        assert_eq!(p.buffer().line(0), "T");
     }
 
     fn log_page() -> Page {

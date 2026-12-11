@@ -277,6 +277,10 @@ pub enum Drop {
     Above,
     /// Into the slot below the other, the canvases there moving down.
     Below,
+    /// Into the slot left of the other, the canvases there moving right.
+    Left,
+    /// Into the slot right of the other, the canvases there moving right.
+    Right,
 }
 
 /// Moves canvas `moving` onto canvas `target` as `drop` says, and puts
@@ -305,6 +309,14 @@ pub fn place(slots: &mut Vec<CanvasSlot>, moving: &str, target: &str, drop: Drop
             row: there.row + 1,
             ..there
         },
+        Drop::Left => Cell {
+            col: there.col - 1,
+            ..there
+        },
+        Drop::Right => Cell {
+            col: there.col + 1,
+            ..there
+        },
     };
     let taken = slots
         .iter()
@@ -312,14 +324,26 @@ pub fn place(slots: &mut Vec<CanvasSlot>, moving: &str, target: &str, drop: Drop
         .any(|(i, s)| i != from && s.cell == want);
     let want = match (drop, taken) {
         (Drop::Swap, _) | (_, false) => want,
-        // Room is made by moving that slot and those below it down.
-        (Drop::Above, true) => there,
-        (Drop::Below, true) => want,
+        // Room is made by moving that slot and those past it along.
+        (Drop::Above | Drop::Left, true) => there,
+        (Drop::Below | Drop::Right, true) => want,
     };
     if taken && drop != Drop::Swap {
         for (i, slot) in slots.iter_mut().enumerate() {
-            if i != from && slot.cell.col == want.col && slot.cell.row >= want.row {
-                slot.cell.row += 1;
+            if i == from {
+                continue;
+            }
+            let past = match drop {
+                Drop::Above | Drop::Below => slot.cell.col == want.col && slot.cell.row >= want.row,
+                Drop::Left | Drop::Right => slot.cell.row == want.row && slot.cell.col >= want.col,
+                Drop::Swap => false,
+            };
+            if past {
+                match drop {
+                    Drop::Above | Drop::Below => slot.cell.row += 1,
+                    Drop::Left | Drop::Right => slot.cell.col += 1,
+                    Drop::Swap => {}
+                }
             }
         }
     }
@@ -827,6 +851,42 @@ mod tests {
         assert_eq!(at("c"), Cell { col: 1, row: 0 });
         assert_eq!(at("b"), Cell { col: 1, row: 1 });
         assert_eq!(at(""), Cell { col: 1, row: -1 });
+    }
+
+    #[test]
+    fn a_canvas_dropped_on_another_can_go_left_or_right_of_it() {
+        let row = || slots(&[], &["b", "c"]);
+        let mut s = row();
+        place(&mut s, "", "b", Drop::Left);
+        assert_eq!(
+            s.last(),
+            Some(&slot("", 0, 0)),
+            "into the free slot left of b"
+        );
+        let mut s = row();
+        place(&mut s, "", "b", Drop::Right);
+        assert_eq!(
+            s.last(),
+            Some(&slot("", 2, 0)),
+            "into the free slot right of b"
+        );
+        // Right of a canvas with one right of it already: the row moves on.
+        let mut s = row();
+        place(&mut s, "", "b", Drop::Right);
+        place(&mut s, "c", "b", Drop::Right);
+        let at = |id: &str| s.iter().find(|x| x.canvas == id).unwrap().cell;
+        assert_eq!(at("c"), Cell { col: 2, row: 0 });
+        assert_eq!(at("b"), Cell { col: 1, row: 0 });
+        assert_eq!(at(""), Cell { col: 3, row: 0 });
+        // Left of a canvas with one left of it already: the moving
+        // canvas takes the target's slot and the row moves on.
+        let mut s = row();
+        place(&mut s, "c", "", Drop::Left);
+        place(&mut s, "b", "", Drop::Left);
+        let at = |id: &str| s.iter().find(|x| x.canvas == id).unwrap().cell;
+        assert_eq!(at("b"), Cell { col: 0, row: 0 });
+        assert_eq!(at(""), Cell { col: 1, row: 0 });
+        assert_eq!(at("c"), Cell { col: -1, row: 0 });
     }
 
     #[test]

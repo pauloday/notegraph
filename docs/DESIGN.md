@@ -61,8 +61,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   keys, vim keys, the settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
-  (pages and undirected, labelled paragraph links, and a group's
-  checklist note: `group_checklist`), `multicanvas` (linked
+  (pages and undirected, labelled paragraph links), `multicanvas` (linked
   canvas files, the grid of canvases, inter-canvas links, moving
   notes and groups between files), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
@@ -148,12 +147,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     through `notegraph_core::grid` (`notes_in_group`, `group_at`,
     `groups_of`, `set_group_label`, `set_group_color`), and when two
     boxes overlap the last added is the topmost.
-    boxes overlap the last added is the topmost. A group's checklist
-    note (made by the group-checklist command, below) is an ordinary
-    note seated in the box: titled after the group, its paragraphs one
-    `- [ ] <title>` line per other note in the group, each line linked
-    to its source note; re-running the command updates that note rather
-    than adding another.
+    boxes overlap the last added is the topmost.
     `groups_of`, `set_group_label`, `set_group_color`, `set_group_kind`),
     and when two boxes overlap the last added is the topmost. A group's
     kind never changes its members, only how they are placed within the
@@ -522,8 +516,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   asks whether to link it back to the source note; the paragraph moves
   into the new note's title, and a linked extraction keeps a link on the
   old key, which follows the removal to the neighbouring line),
-  Ctrl+Shift+G (on the map) a checklist note for the group under the
-  cursor, Ctrl+Alt+G select every note in the group under the pointer
+  Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
   background, and back).
   Menus show a command's key at the right of its row
@@ -764,8 +757,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     turns `dim`. Ctrl+Enter (with vim on or off) ticks or clears the
     cursor's task; on a list item without a box it adds an open one
     after the marker, and on a plain paragraph it makes an open task
-    (`- [ ] `). A click on the box toggles it. Enter after a task starts
-    an open one. The text stays plain markdown task-list syntax.
+    (`- [ ] `). With a selection spanning several paragraphs, Ctrl+Enter
+    turns each of them into an open task instead (`Page::checklist_lines`),
+    leaving tasks already ticked alone. A click on the box toggles it.
+    Enter after a task starts an open one. The text stays plain markdown
+    task-list syntax.
   - Italic and bold italic use the family's own faces (else its upright
     ones, slanted). They are loaded the first time a note draws them,
     about 0.5 MB with both, so notes without emphasis never pay for them.
@@ -1042,9 +1038,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     or groups is put back, so groups never bridge canvases. Dragging
     anywhere else in a canvas moves the whole canvas (the middle button
     pans): dropped over the middle third of another canvas the two
-    change places, over its top or bottom third (or past it) it goes
-    into the slot above or below that canvas, the canvases there moving
-    down if it is taken. The canvas dropped goes on top. While it is
+    change places, over its left or right third (or past it) it goes
+    into the slot left or right of that canvas, over its top or bottom
+    third (or past it) into the slot above or below it — crossing a
+    vertical border moves it across columns, a horizontal one across
+    rows — the canvases in the way moving one slot along if the target
+    slot is taken. The canvas dropped goes on top. While it is
     dragged the map shows every canvas where the drop would leave it,
     so dropping changes nothing on screen. The map menu's "Canvas: New"
     makes a new canvas file, links it, and zooms out to here.
@@ -1132,11 +1131,6 @@ prompt, verbatim). This document summarizes the design derived from it.
     typing replaces it; emptied, the group has none), "Group
     background…" (the backgrounds picker, led by "same as the map",
     the hovered or typed one shown in the group until chosen),
-    "Checklist" (after a confirm dialog, makes one checklist note seated
-    in the box: a `- [ ] ` line per note in the group, each line linked
-    to its note; run again, the same note is updated, not duplicated;
-    also Ctrl+G on the map, for the selected note's group or the one
-    under the pointer) and
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
@@ -1169,13 +1163,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     double line, column dashed, stack dotted — 60 canvas units outside
     their notes across and 40 down (rows
     are 120 apart, leaving 40 between boxes one above the other, where
-    the lower one's name sits). Ctrl+G (or "Checklist" in the group's
-    menu) makes the group's checklist note after a confirm dialog:
-    one note seated in the box, a `- [ ] <title>` line per note in the
-    group, each line linked to its source note (`Document::group_checklist`);
-    run again, the same note is rebuilt from the notes now in the group
-    (a line keeps its tick for the note it links to), so it never
-    duplicates. +Group shows the
+    the lower one's name sits). +Group shows the
     snap grid (the pointer a crosshair); dragging a rectangle across it
     highlights the cells it touches (filled, and outlined just outside
     any note in them), and releasing makes the group round them. Esc,

@@ -200,11 +200,6 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the current paragraph as its own note",
     },
     CommandKey {
-        key: "Ctrl+Shift+G",
-        action: Command::Menu(MenuAction::GroupChecklist),
-        does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
-    },
-    CommandKey {
         key: "F11",
         action: Command::FocusMode,
         does: "focus mode: text only, then with the note's background, and back",
@@ -284,7 +279,6 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             MenuAction::ExtractParagraph => Some("extract_paragraph"),
-            MenuAction::GroupChecklist => Some("group_checklist"),
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),

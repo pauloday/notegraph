@@ -54,7 +54,7 @@ not arranged yet.
   numbered items. The syntax characters stay visible, dimmed.
 - Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
   press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
-  it into a task).
+  it into a task; with several paragraphs selected, each becomes a task).
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells
   (Tab past the end adds a row), Enter adds a row and Enter on an empty
@@ -91,11 +91,12 @@ not arranged yet.
   canvas's name against its borders. Drag a
   group (or any note in it) to move it with its notes, into any canvas;
   drag anywhere else in a canvas to move the whole canvas: onto another
-  canvas's middle they change places, onto its top or bottom it goes
-  above or below it (the middle button pans). In the overview, right-click and choose +Group, then
+  canvas's middle they change places, onto its left or right it goes
+  beside it, onto its top or bottom it goes above or below it (the
+  middle button pans). In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
-  right-click inside a group to color, name, give its own background,
-  make its checklist or delete it (its notes stay). A group's name sits across its border at
+  right-click inside a group to color, name, give its own background or
+  delete it (its notes stay). A group's name sits across its border at
   full size, whatever the zoom; click it to type a new one. Right-click a note and choose Pin to keep it
   where it is on screen while the map moves under it, until you choose
   Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
@@ -158,10 +159,8 @@ not arranged yet.
   checkbox in every note: Space ticks or clears the highlighted one, Enter
   opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
-  paragraph as its own note (linked or not), Ctrl+Shift+G on the map a
-  checklist note for the group under the cursor (one `- [ ] ` line per
-  note in it, each linked to its note; run again, it updates the same
-  note), Ctrl+Alt+G selects every note in the group under the pointer,
+  paragraph as its own note (linked or not),
+  Ctrl+Alt+G selects every note in the group under the pointer,
   F11 focus mode (text only, then with the note's background, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
