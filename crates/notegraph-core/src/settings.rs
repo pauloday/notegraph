@@ -37,6 +37,7 @@ pub const PANEL_HELP: &str = "panel_help";
 pub const SETTINGS_BG: &str = "settings_bg";
 /// What [`SETTINGS_BG`] was called before, still read from older files.
 const LEGACY_SETTINGS_BG: &str = "wallpaper";
+pub const FOCUS_BG: &str = "focus_bg";
 pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
@@ -660,6 +661,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (VIM, Kind::Bool),
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
+        (FOCUS_BG, Kind::Choice(FocusBg::NAMES)),
         (BORDER_WIDTH, Kind::Number),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
@@ -709,6 +711,11 @@ fn groups() -> Vec<Group> {
              (background, surface, text, ...) or a #rrggbb code. Click the value\n\
              to pick one or type a color.\n",
             one(SETTINGS_BG),
+        ),
+        (
+            "In focus mode, what is drawn outside the note's frame: the surface\n\
+             color or the map's wallpaper. Click the value to pick one.\n",
+            one(FOCUS_BG),
         ),
         (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
@@ -766,6 +773,7 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         VIM => defaults.vim.to_string(),
         PANEL_HELP => defaults.panel_help.to_string(),
         SETTINGS_BG => defaults.wallpaper.name(),
+        FOCUS_BG => defaults.focus_bg.name().to_owned(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
         NOTE_WIDTH => format!("{}", defaults.note_width),
         NOTE_HEIGHT => format!("{}", defaults.note_height),
@@ -1640,6 +1648,38 @@ impl std::fmt::Display for TextStyle {
     }
 }
 
+/// What is drawn outside the note's frame in focus mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusBg {
+    /// The theme's surface color.
+    #[default]
+    Surface,
+    /// The canvas wallpaper, as on the map.
+    Wallpaper,
+}
+
+impl FocusBg {
+    /// The values offered in the setting's list.
+    pub const NAMES: &'static [&'static str] = &["surface", "wallpaper"];
+
+    /// The value's name in the file.
+    pub fn name(self) -> &'static str {
+        match self {
+            FocusBg::Surface => "surface",
+            FocusBg::Wallpaper => "wallpaper",
+        }
+    }
+
+    /// The value a saved name reads as; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "surface" => Some(FocusBg::Surface),
+            "wallpaper" => Some(FocusBg::Wallpaper),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub font_size: f32,
@@ -1659,6 +1699,8 @@ pub struct Settings {
     pub panel_help: bool,
     /// The texture the map is drawn on.
     pub wallpaper: Wallpaper,
+    /// What focus mode draws outside the note's frame.
+    pub focus_bg: FocusBg,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
     /// The map's notes' width at full size, in percent of the window's.
@@ -1696,6 +1738,7 @@ impl Default for Settings {
             vim: true,
             panel_help: false,
             wallpaper: Wallpaper::default(),
+            focus_bg: FocusBg::default(),
             border_width: 2.0,
             note_width: 30.0,
             note_height: 80.0,
@@ -1777,6 +1820,11 @@ impl Settings {
                 SETTINGS_BG => {
                     if let Some(wallpaper) = Wallpaper::parse(value) {
                         settings.wallpaper = wallpaper;
+                    }
+                }
+                FOCUS_BG => {
+                    if let Some(focus_bg) = FocusBg::parse(value) {
+                        settings.focus_bg = focus_bg;
                     }
                 }
                 BORDER_WIDTH => {
@@ -2352,6 +2400,47 @@ mod tests {
         store(&text.replace("weave", "arcs"), &mut values, &Values::new());
         assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
         assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
+    }
+
+    #[test]
+    fn focus_bg_is_a_surface_or_wallpaper_choice_defaulting_to_surface() {
+        let kind = kind_of(FOCUS_BG).unwrap();
+        assert_eq!(kind, Kind::Choice(FocusBg::NAMES));
+        assert!(!kind.is_typed(), "a click picks it");
+        assert_eq!(kind.next("surface").as_deref(), Some("wallpaper"));
+        assert_eq!(
+            kind.next("wallpaper").as_deref(),
+            Some("surface"),
+            "round again"
+        );
+        assert_eq!(kind.next("junk").as_deref(), Some("surface"));
+        assert_eq!(Settings::default().focus_bg, FocusBg::Surface);
+        assert_eq!(FocusBg::parse("surface"), Some(FocusBg::Surface));
+        assert_eq!(FocusBg::parse(" wallpaper "), Some(FocusBg::Wallpaper));
+        assert_eq!(FocusBg::parse("junk"), None);
+        let mut values = Values::new();
+        values.insert(FOCUS_BG.into(), "wallpaper".into());
+        assert_eq!(
+            Settings::from_values(&values, &Values::new()).focus_bg,
+            FocusBg::Wallpaper
+        );
+        values.insert(FOCUS_BG.into(), "junk".into());
+        assert_eq!(
+            Settings::from_values(&values, &Values::new()).focus_bg,
+            FocusBg::Surface,
+            "unknown names are ignored"
+        );
+        let text = view_text(Scope::File, &Values::new(), &Values::new());
+        assert!(text.contains("focus_bg: surface"), "{text}");
+        let mut stored = Values::new();
+        store(
+            &text.replace("focus_bg: surface", "focus_bg: wallpaper"),
+            &mut stored,
+            &Values::new(),
+        );
+        assert_eq!(stored.get(FOCUS_BG), Some(&Value::from("wallpaper")));
+        store(&text, &mut stored, &Values::new());
+        assert!(!stored.contains_key(FOCUS_BG), "the default is left out");
     }
 
     #[test]

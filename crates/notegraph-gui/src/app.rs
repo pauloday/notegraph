@@ -2728,6 +2728,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         wallpaper: previewed_wallpaper(parts.mode)
             .or(parts.active_wallpaper)
             .unwrap_or(parts.settings.wallpaper),
+        focus_bg: parts.settings.focus_bg,
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,
