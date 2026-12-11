@@ -184,7 +184,7 @@ not arranged yet.
   mode and a highlighted block in visual mode. Motions,
   counts, operators, visual mode and `/` search (a small regex) work in
   the main panel, the expanded section and the note typed into on the
-  map. Ctrl+H/J/K/L move the cursor geometrically in the editor,
+  map. Ctrl+H/J/K/L in the editor move the cursor focus between the panels:
   vim or not.
 - On the map, keys get about without the mouse: `h j k l` select the
   note that way (the arrows too, vim or not), `H J K L` pan, `w b` and

@@ -1349,9 +1349,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     small regex with no library: `.` any character, `*` repeats the one
     before, `^` and `$` anchor to the paragraph, `\` escapes; it ignores
     case unless it has a capital.
-  - Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the cursor geometrically in
-    the editor, like the arrows: left, down, up, right (vim on or off).
-    "Link paragraph" in the menu links the current paragraph, vim or not.
+  - Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the cursor focus between the
+    editor's panels geometrically, never via links: H and L to the panel
+    left and right (the main note, the expanded section), J and K down
+    and up the right panel's sections (vim on or off). "Link paragraph"
+    in the menu links the current paragraph, vim or not.
 - **Help** (F1, or above Settings in the editor's and map background's
   menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,
