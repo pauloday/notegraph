@@ -1567,8 +1567,9 @@ impl GraphView {
 
     /// The size the pointer at (`x`, `y`) previews for resizing note
     /// `page`, in canvas units: from the note's top left corner to the
-    /// pointer, snapped to [`RESIZE_SNAP`] cells, at least the note's
-    /// regular size.
+    /// pointer, snapped to [`RESIZE_SNAP`] cells, within
+    /// [`RESIZE_REGULAR_TOLERANCE`] of the regular size snapped to that
+    /// exactly, and never below half it.
     pub fn resize_preview(
         &self,
         scene: &Scene,
@@ -1582,13 +1583,19 @@ impl GraphView {
         let px = canvas(x, self.origin.0);
         let py = canvas(y, self.origin.1);
         let note = scene.document.page(page)?;
-        let (min_w, min_h) = regular_note_size(scene, note);
-        let snap = |v: i64, min: i64| {
-            ((v as f64 / RESIZE_SNAP as f64).round() as i64 * RESIZE_SNAP).max(min)
+        let (reg_w, reg_h) = regular_note_size(scene, note);
+        let snap = |v: i64, regular: i64| {
+            let v = (v as f64 / RESIZE_SNAP as f64).round() as i64 * RESIZE_SNAP;
+            let v = if (v - regular).abs() <= RESIZE_REGULAR_TOLERANCE {
+                regular
+            } else {
+                v
+            };
+            v.max(regular / 2)
         };
         Some((
-            snap(px - canvas(node.rect.x, self.origin.0), min_w),
-            snap(py - canvas(node.rect.y, self.origin.1), min_h),
+            snap(px - canvas(node.rect.x, self.origin.0), reg_w),
+            snap(py - canvas(node.rect.y, self.origin.1), reg_h),
         ))
     }
 
@@ -2562,9 +2569,12 @@ fn unit(m: &Metrics) -> f32 {
     m.px(1000.0) / 1000.0
 }
 
-/// The snap grid's cell for resizing a note, in canvas units: half the
-/// minimum width a note can be resized to.
+/// The snap grid's cell for resizing a note, in canvas units.
 pub const RESIZE_SNAP: i64 = 10;
+
+/// How close to a note's regular size a resize snaps to that size
+/// exactly, in canvas units.
+pub const RESIZE_REGULAR_TOLERANCE: i64 = 20;
 
 /// A note's regular size in canvas units at full size: the width the
 /// `note_width` setting gives, and its text's height, capped by the
@@ -4337,7 +4347,7 @@ mod tests {
     }
 
     #[test]
-    fn the_resize_preview_snaps_to_ten_units_and_never_below_regular() {
+    fn the_resize_preview_snaps_to_ten_and_the_regular_size_within_20() {
         let (doc, ids, _) = gridded_document();
         let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
         let m = crate::view::test_metrics();
@@ -4350,19 +4360,34 @@ mod tests {
             .find(|n| n.page == ids[0])
             .unwrap();
         let scale = unit(&m) * view.zoom;
-        // A pointer 257 canvas units right and 103 down of the note's top
-        // left snaps to 260x100.
-        let size = view.resize_preview(
-            &scene,
-            &ids[0],
-            node.rect.x + 257.0 * scale,
-            node.rect.y + 103.0 * scale,
+        let at = |dx: f32, dy: f32| {
+            view.resize_preview(
+                &scene,
+                &ids[0],
+                node.rect.x + dx * scale,
+                node.rect.y + dy * scale,
+            )
+        };
+        let (reg_w, reg_h) = regular_note_size(&scene, scene.document.page(&ids[0]).unwrap());
+        // A pointer 257 canvas units right and 103 down snaps to 260x100
+        // (past the tolerance of the regular size).
+        assert_eq!(
+            at(257.0, 103.0),
+            Some((260.max(reg_w / 2), 100.max(reg_h / 2)))
         );
-        let (min_w, min_h) = regular_note_size(&scene, scene.document.page(&ids[0]).unwrap());
-        assert_eq!(size, Some(((260).max(min_w), (100).max(min_h))));
-        // A pointer inside the note's own top left previews the regular size.
-        let size = view.resize_preview(&scene, &ids[0], node.rect.x + 3.0, node.rect.y + 3.0);
-        assert_eq!(size, Some((min_w, min_h)));
+        // Within 20 of the regular width it snaps to the regular size.
+        assert_eq!(at(reg_w as f32 - 20.0, 0.0), Some((reg_w, reg_h / 2)));
+        assert_eq!(at(reg_w as f32 + 19.0, 0.0), Some((reg_w, reg_h / 2)));
+        // Past the tolerance, the 10 grid; never below half the regular.
+        assert_eq!(
+            at(reg_w as f32 + 25.0, 0.0).map(|s| s.0),
+            Some((reg_w + 30).max(reg_w / 2))
+        );
+        assert_eq!(
+            at(3.0, 3.0),
+            Some((reg_w / 2, reg_h / 2)),
+            "half the minimum"
+        );
     }
 
     #[test]

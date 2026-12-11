@@ -1086,9 +1086,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Resizing notes.* A note's right-click menu offers "Resize". Choosing
     it starts a live preview: the note itself grows and shrinks from its
     top left corner as the pointer moves, snapped to a grid of 10 canvas
-    units and never smaller than the note's regular size for the current
-    width/height settings; a click sets the size (and only then writes the
-    file), Esc or right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
+    units, within 20 of the note's regular size for the current
+    width/height settings snapped to that size exactly, and never below
+    half it; a click sets the size (and only then writes the file), Esc or
+    right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
     directly (never its grid cell), marked with a `notegraphDimensions`
     flag that keeps the map's Width:/Height: percent options from
     resizing it again. Groups are unaffected: a group is still exactly
