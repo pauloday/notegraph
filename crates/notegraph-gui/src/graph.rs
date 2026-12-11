@@ -309,7 +309,8 @@ pub enum MapHit {
 }
 
 /// The notes selected on the map, as a set: shift-click adds or removes
-/// one, a rubber-band drag selects an area, a command a whole group.
+/// one, a rubber-band drag selects an area, a command a whole group (the
+/// group's own id included, so its container shows selected too).
 /// Esc clears it. Kept in the order the notes were added.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -1148,6 +1149,7 @@ impl GraphView {
         scene: &Scene,
         groups: &[(NodeId, Rect)],
         moving_group: Option<&NodeId>,
+        selected: &[NodeId],
         bw: f32,
     ) {
         let theme = scene.theme;
@@ -1260,6 +1262,26 @@ impl GraphView {
                     alt = !alt;
                 }
             }
+        }
+        // A selected group's container, framed dashed in the selection
+        // color just outside its border.
+        for (id, rect) in groups {
+            if !selected.contains(id) || moving_group == Some(id) {
+                continue;
+            }
+            let off = t;
+            canvas.dashed_rect(
+                (
+                    rect.x as i32 - off,
+                    rect.y as i32 - off,
+                    rect.w as i32 + 2 * off,
+                    rect.h as i32 + 2 * off,
+                ),
+                t,
+                dash,
+                theme.selection.0,
+                theme.border.0,
+            );
         }
     }
 
@@ -1511,13 +1533,15 @@ impl GraphView {
         self.selected.set(notes_within(&self.nodes(scene), rect));
     }
 
-    /// Selects every note seated in `group` (select all in group).
+    /// Selects every note seated in `group`, and the group itself (the
+    /// "select all in group" command).
     pub fn select_group(&mut self, scene: &Scene, group: &NodeId) {
-        let Some(group) = scene.document.group(group) else {
+        let Some(g) = scene.document.group(group) else {
             return;
         };
-        self.selected
-            .set(grid::notes_in_group(scene.document, group));
+        let mut all = grid::notes_in_group(scene.document, g);
+        all.push(group.clone());
+        self.selected.set(all);
     }
 
     /// Pans so paragraph `line` of `page` is centred on `at`: the note's
@@ -1854,6 +1878,7 @@ impl GraphView {
             scene,
             &groups,
             editing.moving_group.map(|(g, _)| g),
+            editing.selected,
             bw,
         );
         let dash = m.px(DASH).max(1.0);
@@ -4089,11 +4114,12 @@ mod tests {
         let mut selected: Vec<&NodeId> = view.selected.iter().collect();
         selected.sort_by_key(|id| id.as_str().to_owned());
         let mut want: Vec<NodeId> = ids[..3].to_vec();
+        want.push(group.clone());
         want.sort_by_key(|id| id.as_str().to_owned());
         assert_eq!(
             selected,
             want.iter().collect::<Vec<_>>(),
-            "every note in the group, and not the one outside it"
+            "every note in the group and the group itself, not the one outside"
         );
         // A group id that is not one does nothing.
         let before = view.selected.clone();

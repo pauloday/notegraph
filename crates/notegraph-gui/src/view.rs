@@ -6742,6 +6742,7 @@ mod tests {
             &scene,
             &groups,
             None,
+            &[],
             crate::graph::frame_width(&m),
         );
         // The shared edge: the first box's right edge, the second's left.
@@ -6769,6 +6770,7 @@ mod tests {
             &scene,
             &groups,
             Some(&a),
+            &[],
             crate::graph::frame_width(&m),
         );
         let still = |y: usize, x: usize| pixels[y * w + x] == c4;
@@ -6809,7 +6811,7 @@ mod tests {
             let groups = view.groups(&scene);
             let mut pixels = vec![0; w * h];
             let mut canvas = Canvas::new(&mut pixels, w, h);
-            view.draw_group_borders(&mut canvas, &scene, &groups, None, bw as f32);
+            view.draw_group_borders(&mut canvas, &scene, &groups, None, &[], bw as f32);
             let y = rect.y.round() as usize;
             let x0 = rect.x.round() as usize;
             let x1 = rect.right().round() as usize;
@@ -6882,6 +6884,7 @@ mod tests {
                 &scene,
                 &groups,
                 None,
+                &[],
                 crate::graph::frame_width(&m),
             );
             (pixels, groups[0].1)

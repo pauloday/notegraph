@@ -427,7 +427,13 @@ impl App {
                 }
             }
             MapAction::Delete => {
-                let notes: Vec<NodeId> = view.selected.iter().cloned().collect();
+                // A group in the selection is not a note: leave it out.
+                let notes: Vec<NodeId> = view
+                    .selected
+                    .iter()
+                    .filter(|id| self.file.document.page(id).is_some())
+                    .cloned()
+                    .collect();
                 if !notes.is_empty() {
                     // The whole selection is deleted, after asking.
                     self.map = Some(view);

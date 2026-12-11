@@ -1919,6 +1919,23 @@ impl App {
         self.focus = Focus::Label(link);
     }
 
+    /// A click on note `id` on the map: shift-click toggles it in the
+    /// selection; a plain click keeps a multi-selection it is already in
+    /// (so dragging moves them all), else collapses the selection to it.
+    fn click_select(&mut self, id: &NodeId) {
+        let in_multi = match &self.mode {
+            Mode::Graph(view) => view.selected.len() > 1 && view.selected.contains(id),
+            _ => false,
+        };
+        if self.modifiers.shift_key() {
+            let id = id.clone();
+            self.with_view(|view, _| view.toggle_selected(&id));
+        } else if !in_multi {
+            let id = id.clone();
+            self.with_view(|view, _| view.collapse_selected(id));
+        }
+    }
+
     /// A left click in the canvas view: into a note's text, a label or a
     /// shared link curve to type there, while the zoom shows all the
     /// text; else it pans.
@@ -2003,8 +2020,8 @@ impl App {
             self.after_input(now);
             return;
         }
-        if let Some(id) = clicked_any {
-            self.map_last_click = Some((now, id));
+        if let Some(id) = &clicked_any {
+            self.map_last_click = Some((now, id.clone()));
         }
         match hit {
             MapHit::Note(id, cursor) => {
@@ -2012,15 +2029,7 @@ impl App {
                 let same = self.map_note == Some(id.clone()) && self.map_canvas.is_none();
                 let extend = self.modifiers.shift_key() && same;
                 self.map_canvas = None;
-                // Shift-click toggles the note in the selection; a plain
-                // click collapses the selection to it.
-                if self.modifiers.shift_key() {
-                    let id = id.clone();
-                    self.with_view(|view, _| view.toggle_selected(&id));
-                } else {
-                    let id = id.clone();
-                    self.with_view(|view, _| view.collapse_selected(id));
-                }
+                self.click_select(&id);
                 if let Some(page) = self.file.document.page_mut(&id) {
                     page.move_to(cursor, extend);
                 }
@@ -2042,18 +2051,25 @@ impl App {
                 self.edit_map_label(link, 0);
             }
             MapHit::Nothing => {
-                // Zoomed out, a click on a note selects it, and dragging
-                // pans either way. Shift-drag from empty space instead
-                // selects a rubber-band area.
+                // Zoomed out, a click on a note still selects it (shift
+                // adds it to the selection); empty space pans either way,
+                // and shift-drag from it selects a rubber-band area.
                 self.map_note = None;
                 self.map_group = None;
                 self.map_canvas = None;
                 self.leave_label();
                 if self.modifiers.shift_key() {
-                    self.banding = Some((x, y));
-                    self.drag = Some(Target::Band(x, y));
+                    if let Some(id) = &clicked_any {
+                        self.click_select(id);
+                    } else {
+                        self.banding = Some((x, y));
+                        self.drag = Some(Target::Band(x, y));
+                    }
                 } else {
-                    self.with_view(|view, _| view.selected.clear());
+                    match &clicked_any {
+                        Some(id) => self.click_select(id),
+                        None => self.with_view(|view, _| view.selected.clear()),
+                    }
                     self.drag = Some(Target::Pan(x, y));
                     if view.reflowed() {
                         self.overview_press(view, clicked, (x, y), now);
