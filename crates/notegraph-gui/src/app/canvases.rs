@@ -292,7 +292,6 @@ impl App {
         if let Some(view) = self.map.take() {
             self.enter_mode(Mode::Graph(view));
         }
-        self.set_status("Move the pointer to preview the size; click sets it, Esc cancels");
         self.set_cursor_icon(winit::window::CursorIcon::Crosshair);
         self.request_redraw();
     }
@@ -327,7 +326,6 @@ impl App {
         };
         page.set_dimensions(Some(size));
         self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
-        self.set_status(format!("Note is now {}x{}", size.0, size.1));
         self.changed(now);
     }
 
