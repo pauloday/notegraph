@@ -73,7 +73,9 @@ file, created if missing), by default
   these files at once: click a linked canvas's note and its file becomes
   the active one, with the same editor, menus and undo, saved to itself;
   the map's Index lists their notes too. Link a paragraph to a note of
-  another file from the same list as any note. On the map, `u` or
+  another file from the same list as any note; such links also show as
+  sections in the right panel, and their labels are edited like any
+  link's, on the map or in the panel. On the map, `u` or
   Ctrl+Z undoes the last move made at that zoom, between files too. Zoomed out past 10%, a canvas overview shows
   every note and group as a solid box, with the groups' names and each
   canvas's name against its borders. Drag a
