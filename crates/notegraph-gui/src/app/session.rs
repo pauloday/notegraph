@@ -52,6 +52,7 @@ impl App {
                 _ => None,
             },
             pins: self.live_pins(),
+            focus: self.focus_mode,
         }
     }
 
@@ -60,6 +61,7 @@ impl App {
     pub(super) fn restore(&mut self, session: &Session) {
         self.pins = session.pins.clone();
         self.pins = self.live_pins();
+        self.focus_mode = session.focus;
         let primary = self.workspace.primary().cloned();
         if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
             if let Some(page) = self.file.document.page_mut(primary) {

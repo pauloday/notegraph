@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
-use notegraph_core::session::{Pin, Session};
+use notegraph_core::session::{FocusMode, Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -48,7 +48,7 @@ use crate::dialog;
 use crate::gpu::GpuSurface;
 use crate::graph::{Dragged, Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
-use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
+use crate::keymap::{command_for, shortcut_for, Command, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::logfiles::LogFiles;
 use crate::overlay::{
@@ -278,6 +278,9 @@ pub struct App {
     mode: Mode,
     /// The expanded section, if any.
     expanded: Option<Expanded>,
+    /// The editor's focus mode: off, or the text centred without the
+    /// panels' chrome.
+    focus_mode: FocusMode,
     /// The sections expanded so far, most recent first: in overflow the
     /// right panel orders by this, like a stack.
     section_stack: Vec<(NodeId, usize)>,
@@ -474,6 +477,7 @@ impl App {
             map_last_click: None,
             note_last_click: None,
             expanded: None,
+            focus_mode: FocusMode::Off,
             section_stack: Vec::new(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -575,6 +579,7 @@ impl App {
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
             focus: self.focus.clone(),
+            focus_mode: self.focus_mode,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -668,6 +673,7 @@ impl App {
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
             focus: self.focus.clone(),
+            focus_mode: self.focus_mode,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -2051,12 +2057,12 @@ impl App {
             self.open_keyboard_menu(false);
             return true;
         }
-        let Some(action) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
+        let Some(command) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
         else {
             return false;
         };
-        match action {
-            MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
+        match command {
+            Command::Menu(MenuAction::Map) if matches!(self.mode, Mode::Graph(_)) => {
                 // The map's key leaves it again.
                 self.map_note = None;
                 self.map_keys.reset();
@@ -2066,12 +2072,21 @@ impl App {
                 self.enter_mode(Mode::Normal);
                 self.after_input(now);
             }
-            action => {
+            Command::Menu(action) => {
                 // Run as from the menu, which keeps the map aside.
                 if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
                     self.map = Some(view);
                 }
                 self.run_menu_action(action, None, None, now);
+            }
+            Command::FocusMode => {
+                // Editor-local: only the panels' mode has an editor to
+                // focus; on the map the key does nothing.
+                if matches!(self.mode, Mode::Normal) {
+                    self.focus_mode = self.focus_mode.next();
+                    self.screen.follow_cursor = true;
+                    self.after_input(now);
+                }
             }
         }
         true
@@ -2260,6 +2275,7 @@ struct SceneParts<'a> {
     mode: &'a Mode,
     expanded: Option<&'a Expanded>,
     focus: Focus,
+    focus_mode: FocusMode,
     label: &'a Option<(LinkRef, TextBuffer)>,
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
@@ -2312,6 +2328,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         height,
         expanded: parts.expanded,
         focus: parts.focus,
+        focus_mode: parts.focus_mode,
         highlight,
         label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
             link: link.clone(),

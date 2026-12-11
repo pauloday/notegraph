@@ -145,8 +145,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
     scrolled note's `scroll`), the settings view's `settings_cursor`,
-    and the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
-    pinned note's top left corner as a fraction of the window).
+    the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
+    pinned note's top left corner as a fraction of the window), and the
+    editor's `focus` (`text_only` or `text_with_background`; absent when
+    off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -245,6 +247,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   is on its right edge. It is a `surface` thumb on a `background` track,
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
+- **Focus mode** (F11, cycling off, text only, text with the note's
+  background): the gutter, the right panel, the top bar and the
+  scrollbars are hidden, and the main note's text column is centred in
+  the window at a comfortable measure (70 columns, narrower in a small
+  window) and scrolls with the wheel as usual. The text-only variant
+  draws the text directly on the backdrop; the background variant frames
+  the column in the note's own color (or `surface`) with a `border`
+  outline. Hit testing follows the same branch, so only the column's text
+  is clickable. The mode stays until F11 is pressed again — editing and
+  navigation do not leave it — and it is kept in `notegraph.state` as
+  `focus`.
 - **Borders.** The gutter, the top bar, the section headers (which run
   across the right scrollbar's column from the gutter) and the scrollbar
   thumbs are drawn as one surface shape.
