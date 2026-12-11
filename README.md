@@ -159,7 +159,8 @@ not arranged yet.
   checkbox in every note: Space ticks or clears the highlighted one, Enter
   opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
-  paragraph as its own note (linked or not),
+  paragraph as its own note linked to this one, Ctrl+Shift+D the same
+  unlinked,
   Ctrl+Alt+G selects every note in the group under the pointer,
   F11 focus mode (text only, then with the note's background, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings

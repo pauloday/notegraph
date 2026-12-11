@@ -512,10 +512,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   the map in and out about the window's centre (one wheel notch each,
   through the same `zoom_at` path, so the overview thresholds behave
   identically; elsewhere they do nothing), Ctrl+O open a file,
-  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
-  asks whether to link it back to the source note; the paragraph moves
-  into the new note's title, and a linked extraction keeps a link on the
-  old key, which follows the removal to the neighbouring line),
+  Ctrl+, settings, Ctrl+D the current paragraph as its own note, linked
+  back to the source note, Ctrl+Shift+D the same but unlinked (the
+  paragraph moves into the new note's title, and a linked extraction
+  keeps a link on the old key, which follows the removal to the
+  neighbouring line),
   Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
   background, and back).
