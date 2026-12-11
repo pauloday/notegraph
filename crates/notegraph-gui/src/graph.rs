@@ -1778,14 +1778,20 @@ impl GraphView {
             h: scene.height,
         };
         let (mut nodes, groups) = self.layout(scene);
-        // The note being moved follows the pointer, over the others, its
-        // links with it.
-        if let (Some((dx, dy)), Some(note)) = (editing.moving, editing.note) {
-            if let Some(at) = nodes.iter().position(|n| n.page == *note) {
-                let mut node = nodes.remove(at);
-                node.rect.x += dx;
-                node.rect.y += dy;
-                nodes.push(node);
+        // The notes being moved follow the pointer, over the others, the
+        // dragged one last of all: every selected note with it.
+        if let Some((dx, dy)) = editing.moving {
+            for node in &mut nodes {
+                if editing.selected.contains(&node.page) || editing.note == Some(&node.page) {
+                    node.rect.x += dx;
+                    node.rect.y += dy;
+                }
+            }
+            if let Some(note) = editing.note {
+                if let Some(at) = nodes.iter().position(|n| n.page == *note) {
+                    let node = nodes.remove(at);
+                    nodes.push(node);
+                }
             }
         }
         let mut edges = self.edges(scene, &nodes, editing.note);

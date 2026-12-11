@@ -228,7 +228,8 @@ impl App {
             };
             let before = grid::places(document);
             let shift = match what {
-                Moving::Note(page) => grid::move_note(document, page, cell),
+                // A drag moves the whole selection when the note is in it.
+                Moving::Note(page) => view.move_with_selection(document, page, cell),
                 Moving::Group(group) => grid::move_group(document, group, cell),
             };
             let Some(shift) = shift else {

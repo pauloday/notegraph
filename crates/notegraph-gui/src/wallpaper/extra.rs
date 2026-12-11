@@ -737,8 +737,8 @@ fn residue(x: i64, y: i64, t: &Tones) -> u8 {
 const AGATE_CELL: f32 = 90.0;
 
 /// Agate (nature, light): a slice of banded green stone, wavy closed
-/// rings round a few wandering centres, canvas green and mid bands with a
-/// deep seam between, over fine grain.
+/// rings round a few wandering centres, canvas green and surface rings
+/// with a thin deep seam between, over fine grain.
 fn agate(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Warp space once for every centre alike, so the bands never seam.
@@ -749,7 +749,6 @@ fn agate(x: i64, y: i64, t: &Tones) -> u8 {
         (wy / AGATE_CELL).floor() as i64,
     );
     let mut best = f32::MAX;
-    let mut centre = (0, 0);
     for j in gy - 1..=gy + 1 {
         for i in gx - 1..=gx + 1 {
             let h = hash(i ^ 0xa6a, j);
@@ -760,28 +759,19 @@ fn agate(x: i64, y: i64, t: &Tones) -> u8 {
             let d = ((wx - c.0).powi(2) + (wy - c.1).powi(2)).sqrt();
             if d < best {
                 best = d;
-                centre = (i, j);
             }
         }
     }
     let band = best / 6.5;
     let seam = band.fract();
-    // A green slice: canvas green bands over the mid tone, a few slices
-    // darker overall.
+    // Every area a green slice: canvas green rings over surface rings.
     let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    let tone = if rnd(centre.0, centre.1, 133) < 0.3 {
-        [t.dark, t.deep]
-    } else {
-        [green, t.mid]
-    };
-    if seam < 0.06 {
+    let tone = [green, t.base];
+    if seam < 0.07 {
         return t.deep;
     }
-    if seam < 0.1 {
-        return t.light;
-    }
     if unit(hash(x ^ 0xa6b6, y)) < 0.012 {
-        return t.base;
+        return t.mid;
     }
     tone[(band as i64) as usize % 2]
 }
