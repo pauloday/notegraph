@@ -1264,10 +1264,11 @@ const SHELL_CELL: f32 = 90.0;
 /// Side of a leaf's Voronoi cell, in texels.
 const LEAF_CELL: f32 = 70.0;
 
-/// Leaf (light): the Voronoi grid drawn as leaf outlines, with a vane
-/// fractal running along each edge: the edge itself is the midrib, and
-/// diagonal veins branch off it, finer and finer. Mostly green (canvas
-/// color `"green"`) with yellow (canvas color `"yellow"`) veins.
+/// Leaf (light): a Voronoi grid with leafy branches growing off each
+/// edge into the cell. The grid and the branches are the dim color, the
+/// leaves are green (canvas color `"green"`), and the background showing
+/// between them is the selection color: about 85% green, 10% selection,
+/// 5% dim.
 fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
     let (gx, gy) = (
@@ -1291,29 +1292,29 @@ fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
         }
     }
     let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    let yellow = ALL_TONES[TONE_COUNT - 6 + 2];
     let e = d2 - d1;
-    if e < 1.2 {
-        // The leaf's outline, the vane's midrib.
-        return t.deep;
+    // The grid itself.
+    if e < 0.9 {
+        return t.faint;
     }
-    // Along the edge and across it, for the veins.
+    // Along the edge and across it, for the branches.
     let m = ((s1.0 + s2.0) / 2.0, (s1.1 + s2.1) / 2.0);
     let (ex, ey) = (s2.0 - s1.0, s2.1 - s1.1);
     let el = (ex * ex + ey * ey).sqrt().max(1e-3);
     let along = ((p.0 - m.0) * ex + (p.1 - m.1) * ey) / el;
-    // The vane fractal: veins branch off the midrib at a diagonal, each
-    // order finer and shorter than the last.
+    // The leafy branches: veins growing off the edge at a diagonal, each
+    // order finer and longer than the last.
     for k in 0..3 {
         let k = k as f32;
         let f = 0.35 * (k + 1.0);
         let v = ((along * f + e * f * 1.7 + 2.5 * k).rem_euclid(1.0) * 2.0 - 1.0).abs();
-        if v < 0.12 - 0.03 * k && e < 6.0 + 4.0 * k {
-            return yellow;
+        if v < 0.07 - 0.015 * k && e < 6.0 + 5.0 * k {
+            return t.faint;
         }
     }
-    if e < 2.5 {
-        return t.mid;
+    // The background showing between the leaves.
+    if e < 4.5 {
+        return t.selection;
     }
     green
 }
