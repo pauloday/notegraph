@@ -51,8 +51,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
-        Wallpaper::Ice => ice,
-        Wallpaper::Lattice => lattice,
+        Wallpaper::Rivers => rivers,
+        Wallpaper::Kaleidoscope => kaleidoscope,
         _ => return None,
     })
 }
@@ -1586,11 +1586,11 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     t.ink
 }
 
-/// Ice (dark): a flow field bends the sampling, so contour bands of
-/// one noise field become meandering frozen streams: the info tint as
-/// the main channels, the canvas cyan as wider sheets, dithered into
-/// the dim ground.
-fn ice(x: i64, y: i64, t: &Tones) -> u8 {
+/// Rivers (dark): a flow field bends the sampling, so contour bands of
+/// one noise field become meandering streams: the info tint as the main
+/// channels, the canvas cyan as wider shallows, dithered into the dark
+/// blue ground.
+fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     let ang = value_noise(fx / 140.0, fy / 140.0, 301) * TAU;
     let (ax, ay) = (fx + 26.0 * ang.cos(), fy + 26.0 * ang.sin());
@@ -1608,28 +1608,38 @@ fn ice(x: i64, y: i64, t: &Tones) -> u8 {
     } else if band < 0.4 && bayer(x, y) < (band - 0.3) * 10.0 {
         t.ink_info
     } else {
-        t.faint
+        t.ink
     }
 }
 
-/// Lattice (light): a triangular line grid over the whole plane in the
-/// canvas green, with a deep dot at each crossing, on a pale ground.
-fn lattice(x: i64, y: i64, t: &Tones) -> u8 {
+/// Kaleidoscope (light): the plane folded into eight mirrored wedges, so
+/// each shows the next's pattern flipped: spokes along the wedge edges
+/// and concentric rings in the deep tone, each ring's phase shifted at
+/// random per sector, over a canvas-green field.
+fn kaleidoscope(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-    let spacing = 14.0f32;
-    let line = |a: f32| {
-        let m = (fx * a.cos() + fy * a.sin()).rem_euclid(spacing);
-        m.min(spacing - m)
-    };
-    let ds = [line(0.0), line(PI / 3.0), line(2.0 * PI / 3.0)];
+    let r = (fx * fx + fy * fy).sqrt();
+    let th = fy.atan2(fx);
+    let sectors = 8.0f32;
+    let w = (th / (TAU / sectors)).rem_euclid(sectors);
+    let k = w.floor() as i64;
+    let frac = w - k as f32;
+    let a = if k % 2 == 1 { 1.0 - frac } else { frac } * (TAU / sectors);
     let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    if ds.iter().filter(|&&d| d < 0.9).count() >= 2 {
-        t.deep
-    } else if ds.iter().any(|&d| d < 0.9) {
-        green
-    } else {
-        t.light
+    // The spokes along the wedge edges.
+    if a < 0.07 || a > TAU / sectors - 0.07 {
+        return t.deep;
     }
+    // Concentric rings, phase shifted at random per sector.
+    let h = hash(k, 991);
+    let ring = (r / 14.0 + unit(h) * 0.5).rem_euclid(1.0);
+    if ring < 0.08 {
+        return t.deep;
+    }
+    if ring < 0.22 && bayer(x, y) < 0.5 {
+        return t.mid;
+    }
+    green
 }
 
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
