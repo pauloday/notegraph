@@ -15,6 +15,13 @@
 //! default freeform), a layout hint: [`kind_cells`] re-seats the box's
 //! notes within it per the kind when placing them on screen.
 //!
+//! Two adjacent cells merge into one with [`merge_cells`], giving the
+//! note seated there a two-cell [`Span`] (and moving the other note, if
+//! both cells held one, to the closest free cell), and [`split_cell`]
+//! cuts a spanning note's cell back in two, the note going to the
+//! upper right most half. Groups are unaffected: merging and splitting
+//! only re-size notes on the snap grid.
+//!
 //! This module is the one layout engine for every consumer (the map, a
 //! board view, the `layout` CLI subcommand, note-under-cursor):
 //! [`layout_document`] fixes the cells by hand, [`cells`] is every note's
@@ -42,6 +49,72 @@ use crate::settings::Wallpaper;
 pub struct Cell {
     pub col: i64,
     pub row: i64,
+}
+
+/// How many cells a note spans across and down from its anchor cell.
+/// Merging two adjacent cells gives the note seated there a span of two
+/// (see [`merge_cells`]); the default is one cell, [`Span::ONE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub cols: i64,
+    pub rows: i64,
+}
+
+impl Span {
+    /// One cell across and down: no span.
+    pub const ONE: Span = Span { cols: 1, rows: 1 };
+
+    /// A span of `cols` by `rows`, at least one each.
+    pub fn new(cols: i64, rows: i64) -> Self {
+        Self {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        }
+    }
+
+    /// How many cells the span covers.
+    pub fn area(self) -> i64 {
+        self.cols * self.rows
+    }
+
+    /// The far corner of the rectangle a note anchored at `anchor`
+    /// spans.
+    pub fn to(self, anchor: Cell) -> Cell {
+        Cell {
+            col: anchor.col + self.cols - 1,
+            row: anchor.row + self.rows - 1,
+        }
+    }
+
+    /// Whether the rectangle from `anchor` to [`Span::to`] holds `cell`.
+    pub fn covers(self, anchor: Cell, cell: Cell) -> bool {
+        let to = self.to(anchor);
+        (anchor.col..=to.col).contains(&cell.col) && (anchor.row..=to.row).contains(&cell.row)
+    }
+}
+
+/// Whether the rectangles `a_span` at `a` and `b_span` at `b` share a
+/// cell.
+fn overlap(a_span: Span, a: Cell, b_span: Span, b: Cell) -> bool {
+    let (a1, b1) = (a_span.to(a), b_span.to(b));
+    a.col <= b1.col && b.col <= a1.col && a.row <= b1.row && b.row <= a1.row
+}
+
+/// Whether `span` at `cell` fits in `taken`: no covered cell is taken.
+fn fits(taken: &HashSet<Cell>, span: Span, cell: Cell) -> bool {
+    let to = span.to(cell);
+    !(cell.col..=to.col)
+        .any(|col| (cell.row..=to.row).any(|row| taken.contains(&Cell { col, row })))
+}
+
+/// Marks every cell `span` at `cell` covers as taken.
+fn block(taken: &mut HashSet<Cell>, span: Span, cell: Cell) {
+    let to = span.to(cell);
+    for col in cell.col..=to.col {
+        for row in cell.row..=to.row {
+            taken.insert(Cell { col, row });
+        }
+    }
 }
 
 /// Margins a group's box leaves round its cells, across and down, in
@@ -201,6 +274,8 @@ pub fn normalize(document: &mut Document) -> Cell {
 pub struct Places {
     /// Each note's own cell, if it has one.
     cells: Vec<(NodeId, Option<Cell>)>,
+    /// Each note's span.
+    spans: Vec<(NodeId, Span)>,
     /// Each group's corners.
     groups: Vec<(NodeId, Cell, Cell)>,
 }
@@ -212,6 +287,15 @@ impl Places {
             .iter()
             .find(|(id, _)| id == page)
             .and_then(|(_, c)| *c)
+    }
+
+    /// The span note `page` had.
+    pub fn span_of(&self, page: &NodeId) -> Span {
+        self.spans
+            .iter()
+            .find(|(id, _)| id == page)
+            .map(|(_, s)| *s)
+            .unwrap_or(Span::ONE)
     }
 
     /// The top left cell group `group` had.
@@ -231,6 +315,11 @@ pub fn places(document: &Document) -> Places {
             .iter()
             .map(|p| (p.id().clone(), p.cell()))
             .collect(),
+        spans: document
+            .pages()
+            .iter()
+            .map(|p| (p.id().clone(), p.span()))
+            .collect(),
         groups: document
             .groups()
             .iter()
@@ -246,6 +335,11 @@ pub fn restore(document: &mut Document, places: &Places) {
     for (id, cell) in &places.cells {
         if let Some(page) = document.page_mut(id) {
             page.set_cell(*cell);
+        }
+    }
+    for (id, span) in &places.spans {
+        if let Some(page) = document.page_mut(id) {
+            page.set_span(*span);
         }
     }
     for group in document.groups_mut() {
@@ -342,24 +436,56 @@ pub struct Point {
     pub y: i64,
 }
 
-/// The cell whose note, placed by [`table_layout`] with `cells`, `width`
-/// and `height`, contains `point`; `None` when no note's box does.
+/// The last row any note reaches, spans included.
+fn last_row(cells: &HashMap<NodeId, Cell>, spans: &HashMap<NodeId, Span>) -> i64 {
+    cells
+        .iter()
+        .map(|(id, c)| c.row + spans.get(id).copied().unwrap_or(Span::ONE).rows - 1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The box [`table_layout`] gives the note at `cell`: `span` cells wide
+/// and, when it spans rows, down to the last row it covers.
+fn note_rect(
+    id: &NodeId,
+    cell: &Cell,
+    span: Span,
+    width: i64,
+    height: &impl Fn(&NodeId) -> i64,
+    tops: &[i64],
+    heights: &[i64],
+) -> Rect {
+    let r0 = cell.row.max(0) as usize;
+    let r1 = (cell.row + span.rows - 1).max(0) as usize;
+    Rect {
+        x: cell.col * (width + COLUMN_GAP),
+        y: tops[r0],
+        width: span.cols * width + (span.cols - 1) * COLUMN_GAP,
+        height: if span.rows > 1 {
+            tops[r1] + heights[r1] - tops[r0]
+        } else {
+            height(id)
+        },
+    }
+}
+
+/// The cell whose note, placed by [`table_layout`] with `cells`,
+/// `spans`, `width` and `height`, contains `point`; `None` when no
+/// note's box does. A spanning note's box covers its whole rectangle, so
+/// the point may sit in a covered cell, not just the anchor's.
 pub fn cell_at(
     cells: &HashMap<NodeId, Cell>,
+    spans: &HashMap<NodeId, Span>,
     width: i64,
     height: impl Fn(&NodeId) -> i64,
     point: Point,
 ) -> Option<Cell> {
-    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
-    let (tops, _) = rows(cells, &height, last);
+    let last = last_row(cells, spans);
+    let (tops, heights) = rows(cells, &height, last);
     cells.iter().find_map(|(id, cell)| {
-        let row = cell.row.max(0) as usize;
-        let rect = Rect {
-            x: cell.col * (width + COLUMN_GAP),
-            y: tops[row],
-            width,
-            height: height(id),
-        };
+        let span = spans.get(id).copied().unwrap_or(Span::ONE);
+        let rect = note_rect(id, cell, span, width, &height, &tops, &heights);
         let inside = (rect.x..rect.x + rect.width).contains(&point.x)
             && (rect.y..rect.y + rect.height).contains(&point.y);
         inside.then_some(*cell)
@@ -417,11 +543,18 @@ pub fn notes_in_group(document: &Document, group: &Group) -> Vec<NodeId> {
         .collect()
 }
 
-/// The cells covering every note and group, as `(first, last)`, or
-/// `None` when the grid holds neither.
+/// The cells covering every note (spans included) and group, as
+/// `(first, last)`, or `None` when the grid holds neither.
 pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
     let cells = cells(document);
-    let mut corners: Vec<Cell> = cells.values().copied().collect();
+    let spans = spans(document);
+    let mut corners: Vec<Cell> = cells
+        .iter()
+        .flat_map(|(id, &c)| {
+            let span = spans.get(id).copied().unwrap_or(Span::ONE);
+            [c, span.to(c)]
+        })
+        .collect();
     corners.extend(document.groups().iter().flat_map(|g| [g.from, g.to]));
     let first = Cell {
         col: corners.iter().map(|c| c.col).min()?,
@@ -434,10 +567,32 @@ pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
     Some((first, last))
 }
 
+/// Every note's span: its own, else [`Span::ONE`].
+pub fn spans(document: &Document) -> HashMap<NodeId, Span> {
+    document
+        .pages()
+        .iter()
+        .map(|p| (p.id().clone(), p.span()))
+        .collect()
+}
+
+/// Every cell some note's span covers, from `cells` and `spans`.
+fn occupied(cells: &HashMap<NodeId, Cell>, spans: &HashMap<NodeId, Span>) -> HashSet<Cell> {
+    let mut taken = HashSet::new();
+    for (id, cell) in cells {
+        block(
+            &mut taken,
+            spans.get(id).copied().unwrap_or(Span::ONE),
+            *cell,
+        );
+    }
+    taken
+}
+
 /// Every note's cell: its own, else its automatic cell (see
-/// `auto_cells`); a note whose cell is already taken goes to the first
-/// free one below it in its column. Notes with cells of their own are
-/// seated first, in page order, and never moved by this.
+/// `auto_cells`); a note whose cell's span is already taken goes to the
+/// first cell below it whose whole span is free. Notes with cells of
+/// their own are seated first, in page order, and never moved by this.
 pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
     let auto = auto_cells(document);
     let mut taken = HashSet::new();
@@ -449,9 +604,11 @@ pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
         .filter(|p| p.cell().is_none())
         .map(|p| (p, auto[p.id()]));
     for (page, mut cell) in own.chain(rest).collect::<Vec<_>>() {
-        while !taken.insert(cell) {
+        let span = page.span();
+        while !fits(&taken, span, cell) {
             cell.row += 1;
         }
+        block(&mut taken, span, cell);
         cells.insert(page.id().clone(), cell);
     }
     cells
@@ -575,32 +732,21 @@ pub fn move_group(document: &mut Document, id: &NodeId, to: Cell) -> Option<Cell
 /// the others moves them all instead). Returns that shift, added to
 /// every cell, or `None` if nothing moved.
 pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> Option<Cell> {
-    let mut cells = cells(document);
-    let from = *cells.get(page)?;
-    if from == to {
-        return None;
-    }
-    let other = cells.iter().find(|(id, &c)| c == to && *id != page);
-    if let Some(other) = other.map(|(id, _)| id.clone()) {
-        cells.insert(other, from);
-    }
-    cells.insert(page.clone(), to);
-    for (id, cell) in cells {
-        if let Some(p) = document.page_mut(&id) {
-            p.set_cell(Some(cell));
-        }
-    }
-    Some(normalize(document))
+    move_notes(document, &[(page.clone(), to)])
 }
 
-/// Moves each `(page, to)` pair in `moves`, swapping with the note
-/// seated at each target, if any, then shifts the whole grid once as
-/// [`move_note`] does. Moving several notes in one call keeps them
-/// together: `move_note` per note would re-normalize between moves and
-/// shift the already-moved ones. Pairs naming no note are skipped.
-/// Returns the shift, or `None` if nothing moved.
+/// Moves each `(page, to)` pair in `moves`, then shifts the whole grid
+/// once as [`move_note`] does. Moving several notes in one call keeps
+/// them together: `move_note` per note would re-normalize between moves
+/// and shift the already-moved ones. Pairs naming no note are skipped.
+///
+/// A move lands only when the note's span at its target overlaps no
+/// other note's span; the one exception is the classic swap: two
+/// single-cell notes trading cells. The note keeps its span wherever it
+/// goes. Returns the shift, or `None` if nothing moved.
 pub fn move_notes(document: &mut Document, moves: &[(NodeId, Cell)]) -> Option<Cell> {
     let mut cells = cells(document);
+    let spans = spans(document);
     let mut moved = false;
     for (page, to) in moves {
         let Some(&from) = cells.get(page) else {
@@ -609,12 +755,24 @@ pub fn move_notes(document: &mut Document, moves: &[(NodeId, Cell)]) -> Option<C
         if from == *to {
             continue;
         }
-        if let Some(other) = cells
+        let span = spans.get(page).copied().unwrap_or(Span::ONE);
+        let clash = cells
             .iter()
-            .find(|(id, &c)| c == *to && **id != *page)
-            .map(|(id, _)| id.clone())
-        {
-            cells.insert(other, from);
+            .find(|(id, &c)| {
+                **id != *page && overlap(span, *to, spans.get(*id).copied().unwrap_or(Span::ONE), c)
+            })
+            .map(|(id, _)| id.clone());
+        match clash {
+            // Two single-cell notes may still trade cells.
+            Some(other)
+                if span == Span::ONE
+                    && spans.get(&other).copied().unwrap_or(Span::ONE) == Span::ONE
+                    && cells[&other] == *to =>
+            {
+                cells.insert(other, from);
+            }
+            Some(_) => continue,
+            None => {}
         }
         cells.insert(page.clone(), *to);
         moved = true;
@@ -628,6 +786,181 @@ pub fn move_notes(document: &mut Document, moves: &[(NodeId, Cell)]) -> Option<C
         }
     }
     Some(normalize(document))
+}
+
+/// Which way [`split_cell`] cuts a cell in two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// Side by side: the halves share a vertical edge.
+    Horizontal,
+    /// One above the other: the halves share a horizontal edge.
+    Vertical,
+}
+
+/// The free cell closest to the rectangle from `from` to `to`
+/// (Manhattan distance, ties preferring cells not above or left of the
+/// rectangle, then by row and column), searching rings outward; the
+/// grid is unbounded, so this always finds one.
+fn free_cell_near(occupied: &HashSet<Cell>, from: Cell, to: Cell) -> Cell {
+    let key = |c: Cell| {
+        let dx = (from.col - c.col).max(c.col - to.col).max(0);
+        let dy = (from.row - c.row).max(c.row - to.row).max(0);
+        (dx + dy, c.row < from.row || c.col < from.col, c.row, c.col)
+    };
+    let (mut c0, mut c1, mut r0, mut r1) = (from.col, to.col, from.row, to.row);
+    loop {
+        let mut best: Option<((i64, bool, i64, i64), Cell)> = None;
+        for col in c0..=c1 {
+            for row in r0..=r1 {
+                let cell = Cell { col, row };
+                if occupied.contains(&cell) {
+                    continue;
+                }
+                let better = match best {
+                    None => true,
+                    Some((k, _)) => key(cell) < k,
+                };
+                if better {
+                    best = Some((key(cell), cell));
+                }
+            }
+        }
+        if let Some((_, cell)) = best {
+            return cell;
+        }
+        c0 -= 1;
+        c1 += 1;
+        r0 -= 1;
+        r1 += 1;
+    }
+}
+
+/// Merges the adjacent cells `a` and `b` (sharing an edge) into one,
+/// giving the note seated there the merged two-cell span: the note
+/// anchored at the merged rectangle's top left corner keeps it. When
+/// both cells hold a note, the other moves to the closest free cell.
+/// Groups are unaffected: a group is still exactly the notes whose
+/// cells its box holds, and merge only re-sizes the note, never moves
+/// it into or out of a box. Returns the merged cell (the rectangle's
+/// top left corner), or `None` when the cells are not adjacent, hold
+/// no note, already span, or would overlap another note's span.
+pub fn merge_cells(document: &mut Document, a: Cell, b: Cell) -> Option<Cell> {
+    let adjacent = (a.row == b.row && (a.col - b.col).abs() == 1)
+        || (a.col == b.col && (a.row - b.row).abs() == 1);
+    if !adjacent {
+        return None;
+    }
+    let anchor = Cell {
+        col: a.col.min(b.col),
+        row: a.row.min(b.row),
+    };
+    let span = Span::new(
+        if a.row == b.row { 2 } else { 1 },
+        if a.col == b.col { 2 } else { 1 },
+    );
+    let cells = cells(document);
+    let spans = spans(document);
+    let holders: Vec<NodeId> = cells
+        .iter()
+        .filter(|(_, &c)| c == a || c == b)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if holders.is_empty() {
+        return None;
+    }
+    if holders
+        .iter()
+        .any(|id| spans.get(id).copied().unwrap_or(Span::ONE) != Span::ONE)
+    {
+        return None;
+    }
+    if cells.iter().any(|(id, &c)| {
+        !holders.contains(id)
+            && overlap(span, anchor, spans.get(id).copied().unwrap_or(Span::ONE), c)
+    }) {
+        return None;
+    }
+    let keep = holders
+        .iter()
+        .find(|id| cells[*id] == anchor)
+        .unwrap_or(&holders[0])
+        .clone();
+    let mut occupied = occupied(&cells, &spans);
+    block(&mut occupied, span, anchor);
+    for holder in &holders {
+        if *holder == keep {
+            continue;
+        }
+        let to = free_cell_near(&occupied, anchor, span.to(anchor));
+        if let Some(p) = document.page_mut(holder) {
+            p.set_cell(Some(to));
+        }
+        block(&mut occupied, Span::ONE, to);
+    }
+    if let Some(p) = document.page_mut(&keep) {
+        p.set_cell(Some(anchor));
+        p.set_span(span);
+    }
+    normalize(document);
+    Some(anchor)
+}
+
+/// Splits the cell `at` back in two along `axis`, cutting a spanning
+/// note's rectangle at its midpoint: the note goes to the upper right
+/// most half (the smallest row, then the largest column) and keeps the
+/// half's span; the other half is left free. Returns the two halves'
+/// anchor cells, or `None` when no note spanning more than one cell
+/// covers `at`, or the span has no extent along `axis`.
+pub fn split_cell(document: &mut Document, at: Cell, axis: Axis) -> Option<(Cell, Cell)> {
+    let cells = cells(document);
+    let spans = spans(document);
+    let (page, anchor) = cells
+        .iter()
+        .find(|(id, &c)| spans.get(*id).copied().unwrap_or(Span::ONE).covers(c, at))
+        .map(|(id, c)| (id, *c))?;
+    let span = spans.get(page).copied().unwrap_or(Span::ONE);
+    if span.area() <= 1 {
+        return None;
+    }
+    let (first, first_span, second, second_span) = match axis {
+        Axis::Horizontal if span.cols > 1 => {
+            let cut = span.cols / 2;
+            (
+                anchor,
+                Span::new(cut, span.rows),
+                Cell {
+                    col: anchor.col + cut,
+                    row: anchor.row,
+                },
+                Span::new(span.cols - cut, span.rows),
+            )
+        }
+        Axis::Vertical if span.rows > 1 => {
+            let cut = span.rows / 2;
+            (
+                anchor,
+                Span::new(span.cols, cut),
+                Cell {
+                    col: anchor.col,
+                    row: anchor.row + cut,
+                },
+                Span::new(span.cols, span.rows - cut),
+            )
+        }
+        _ => return None,
+    };
+    // The upper right most half: the smaller row, then the larger column.
+    let upper_right = second.row < first.row || (second.row == first.row && second.col > first.col);
+    let (target, target_span) = if upper_right {
+        (second, second_span)
+    } else {
+        (first, first_span)
+    };
+    let p = document.page_mut(page)?;
+    p.set_cell(Some(target));
+    p.set_span(target_span);
+    normalize(document);
+    Some((first, second))
 }
 
 /// Every note's cell for layout: [`cells`], with the notes of
@@ -680,22 +1013,22 @@ pub fn kind_cells(document: &Document) -> HashMap<NodeId, Cell> {
 
 /// Notes `width` wide placed at `cells`, columns [`COLUMN_GAP`] apart and
 /// rows [`ROW_GAP`] apart, each row as tall as its tallest note by
-/// `height` (an empty row as the shortest note).
+/// `height` (an empty row as the shortest note). A note spanning `spans`
+/// cells is drawn over its whole rectangle: that many columns wide and,
+/// spanning rows, down to the last row it covers.
 pub fn table_layout(
     cells: &HashMap<NodeId, Cell>,
+    spans: &HashMap<NodeId, Span>,
     width: i64,
     height: impl Fn(&NodeId) -> i64,
 ) -> HashMap<NodeId, Rect> {
-    let (tops, _) = rows(cells, &height, 0);
+    let last = last_row(cells, spans);
+    let (tops, heights) = rows(cells, &height, last);
     cells
         .iter()
         .map(|(id, cell)| {
-            let rect = Rect {
-                x: cell.col * (width + COLUMN_GAP),
-                y: tops[cell.row.max(0) as usize],
-                width,
-                height: height(id),
-            };
+            let span = spans.get(id).copied().unwrap_or(Span::ONE);
+            let rect = note_rect(id, cell, span, width, &height, &tops, &heights);
             (id.clone(), rect)
         })
         .collect()
@@ -862,6 +1195,11 @@ mod tests {
 
     fn cell(col: i64, row: i64) -> Cell {
         Cell { col, row }
+    }
+
+    /// Every note single-cell, for callers that have no spans.
+    fn ones(cells: &HashMap<NodeId, Cell>) -> HashMap<NodeId, Span> {
+        cells.keys().map(|id| (id.clone(), Span::ONE)).collect()
     }
 
     #[test]
@@ -1036,7 +1374,7 @@ mod tests {
             (ids[2].clone(), cell(1, 2)),
         ]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300), (&ids[2], 50)]);
-        let rects = table_layout(&cells, 400, |id| heights[id]);
+        let rects = table_layout(&cells, &ones(&cells), 400, |id| heights[id]);
         assert_eq!(rects[&ids[1]].x, 400 + COLUMN_GAP);
         assert_eq!(rects[&ids[1]].y, 0);
         // Row 0 is 300 tall; the empty row 1 as short as the shortest note.
@@ -1106,13 +1444,13 @@ mod tests {
         ]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300), (&ids[2], 50)]);
         let height = |id: &NodeId| heights[id];
-        let at = |x, y| cell_at(&cells, 400, height, Point { x, y });
+        let at = |x, y| cell_at(&cells, &ones(&cells), 400, height, Point { x, y });
         assert_eq!(at(0, 0), Some(cell(0, 0)));
         assert_eq!(at(399, 99), Some(cell(0, 0)));
         assert_eq!(at(400 + COLUMN_GAP, 10), Some(cell(1, 0)));
         // Row 2 starts below row 0 (300 tall) and the empty row 1 (as
         // short as the shortest note, 50).
-        let rects = table_layout(&cells, 400, height);
+        let rects = table_layout(&cells, &ones(&cells), 400, height);
         let y2 = rects[&ids[2]].y;
         assert_eq!(y2, 300 + ROW_GAP + 50 + ROW_GAP);
         assert_eq!(at(400 + COLUMN_GAP, y2), Some(cell(1, 2)));
@@ -1353,17 +1691,21 @@ mod tests {
                 .map(|p| (p.id(), 60 + 24 * p.buffer().line_count() as i64))
                 .collect();
             let height = |id: &NodeId| heights[id];
-            let rects = table_layout(&layout, width, height);
+            let rects = table_layout(&layout, &ones(&layout), width, height);
             for (id, rect) in &rects {
                 let middle = Point {
                     x: rect.x + rect.width / 2,
                     y: rect.y + rect.height / 2,
                 };
-                assert_eq!(cell_at(&layout, width, height, middle), Some(layout[id]));
+                assert_eq!(
+                    cell_at(&layout, &ones(&layout), width, height, middle),
+                    Some(layout[id])
+                );
             }
             assert_eq!(
                 cell_at(
                     &layout,
+                    &ones(&layout),
                     width,
                     height,
                     Point {
@@ -1634,7 +1976,7 @@ mod tests {
     /// [`table_layout`], then [`metrics`].
     fn auto_metrics(doc: &Document) -> (HashMap<NodeId, Cell>, LayoutMetrics) {
         let cells = cells(doc);
-        let rects = table_layout(&cells, NODE_WIDTH, |_| 100);
+        let rects = table_layout(&cells, &ones(&cells), NODE_WIDTH, |_| 100);
         let measured = metrics(doc, &rects);
         (cells, measured)
     }
@@ -1724,5 +2066,199 @@ mod tests {
             m.compactness,
             start.elapsed()
         );
+    }
+
+    /// A document arranged by hand: four notes pinned at (0,0), (1,0),
+    /// (0,1) and (2,2).
+    fn arranged_document() -> (Document, Vec<NodeId>) {
+        let (mut doc, ids) = document();
+        let at = [cell(0, 0), cell(1, 0), cell(0, 1), cell(2, 2)];
+        for (id, c) in ids.iter().zip(at) {
+            doc.page_mut(id).unwrap().set_cell(Some(c));
+        }
+        (doc, ids)
+    }
+
+    #[test]
+    fn merging_two_adjacent_cells_gives_the_note_a_two_cell_span() {
+        let (mut doc, ids) = arranged_document();
+        let anchor = merge_cells(&mut doc, cell(0, 0), cell(1, 0)).expect("adjacent");
+        assert_eq!(anchor, cell(0, 0));
+        let page = doc.page(&ids[0]).unwrap();
+        assert_eq!(page.cell(), Some(cell(0, 0)));
+        assert_eq!(page.span(), Span::new(2, 1));
+        // The other note keeps its own cell and single span.
+        let other = doc.page(&ids[1]).unwrap();
+        assert_eq!(other.span(), Span::ONE);
+        // The merged note's box covers both cells.
+        let cells = cells(&doc);
+        let spans = spans(&doc);
+        let rects = table_layout(&cells, &spans, 400, |_| 100);
+        assert_eq!(rects[&ids[0]].width, 2 * 400 + COLUMN_GAP);
+        // A point in the second cell hits the spanning note's box.
+        let mid = Point {
+            x: 400 + COLUMN_GAP + 10,
+            y: 10,
+        };
+        assert_eq!(cell_at(&cells, &spans, 400, |_| 100, mid), Some(cell(0, 0)));
+        // Merging again is refused: the note already spans.
+        assert_eq!(merge_cells(&mut doc, cell(0, 0), cell(1, 0)), None);
+    }
+
+    #[test]
+    fn merging_two_occupied_cells_moves_one_note_to_the_closest_free_cell() {
+        let (mut doc, ids) = arranged_document();
+        // ids[0] at (0,0), ids[1] at (1,0): merging moves ids[1] out.
+        assert_eq!(
+            merge_cells(&mut doc, cell(0, 0), cell(1, 0)),
+            Some(cell(0, 0))
+        );
+        let cells = cells(&doc);
+        assert_eq!(cells[&ids[0]], cell(0, 0));
+        assert_eq!(doc.page(&ids[0]).unwrap().span(), Span::new(2, 1));
+        assert_ne!(cells[&ids[1]], cell(1, 0), "the other note moved");
+        assert_eq!(doc.page(&ids[1]).unwrap().span(), Span::ONE);
+        // The closest free cell to the merged (0,0)-(1,0) is (0,1)? taken
+        // by ids[2]; so (2,0).
+        assert_eq!(cells[&ids[1]], cell(2, 0));
+        // Every note still has a distinct, non-overlapping rectangle.
+        let spans = spans(&doc);
+        assert_eq!(
+            occupied(&cells, &spans).len(),
+            4 + 1,
+            "4 cells + 1 extra span cell"
+        );
+    }
+
+    #[test]
+    fn merging_vertically_spans_two_rows() {
+        let (mut doc, ids) = arranged_document();
+        assert_eq!(
+            merge_cells(&mut doc, cell(0, 0), cell(0, 1)),
+            Some(cell(0, 0))
+        );
+        assert_eq!(doc.page(&ids[0]).unwrap().span(), Span::new(1, 2));
+        assert_ne!(cells(&doc)[&ids[2]], cell(0, 1));
+    }
+
+    #[test]
+    fn merging_refuses_non_adjacent_or_empty_or_overlapping_cells() {
+        let (mut doc, _ids) = arranged_document();
+        assert_eq!(
+            merge_cells(&mut doc, cell(0, 0), cell(2, 2)),
+            None,
+            "not adjacent"
+        );
+        assert_eq!(
+            merge_cells(&mut doc, cell(5, 5), cell(6, 5)),
+            None,
+            "both empty"
+        );
+        // A third note whose span would be overlapped blocks the merge.
+        let (mut doc2, ids) = arranged_document();
+        doc2.page_mut(&ids[3]).unwrap().set_cell(Some(cell(3, 0)));
+        doc2.page_mut(&ids[3]).unwrap().set_span(Span::new(2, 1));
+        assert_eq!(
+            merge_cells(&mut doc2, cell(0, 0), cell(1, 0)),
+            Some(cell(0, 0))
+        );
+        // ids[3]'s span covers (3,0)-(4,0); merging (2,2) with (3,2) is fine,
+        // but a merge whose rectangle touches the span is refused.
+        let (mut doc3, ids) = arranged_document();
+        doc3.page_mut(&ids[3]).unwrap().set_cell(Some(cell(1, 1)));
+        doc3.page_mut(&ids[3]).unwrap().set_span(Span::new(2, 1));
+        assert_eq!(
+            merge_cells(&mut doc3, cell(0, 1), cell(1, 1)),
+            None,
+            "the merged rectangle would overlap the spanning note"
+        );
+    }
+
+    #[test]
+    fn splitting_a_merged_cell_gives_the_note_the_upper_right_half() {
+        let (mut doc, ids) = arranged_document();
+        merge_cells(&mut doc, cell(0, 0), cell(1, 0)).unwrap();
+        // Horizontal split: the halves are (0,0) and (1,0); the note goes
+        // to the right one.
+        let halves = split_cell(&mut doc, cell(0, 0), Axis::Horizontal).expect("spanning");
+        assert_eq!(halves, (cell(0, 0), cell(1, 0)));
+        let page = doc.page(&ids[0]).unwrap();
+        assert_eq!(page.cell(), Some(cell(1, 0)));
+        assert_eq!(page.span(), Span::ONE);
+        // Splitting a single-cell note, or the wrong axis, refuses.
+        assert_eq!(split_cell(&mut doc, cell(1, 0), Axis::Vertical), None);
+        assert_eq!(split_cell(&mut doc, cell(2, 2), Axis::Horizontal), None);
+    }
+
+    #[test]
+    fn splitting_a_tall_cell_gives_the_note_the_upper_half() {
+        let (mut doc, ids) = arranged_document();
+        merge_cells(&mut doc, cell(0, 0), cell(0, 1)).unwrap();
+        let halves = split_cell(&mut doc, cell(0, 1), Axis::Vertical).expect("spanning");
+        assert_eq!(halves, (cell(0, 0), cell(0, 1)));
+        let page = doc.page(&ids[0]).unwrap();
+        assert_eq!(page.cell(), Some(cell(0, 0)), "the upper half");
+        assert_eq!(page.span(), Span::ONE);
+    }
+
+    #[test]
+    fn a_spanning_note_moves_with_its_span_and_cannot_overlap_another() {
+        let (mut doc, ids) = arranged_document();
+        merge_cells(&mut doc, cell(0, 0), cell(1, 0)).unwrap();
+        // Moving the spanning note to free cells keeps the span.
+        assert!(move_note(&mut doc, &ids[0], cell(5, 5)).is_some());
+        assert_eq!(cells(&doc)[&ids[0]], cell(5, 5));
+        assert_eq!(doc.page(&ids[0]).unwrap().span(), Span::new(2, 1));
+        // Onto a cell another note holds, or into its span: refused.
+        assert_eq!(move_note(&mut doc, &ids[0], cell(2, 2)), None, "occupied");
+        assert_eq!(cells(&doc)[&ids[0]], cell(5, 5), "unchanged");
+        // Single-cell notes still swap.
+        assert!(move_note(&mut doc, &ids[1], cell(0, 1)).is_some());
+        let cells = cells(&doc);
+        assert_eq!((cells[&ids[1]], cells[&ids[2]]), (cell(0, 1), cell(2, 0)));
+    }
+
+    #[test]
+    fn spans_take_part_in_bounds_and_undo_places() {
+        let (mut doc, ids) = arranged_document();
+        // ids[3] sits at (2,2); merging with the free cell below gives it
+        // a span reaching (2,3).
+        assert_eq!(
+            merge_cells(&mut doc, cell(2, 2), cell(2, 3)),
+            Some(cell(2, 2))
+        );
+        assert_eq!(doc.page(&ids[3]).unwrap().span(), Span::new(1, 2));
+        let bounds = bounds(&doc).expect("notes placed");
+        assert_eq!(bounds.1, cell(2, 3), "the span's far corner counts");
+        // Places capture and restore spans.
+        let before = places(&doc);
+        assert_eq!(before.span_of(&ids[3]), Span::new(1, 2));
+        split_cell(&mut doc, cell(2, 2), Axis::Vertical).unwrap();
+        assert_eq!(doc.page(&ids[3]).unwrap().span(), Span::ONE);
+        restore(&mut doc, &before);
+        assert_eq!(doc.page(&ids[3]).unwrap().span(), Span::new(1, 2));
+        assert_eq!(doc.page(&ids[3]).unwrap().cell(), Some(cell(2, 2)));
+    }
+
+    #[test]
+    fn merging_and_splitting_leave_groups_alone() {
+        let (mut doc, ids) = arranged_document();
+        let (group, _) = add_group(&mut doc, cell(0, 0), cell(1, 1));
+        let group_box = doc.group(&group).unwrap().clone();
+        assert_eq!(
+            merge_cells(&mut doc, cell(0, 0), cell(1, 0)),
+            Some(cell(0, 0))
+        );
+        assert_eq!(doc.group(&group).unwrap().from, group_box.from);
+        assert_eq!(
+            doc.group(&group).unwrap().to,
+            group_box.to,
+            "the box never moves"
+        );
+        // The spanning note is still in the group: its anchor is inside.
+        assert_eq!(group_of(&doc, &ids[0]), Some(group.clone()));
+        let halves = split_cell(&mut doc, cell(0, 0), Axis::Horizontal).unwrap();
+        assert_eq!(halves, (cell(0, 0), cell(1, 0)));
+        assert_eq!(doc.group(&group).unwrap().to, group_box.to, "still unmoved");
     }
 }

@@ -1185,7 +1185,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
-    "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
+    "Pin" ("Unpin" once pinned), "Merge cell with right", "Merge cell with
+    below", "Split cell" (see *Merging and splitting cells*) and "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in

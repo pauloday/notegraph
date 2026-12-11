@@ -15,6 +15,9 @@
 //! - top-level `notegraph.grid` (object, `width` and `height`): present
 //!   once notes are arranged by hand (see [`crate::grid`]); each page
 //!   node's `x` and `y` are then its cell's column and row times these.
+//!   Top-level `notegraph.spans` (object, note id to `[cols, rows]`) gives
+//!   the spans of merged cells (see [`crate::grid::merge_cells`]); single
+//!   cells are left out.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
 //! - top-level `canvases`, `link_edges` and `canvasLayout` (arrays): the
@@ -199,6 +202,25 @@ impl Canvas {
             (size > 0.0).then_some(size)
         };
         let grid = pitch("width").zip(pitch("height"));
+        // Spans of merged cells (id to `[cols, rows]`), read before the
+        // `notegraph` object is taken off.
+        let spans: HashMap<NodeId, (i64, i64)> = top
+            .get("notegraph")
+            .and_then(|n| n.get("spans"))
+            .and_then(Value::as_object)
+            .map(|spans| {
+                spans
+                    .iter()
+                    .filter_map(|(id, value)| {
+                        let [cols, rows] = value.as_array()?.as_slice() else {
+                            return None;
+                        };
+                        let span = (cols.as_i64()?, rows.as_i64()?);
+                        (span.0 >= 1 && span.1 >= 1).then_some((NodeId::from(id.as_str()), span))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let session = top
             .get("notegraph")
             .and_then(|n| n.get("state"))
@@ -248,6 +270,11 @@ impl Canvas {
             }
         }
         canvas.document = Document::from_pages(pages);
+        for (id, (cols, rows)) in spans {
+            if let Some(page) = canvas.document.page_mut(&id) {
+                page.set_span(crate::grid::Span::new(cols, rows));
+            }
+        }
         for group in groups {
             canvas.document.add_group(group);
         }
@@ -325,6 +352,20 @@ impl Canvas {
             json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
         if let Some((width, height)) = grid {
             notegraph["grid"] = json!({ "width": width, "height": height });
+            let spans: serde_json::Map<String, Value> = document
+                .pages()
+                .iter()
+                .filter(|p| p.span() != crate::grid::Span::ONE)
+                .map(|p| {
+                    (
+                        p.id().as_str().to_owned(),
+                        json!([p.span().cols, p.span().rows]),
+                    )
+                })
+                .collect();
+            if !spans.is_empty() {
+                notegraph["spans"] = Value::Object(spans);
+            }
         }
         if !self.session.is_fresh() {
             notegraph["state"] = self.session.to_value();
@@ -940,6 +981,44 @@ mod tests {
         assert_eq!(again["nodes"][0]["label"], "Ideas");
         assert_eq!(again["nodes"][0]["x"], value["nodes"][0]["x"]);
         assert_eq!(again["nodes"][0]["height"], value["nodes"][0]["height"]);
+    }
+
+    #[test]
+    fn merged_cell_spans_round_trip_and_single_cells_are_left_out() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let a = doc.create_linked_page(&root, 1).unwrap();
+        doc.page_mut(&a).unwrap().insert("A");
+        grid::move_note(&mut doc, &root, Cell { col: 0, row: 0 });
+        grid::move_note(&mut doc, &a, Cell { col: 1, row: 0 });
+        grid::merge_cells(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
+        assert_eq!(
+            doc.page(&root).unwrap().span(),
+            grid::Span::new(2, 1),
+            "merged"
+        );
+        let json = Canvas::new(doc).to_json();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["notegraph"]["spans"][root.as_str()],
+            json!([2, 1]),
+            "only the spanning note is listed"
+        );
+        assert!(value["notegraph"]["spans"].get(a.as_str()).is_none());
+        let loaded = Canvas::from_json(&json).unwrap();
+        let page = loaded.document.page(&root).unwrap();
+        assert_eq!(page.cell(), Some(Cell { col: 0, row: 0 }));
+        assert_eq!(page.span(), grid::Span::new(2, 1));
+        assert_eq!(loaded.document.page(&a).unwrap().span(), grid::Span::ONE);
+        // And it writes back the same.
+        let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
+        assert_eq!(again["notegraph"]["spans"][root.as_str()], json!([2, 1]));
+        // A hand-written file's spans read too, and nonsense is ignored.
+        let mut value: Value = serde_json::from_str(&json).unwrap();
+        value["notegraph"]["spans"][a.as_str()] = json!([0, -3]);
+        let loaded = Canvas::from_json(&value.to_string()).unwrap();
+        assert_eq!(loaded.document.page(&a).unwrap().span(), grid::Span::ONE);
     }
 
     #[test]

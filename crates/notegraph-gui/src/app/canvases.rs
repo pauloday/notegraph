@@ -276,6 +276,90 @@ impl App {
         self.save();
     }
 
+    /// Merges the cell of the note the map's menu was opened on with the
+    /// neighbour `delta` away, or splits its cell back in two when
+    /// `delta` is `None` (along its longer axis), as
+    /// [`grid::merge_cells`]/[`grid::split_cell`] do. The file the note
+    /// lives in is saved at once, and the change can be undone.
+    pub(super) fn merge_split_cell(
+        &mut self,
+        page: Option<NodeId>,
+        delta: Option<grid::Cell>,
+        now: Instant,
+    ) {
+        let Some(page) = page else {
+            return;
+        };
+        // The canvas the note lives in: the file opened or a linked one.
+        let canvas = if self.file.document.page(&page).is_some() {
+            NodeId::from(ROOT)
+        } else if self
+            .others
+            .iter()
+            .any(|o| o.canvas.document.page(&page).is_some())
+        {
+            // A linked file may have changed since it was read: start
+            // from what is on disk, so saving it loses nothing.
+            self.load_others();
+            match self
+                .others
+                .iter()
+                .find(|o| o.canvas.document.page(&page).is_some())
+            {
+                Some(other) => other.id.clone(),
+                None => return,
+            }
+        } else {
+            return;
+        };
+        let path = self.canvas_path(&canvas);
+        let document = match self.others.iter_mut().find(|c| c.id == canvas) {
+            Some(other) => &mut other.canvas.document,
+            None => &mut self.file.document,
+        };
+        let Some(cell) = grid::cells(document).get(&page).copied() else {
+            return;
+        };
+        let before = grid::places(document);
+        let merged = match delta {
+            Some(d) => grid::merge_cells(
+                document,
+                cell,
+                grid::Cell {
+                    col: cell.col + d.col,
+                    row: cell.row + d.row,
+                },
+            )
+            .map(|_| ()),
+            None => {
+                let span = grid::spans(document)
+                    .get(&page)
+                    .copied()
+                    .unwrap_or(grid::Span::ONE);
+                let axis = if span.cols >= span.rows {
+                    grid::Axis::Horizontal
+                } else {
+                    grid::Axis::Vertical
+                };
+                grid::split_cell(document, cell, axis).map(|_| ())
+            }
+        };
+        if merged.is_none() {
+            self.set_status(match delta {
+                Some(_) => "Those cells can't be merged",
+                None => "That cell can't be split",
+            });
+            return;
+        }
+        self.record_undo(MapUndo::Places(vec![(path, before)]));
+        if canvas.as_str() == ROOT {
+            self.changed(now);
+        } else {
+            self.save_linked(&[&canvas]);
+            self.request_redraw();
+        }
+    }
+
     /// Moves a note or a group from canvas `from` into cell `cell` of
     /// canvas `to` (each named as when the file opened is the active one,
     /// which it must be), as [`multicanvas::move_between`] does: log and

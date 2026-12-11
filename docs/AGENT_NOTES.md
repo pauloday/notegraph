@@ -60,6 +60,7 @@ Positions only matter if the file has a top-level `notegraph.grid`
 
 - **No grid**: the app lays notes out itself, as a tree along the links, every time it saves. Give new notes any `x`, `y` (e.g. `0`). Do not add a grid unless you add a group.
 - **Grid**: the notes have been arranged by hand on a grid of cells. A note at column `c`, row `r` has `x = c * W`, `y = r * H`. Read the existing notes' cells, put each new note in a free cell near what it is about (usually to the right of the note it grows from, related notes in  the same column), and keep everyone else's cell. If two notes share a cell, the app moves one down. 
+- **Merged cells**: when the file has a grid, top-level `notegraph.spans` (object, note id to `[cols, rows]`) may give some notes a span of more than one cell, from a merge of adjacent cells: the note's `x`, `y` still give its top left cell, and the span says how many cells across and down it covers. Leave it out for single cells — the app omits those — and never overlap two notes' spans.
 - **Never place a new note inside an existing group**: read the groups' cells too and pick a cell outside all of them, even if that means placing the note unusually far away — a note in a weird spot the user has to move the note from is better than hidden in a group they never notice.
 
 A **group** is a labelled box round a rectangle of grid cells, for a set of notes that belong together on the map (a workstream, a plan and its steps, a topic). Groups need a grid. For cells from column `c0`, row `r0` to column `c1`, row `r1` (inclusive):

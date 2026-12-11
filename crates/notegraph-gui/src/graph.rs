@@ -900,7 +900,12 @@ impl GraphView {
         let units = node_units(scene);
         // Notes in a row/column/stack group are placed per its kind
         // within its box; the boxes themselves keep to their cells.
-        let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
+        let places = table_layout(
+            &grid::kind_cells(scene.document),
+            &grid::spans(scene.document),
+            units,
+            |id| slots[id],
+        );
         let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
         let (places, groups) = (places, groups);
         let groups = groups

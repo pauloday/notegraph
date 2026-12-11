@@ -87,6 +87,12 @@ pub enum MenuAction {
     Pin,
     /// Let it move with the map again.
     Unpin,
+    /// Merge the note's cell with the one to its right.
+    MergeCellRight,
+    /// Merge the note's cell with the one below it.
+    MergeCellBelow,
+    /// Split the note's cell back in two.
+    SplitCell,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -1133,7 +1139,13 @@ impl Menu {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
-            first.extend([pin, delete_item(Some(note.title))]);
+            first.extend([
+                pin,
+                item("Merge cell with right", MenuAction::MergeCellRight),
+                item("Merge cell with below", MenuAction::MergeCellBelow),
+                item("Split cell", MenuAction::SplitCell),
+                delete_item(Some(note.title)),
+            ]);
         }
         if !first.is_empty() {
             first.push(Entry::Separator);
@@ -2828,6 +2840,9 @@ mod tests {
             actions(&on_note),
             [
                 MenuAction::Pin,
+                MenuAction::MergeCellRight,
+                MenuAction::MergeCellBelow,
+                MenuAction::SplitCell,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
@@ -3042,6 +3057,9 @@ mod tests {
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::Pin,
+                MenuAction::MergeCellRight,
+                MenuAction::MergeCellBelow,
+                MenuAction::SplitCell,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
