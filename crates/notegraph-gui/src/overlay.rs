@@ -111,12 +111,6 @@ pub enum MenuAction {
     GroupKind(GroupKind),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
-    /// Split the selected note's grid cell on the map into two, side by
-    /// side.
-    SplitCellHorizontal,
-    /// Split the selected note's grid cell on the map into two, one above
-    /// the other.
-    SplitCellVertical,
     /// Make one checklist note in the group the menu was opened in (or
     /// under the cursor on the map), after confirmation: a `- [ ] `
     /// line per note in the group, each line linked to its note.

@@ -71,7 +71,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   format and node layout), `grid` (the hand-arranged grid of cells and
   groups; the one pure layout engine — `layout_document`/`arrange`,
   `cells`, `table_layout`/`group_rects`, `cell_at`, `notes_in_group`,
-  `bounds`, `merge_cells`/`split_cell` — that the map, a board view, the
+  `bounds` — that the map, a board view, the
   `layout` CLI subcommand and note-under-cursor all call, so they cannot
   disagree), `session` (the view state kept in the file), `settings` (user
   groups; the one pure layout engine — `arrange`, `cells`, `kind_cells`,
@@ -129,11 +129,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     none, via `grid::layout_document`, and saves the file atomically
     (core `jsoncanvas::write_atomic`); `notegraph layout FILE --check`
     only reports whether the file is arranged, exiting non-zero when it
-    is not, for CI. Merging two edge-adjacent cells (`grid::merge_cells`)
-    stacks their notes in the merged cell's column, in page order, at
-    and below its top left corner, and splitting a cell
-    (`grid::split_cell`) moves the note stacked directly below it into
-    the new half; both save and load like any other cell.
+    is not, for CI.
   - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter
@@ -151,12 +147,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     whose cells its rectangle holds: all group queries and operations go
     through `notegraph_core::grid` (`notes_in_group`, `group_at`,
     `groups_of`, `set_group_label`, `set_group_color`), and when two
-    boxes overlap the last added is the topmost. Groups stay consistent
-    when cells merge or split: merging grows a single-cell group on one
-    of the two cells to the union rectangle; splitting never splits a
-    group in two — a group whose box is exactly the split cell, or
-    exactly the two cells it becomes, is dropped (its notes stay), and
-    larger boxes are kept.
+    boxes overlap the last added is the topmost.
     boxes overlap the last added is the topmost. A group's checklist
     note (made by the group-checklist command, below) is an ordinary
     note seated in the box: titled after the group, its paragraphs one
@@ -1071,17 +1062,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
-    dropped on another note, the two swap — unless the cell it drops
-    into shares an edge with its own, in which case the two cells
-    merge (`grid::merge_cells`): their notes stack in the merged cell's
-    column in page order, and a single-cell group on either grows to
-    the union rectangle. The split cell commands (`COMMAND_KEYS`:
-    Ctrl+Alt+W side by side, Ctrl+Alt+T one above the other) split the
-    selected note's cell back in two (`grid::split_cell`): the note
-    stacked directly below it moves into the new half, and a group
-    whose box is exactly the split cell or exactly the two halves is
-    dropped (its notes stay; larger boxes are kept). Both are undoable
-    with the map's undo like any move. The grid always starts at
+    dropped on another note, the two swap. The grid always starts at
     column 0 and row 0: after a move every cell is shifted so the first
     column and row holding a note are 0 (a note dropped left of or
     above all the others moves them instead, and one leaving the first

@@ -342,9 +342,6 @@ impl App {
                     self.changed(now);
                 }
             }
-            action @ (MenuAction::SplitCellHorizontal | MenuAction::SplitCellVertical) => {
-                self.map_cell_command(&action, now);
-            }
             MenuAction::GroupChecklist => {
                 let group = self.menu_group.take();
                 self.group_checklist(group, now);

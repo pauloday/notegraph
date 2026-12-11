@@ -200,16 +200,6 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the current paragraph as its own note",
     },
     CommandKey {
-        key: "Ctrl+Alt+W",
-        action: Command::Menu(MenuAction::SplitCellHorizontal),
-        does: "split the selected note's map cell into two, side by side",
-    },
-    CommandKey {
-        key: "Ctrl+Alt+T",
-        action: Command::Menu(MenuAction::SplitCellVertical),
-        does: "split the selected note's map cell into two, one above the other",
-    },
-    CommandKey {
         key: "Ctrl+Shift+G",
         action: Command::Menu(MenuAction::GroupChecklist),
         does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
@@ -294,8 +284,6 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             MenuAction::ExtractParagraph => Some("extract_paragraph"),
-            MenuAction::SplitCellHorizontal => Some("split_cell_horizontal"),
-            MenuAction::SplitCellVertical => Some("split_cell_vertical"),
             MenuAction::GroupChecklist => Some("group_checklist"),
             _ => None,
         },
@@ -803,51 +791,6 @@ mod tests {
             "Ctrl+C",
             "editing key"
         );
-    }
-
-    #[test]
-    fn the_split_cell_commands_resolve_from_their_chords() {
-        let keys = KeyBindings::default();
-        let ctrl_alt = CTRL_ALT;
-        assert_eq!(
-            resolve(&character("w"), ctrl_alt, &keys),
-            Some(Command::Menu(MenuAction::SplitCellHorizontal))
-        );
-        assert_eq!(
-            resolve(&character("t"), ctrl_alt, &keys),
-            Some(Command::Menu(MenuAction::SplitCellVertical))
-        );
-        assert_eq!(
-            key_for_keys(&MenuAction::SplitCellHorizontal, &keys),
-            "Ctrl+Alt+W"
-        );
-        assert_eq!(
-            action_name(&Command::Menu(MenuAction::SplitCellVertical)),
-            Some("split_cell_vertical")
-        );
-        // An override moves the command like any other.
-        let mut keys = KeyBindings::default();
-        assert!(keys.set("split_cell_horizontal", "ctrl+alt+b"));
-        assert_eq!(
-            resolve(&character("b"), CTRL_ALT, &keys),
-            Some(Command::Menu(MenuAction::SplitCellHorizontal))
-        );
-        assert_eq!(
-            resolve(&character("w"), CTRL_ALT, &keys),
-            None,
-            "moved away"
-        );
-    }
-
-    #[test]
-    fn chord_mods_reads_the_modifiers_of_a_chord_name() {
-        let none = chord_mods("F5");
-        assert_eq!(none, NONE);
-        assert_eq!(chord_mods("Ctrl+T"), CTRL);
-        let ctrl_alt = chord_mods("Ctrl+Alt+S");
-        assert!(ctrl_alt.ctrl && ctrl_alt.alt && !ctrl_alt.shift && !ctrl_alt.meta);
-        assert!(chord_mods("Ctrl+Shift+P").shift);
-        assert_eq!(chord_mods("Meta+Z"), Mods { meta: true, ..NONE });
     }
 
     #[test]

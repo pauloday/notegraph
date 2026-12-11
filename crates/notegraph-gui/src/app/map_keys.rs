@@ -14,7 +14,6 @@ use notegraph_core::{EditCommand, Motion, NodeId};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
-use super::map_undo;
 use super::vim_keys::vim_key;
 use super::{App, MenuAction, Mode};
 use crate::graph::{self, GraphView, OVERVIEW_ZOOM};
@@ -663,39 +662,6 @@ impl App {
         };
         self.with_map_view(|view, scene| view.select_group(scene, &group));
         self.after_input(now);
-    }
-
-    /// Runs a cell command key on the map (see `keymap::COMMAND_KEYS`):
-    /// the selected note's cell splits along `axis`. Whether `action`
-    /// was one of them.
-    pub(super) fn map_cell_command(&mut self, action: &MenuAction, now: Instant) -> bool {
-        let axis = match action {
-            MenuAction::SplitCellHorizontal => grid::Axis::Horizontal,
-            MenuAction::SplitCellVertical => grid::Axis::Vertical,
-            _ => return false,
-        };
-        self.split_selected_cell(axis, now);
-        true
-    }
-
-    /// Splits the selected note's cell along `axis`, keeping the note in
-    /// view; the map's undo chain keeps where everything sat before.
-    fn split_selected_cell(&mut self, axis: grid::Axis, now: Instant) {
-        let Some(id) = self.map_note.clone() else {
-            self.set_status("Select a note first");
-            return;
-        };
-        let Some(cell) = grid::cells(&self.file.document).get(&id).copied() else {
-            return;
-        };
-        let before = grid::places(&self.file.document);
-        if grid::split_cell(&mut self.file.document, cell, axis).is_none() {
-            return;
-        }
-        let path = self.full_path.clone();
-        self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
-        self.with_view(|view, scene| view.reveal(scene, &id));
-        self.changed(now);
     }
 
     /// Leaves the map for the editor, on note `id`.

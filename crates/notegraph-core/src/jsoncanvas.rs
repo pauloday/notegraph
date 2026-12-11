@@ -985,55 +985,6 @@ mod tests {
     }
 
     #[test]
-    fn merged_and_split_cells_round_trip_with_their_groups() {
-        let mut doc = Document::new();
-        let root = doc.pages()[0].id().clone();
-        doc.page_mut(&root).unwrap().insert("Root\none");
-        let a = doc.create_linked_page(&root, 1).unwrap();
-        doc.page_mut(&a).unwrap().insert("A");
-        let b = doc.create_linked_page(&root, 1).unwrap();
-        doc.page_mut(&b).unwrap().insert("B");
-        let (group, _) =
-            grid::add_group(&mut doc, Cell { col: 1, row: 0 }, Cell { col: 1, row: 0 });
-        doc.set_group_label(&group, Some("Pair".into()));
-        // Merge (0, 0) and (1, 0): the notes stack in column 0, the
-        // single-cell group grows to the union rectangle.
-        let merged =
-            grid::merge_cells(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 }).unwrap();
-        assert_eq!(merged, Cell { col: 0, row: 0 });
-        let json = Canvas::new(doc).to_json();
-        let loaded = Canvas::from_json(&json).unwrap();
-        let cells = grid::cells(&loaded.document);
-        assert_eq!(cells[&root], Cell { col: 0, row: 0 });
-        assert_eq!(cells[&a], Cell { col: 0, row: 1 });
-        let group = &loaded.document.groups()[0];
-        assert_eq!(
-            (group.from, group.to),
-            (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 })
-        );
-        assert_eq!(group.label.as_deref(), Some("Pair"));
-        // Split the merged cell back: the note below moves beside it,
-        // and the union group is dropped.
-        let mut doc = loaded.document;
-        let pair =
-            grid::split_cell(&mut doc, Cell { col: 0, row: 0 }, grid::Axis::Horizontal).unwrap();
-        assert_eq!(pair, (Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 }));
-        let json = Canvas::new(doc).to_json();
-        let loaded = Canvas::from_json(&json).unwrap();
-        let cells = grid::cells(&loaded.document);
-        assert_eq!(cells[&root], Cell { col: 0, row: 0 });
-        assert_eq!(cells[&a], Cell { col: 1, row: 0 }, "back beside it");
-        assert!(
-            loaded.document.groups().is_empty(),
-            "the union group was dropped"
-        );
-        assert_eq!(loaded.document.pages().len(), 3, "the notes stay");
-        // Saving and loading again is stable.
-        let again = Canvas::from_json(&loaded.to_json()).unwrap();
-        assert_eq!(grid::cells(&again.document), cells);
-    }
-
-    #[test]
     fn group_kinds_round_trip_and_missing_or_unknown_read_as_freeform() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
