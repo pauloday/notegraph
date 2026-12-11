@@ -754,6 +754,18 @@ impl App {
         self.changed(now);
     }
 
+    /// Opens `shown`'s note in the editor, exactly like any other note:
+    /// one of this file opens in the main panel; a linked canvas's makes
+    /// its file the active one first and opens there (see
+    /// [`Self::open_remote`]).
+    pub(super) fn open_shown(&mut self, shown: &Shown, now: Instant) {
+        if self.file.document.page(&shown.page).is_some() {
+            self.open_page(&shown.page, now);
+        } else {
+            self.open_remote(shown, now);
+        }
+    }
+
     /// Opens `shown`'s note of a linked canvas in the editor: that file
     /// becomes the active one, and the note opens as any other.
     pub(super) fn open_remote(&mut self, shown: &Shown, now: Instant) {

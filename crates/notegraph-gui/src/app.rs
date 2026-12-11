@@ -1498,13 +1498,7 @@ impl App {
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Edit(index) => {
                 if let Some(shown) = self.screen.section(&self.scene(), index) {
-                    if self.file.document.page(&shown.page).is_some() {
-                        self.open_page(&shown.page, now);
-                    } else {
-                        // A note of a linked canvas: its file becomes the
-                        // active one and the note opens in the editor.
-                        self.open_remote(&shown, now);
-                    }
+                    self.open_shown(&shown, now);
                 }
             }
             Hit::EditExpanded => {
@@ -1545,7 +1539,17 @@ impl App {
         };
         if first.is_some_and(|(at, p)| now - at < DOUBLE_CLICK && p == page) {
             self.leave_label();
-            self.open_page(&page, now);
+            // The note opens in the editor exactly like any other: a
+            // linked canvas's too, its file becoming the active one
+            // first, as the section's edit link does.
+            let shown = {
+                let scene = self.scene();
+                scene.shown().into_iter().find(|s| s.page == page)
+            };
+            match shown {
+                Some(shown) => self.open_shown(&shown, now),
+                None => self.open_page(&page, now),
+            }
             self.last_click = None;
             self.drag = None;
             self.request_redraw();

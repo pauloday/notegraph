@@ -307,8 +307,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   Delete, Enter and paste replace the selection. Ctrl+A selects all,
   Ctrl+C/X/V copy, cut and paste through the Wayland clipboard.
 - Mouse gestures: a double-click on a note in the right panel opens it
-  in the main panel (in the canvas view it opens the note in the editor;
-  see below). A middle-button press on a note in the editors switches to
+  in the main panel, a linked canvas's note exactly like one of this
+  file's (its file becomes the active one first); in the canvas view a
+  double-click on a note — at any zoom, in a linked canvas too — opens
+  the note in the editor (see below). A middle-button press on a note in the editors switches to
   the canvas view at full size, typing into that note, with the
   paragraph under the pointer centred on the pointer, and pans while the
   button is held.

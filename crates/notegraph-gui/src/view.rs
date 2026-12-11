@@ -6546,6 +6546,51 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_canvases_note_section_is_openable_in_the_editor() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let (doc, root, ..) = grid_document();
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: root,
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root.clone(),
+                line: 0,
+            },
+            label: String::new(),
+        }];
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &edges,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        // The cross-file section names a note that is not in the active
+        // document but is in a linked canvas: a double-click on it opens
+        // it in the editor by making that canvas the active one, exactly
+        // like a section of the root canvas opens in the main panel.
+        let section = scene
+            .shown()
+            .into_iter()
+            .find(|s| s.page == other_root)
+            .expect("the linked canvas's note is a section");
+        assert_eq!(section.link, Some(LinkRef::Edge("x1".into())));
+        assert!(doc.page(&section.page).is_none(), "not in the active file");
+        assert!(
+            scene.page_any(&section.page).is_some(),
+            "but openable via the linked canvas"
+        );
+    }
+
+    #[test]
     fn a_cross_file_links_label_is_clicked_to_edit_it() {
         use crate::graph::MapHit;
         let (doc, ws, m, theme, others, edges, _) = cross_label_scene();
