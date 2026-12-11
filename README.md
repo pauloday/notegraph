@@ -31,11 +31,18 @@ cargo run --release
 
 ```bash
 notegraph [FILE]
+notegraph layout FILE [--check]
 ```
 
 Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
 file, created if missing), by default
 `$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
+
+From the command line, `notegraph layout FILE` arranges the notes in FILE
+on the map's grid (the same arrangement the map shows) and saves the file
+back atomically, so layouts can be regenerated from scripts, cron or CI.
+With `--check` it writes nothing and exits non-zero when FILE's notes are
+not arranged yet.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
@@ -47,7 +54,7 @@ file, created if missing), by default
   numbered items. The syntax characters stay visible, dimmed.
 - Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
   press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
-  it into a task).
+  it into a task; with several paragraphs selected, each becomes a task).
 - Tables: start a paragraph with `|` and type cells separated by `|`.
   The text stays aligned as you type; Tab and Shift+Tab move between cells
   (Tab past the end adds a row), Enter adds a row and Enter on an empty
@@ -55,11 +62,16 @@ file, created if missing), by default
   columns.
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
-  to pan; the wheel zooms out, notes shrinking whole, and past 50% to an
+  to pan; the wheel zooms out (Ctrl+= / Ctrl+- from the keyboard, about
+  the window's centre), notes shrinking whole, and past 50% to an
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Zoomed out past 15%, a group overview:
+  file keeps the arrangement). Shift-click adds or removes a note from a
+  multi-selection, Shift-drag from empty space selects a rubber-band area,
+  Ctrl+G selects every note in the group under the pointer, and Esc clears
+  it; dragging, moving or deleting acts on all selected notes. Zoomed out
+  past 15%, a group overview:
   each group is a block, filled in its color with its name on its upper
   left edge, every note a solid box of its color (as in the canvas
   overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a
@@ -79,8 +91,9 @@ file, created if missing), by default
   canvas's name against its borders. Drag a
   group (or any note in it) to move it with its notes, into any canvas;
   drag anywhere else in a canvas to move the whole canvas: onto another
-  canvas's middle they change places, onto its top or bottom it goes
-  above or below it (the middle button pans). In the overview, right-click and choose +Group, then
+  canvas's middle they change places, onto its left or right it goes
+  beside it, onto its top or bottom it goes above or below it (the
+  middle button pans). In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
   right-click inside a group to color, name, give its own background or
   delete it (its notes stay). A group's name sits across its border at
@@ -116,7 +129,8 @@ file, created if missing), by default
   note goes by `log: ` and its file's name.
 - File notes (+File) show and edit a file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
-- Right-click for the menu: Map and Index (pages by last edit) in its
+- Right-click for the menu: Map, Index (pages by last edit) and
+  Checklist in its
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
@@ -139,12 +153,22 @@ file, created if missing), by default
   Enter runs, and typing finds any command, even ones the menu does not
   show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
   the command palette: every command there, one a row, to find by
-  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+E the note
-  edited last (again: back), Ctrl+M
-  the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
-  each command's key beside it. Any of them can be remapped in Settings
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
+  last note (held and pressed again: the index list, release to open),
+  Ctrl+E the note edited last (again: back), Ctrl+G the checklist (every
+  checkbox in every note: Space ticks or clears the highlighted one, Enter
+  opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
+  map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
+  paragraph as its own note (linked or not),
+  Ctrl+Alt+G selects every note in the group under the pointer,
+  F11 focus mode (text only, then with the note's background, and back);
+  menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
-  Backspace restores the default).
+  Backspace restores the default). Settings' "+ Script shortcut" link
+  adds a chord that runs a script: press the chord, then type the
+  script's path; the chord (after the command keys above) runs
+  `sh -c <script> <notes-file-path>` in the background and reports on
+  the status line. Scripts run with your own permissions.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
@@ -157,7 +181,8 @@ file, created if missing), by default
   `gg G` go through notes in grid order, `] [` round the notes linked
   to the selected one, `/` finds a note by title, `zo` switches to the
   overview and back, Enter edits the selected note in normal mode (`i`
-  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  `a` in insert mode), `o` adds a note in the grid cell under the
+  pointer, `m` then `h j k l`
   moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
   insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding
@@ -176,7 +201,9 @@ file, created if missing), by default
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related
-  settings side by side in columns. The header links edit your default settings (kept in
+  settings side by side in columns. `script.*` lines are script shortcuts
+  (`chord | command`, added with the header's "+ Script shortcut" link);
+  the header links also edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
   defaults (with confirmation), close without saving, or close.
 - Text follows the desktop's font settings (hinting and subpixel order

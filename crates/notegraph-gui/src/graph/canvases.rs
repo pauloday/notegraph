@@ -338,6 +338,7 @@ impl GraphView {
         let view = GraphView {
             origin: (0.0, 0.0),
             scroll: HashMap::new(),
+            selected: self.selected.clone(),
             ..*self
         };
         let (nodes, groups) = view.layout(scene);
@@ -365,6 +366,7 @@ impl GraphView {
         let view = GraphView {
             origin: shown.content,
             scroll: self.scroll.clone(),
+            selected: Selection::default(),
             ..*self
         };
         let sub = canvas_scene(scene, shown.document, shown.wallpaper, shown.file);
@@ -450,8 +452,10 @@ impl GraphView {
 
     /// Where canvas `moving` dragged to screen point (`x`, `y`) in the
     /// canvas overview would go: the canvas under the point, and whether
-    /// it swaps with it (over its middle) or goes above or below it (over
-    /// its top or bottom third, or past them).
+    /// it swaps with it (over its middle) or goes beside or above/below
+    /// it (over its left or right third, or its top or bottom third, or
+    /// past them) — across a vertical border it moves to the next column,
+    /// across a horizontal one to the next row.
     pub fn canvas_drop(
         &self,
         scene: &Scene,
@@ -465,7 +469,11 @@ impl GraphView {
             return None;
         }
         let core = target.core;
-        let drop = if y < core.y + core.h / 3.0 {
+        let drop = if x < core.x + core.w / 3.0 {
+            Drop::Left
+        } else if x > core.x + core.w * 2.0 / 3.0 {
+            Drop::Right
+        } else if y < core.y + core.h / 3.0 {
             Drop::Above
         } else if y > core.y + core.h * 2.0 / 3.0 {
             Drop::Below

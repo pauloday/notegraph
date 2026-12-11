@@ -31,7 +31,9 @@ impl App {
         };
         let view = match &self.mode {
             Mode::Settings(editor) => View::Settings(editor.scope),
-            // A menu or picker over the map closes back to it.
+            // A menu, picker or the checklist over the map closes back
+            // to it.
+            Mode::Checklist(_) if map.is_none() => View::Checklist,
             _ if map.is_some() => View::Map,
             _ => View::Editor,
         };
@@ -52,6 +54,7 @@ impl App {
                 _ => None,
             },
             pins: self.live_pins(),
+            focus: self.focus_mode,
         }
     }
 
@@ -60,6 +63,7 @@ impl App {
     pub(super) fn restore(&mut self, session: &Session) {
         self.pins = session.pins.clone();
         self.pins = self.live_pins();
+        self.focus_mode = session.focus;
         let primary = self.workspace.primary().cloned();
         if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
             if let Some(page) = self.file.document.page_mut(primary) {
@@ -95,6 +99,12 @@ impl App {
             view
         });
         match (session.view, map) {
+            (View::Checklist, map) => {
+                self.open_checklist(std::time::Instant::now());
+                // Closing the checklist goes back to the map, if it was
+                // open.
+                self.map = map;
+            }
             (View::Settings(scope), map) => {
                 let mut editor = self.settings_editor(scope);
                 if let Some(cursor) = session.settings_cursor {

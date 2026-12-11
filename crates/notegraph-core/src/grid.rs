@@ -10,13 +10,17 @@
 //! A [`Group`] is a box round a rectangle of cells (a JSON Canvas group
 //! node). Adding one fixes every note's cell, like a move, so the box
 //! keeps round the same notes; it moves with the grid when that shifts.
+//! A group also has an optional [`GroupKind`] (row, column, stack;
+//! default freeform), a layout hint: [`kind_cells`] re-seats the box's
+//! notes within it per the kind when placing them on screen.
 //!
 //! This module is the one layout engine for every consumer (the map, a
-//! board view, a CLI, note-under-cursor): [`arrange`] fixes the cells by
-//! hand, [`cells`] is every note's cell, [`table_layout`] and
-//! [`group_rects`] place them, and [`cell_at`], [`notes_in_group`] and
-//! [`bounds`] answer questions about the arrangement. All of it is pure:
-//! no windowing types, and the same document always lays out the same.
+//! board view, the `layout` CLI subcommand, note-under-cursor):
+//! [`layout_document`] fixes the cells by hand, [`cells`] is every note's
+//! cell, [`table_layout`] and [`group_rects`] place them, and
+//! [`cell_at`], [`notes_in_group`] and [`bounds`] answer questions about
+//! the arrangement. All of it is pure: no windowing types, and the same
+//! document always lays out the same.
 //!
 //! It is also the one place that answers what a group is:
 //! [`notes_in_group`], [`group_at`], [`groups_of`] and the
@@ -45,6 +49,52 @@ pub struct Cell {
 /// gaps). Both gaps are even, so the coordinates stay whole.
 pub const GROUP_MARGIN: (i64, i64) = (COLUMN_GAP / 2, ROW_GAP / 2);
 
+/// How a group lays the notes in its box out, a layout hint the layout
+/// engine applies when placing them (see [`kind_cells`]); it never
+/// changes which notes the box holds. The default, [`Self::Freeform`],
+/// is notes at their own cells, as before kinds existed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GroupKind {
+    /// Notes at their own cells, in any shape.
+    #[default]
+    Freeform,
+    /// One row across the box's top, left-to-right by the notes' cell
+    /// columns.
+    Row,
+    /// One column down the box's left, top-to-bottom by the notes' cell
+    /// rows.
+    Column,
+    /// Piled at the box's top left cell, in page order.
+    Stack,
+}
+
+impl GroupKind {
+    /// Every kind, in menu order.
+    pub const ALL: [Self; 4] = [Self::Freeform, Self::Row, Self::Column, Self::Stack];
+
+    /// The kind's name in a group node's `notegraphKind` field, or
+    /// `None` for the default, which is left out of the file.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Freeform => None,
+            Self::Row => Some("row"),
+            Self::Column => Some("column"),
+            Self::Stack => Some("stack"),
+        }
+    }
+
+    /// The kind a `notegraphKind` name reads as; an unknown name reads
+    /// as the default, so files from newer builds still open.
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "row" => Self::Row,
+            "column" => Self::Column,
+            "stack" => Self::Stack,
+            _ => Self::Freeform,
+        }
+    }
+}
+
 /// A box drawn round the cells from `from` to `to`, both included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
@@ -57,6 +107,8 @@ pub struct Group {
     pub background: Option<Wallpaper>,
     /// The name shown above its box, if any.
     pub label: Option<String>,
+    /// How the box lays its notes out; the default is freeform.
+    pub kind: GroupKind,
 }
 
 impl Group {
@@ -75,6 +127,7 @@ impl Group {
             color: None,
             background: None,
             label: None,
+            kind: GroupKind::default(),
         }
     }
 
@@ -244,6 +297,12 @@ pub fn set_group_color(document: &mut Document, id: &NodeId, color: Option<Strin
     document.set_group_color(id, color);
 }
 
+/// Gives group `id` its layout `kind`, as [`Document::set_group_kind`]
+/// does.
+pub fn set_group_kind(document: &mut Document, id: &NodeId, kind: GroupKind) {
+    document.set_group_kind(id, kind);
+}
+
 /// Whether notes have been arranged by hand: any note has a cell of its
 /// own.
 pub fn arranged(document: &Document) -> bool {
@@ -259,6 +318,15 @@ pub fn arrange(document: &mut Document) {
     if !arranged(document) {
         pin(document);
     }
+}
+
+/// Arranges the document's notes on the grid: the one entry point every
+/// consumer (the map, the `notegraph layout` subcommand, ...) calls, a
+/// thin pass over [`arrange`], so they cannot diverge. Notes that have no
+/// cell of their own get the one they have now, so nothing is rearranged
+/// automatically again.
+pub fn layout_document(document: &mut Document) {
+    arrange(document);
 }
 
 /// A point on the canvas, in canvas units.
@@ -290,6 +358,46 @@ pub fn cell_at(
             && (rect.y..rect.y + rect.height).contains(&point.y);
         inside.then_some(*cell)
     })
+}
+
+/// The cell a new note dropped at `point` takes: the snap cell holding
+/// the point — its box plus half the gap on each side, the bands the
+/// group boxes' edges lie on (see [`GROUP_MARGIN`]) — the exact inverse
+/// of the [`table_layout`]/[`group_rects`] math. Over a note's box that
+/// is the note's cell, so [`move_note`] swaps with it; over empty space
+/// it is the free cell under the point, extending the grid as far as
+/// needed, so the note lands visually under the pointer all the same.
+pub fn drop_cell(
+    cells: &HashMap<NodeId, Cell>,
+    width: i64,
+    height: impl Fn(&NodeId) -> i64,
+    point: Point,
+) -> Cell {
+    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
+    let (tops, heights) = rows(cells, &height, last);
+    let empty = cells.keys().map(&height).min().unwrap_or(0);
+    let pitch = width + COLUMN_GAP;
+    // The column whose band holds x: the bands tile the axis at the
+    // pitch, each box centred in its band.
+    let col = ((point.x + COLUMN_GAP / 2) as f64 / pitch as f64).floor() as i64;
+    // The row whose band holds y. The bands are contiguous, so above the
+    // first row and below the last they carry on at the empty rows'
+    // pitch.
+    let row = if point.y < tops[0] - ROW_GAP / 2 {
+        let above = tops[0] - ROW_GAP / 2 - point.y;
+        -((above as f64 / (empty + ROW_GAP) as f64).ceil() as i64)
+    } else if point.y >= tops[last as usize] + heights[last as usize] + ROW_GAP / 2 {
+        let below = tops[last as usize] + heights[last as usize] + ROW_GAP / 2;
+        last + 1 + ((point.y - below) as f64 / (empty + ROW_GAP) as f64).floor() as i64
+    } else {
+        (0..=last)
+            .find(|&r| {
+                let top = tops[r as usize];
+                (top - ROW_GAP / 2..top + heights[r as usize] + ROW_GAP / 2).contains(&point.y)
+            })
+            .unwrap_or(last)
+    };
+    Cell { col, row }
 }
 
 /// The notes seated in `group`, in page order.
@@ -402,6 +510,54 @@ pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> Option<Cel
         }
     }
     Some(normalize(document))
+}
+
+/// Every note's cell for layout: [`cells`], with the notes of
+/// non-freeform groups re-seated within their group's box per its
+/// [`GroupKind`]: `Row` across the box's top left-to-right in order of
+/// the notes' cell columns, `Column` down the box's left top-to-bottom
+/// in order of their cell rows, `Stack` all at the box's top left cell
+/// in page order. Notes that do not fit the box keep their cells, and
+/// membership is unchanged: a group is still exactly the notes whose
+/// cells its box holds, so this only moves notes on screen, never in
+/// or out of the group.
+pub fn kind_cells(document: &Document) -> HashMap<NodeId, Cell> {
+    let cells = cells(document);
+    let mut laid = cells.clone();
+    for group in document.groups() {
+        if group.kind == GroupKind::Freeform {
+            continue;
+        }
+        let mut seated = notes_in_group(document, group);
+        match group.kind {
+            GroupKind::Row => seated.sort_by_key(|id| (cells[id].col, cells[id].row)),
+            GroupKind::Column => seated.sort_by_key(|id| (cells[id].row, cells[id].col)),
+            _ => {}
+        }
+        let (w, h) = (
+            group.to.col - group.from.col + 1,
+            group.to.row - group.from.row + 1,
+        );
+        for (i, id) in seated.into_iter().enumerate() {
+            let i = i as i64;
+            let cell = match group.kind {
+                GroupKind::Row => Cell {
+                    col: group.from.col + i % w,
+                    row: group.from.row + i / w,
+                },
+                GroupKind::Column => Cell {
+                    col: group.from.col + i / h,
+                    row: group.from.row + i % h,
+                },
+                GroupKind::Stack => group.from,
+                GroupKind::Freeform => cells[&id],
+            };
+            if group.contains(cell) {
+                laid.insert(id, cell);
+            }
+        }
+    }
+    laid
 }
 
 /// Notes `width` wide placed at `cells`, columns [`COLUMN_GAP`] apart and
@@ -696,6 +852,18 @@ mod tests {
     }
 
     #[test]
+    fn layout_document_is_the_entry_point_and_arranges_once() {
+        let (mut doc, ids) = document();
+        assert!(!arranged(&doc));
+        layout_document(&mut doc);
+        assert!(arranged(&doc), "every note has a cell now");
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[0]], cell(0, 0), "the tree cell");
+        layout_document(&mut doc);
+        assert_eq!(cells(&doc), layout, "running twice changes nothing");
+    }
+
+    #[test]
     fn cell_at_finds_the_cell_whose_box_holds_the_point() {
         let ids: Vec<NodeId> = ["a", "b", "c"].map(NodeId::from).to_vec();
         let cells = HashMap::from([
@@ -721,6 +889,91 @@ mod tests {
         assert_eq!(at(0, 100 + ROW_GAP), None, "the row gap");
         assert_eq!(at(-1, 0), None);
         assert_eq!(at(10_000, 10_000), None);
+    }
+
+    #[test]
+    fn drop_cell_gives_the_snap_cell_under_the_point() {
+        let ids: Vec<NodeId> = ["a", "b"].map(NodeId::from).to_vec();
+        let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 0))]);
+        let heights = HashMap::from([(&ids[0], 100), (&ids[1], 100)]);
+        let height = |id: &NodeId| heights[id];
+        let drop = |x, y| drop_cell(&cells, 400, height, Point { x, y });
+        // Over a note's box: its cell, to swap with the note there.
+        assert_eq!(drop(10, 10), cell(0, 0));
+        assert_eq!(drop(400 + COLUMN_GAP + 10, 10), cell(1, 0));
+        // In the column gap: the band bisects it, so the right cell.
+        assert_eq!(drop(400 + COLUMN_GAP / 2, 10), cell(1, 0));
+        assert_eq!(drop(400 + COLUMN_GAP / 2 - 1, 10), cell(0, 0));
+        // Over empty space below: the free cell there, the grid
+        // extending down.
+        assert_eq!(drop(10, 100 + ROW_GAP + 5), cell(0, 1));
+        assert_eq!(drop(400 + COLUMN_GAP + 10, 100 + ROW_GAP + 5), cell(1, 1));
+        // In the row gap, above the last row: the band above it.
+        assert_eq!(drop(10, 100 + ROW_GAP / 2), cell(0, 1));
+        assert_eq!(drop(10, 100 + ROW_GAP / 2 - 1), cell(0, 0));
+        // Far out to the right and above: new columns and rows.
+        let far = 4 * (400 + COLUMN_GAP) + 200;
+        assert_eq!(drop(far, 10), cell(4, 0));
+        assert_eq!(drop(10, -1000), cell(0, -5));
+        // A taken cell is returned all the same: move_note swaps with it.
+        let both = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(0, 1))]);
+        assert_eq!(
+            drop_cell(
+                &both,
+                400,
+                height,
+                Point {
+                    x: 5,
+                    y: 100 + ROW_GAP + 5
+                }
+            ),
+            cell(0, 1)
+        );
+    }
+
+    #[test]
+    fn drop_cell_round_trips_against_group_rects_and_joins_groups() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
+        let cells = cells(&doc);
+        let width = 400;
+        let heights: HashMap<NodeId, i64> = doc
+            .pages()
+            .iter()
+            .map(|p| (p.id().clone(), 60 + 24 * p.buffer().line_count() as i64))
+            .collect();
+        let height = |id: &NodeId| heights[id];
+        // Every point inside a group's box drops into a cell the group
+        // holds, so the new note joins it.
+        let (gid, rect) = group_rects(doc.groups(), &cells, width, height)
+            .into_iter()
+            .find(|(id, _)| *id == group)
+            .unwrap();
+        assert_eq!(gid, group);
+        for x in (rect.x + 1..rect.x + rect.width).step_by(50) {
+            for y in (rect.y + 1..rect.y + rect.height).step_by(50) {
+                let at = drop_cell(&cells, width, height, Point { x, y });
+                assert!(
+                    doc.group(&group).unwrap().contains(at),
+                    "({x}, {y}) -> {at:?} inside the group"
+                );
+            }
+        }
+        // A note placed there joins the group.
+        let new = doc.create_page();
+        let at = drop_cell(
+            &cells,
+            width,
+            height,
+            Point {
+                x: rect.x + rect.width / 2,
+                y: rect.y + rect.height / 2,
+            },
+        );
+        move_note(&mut doc, &new, at);
+        let group = doc.group(&group).unwrap().clone();
+        assert!(notes_in_group(&doc, &group).contains(&new));
+        assert_eq!(ids.len() + 1, doc.pages().len());
     }
 
     #[test]
@@ -955,6 +1208,80 @@ mod tests {
                 "each seated note is in the box"
             );
         }
+    }
+
+    #[test]
+    fn group_kinds_are_set_through_the_grid_api_and_default_to_freeform() {
+        let (mut doc, _ids) = document();
+        let (id, _) = add_group(&mut doc, cell(0, 0), cell(1, 1));
+        assert_eq!(doc.group(&id).unwrap().kind, GroupKind::Freeform);
+        for kind in GroupKind::ALL {
+            set_group_kind(&mut doc, &id, kind);
+            assert_eq!(doc.group(&id).unwrap().kind, kind);
+        }
+        // An unknown group is left alone.
+        set_group_kind(&mut doc, &NodeId::from("nope"), GroupKind::Row);
+        assert_eq!(doc.groups().len(), 1);
+        // Names round-trip; an unknown name is the default.
+        for kind in GroupKind::ALL {
+            assert_eq!(GroupKind::from_name(kind.name().unwrap_or("")), kind);
+        }
+        assert_eq!(GroupKind::from_name("freeform"), GroupKind::Freeform);
+        assert_eq!(GroupKind::from_name("weird"), GroupKind::Freeform);
+        assert_eq!(GroupKind::Freeform.name(), None, "left out of the file");
+    }
+
+    #[test]
+    fn kind_cells_lay_a_groups_notes_out_per_its_kind() {
+        let (mut doc, ids) = document();
+        // ids[0..3] sit at (0,0), (1,0), (1,1); ids[3] alone at (0,2).
+        let (id, _) = add_group(&mut doc, cell(0, 0), cell(1, 1));
+        // Freeform: every note at its own cell.
+        assert_eq!(kind_cells(&doc), cells(&doc));
+        // Row: the group's notes across the box's top, left-to-right by
+        // their cell columns.
+        set_group_kind(&mut doc, &id, GroupKind::Row);
+        let laid = kind_cells(&doc);
+        assert_eq!(laid[&ids[0]], cell(0, 0));
+        assert_eq!(laid[&ids[1]], cell(1, 0));
+        assert_eq!(laid[&ids[2]], cell(0, 1), "wrapped within the box");
+        assert_eq!(laid[&ids[3]], cell(0, 2), "outside the group, unmoved");
+        // Column: down the box's left, top-to-bottom by their cell rows.
+        set_group_kind(&mut doc, &id, GroupKind::Column);
+        let laid = kind_cells(&doc);
+        assert_eq!(laid[&ids[0]], cell(0, 0));
+        assert_eq!(laid[&ids[1]], cell(0, 1));
+        assert_eq!(
+            laid[&ids[2]],
+            cell(1, 0),
+            "the third wraps to the next column"
+        );
+        // Stack: all piled at the box's top left cell, in page order.
+        set_group_kind(&mut doc, &id, GroupKind::Stack);
+        let laid = kind_cells(&doc);
+        assert_eq!(laid[&ids[0]], cell(0, 0));
+        assert_eq!(laid[&ids[1]], cell(0, 0));
+        assert_eq!(laid[&ids[2]], cell(0, 0));
+        assert_eq!(laid[&ids[3]], cell(0, 2));
+        // Membership is unchanged whatever the kind.
+        let group = doc.group(&id).unwrap().clone();
+        assert_eq!(
+            notes_in_group(&doc, &group),
+            vec![ids[0].clone(), ids[1].clone(), ids[2].clone()]
+        );
+        // A box too small for its notes leaves the rest at their cells.
+        let (small, _) = add_group(&mut doc, cell(5, 5), cell(5, 5));
+        set_group_kind(&mut doc, &small, GroupKind::Row);
+        let moved = doc.create_page();
+        doc.page_mut(&moved).unwrap().set_cell(Some(cell(5, 5)));
+        let laid = kind_cells(&doc);
+        assert_eq!(laid[&moved], cell(5, 5), "fits the one-cell box");
+        let extra = doc.create_page();
+        doc.page_mut(&extra).unwrap().set_cell(Some(cell(5, 5)));
+        // cells() moves the second one below; it is outside the box and
+        // stays put.
+        let laid = kind_cells(&doc);
+        assert_ne!(laid[&extra], cell(5, 5), "the box holds one, it stays out");
     }
 
     #[test]

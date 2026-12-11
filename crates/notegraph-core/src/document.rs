@@ -5,8 +5,9 @@
 //! carry a short text label.
 
 use crate::buffer::ParagraphKey;
-use crate::grid::Group;
+use crate::grid::{Group, GroupKind};
 use crate::id::NodeId;
+use crate::markdown;
 use crate::page::Page;
 use crate::settings::Wallpaper;
 
@@ -38,6 +39,20 @@ pub struct Connection {
     pub link: LinkId,
     pub page: NodeId,
     pub line: usize,
+}
+
+/// A checkbox paragraph of a note: where it is and what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkbox {
+    /// The note holding it.
+    pub page: NodeId,
+    /// Its paragraph's key, so the checkbox is found again through
+    /// edits (see [`Document::line_of`]).
+    pub key: ParagraphKey,
+    /// Whether it is ticked.
+    pub checked: bool,
+    /// The item's text, after its list marker and checkbox.
+    pub text: String,
 }
 
 /// All pages of one file, in creation order, and their links.
@@ -128,8 +143,39 @@ impl Document {
         }
     }
 
+    /// Gives group `id` its layout [`GroupKind`].
+    pub fn set_group_kind(&mut self, id: &NodeId, kind: GroupKind) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.kind = kind;
+        }
+    }
+
     pub fn pages(&self) -> &[Page] {
         &self.pages
+    }
+
+    /// Every checkbox paragraph in the document, in document order:
+    /// pages in creation order, each its paragraphs top to bottom (a
+    /// log note's locked header excluded; headings, table rows and
+    /// plain paragraphs have no checkbox).
+    pub fn checkboxes(&self) -> Vec<Checkbox> {
+        let mut out = Vec::new();
+        for page in &self.pages {
+            for line in page.body_start()..page.buffer().line_count() {
+                let text = page.buffer().line(line);
+                let paragraph = markdown::parse(text);
+                let Some(check) = paragraph.check else {
+                    continue;
+                };
+                out.push(Checkbox {
+                    page: page.id().clone(),
+                    key: page.key(line),
+                    checked: check.checked,
+                    text: text.chars().skip(paragraph.hang).collect(),
+                });
+            }
+        }
+        out
     }
 
     /// The input files of every log or file note, for choosing a title
@@ -361,6 +407,47 @@ impl Document {
         Some(target)
     }
 
+    /// Moves the paragraph `key` of `page` into a new page, titled with
+    /// it, and returns the new page's id. If `link`, the new page is
+    /// linked to the paragraph's old place: the link keeps the old key,
+    /// which follows the removal to the neighbouring line (see
+    /// [`crate::buffer::TextBuffer::line_of`]). `None` for the title line, a log note's
+    /// header, an empty paragraph or a key the page does not have.
+    pub fn extract_paragraph(
+        &mut self,
+        page: &NodeId,
+        key: ParagraphKey,
+        link: bool,
+    ) -> Option<NodeId> {
+        let source = self.page(page)?;
+        let old_key = source.key(source.line_of(key)?);
+        let text = self.page_mut(page)?.take_paragraph(key)?;
+        let target = NodeId::generate();
+        self.pages
+            .push(Page::from_parts(target.clone(), text, Vec::new()));
+        if link {
+            let title_key = self.page(&target).map(|p| p.key(0))?;
+            let id = LinkId(self.next_link);
+            self.next_link += 1;
+            self.links.push(Link {
+                id,
+                ends: [
+                    End {
+                        page: page.clone(),
+                        key: old_key,
+                    },
+                    End {
+                        page: target.clone(),
+                        key: title_key,
+                    },
+                ],
+                label: String::new(),
+                color: None,
+            });
+        }
+        Some(target)
+    }
+
     /// Every link at `line` of `page`, seen from there.
     fn connections_at(&self, page: &NodeId, line: usize) -> Vec<Connection> {
         self.links
@@ -479,6 +566,56 @@ mod tests {
         assert_eq!(doc.pages().len(), 1);
         assert_eq!(doc.pages()[0].title(), "");
         assert!(doc.links().is_empty());
+    }
+
+    #[test]
+    fn checkboxes_lists_every_task_in_document_order() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert(
+            "Root\n- [ ] milk\n- [x] eggs\n  - [ ] nested\nplain\n# heading\n1. [ ] numbered",
+        );
+        let other = titled(&mut doc, "Other\n* [X] done star");
+        let boxes = doc.checkboxes();
+        let shown: Vec<(&NodeId, bool, &str)> = boxes
+            .iter()
+            .map(|c| (&c.page, c.checked, c.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (&root, false, "milk"),
+                (&root, true, "eggs"),
+                (&root, false, "nested"),
+                (&root, false, "numbered"),
+                (&other, true, "done star"),
+            ],
+            "nested items count, plain and heading lines do not"
+        );
+        // Each names its paragraph by key, found again after an edit.
+        for c in &boxes {
+            let page = doc.page(&c.page).unwrap();
+            let line = page.line_of(c.key).unwrap();
+            assert!(page.buffer().line(line).contains(&c.text));
+        }
+    }
+
+    #[test]
+    fn toggling_a_listed_checkbox_through_the_page_updates_the_source() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\n- [ ] milk");
+        let key = doc.checkboxes()[0].key;
+        let page = doc.page_mut(&root).unwrap();
+        let line = page.line_of(key).unwrap();
+        assert!(page.toggle_check(line));
+        assert!(doc.checkboxes()[0].checked);
+        assert_eq!(doc.checkboxes()[0].text, "milk");
+        // Toggled back through the same key.
+        let page = doc.page_mut(&root).unwrap();
+        let line = page.line_of(key).unwrap();
+        assert!(page.toggle_check(line));
+        assert!(!doc.checkboxes()[0].checked);
     }
 
     #[test]
@@ -677,6 +814,101 @@ mod tests {
         assert!(saved.links().is_empty());
         assert_eq!(doc.pages().len(), 3, "the original is untouched");
     }
+    #[test]
+    fn extracting_a_paragraph_moves_it_into_a_titled_new_page() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nidea\nmore");
+        let key = doc.page(&root).unwrap().key(1);
+        let target = doc.extract_paragraph(&root, key, false).unwrap();
+        // The text moved: the new page is titled with it, the old one lost it.
+        assert_eq!(doc.page(&target).unwrap().title(), "idea");
+        assert_eq!(doc.page(&root).unwrap().buffer().lines(), ["Root", "more"]);
+        assert!(doc.links().is_empty(), "unlinked");
+        // The old page keeps its own key: nothing dangles.
+        assert_eq!(
+            doc.page(&root).unwrap().line_of(key),
+            Some(0),
+            "merged to the title"
+        );
+    }
+
+    #[test]
+    fn extracting_linked_keeps_the_old_key_on_the_link() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nidea\nmore");
+        let key = doc.page(&root).unwrap().key(1);
+        let target = doc.extract_paragraph(&root, key, true).unwrap();
+        assert_eq!(doc.links().len(), 1);
+        let link = &doc.links()[0];
+        // One end is the new page's title, the other the removed
+        // paragraph's key, which now resolves to the title line.
+        assert_eq!(link.ends[1].page, target);
+        assert_eq!(doc.line_of(&link.ends[1]), Some(0));
+        assert_eq!(link.ends[0].page, root);
+        assert_eq!(link.ends[0].key, key, "the old key is kept");
+        assert_eq!(doc.line_of(&link.ends[0]), Some(0), "merged to the title");
+        assert!(doc.link_between((&root, 0), (&target, 0)).is_some());
+        // Seen from the new note, the source note is connected.
+        assert_eq!(pages(&doc.connections(&target, 0)), [(&root, 0)]);
+    }
+
+    #[test]
+    fn extracting_the_last_paragraph_leaves_a_title_only_page() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nonly");
+        let key = doc.page(&root).unwrap().key(1);
+        let target = doc.extract_paragraph(&root, key, false).unwrap();
+        assert_eq!(doc.page(&root).unwrap().buffer().lines(), ["Root"]);
+        assert!(doc.page(&root).unwrap().is_title_only());
+        assert_eq!(doc.page(&target).unwrap().title(), "only");
+    }
+
+    #[test]
+    fn extracting_refuses_the_title_empty_paragraphs_and_unknown_keys() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\nidea\n\nmore");
+        let page = doc.page(&root).unwrap();
+        let title = page.key(0);
+        let empty = page.key(2);
+        assert_eq!(
+            doc.extract_paragraph(&root, title, false),
+            None,
+            "the title"
+        );
+        assert_eq!(doc.extract_paragraph(&root, empty, false), None, "empty");
+        assert_eq!(
+            doc.extract_paragraph(&root, ParagraphKey::never_issued(), false),
+            None,
+            "unknown key"
+        );
+        let other = titled(&mut doc, "Other");
+        assert_eq!(
+            doc.extract_paragraph(&other, title, false),
+            None,
+            "a key from another page"
+        );
+        assert_eq!(
+            doc.page(&root).unwrap().buffer().lines(),
+            ["Root", "idea", "", "more"],
+            "nothing moved"
+        );
+        assert_eq!(
+            doc.pages().len(),
+            3,
+            "no page made: the initial one, root, other"
+        );
+    }
+
+    #[test]
+    fn extracting_a_log_notes_header_line_is_refused() {
+        let mut doc = Document::new();
+        let log = doc.create_log_page();
+        let page = doc.page_mut(&log).unwrap();
+        page.set_log_input("./build.log".into());
+        let header_key = page.key(1);
+        assert_eq!(doc.extract_paragraph(&log, header_key, false), None);
+    }
+
     #[test]
     fn untitled_log_and_file_titles_disambiguate_shared_file_names() {
         let mut doc = Document::new();

@@ -1,5 +1,6 @@
-//! The desktop's file chooser, run as a separate process so it costs no
+//! The desktop's dialogs, run as separate processes so they cost no
 //! memory until used: `kdialog` (KDE), else `zenity` (GNOME and others).
+//! The file choosers pick `.canvas` files.
 
 use std::io;
 use std::path::{Path, PathBuf};

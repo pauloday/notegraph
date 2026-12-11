@@ -3,6 +3,7 @@
 //! fuzzy list [`ListPicker`]), the settings editor and the status message.
 
 use notegraph_core::fuzzy;
+use notegraph_core::grid::GroupKind;
 use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 
 use crate::canvas::Canvas;
@@ -16,7 +17,7 @@ const MENU_PAD_X: f32 = 12.0;
 const MENU_PAD_Y: f32 = 4.0;
 const MENU_SEPARATOR_HEIGHT: f32 = 9.0;
 const PICKER_WIDTH: f32 = 520.0;
-const PICKER_TOP: f32 = 48.0;
+pub(crate) const PICKER_TOP: f32 = 48.0;
 const PICKER_PAD: f32 = 10.0;
 const SCROLLBAR_WIDTH: f32 = 4.0;
 const STATUS_PAD: f32 = 8.0;
@@ -31,6 +32,12 @@ pub enum MenuAction {
     Paste,
     /// Show every note on the 2D canvas.
     Map,
+    /// Zoom the map in one step, about the window's centre.
+    ZoomIn,
+    /// Zoom the map out one step, about the window's centre.
+    ZoomOut,
+    /// Select every note in the group under the pointer, on the map.
+    SelectGroup,
     /// Make an empty note and open it.
     NewNote,
     /// Make an empty log note and open it.
@@ -42,8 +49,18 @@ pub enum MenuAction {
     NoteFromSelection {
         linked: bool,
     },
+    /// Move the current paragraph into its own note and open it; the
+    /// picker asks whether to link it back to the source note.
+    ExtractParagraph,
     /// Pick a note to open, most recently edited first.
     Index,
+    /// Switch to another note: a quick tap of the command key swaps to
+    /// the last note; held and pressed again, the index list over every
+    /// other note opens, its highlight cycled by further presses and
+    /// committed by releasing the chord (see `keymap::COMMAND_KEYS`).
+    Switcher,
+    /// List every checkbox in every note, to tick and open from.
+    Checklist,
     /// Open the note edited most recently, besides the main one, in the
     /// main panel.
     LastEdited,
@@ -90,6 +107,8 @@ pub enum MenuAction {
     GroupBackground,
     /// Type a name for the group the menu was opened in.
     GroupLabel,
+    /// Give the group the menu was opened in a layout kind.
+    GroupKind(GroupKind),
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
     /// Show every command there, one a row, to find by typing.
@@ -213,6 +232,33 @@ fn finds(query: &str, text: &str) -> bool {
     query
         .split_whitespace()
         .all(|word| text.contains(&word.to_lowercase()))
+}
+
+/// A menu row choosing a group's layout kind: `Kind:`, then each of
+/// [`GroupKind::ALL`], the one equal to `current` in brackets.
+fn kind_row(current: GroupKind) -> Entry {
+    let item = |label: String, action, enabled| Item {
+        label,
+        hint: String::new(),
+        action,
+        enabled,
+        swatch: None,
+    };
+    let mut items = vec![item(
+        "Kind:".to_owned(),
+        MenuAction::GroupKind(current),
+        false,
+    )];
+    for kind in GroupKind::ALL {
+        let name = kind.name().unwrap_or("freeform");
+        let label = if kind == current {
+            format!("[{name}]")
+        } else {
+            name.to_owned()
+        };
+        items.push(item(label, MenuAction::GroupKind(kind), true));
+    }
+    Entry::Items(items)
 }
 
 /// A color choice drawn in a menu row.
@@ -355,6 +401,8 @@ pub struct ColorChoices {
     pub note: Option<Option<String>>,
     pub link: Option<Option<String>>,
     pub group: Option<Option<String>>,
+    /// The kind of the group the menu was opened on, for its kind row.
+    pub group_kind: Option<GroupKind>,
     /// Add an "Unlink canvas" item for a linked canvas in the canvas
     /// overview.
     pub unlink: bool,
@@ -419,6 +467,7 @@ impl Menu {
             Entry::Items(vec![
                 command("Map", MenuAction::Map, true),
                 command("Index", MenuAction::Index, true),
+                command("Checklist", MenuAction::Checklist, true),
             ]),
             Entry::Separator,
         ];
@@ -449,6 +498,11 @@ impl Menu {
             Entry::Separator,
             canvas_row(),
             Entry::Separator,
+            item(
+                "Extract paragraph\u{2026}",
+                MenuAction::ExtractParagraph,
+                true,
+            ),
             item("Cut", MenuAction::Cut, spec.can_copy),
             item("Copy", MenuAction::Copy, spec.can_copy),
             item("Paste", MenuAction::Paste, spec.can_paste),
@@ -1006,6 +1060,7 @@ impl Menu {
         }
         let mut background = vec![
             item("Index", MenuAction::Index),
+            item("Checklist", MenuAction::Checklist),
             Entry::Separator,
             Entry::Items(new),
             Entry::Separator,
@@ -1065,6 +1120,7 @@ impl Menu {
                 "Group",
                 vec![
                     color_row(color.as_deref(), MenuAction::GroupColor),
+                    kind_row(colors.group_kind.unwrap_or_default()),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Delete group", MenuAction::DeleteGroup),
@@ -1824,7 +1880,7 @@ impl Picker {
             if self.columns {
                 draw_chars(
                     canvas,
-                    fonts.face(Face::Bold),
+                    fonts.face(Face::Italic),
                     m,
                     &truncate(name, column_chars),
                     left,
@@ -1920,15 +1976,12 @@ impl Picker {
 
 /// One item in a [`ListPicker`]: what is listed and what choosing or
 /// acting on it gives.
-// Delivered ahead of its users (#26, #38): nothing constructs it yet.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListItem<T> {
     pub label: String,
     pub payload: T,
 }
 
-#[allow(dead_code)]
 impl<T> ListItem<T> {
     /// An item listed as `label`, carrying `payload`.
     pub fn new(label: impl Into<String>, payload: T) -> Self {
@@ -1940,7 +1993,6 @@ impl<T> ListItem<T> {
 }
 
 /// A key press in a [`ListPicker`], as the app translates the window's.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListKey {
     /// Enter: choose the highlighted item.
@@ -1949,6 +2001,8 @@ pub enum ListKey {
     Escape,
     /// The per-item action key, when the picker has one (see
     /// [`ListPicker::with_action`]): act on the highlighted item.
+    // Delivered ahead of its user (#38): nothing sets an action key yet.
+    #[allow(dead_code)]
     Action,
     /// Any other key, as an editing command: into the filter field, or
     /// Up/Down to move the highlight.
@@ -1956,7 +2010,6 @@ pub enum ListKey {
 }
 
 /// What a key press did in a [`ListPicker`].
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListOutcome<T> {
     /// Enter chose the highlighted item.
@@ -1977,8 +2030,6 @@ pub enum ListOutcome<T> {
 /// the optional action key acts on it without closing. The items are
 /// built when the picker opens and dropped when it closes: no cached
 /// global list.
-// Delivered ahead of its users (#26, #38): nothing constructs it yet.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ListPicker<T> {
     /// What to type, in italics in the empty field.
@@ -1997,7 +2048,6 @@ pub struct ListPicker<T> {
     scroll: usize,
 }
 
-#[allow(dead_code)]
 impl<T: Clone> ListPicker<T> {
     /// A picker listing `items`, with `hint` in the empty field.
     pub fn new(hint: &'static str, items: Vec<ListItem<T>>) -> Self {
@@ -2016,6 +2066,8 @@ impl<T: Clone> ListPicker<T> {
 
     /// This picker with a per-item action key, labelled `hint` at the
     /// right of the field (e.g. "Space toggles").
+    // Delivered ahead of its user (#38): nothing sets an action key yet.
+    #[allow(dead_code)]
     pub fn with_action(mut self, hint: &'static str) -> Self {
         self.action_hint = Some(hint);
         self
@@ -2517,12 +2569,14 @@ mod tests {
             [
                 MenuAction::Map,
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::ExtractParagraph,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
@@ -2630,11 +2684,12 @@ mod tests {
             menu.item_at(at_col(col), entry_y(&menu, row, &m), &m)
                 .and_then(|i| menu.action(i))
         };
-        // "Map | Index" now share the row evenly, each centred in its
-        // half.
-        let share = menu.columns as f32 / 2.0;
+        // "Map | Index | Checklist" now share the row evenly, each
+        // centred in its third.
+        let share = menu.columns as f32 / 3.0;
         assert_eq!(action(0, share * 0.5), Some(MenuAction::Map));
         assert_eq!(action(0, share * 1.5), Some(MenuAction::Index));
+        assert_eq!(action(0, share * 2.5), Some(MenuAction::Checklist));
         assert!(matches!(menu.entries[1], Entry::Separator));
         // Below, a section of its own: each new note command owns a third
         // of the menu's width, its label centred in it.
@@ -2679,7 +2734,11 @@ mod tests {
                     .collect()
             })
             .collect();
-        assert_eq!(rows[0], [MenuAction::Index], "Index first on the map");
+        assert_eq!(
+            rows[0],
+            [MenuAction::Index, MenuAction::Checklist],
+            "Index and the checklist first on the map"
+        );
         assert_eq!(rows[2], new, "then the new notes, split");
     }
 
@@ -2753,6 +2812,7 @@ mod tests {
             actions(&menu),
             [
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
@@ -2880,6 +2940,7 @@ mod tests {
         let colors = ColorChoices {
             note: Some(None),
             group: Some(Some("4".into())),
+            group_kind: Some(GroupKind::Column),
             ..ColorChoices::default()
         };
         let note = MapNote {
@@ -2985,6 +3046,12 @@ mod tests {
         menu.right();
         assert_eq!(menu.hovered(), Some(MenuAction::GroupColor(Some(1))));
         menu.move_rows(1);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::GroupKind(GroupKind::Freeform)),
+            "the kind row follows the color row"
+        );
+        menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
         menu.left();
         assert_eq!(menu.open, None, "Left at a row's start goes back");
@@ -2992,7 +3059,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(3);
+        menu.move_rows(4);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -3194,6 +3261,7 @@ mod tests {
         );
         let in_group = ColorChoices {
             group: Some(Some("2".into())),
+            group_kind: Some(GroupKind::Row),
             ..ColorChoices::default()
         };
         let menu = Menu::map(&in_group, None, None, true, 0.0, 0.0, 800.0, 600.0, &m);
@@ -3202,6 +3270,29 @@ mod tests {
         assert!(offered.contains(&MenuAction::DeleteGroup));
         assert!(offered.contains(&MenuAction::GroupBackground));
         assert!(offered.contains(&MenuAction::GroupLabel));
+        for kind in GroupKind::ALL {
+            assert!(
+                offered.contains(&MenuAction::GroupKind(kind)),
+                "the kind row offers {kind:?}"
+            );
+        }
+        // The kind row marks the current kind in brackets.
+        let kind_row = menu
+            .entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Items(items)
+                    if items
+                        .iter()
+                        .any(|i| i.action == MenuAction::GroupKind(GroupKind::Row)) =>
+                {
+                    Some(items)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let labels: Vec<_> = kind_row.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Kind:", "freeform", "[row]", "column", "stack"]);
         assert!(!actions(&full).contains(&MenuAction::DeleteGroup));
         assert!(!actions(&full).contains(&MenuAction::GroupBackground));
     }
@@ -3213,6 +3304,7 @@ mod tests {
             note: Some(Some("3".into())),
             link: Some(None),
             group: None,
+            group_kind: None,
             unlink: false,
         };
         let colored = MenuSpec { colors, ..spec() };

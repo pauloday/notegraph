@@ -53,8 +53,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
   OpenGL replay), `keymap` (winit keys → commands, and the table of
   command keys the help and menus are made from), `blink`, `dialog` (the
-  desktop's file chooser), `logfiles` (log and file notes' input files,
-  polled), `storage` (file location, atomic saves) and
+  desktop's file chooser and yes/no questions), `logfiles` (log and file notes' input files,
+  polled), `storage` (file location, defaults, watching the open file;
+  atomic saves live in core `jsoncanvas`) and
   `app` (event loop, input routing, menus, autosave; split into
   `app/*` by area: links and menus, linked canvases, log notes, map
   keys, vim keys, the settings editor and the saved view state).
@@ -67,7 +68,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
   format and node layout), `grid` (the hand-arranged grid of cells and
-  groups; the one pure layout engine — `arrange`, `cells`,
+  groups; the one pure layout engine — `layout_document`/`arrange`,
+  `cells`, `table_layout`/`group_rects`, `cell_at`, `notes_in_group`,
+  `bounds` — that the map, a board view, the
+  `layout` CLI subcommand and note-under-cursor all call, so they cannot
+  disagree), `session` (the view state kept in the file), `settings` (user
+  groups; the one pure layout engine — `arrange`, `cells`, `kind_cells`,
   `table_layout`/`group_rects`, `cell_at`, `notes_in_group`, `bounds` —
   that the map, a board view, a CLI and note-under-cursor all call, so
   they cannot disagree), `session` (the view state kept in the file), `settings` (user
@@ -117,7 +123,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     then its grid cell's column and row times these (a node plus 240
     wide; the tallest node plus 120 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
-    from the tree layout and are not read.
+    from the tree layout and are not read. The `notegraph layout FILE`
+    subcommand writes this arrangement for a file whose notes have
+    none, via `grid::layout_document`, and saves the file atomically
+    (core `jsoncanvas::write_atomic`); `notegraph layout FILE --check`
+    only reports whether the file is arranged, exiting non-zero when it
+    is not, for CI.
   - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter
@@ -126,27 +137,40 @@ prompt, verbatim). This document summarizes the design derived from it.
     (rounded, so files saved when rows were 80 apart with 20 to spare
     read the same); their `color` and `label` (the name shown above
     the box) are theirs, and so is `notegraphBackground`, a background
-    of their own (a name `settings_bg` takes; absent: the map's); other
+    of their own (a name `settings_bg` takes; absent: the map's), and
+    `notegraphKind`, the group's layout kind (`row`, `column` or
+    `stack`; absent or unknown: freeform, so files saved before kinds
+    existed still load); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
     kept as they are and not shown. A group is exactly the set of notes
     whose cells its rectangle holds: all group queries and operations go
     through `notegraph_core::grid` (`notes_in_group`, `group_at`,
     `groups_of`, `set_group_label`, `set_group_color`), and when two
     boxes overlap the last added is the topmost.
+    boxes overlap the last added is the topmost.
+    `groups_of`, `set_group_label`, `set_group_color`, `set_group_kind`),
+    and when two boxes overlap the last added is the topmost. A group's
+    kind never changes its members, only how they are placed within the
+    box: `grid::kind_cells` seats a `row` group's notes across the box's
+    top left-to-right by their cell columns, a `column` group's down its
+    left top-to-bottom by their cell rows, a `stack` group's all at the
+    box's top left cell; freeform notes stay at their own cells.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
     `{"view": "map", "map": {"x": 500, "y": 120, "zoom": 0.8, "note": "a"}}`:
-    `view` (`map`, `settings` or `default_settings`; absent for the
-    editor; a name a build does not know reads as the editor, so files
+    `view` (`map`, `checklist`, `settings` or `default_settings`; absent
+    for the editor; a name a build does not know reads as the editor, so files
     from newer or older builds still open — a new view adds its name in
     one place, `session::View`), the main note's `cursor` (`[line, col]`),
     the `expanded`
     section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
     scrolled note's `scroll`), the settings view's `settings_cursor`,
-    and the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
-    pinned note's top left corner as a fraction of the window).
+    the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
+    pinned note's top left corner as a fraction of the window), and the
+    editor's `focus` (`text_only` or `text_with_background`; absent when
+    off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -245,6 +269,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   is on its right edge. It is a `surface` thumb on a `background` track,
   never highlighted, hovered or dragged. The main panel scrolls until
   its text is gone.
+- **Focus mode** (F11, cycling off, text only, text with the note's
+  background): the gutter, the right panel, the top bar and the
+  scrollbars are hidden, and the main note's text column is centred in
+  the window at a comfortable measure (70 columns, narrower in a small
+  window) and scrolls with the wheel as usual. The text-only variant
+  draws the text directly on the backdrop; the background variant frames
+  the column in the note's own color (or `surface`) with a `border`
+  outline. Hit testing follows the same branch, so only the column's text
+  is clickable. The mode stays until F11 is pressed again — editing and
+  navigation do not leave it — and it is kept in `notegraph.state` as
+  `focus`.
 - **Borders.** The gutter, the top bar, the section headers (which run
   across the right scrollbar's column from the gutter) and the scrollbar
   thumbs are drawn as one surface shape.
@@ -460,8 +495,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the top of the window as wide as a picker, below a line to type into.
   It finds commands as menus do.
 - **Views.** The window shows one mode at a time: the panels, the map,
-  the settings view, or an overlay on them (a menu, picker, dialog or
-  the help page). The mode changes in one place — `App::enter_mode` in
+  the checklist, the settings view, or an overlay on them (a menu,
+  picker, dialog or the help page). The mode changes in one place — `App::enter_mode` in
   `app.rs`, where an overlay opened over the map keeps the map aside to
   close back to — and each mode's keys are one arm of the input routing
   there, so a new view plugs in one transition and one key arm. What was
@@ -469,10 +504,22 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **Command keys** (`keymap::COMMAND_KEYS`), wherever the editor or map
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),
-  Ctrl+E the note edited most recently besides the main one, in the main
+  Ctrl+T the index switcher (below), Ctrl+E the note edited most recently
+  besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
-  Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
-  Ctrl+, settings. Menus show a command's key at the right of its row
+  Ctrl+G the checklist (every checkbox in every note, below), Ctrl+M the
+  map (and, on it, back to the editor), Ctrl+= / Ctrl+- zoom
+  the map in and out about the window's centre (one wheel notch each,
+  through the same `zoom_at` path, so the overview thresholds behave
+  identically; elsewhere they do nothing), Ctrl+O open a file,
+  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
+  asks whether to link it back to the source note; the paragraph moves
+  into the new note's title, and a linked extraction keeps a link on the
+  old key, which follows the removal to the neighbouring line),
+  Ctrl+Alt+G select every note in the group under the pointer
+  (on the map), F11 focus mode (text only, then with the note's
+  background, and back).
+  Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
   - Each command can be remapped with a `keys.<action>` setting (see
@@ -483,7 +530,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     what the keys do. An action with an override no longer answers to
     its default chord. When two actions resolve to the same chord, the
     first in `COMMAND_KEYS` order wins (deterministically) and the app
-    says so in the status line.
+    says so in the status line. After all of them, a **script
+    shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
+    its command: `sh -c <command> <canvas-path>` on a background thread,
+    the notes file's path as the script's argument, the result on the
+    status line. Scripts run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -502,6 +553,29 @@ prompt, verbatim). This document summarizes the design derived from it.
   item, Esc closing, and an optional per-item action key (e.g. toggling a
   checklist entry) that acts without closing. Its item list is built when
   the picker opens and dropped when it closes — no cached global index.
+- **Index switcher** (Ctrl+T): a quick tap swaps to the last note — the
+  most recent note besides the current one (`workspace::last`) — without
+  showing anything, alt-tab style. Hold the key's chord and press the key
+  again: the list picker then opens over every other note in the index's
+  order (most recently edited first, then by how recently opened, so its
+  top entry is the last note; `workspace::index`), the highlight on the
+  top. Each further distinct press (auto-repeat does not count) moves the
+  highlight one note down, wrapping, live, as do Up/Down; releasing the
+  chord's modifiers opens the highlighted note and closes the list, and
+  so does Enter; Esc closes without opening, the wheel scrolls, a click on
+  an entry opens it. Opening a note goes the same path as the index
+  picker's (`open_page`, so the workspace's open/edited lists stay
+  consistent), leaving the map if it was open.
+- **Checklist** (Ctrl+T, "Checklist" in the menus): every checkbox
+  paragraph in every note, in document order, in a list picker built on
+  open from `Document::checkboxes`, each row labelled with its tick and
+  its note's title, with the open/total counts in a header above the
+  list. Space ticks or clears the highlighted checkbox, writing through
+  `Page::toggle_check` to its note (the list is then rebuilt, keeping
+  what was typed); Enter or a click on a row opens its note in the
+  editor, the cursor on that paragraph; Esc or a click outside closes.
+  Opened from the map it keeps the map aside like any overlay, and it
+  is the `checklist` view in `notegraph.state`.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
@@ -635,6 +709,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the value, Esc cancels, Backspace restores the default (an
     override equal to the default is not stored). Invalid chords are
     ignored. See **Command keys** above.
+  - `script.<name>` (a line per shortcut, after the keys): a script
+    shortcut, `<chord> | <command>`. The header's "+ Script shortcut"
+    link adds one in two steps: press the chord, then type the script's
+    path into the new line (Enter checks it exists and is executable,
+    Esc cancels; clearing a line's value removes the shortcut). The
+    chord is stored in canonical form; invalid chords and empty
+    commands are never stored. A shortcut whose chord a command key
+    also uses never fires: built-in commands resolve first (see
+    **Command keys**). Scripts run with the user's own permissions.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
 - **Markdown live preview** in every note editor (the main panel, the
@@ -674,8 +757,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     turns `dim`. Ctrl+Enter (with vim on or off) ticks or clears the
     cursor's task; on a list item without a box it adds an open one
     after the marker, and on a plain paragraph it makes an open task
-    (`- [ ] `). A click on the box toggles it. Enter after a task starts
-    an open one. The text stays plain markdown task-list syntax.
+    (`- [ ] `). With a selection spanning several paragraphs, Ctrl+Enter
+    turns each of them into an open task instead (`Page::checklist_lines`),
+    leaving tasks already ticked alone. A click on the box toggles it.
+    Enter after a task starts an open one. The text stays plain markdown
+    task-list syntax.
   - Italic and bold italic use the family's own faces (else its upright
     ones, slanted). They are loaded the first time a note draws them,
     about 0.5 MB with both, so notes without emphasis never pay for them.
@@ -794,7 +880,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   (markdown and tables included).
   - *Zoom.* The wheel zooms about the pointer (over the note typed
     into, when it is taller than it shows, it scrolls the note instead);
-    dragging the background
+    the command keys Ctrl+= / Ctrl+- zoom one wheel notch in or out about
+    the window's centre, by the same `GraphView::zoom_at` call, so the
+    overview thresholds behave identically; dragging the background
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
@@ -950,14 +1038,26 @@ prompt, verbatim). This document summarizes the design derived from it.
     or groups is put back, so groups never bridge canvases. Dragging
     anywhere else in a canvas moves the whole canvas (the middle button
     pans): dropped over the middle third of another canvas the two
-    change places, over its top or bottom third (or past it) it goes
-    into the slot above or below that canvas, the canvases there moving
-    down if it is taken. The canvas dropped goes on top. While it is
+    change places, over its left or right third (or past it) it goes
+    into the slot left or right of that canvas, over its top or bottom
+    third (or past it) into the slot above or below it — crossing a
+    vertical border moves it across columns, a horizontal one across
+    rows — the canvases in the way moving one slot along if the target
+    slot is taken. The canvas dropped goes on top. While it is
     dragged the map shows every canvas where the drop would leave it,
     so dropping changes nothing on screen. The map menu's "Canvas: New"
     makes a new canvas file, links it, and zooms out to here.
     Right-clicking a linked canvas offers "Unlink canvas", which unlinks
     it and opens it in a window of its own.
+  - *Selecting notes.* Several notes can be selected at once: Shift-click
+    adds a note to the selection or removes it, a plain click collapses
+    the selection to that note, Shift-drag from empty space selects the
+    notes a rubber-band rectangle touches on release, and Ctrl+G selects
+    every note seated in the group under the pointer (`grid::notes_in_group`).
+    Selected notes are framed in dashes in the selection color, at every
+    zoom. Esc clears the selection (before stepping out as usual), and
+    dragging a selected note — or `m` + direction keys — moves the whole
+    selection together, as does `dd`, which asks before deleting them all.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
@@ -1030,7 +1130,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     name…" (types into its label in place, the old name selected so
     typing replaces it; emptied, the group has none), "Group
     background…" (the backgrounds picker, led by "same as the map",
-    the hovered or typed one shown in the group until chosen) and
+    the hovered or typed one shown in the group until chosen),
+    the hovered or typed one shown in the group until chosen), a "Kind:" row
+    (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
     "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
@@ -1057,7 +1159,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     can be pinned, and pinned notes are drawn over every canvas.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
-    zoom, 60 canvas units outside their notes across and 40 down (rows
+    zoom, in the style of their kind — freeform a solid line, row a
+    double line, column dashed, stack dotted — 60 canvas units outside
+    their notes across and 40 down (rows
     are 120 apart, leaving 40 between boxes one above the other, where
     the lower one's name sits). +Group shows the
     snap grid (the pointer a crosshair); dragging a rectangle across it
@@ -1065,20 +1169,23 @@ prompt, verbatim). This document summarizes the design derived from it.
     any note in them), and releasing makes the group round them. Esc,
     a right-click or a click outside the overview gives up. Adding a
     group fixes every note's cell, as moving one does, so the box keeps
-    round the same notes; groups move with the grid when it shifts.
+    round the same notes; groups move with the grid when it shifts. A
+    group's kind (its menu's "Kind:" row) only re-places its notes
+    within the box on screen — row across the top left-to-right, column
+    down the left top-to-bottom, stack piled at the top left cell;
+    freeform, the default, leaves them at their own cells.
     A group with a background of its own is filled with it inside its
     frame, from tiles kept between frames like the map's (one set per
     background shown, dropped when no group shows it). A group's label
     is a text box across its frame, always at full size whatever the
     zoom and drawn over everything else, framed in the group's color
     like a link's label (the text in `info_font`, one line, never cut
-    short). It goes across the top edge, two paddings in from the left
-    corner, unless it would cover a note or an earlier group's label
-    there, then across the bottom, the left or the right edge (down
-    from the top corner), the first clear one it fits along; if none is
-    clear, the first it fits along (`graph::place_tag`). A click on it
-    types into it in place, as a link's label; Enter or Esc finishes, a
-    click elsewhere too.
+    short). It always goes across the top edge, two paddings in from the
+    left corner (`graph::GraphView::group_tags`), anchored to the group's
+    box, so it stays on the same edge while the map pans and zooms and a
+    dragged group takes it with the box, pinned to the same corner. A
+    click on it types into it in place, as a link's label; Enter or Esc
+    finishes, a click elsewhere too.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
@@ -1139,8 +1246,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     - Enter types into the selected note in normal mode, `i` and `a` in
       insert mode (before or after the cursor); from the overview they
       zoom to full size first. `gd` opens it in the editor.
-    - `o`: a new note in the first free cell right of the selected one
-      in its row, typed into in insert mode at full size.
+    - `o`: a new note in the grid cell under the pointer (the snap
+      cell holding it, the inverse of the layout's math,
+      `GraphView::cell_under` over `grid::drop_cell`), typed into in
+      insert mode at full size. Over a note's box the new note swaps
+      with it; over empty space it takes the free cell under the
+      pointer, the grid extending as far as needed; inside a group's
+      box it joins the group. With the pointer never seen, in the
+      first free cell right of the selected one in its row instead.
     - `m`, then `h j k l`: move the selected note a cell at a time on
       the grid, swapping as dragging does (the map goes to the overview
       first); Enter, Esc or `m` again finish. The status box says so

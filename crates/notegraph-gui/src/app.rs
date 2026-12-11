@@ -7,6 +7,7 @@
 //! [`links`]; the settings editor's handling is in [`settings_mode`].
 
 mod canvases;
+mod checklist;
 use canvases::full_path;
 mod links;
 mod log_notes;
@@ -23,14 +24,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::grid;
+use notegraph_core::grid::{self, Cell};
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
-use notegraph_core::session::{Pin, Session};
+use notegraph_core::session::{FocusMode, Pin, Session};
 use notegraph_core::settings::{Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
-    Canvas as CanvasFile, Cursor, Document, EditCommand, NodeId, Settings, TextBuffer, Workspace,
+    Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
+    Workspace,
 };
 use smithay_clipboard::Clipboard;
 use winit::application::ApplicationHandler;
@@ -48,11 +50,12 @@ use crate::dialog;
 use crate::gpu::GpuSurface;
 use crate::graph::{Dragged, Editing, GraphView, MapBackdrop, MapHit, Stage};
 use crate::help::Help;
-use crate::keymap::{command_for, shortcut_for, Mods, Shortcut};
+use crate::keymap::{command_for, shortcut_for, Command, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::logfiles::LogFiles;
 use crate::overlay::{
-    draw_status, Choice, Click, Confirm, ConfirmButton, Menu, MenuAction, Picker,
+    draw_status, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome, ListPicker, Menu,
+    MenuAction, Picker,
 };
 use crate::present::{ShmFrame, ShmSurface};
 use crate::settings_view::SettingsEditor;
@@ -93,6 +96,12 @@ pub enum UserEvent {
     LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
+    /// A script shortcut finished running: its name, and why it failed
+    /// if it did.
+    ScriptFinished {
+        name: String,
+        result: Result<(), String>,
+    },
 }
 
 /// How frames reach the window.
@@ -134,6 +143,9 @@ enum Purpose {
     GroupWallpaper(NodeId),
     /// Show the chosen session of this log note.
     LogSession(NodeId),
+    /// Extract this paragraph (page, line) into its own note, linked or
+    /// unlinked as chosen.
+    ExtractParagraph((NodeId, usize)),
 }
 
 /// What the window is showing on top of (or instead of) the panels.
@@ -147,10 +159,10 @@ enum Mode {
     },
     /// The help page.
     Help(Help),
-    /// Asking whether to delete `page`.
+    /// Asking whether to delete the `pages` (one, or the map's selection).
     ConfirmDelete {
         dialog: Confirm,
-        page: NodeId,
+        pages: Vec<NodeId>,
     },
     /// Asking whether to remove a link that has a label.
     ConfirmUnlink {
@@ -167,6 +179,17 @@ enum Mode {
         picker: Box<Picker>,
         purpose: Purpose,
     },
+    /// The index switcher: the list of every note but the current one,
+    /// opened by holding the command key and pressing it again. `held` is
+    /// whether a press happened while the chord's modifiers stayed held,
+    /// so releasing them opens the highlighted note, alt-tab style. (A
+    /// quick tap of the key never opens this: it swaps to the last note.)
+    Switcher {
+        picker: Box<ListPicker<NodeId>>,
+        held: bool,
+    },
+    /// The global checklist: every checkbox in every note, in a list.
+    Checklist(Box<ListPicker<checklist::CheckItem>>),
     Settings(Box<SettingsEditor>),
     /// The canvas view, instead of the panels.
     Graph(GraphView),
@@ -189,6 +212,8 @@ impl Mode {
             self,
             Mode::Menu { .. }
                 | Mode::PickNote { .. }
+                | Mode::Switcher { .. }
+                | Mode::Checklist(_)
                 | Mode::Help(_)
                 | Mode::ConfirmDelete { .. }
                 | Mode::ConfirmUnlink { .. }
@@ -226,6 +251,9 @@ enum Target {
     /// Moves a whole canvas in the canvas overview (see
     /// `App::canvas_drag`).
     MoveCanvas,
+    /// Selects notes with a rubber-band rectangle; the pointer was
+    /// pressed here (Shift held, from empty space).
+    Band(f32, f32),
 }
 
 pub struct App {
@@ -247,6 +275,9 @@ pub struct App {
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
+    /// While a rubber-band drag selects notes on the map: where the
+    /// pointer was pressed, once it has been.
+    banding: Option<(f32, f32)>,
     /// The group the canvas view's menu was opened in.
     menu_group: Option<NodeId>,
     /// Notes pinned on the map's screen, kept while the map is closed.
@@ -278,6 +309,9 @@ pub struct App {
     mode: Mode,
     /// The expanded section, if any.
     expanded: Option<Expanded>,
+    /// The editor's focus mode: off, or the text centred without the
+    /// panels' chrome.
+    focus_mode: FocusMode,
     /// The sections expanded so far, most recent first: in overflow the
     /// right panel orders by this, like a stack.
     section_stack: Vec<(NodeId, usize)>,
@@ -361,6 +395,10 @@ pub struct App {
     /// The window's size when last drawn, to keep the map's centre where
     /// it is as the window resizes.
     drawn_size: (f32, f32),
+    /// A press of the switcher's command key whose chord's modifiers are
+    /// still held, with no second press yet: releasing them swaps to the
+    /// last note, without showing the list.
+    switcher_tap: bool,
 }
 
 /// Whether a click placing the cursor at `cursor` is on the checkbox of
@@ -452,6 +490,7 @@ impl App {
             map_hub: None,
             group_label: None,
             grouping: None,
+            banding: None,
             menu_group: None,
             pins: Vec::new(),
             file_name: path
@@ -474,6 +513,7 @@ impl App {
             map_last_click: None,
             note_last_click: None,
             expanded: None,
+            focus_mode: FocusMode::Off,
             section_stack: Vec::new(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
@@ -483,6 +523,7 @@ impl App {
             last_click: None,
             blink: Blink::new(Instant::now()),
             modifiers: ModifiersState::empty(),
+            switcher_tap: false,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,
             status,
@@ -575,6 +616,7 @@ impl App {
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
             focus: self.focus.clone(),
+            focus_mode: self.focus_mode,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -668,6 +710,7 @@ impl App {
             mode: &self.mode,
             expanded: self.expanded.as_ref(),
             focus: self.focus.clone(),
+            focus_mode: self.focus_mode,
             label: &self.label,
             vim: self.settings.vim.then(|| self.vim.mode().letter()),
             blinking: self.blink.active(),
@@ -710,6 +753,8 @@ impl App {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
         } {
+            let selected: Vec<NodeId> = view.selected.iter().cloned().collect();
+            let band = self.banding.map(|start| rect_between(start, pointer));
             let editing = Editing {
                 note: self.map_note.as_ref(),
                 typing: self.map_typing,
@@ -723,7 +768,10 @@ impl App {
                 moving,
                 moving_group,
                 grouping,
+                selected: &selected,
+                band,
                 canvas: self.map_canvas.as_ref(),
+                drop_cell: None,
                 layer: None,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
@@ -755,6 +803,13 @@ impl App {
             }
             Mode::PickNote { picker, .. } => {
                 picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
+            }
+            Mode::Switcher { picker, .. } => {
+                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
+            }
+            Mode::Checklist(picker) => {
+                checklist::draw_header(&mut canvas, fonts, m, theme, w, &self.file.document);
+                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor);
             }
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
             Mode::Help(help) => help.draw(&mut canvas, fonts, m, theme, (w, h)),
@@ -934,7 +989,19 @@ impl App {
             return;
         };
         let before = page.buffer().lines().to_vec();
-        page.apply(command, columns);
+        if command == EditCommand::ToggleCheck {
+            // With a selection over more than one line, Ctrl+Enter turns
+            // each selected paragraph into a checklist item instead of
+            // toggling the cursor's.
+            match page.buffer().selection() {
+                Some((start, end)) if start.line < end.line => {
+                    page.checklist_lines(start.line, end.line);
+                }
+                _ => page.apply(command, columns),
+            }
+        } else {
+            page.apply(command, columns);
+        }
         if page.buffer().lines() == before.as_slice() {
             self.after_input(now);
         } else {
@@ -998,21 +1065,32 @@ impl App {
         self.changed(now);
     }
 
-    /// Asks whether to delete `page`.
-    fn ask_delete(&mut self, page: NodeId) {
-        let title = self
-            .file
-            .document
-            .page(&page)
-            .map_or("", |p| p.title().trim());
-        let question = if title.is_empty() {
-            "Delete this untitled note?".to_owned()
+    /// Asks whether to delete `pages`: one note, or the map's selection.
+    fn ask_delete(&mut self, pages: Vec<NodeId>) {
+        let question = if let [page] = pages.as_slice() {
+            let title = self
+                .file
+                .document
+                .page(page)
+                .map_or("", |p| p.title().trim());
+            if title.is_empty() {
+                "Delete this untitled note?".to_owned()
+            } else {
+                format!("Delete \u{201c}{title}\u{201d}?")
+            }
         } else {
-            format!("Delete \u{201c}{title}\u{201d}?")
+            format!("Delete {} notes?", pages.len())
         };
-        let lines = vec![question, "Its links are removed too.".to_owned()];
+        let lines = vec![question, "Their links are removed too.".to_owned()];
         let dialog = Confirm::new(lines, "Delete");
-        self.enter_mode(Mode::ConfirmDelete { dialog, page });
+        self.enter_mode(Mode::ConfirmDelete { dialog, pages });
+    }
+
+    /// Deletes each of `pages` in turn.
+    fn delete_pages(&mut self, pages: &[NodeId], now: Instant) {
+        for page in pages {
+            self.delete_page(page, now);
+        }
     }
 
     /// Deletes `page`; the next most recently opened page takes its place.
@@ -1028,6 +1106,11 @@ impl App {
         }
         if self.map_note.as_ref() == Some(page) {
             self.map_note = None;
+        }
+        let gone = page.clone();
+        self.with_view(|view, _| view.selected.remove(&gone));
+        if let Some(view) = &mut self.map {
+            view.selected.remove(page);
         }
         if self.file.document.pages().is_empty() {
             self.file.document = Document::new();
@@ -1139,6 +1222,8 @@ impl App {
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
+            // The rubber-band is drawn from where the pointer is now.
+            Some(Target::Band(..)) => self.request_redraw(),
             Some(Target::MoveCanvas) => self.drag_canvas(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
@@ -1158,7 +1243,9 @@ impl App {
         }
         if let Mode::Graph(view) = &self.mode {
             let mut view = view.clone();
-            view.pan(&self.scene(), x - x0, y - y0);
+            // While the drag holds, the pan is free: empty space between
+            // canvases does not stop it. On release the view snaps back.
+            view.pan_free(x - x0, y - y0);
             self.enter_mode(Mode::Graph(view));
             self.drag = Some(Target::Pan(x, y));
         }
@@ -1218,7 +1305,36 @@ impl App {
         }
         let cell = target.map(|(_, cell)| cell);
         let before = grid::places(&self.file.document);
-        let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
+        // A drag moves the whole selection when the dragged note is in it.
+        let moving: Vec<NodeId> = if view.selected.len() > 1 && view.selected.contains(&id) {
+            view.selected.iter().cloned().collect()
+        } else {
+            vec![id.clone()]
+        };
+        let mut shift = None;
+        if let Some(cell) = cell {
+            let delta = grid::cells(&self.file.document)
+                .get(&id)
+                .copied()
+                .map(|from| Cell {
+                    col: cell.col - from.col,
+                    row: cell.row - from.row,
+                });
+            if let Some(delta) = delta {
+                for note in &moving {
+                    let Some(from) = grid::cells(&self.file.document).get(note).copied() else {
+                        continue;
+                    };
+                    let to = Cell {
+                        col: from.col + delta.col,
+                        row: from.row + delta.row,
+                    };
+                    if let Some(found) = grid::move_note(&mut self.file.document, note, to) {
+                        shift.get_or_insert(found);
+                    }
+                }
+            }
+        }
         if shift.is_some() {
             let path = self.full_path.clone();
             self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
@@ -1319,6 +1435,15 @@ impl App {
         self.enter_mode(Mode::Graph(view));
         self.request_redraw();
         true
+    }
+
+    /// Ends a rubber-band drag from `start`: selects every note whose
+    /// frame the rectangle to the pointer touches.
+    fn finish_band(&mut self, start: (f32, f32)) {
+        self.banding = None;
+        let rect = rect_between(start, self.pointer_xy());
+        self.with_view(|view, scene| view.select_within(scene, &rect));
+        self.request_redraw();
     }
 
     /// Ends drawing a group, dragged from `start` to the pointer: a group
@@ -1500,6 +1625,23 @@ impl App {
         command_for(&event.logical_key, event.text.as_deref(), self.mods())
     }
 
+    /// Ctrl+H / Ctrl+J in a dialog: move left / down, like the arrow keys.
+    fn dialog_motion(&self, event: &KeyEvent) -> Option<EditCommand> {
+        let mods = self.mods();
+        if !mods.ctrl || mods.other() {
+            return None;
+        }
+        match &event.logical_key {
+            Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                Some(EditCommand::Move(Motion::Left))
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("j") => {
+                Some(EditCommand::Move(Motion::Down))
+            }
+            _ => None,
+        }
+    }
+
     /// Handles a key press in a picker.
     fn picker_key(&mut self, picker: &mut Picker, event: &KeyEvent) -> PickerKey {
         match &event.logical_key {
@@ -1513,6 +1655,7 @@ impl App {
                     picker.insert(&text);
                 }
             }
+            _ if let Some(command) = self.dialog_motion(event) => picker.apply(command),
             _ => {
                 if let Some(command) = self.command(event) {
                     picker.apply(command);
@@ -1522,12 +1665,137 @@ impl App {
         PickerKey::Stay
     }
 
+    /// Handles a key press in the index switcher. The switcher's own
+    /// command key, pressed again while its chord's modifiers are still
+    /// held (auto-repeat does not count), moves the highlight one note
+    /// down, alt-tab style; anything else goes to the list: Enter opens
+    /// the highlighted note, Esc closes.
+    fn switcher_key(
+        &mut self,
+        mut picker: Box<ListPicker<NodeId>>,
+        held: bool,
+        event: &KeyEvent,
+        now: Instant,
+    ) {
+        let mods = self.mods();
+        if !event.repeat
+            && crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
+                == Some(Command::Menu(MenuAction::Switcher))
+        {
+            picker.key(ListKey::Edit(EditCommand::Move(Motion::Down)));
+            self.enter_mode(Mode::Switcher { picker, held: true });
+            return;
+        }
+        let key = match &event.logical_key {
+            Key::Named(NamedKey::Escape) => ListKey::Escape,
+            Key::Named(NamedKey::Enter) => ListKey::Enter,
+            _ if self.shortcut(event) == Some(Shortcut::Paste) => {
+                if let Some(text) = self.clipboard_text() {
+                    picker.insert(&text);
+                }
+                self.enter_mode(Mode::Switcher { picker, held });
+                return;
+            }
+            _ => match self.dialog_motion(event).or_else(|| self.command(event)) {
+                Some(command) => ListKey::Edit(command),
+                None => {
+                    self.enter_mode(Mode::Switcher { picker, held });
+                    return;
+                }
+            },
+        };
+        match picker.key(key) {
+            ListOutcome::Chosen(id) => self.switch_to_note(&id, now),
+            ListOutcome::Closed => {}
+            ListOutcome::Action(_) | ListOutcome::Stay => {
+                self.enter_mode(Mode::Switcher { picker, held });
+            }
+        }
+    }
+
+    /// The modifiers the switcher's active chord holds (its
+    /// `keys.switcher` override if there is one, else its default):
+    /// releasing them after cycling commits the highlighted note.
+    fn switcher_chord_mods(&self) -> Mods {
+        let chord = crate::keymap::key_for_keys(&MenuAction::Switcher, &self.settings.keys);
+        crate::keymap::chord_mods(&chord)
+    }
+
+    /// Releasing the switcher chord's modifiers after a held press: with
+    /// the list open (the key was pressed again while held), opens the
+    /// highlighted note and closes, alt-tab style; with only a quick tap
+    /// pending, swaps to the last note without ever showing the list.
+    fn switcher_commit(&mut self, before: ModifiersState, now: Instant) {
+        let hold = self.switcher_chord_mods();
+        let was = Mods {
+            ctrl: before.control_key(),
+            shift: before.shift_key(),
+            alt: before.alt_key(),
+            meta: before.super_key(),
+        };
+        let now_mods = self.mods();
+        let held_then = (!hold.ctrl || was.ctrl)
+            && (!hold.shift || was.shift)
+            && (!hold.alt || was.alt)
+            && (!hold.meta || was.meta);
+        let held_now = (!hold.ctrl || now_mods.ctrl)
+            && (!hold.shift || now_mods.shift)
+            && (!hold.alt || now_mods.alt)
+            && (!hold.meta || now_mods.meta);
+        if !held_then || held_now {
+            return;
+        }
+        if matches!(&self.mode, Mode::Switcher { held: true, .. }) {
+            let id = match &self.mode {
+                Mode::Switcher { picker, .. } => picker.selected().map(|(_, id)| id.clone()),
+                _ => None,
+            };
+            match id {
+                Some(id) => self.switch_to_note(&id, now),
+                None => self.enter_mode(Mode::Normal),
+            }
+            return;
+        }
+        if self.switcher_tap {
+            self.switcher_tap = false;
+            match self.workspace.last().cloned() {
+                Some(id) => self.switch_to_note(&id, now),
+                None => self.set_status("No other note to switch to"),
+            }
+        }
+    }
+
     /// The folder a file dialog starts in: the notes file's.
     fn dialog_dir(&self) -> PathBuf {
         self.path
             .parent()
             .filter(|d| !d.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    }
+
+    /// Runs a script shortcut on a background thread, as
+    /// `sh -c <command> <canvas-path>`: the notes file's path is the
+    /// script's argument. The result is reported on the status line
+    /// when it finishes (see [`UserEvent::ScriptFinished`]).
+    fn run_script(&mut self, script: &notegraph_core::settings::ScriptShortcut) {
+        let name = script.name.clone();
+        let command = script.command.clone();
+        let canvas = self.full_path.clone();
+        let proxy = self.proxy.clone();
+        self.set_status(format!("Running {name}…"));
+        std::thread::spawn(move || {
+            let result = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&command)
+                .arg(&canvas)
+                .status();
+            let result = match result {
+                Ok(status) if status.success() => Ok(()),
+                Ok(status) => Err(format!("exited with {status}")),
+                Err(err) => Err(err.to_string()),
+            };
+            let _ = proxy.send_event(UserEvent::ScriptFinished { name, result });
+        });
     }
 
     /// Shows the desktop's file dialog on a background thread.
@@ -1721,6 +1989,15 @@ impl App {
                 let same = self.map_note == Some(id.clone()) && self.map_canvas.is_none();
                 let extend = self.modifiers.shift_key() && same;
                 self.map_canvas = None;
+                // Shift-click toggles the note in the selection; a plain
+                // click collapses the selection to it.
+                if self.modifiers.shift_key() {
+                    let id = id.clone();
+                    self.with_view(|view, _| view.toggle_selected(&id));
+                } else {
+                    let id = id.clone();
+                    self.with_view(|view, _| view.collapse_selected(id));
+                }
                 if let Some(page) = self.file.document.page_mut(&id) {
                     page.move_to(cursor, extend);
                 }
@@ -1749,14 +2026,21 @@ impl App {
             }
             MapHit::Nothing => {
                 // Zoomed out, a click on a note selects it, and dragging
-                // pans either way.
+                // pans either way. Shift-drag from empty space instead
+                // selects a rubber-band area.
                 self.map_note = None;
                 self.map_group = None;
                 self.map_canvas = None;
                 self.leave_label();
-                self.drag = Some(Target::Pan(x, y));
-                if view.reflowed() {
-                    self.overview_press(view, clicked, (x, y), now);
+                if self.modifiers.shift_key() {
+                    self.banding = Some((x, y));
+                    self.drag = Some(Target::Band(x, y));
+                } else {
+                    self.with_view(|view, _| view.selected.clear());
+                    self.drag = Some(Target::Pan(x, y));
+                    if view.reflowed() {
+                        self.overview_press(view, clicked, (x, y), now);
+                    }
                 }
             }
         }
@@ -1872,6 +2156,13 @@ impl App {
                 picker.set_hover(item);
                 CursorIcon::Default
             }
+            Mode::Switcher { picker, .. } => {
+                if let Some(item) = picker.item_at(x, y, width, height, &self.metrics) {
+                    picker.select(item);
+                }
+                CursorIcon::Default
+            }
+            Mode::Checklist(_) => CursorIcon::Default,
             Mode::Settings(_) => self.settings_hover(x, y),
             Mode::Help(_) => CursorIcon::Default,
             Mode::Graph(_) => map_icon,
@@ -1934,9 +2225,21 @@ impl App {
             return;
         }
         let size = self.window_size();
+        if let Mode::Checklist(picker) = &mut self.mode {
+            let rows = (dy / self.metrics.line_height()).round() as i32;
+            picker.scroll_by(if rows == 0 { dy.signum() as i32 } else { rows });
+            self.update_hover();
+            return;
+        }
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
+            Mode::Switcher { picker, .. } => {
+                let rows = (dy / self.metrics.line_height()).round() as i32;
+                picker.scroll_by(if rows == 0 { dy.signum() as i32 } else { rows });
+                self.update_hover();
+                return;
+            }
             Mode::Settings(editor) => match &mut editor.picker {
                 Some((_, picker)) => Some(picker),
                 None if editor.confirm.is_some() || editor.style_dialog.is_some() => return,
@@ -1963,6 +2266,8 @@ impl App {
             | Mode::ConfirmUnlink { .. }
             | Mode::ConfirmFileChanged { .. }
             | Mode::Graph(_) => return,
+            // Scrolled above, before the shared picker handling.
+            Mode::Checklist(_) => None,
         };
         if let Some(picker) = picker {
             let rows = (dy / self.metrics.line_height()).round() as i32;
@@ -1993,11 +2298,11 @@ impl App {
                 Click::Stay => self.enter_mode(Mode::Menu { menu, page, link }),
                 Click::Close => {}
             },
-            Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
-                Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
+            Mode::ConfirmDelete { dialog, pages } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.delete_pages(&pages, now),
                 Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 // The dialog is modal: other clicks do nothing.
-                None => self.enter_mode(Mode::ConfirmDelete { dialog, page }),
+                None => self.enter_mode(Mode::ConfirmDelete { dialog, pages }),
             },
             Mode::ConfirmUnlink { dialog, link } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.unlink(link, now),
@@ -2031,6 +2336,39 @@ impl App {
                     None => {}
                 }
             }
+            Mode::Switcher { mut picker, held } => {
+                let m = &self.metrics;
+                match picker.item_at(x, y, width, height, m) {
+                    Some(index) => {
+                        picker.select(index);
+                        if let Some((_, id)) = picker.selected() {
+                            let id = id.clone();
+                            self.switch_to_note(&id, now);
+                        }
+                    }
+                    None if picker.contains(x, y, width, height, m) => {
+                        self.enter_mode(Mode::Switcher { picker, held });
+                    }
+                    // A click outside closes the switcher.
+                    None => {}
+                }
+            }
+            Mode::Checklist(mut picker) => {
+                let m = &self.metrics;
+                match picker.item_at(x, y, width, height, m) {
+                    // A click on an entry chooses it, as Enter does.
+                    Some(at) => {
+                        picker.select(at);
+                        let outcome = picker.key(crate::overlay::ListKey::Enter);
+                        self.checklist_outcome(picker, outcome, now);
+                    }
+                    None if picker.contains(x, y, width, height, m) => {
+                        self.enter_mode(Mode::Checklist(picker));
+                    }
+                    // A click outside closes the checklist.
+                    None => {}
+                }
+            }
             Mode::Settings(editor) => self.settings_click(editor, x, y, now),
             // Any click closes the help.
             Mode::Help(_) => {}
@@ -2051,12 +2389,44 @@ impl App {
             self.open_keyboard_menu(false);
             return true;
         }
-        let Some(action) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
+        let Some(command) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
         else {
+            // After the built-in command keys, a script shortcut's chord
+            // runs its script.
+            let script =
+                crate::keymap::script_for(&event.logical_key, mods, &self.settings.scripts);
+            if let Some(script) = script {
+                let script = script.clone();
+                self.run_script(&script);
+                return true;
+            }
             return false;
         };
-        match action {
-            MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
+        match command {
+            Command::Menu(MenuAction::Switcher) if !event.repeat => {
+                if self.switcher_chord_mods() != Mods::default() && !self.switcher_tap {
+                    // First press of a held chord: a quick tap swaps to
+                    // the last note when the chord is released; pressing
+                    // again while held opens the list instead.
+                    self.switcher_tap = true;
+                } else {
+                    let held = self.switcher_tap;
+                    self.switcher_tap = false;
+                    // As from the menu: the map goes aside while open.
+                    if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                        self.map = Some(view);
+                    }
+                    let picker = self.index_switcher();
+                    self.enter_mode(Mode::Switcher {
+                        picker: Box::new(picker),
+                        held,
+                    });
+                }
+            }
+            Command::Menu(MenuAction::Switcher) => {
+                // Auto-repeat neither re-arms a tap nor reopens the list.
+            }
+            Command::Menu(MenuAction::Map) if matches!(self.mode, Mode::Graph(_)) => {
                 // The map's key leaves it again.
                 self.map_note = None;
                 self.map_keys.reset();
@@ -2066,12 +2436,27 @@ impl App {
                 self.enter_mode(Mode::Normal);
                 self.after_input(now);
             }
-            action => {
+            Command::Menu(MenuAction::ZoomIn | MenuAction::ZoomOut)
+                if matches!(self.mode, Mode::Graph(_)) =>
+            {
+                // On the map the zoom keys zoom it, staying on it.
+                self.zoom_key(matches!(&command, Command::Menu(MenuAction::ZoomIn)));
+            }
+            Command::Menu(action) => {
                 // Run as from the menu, which keeps the map aside.
                 if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
                     self.map = Some(view);
                 }
                 self.run_menu_action(action, None, None, now);
+            }
+            Command::FocusMode => {
+                // Editor-local: only the panels' mode has an editor to
+                // focus; on the map the key does nothing.
+                if matches!(self.mode, Mode::Normal) {
+                    self.focus_mode = self.focus_mode.next();
+                    self.screen.follow_cursor = true;
+                    self.after_input(now);
+                }
             }
         }
         true
@@ -2100,8 +2485,8 @@ impl App {
     }
 
     /// A key while the menu is open: typing finds commands, the arrows
-    /// (or Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one, Enter runs
-    /// it, Esc forgets what was typed and then closes the menu.
+    /// (or Ctrl+H, Ctrl+J and Ctrl+K, Tab and Shift+Tab) choose one,
+    /// Enter runs it, Esc forgets what was typed and then closes the menu.
     fn menu_key(
         &mut self,
         mut menu: Menu,
@@ -2140,6 +2525,7 @@ impl App {
             }
             _ if ctrl_letter("j") => menu.move_rows(1),
             _ if ctrl_letter("k") => menu.move_rows(-1),
+            _ if ctrl_letter("h") => menu.left(),
             _ if mods.ctrl || mods.other() => {}
             _ => {
                 if let Some(text) = event.text.as_deref() {
@@ -2153,6 +2539,14 @@ impl App {
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
         let enter = event.logical_key == Key::Named(NamedKey::Enter);
+        let switcher_press = !event.repeat
+            && crate::keymap::resolve(&event.logical_key, self.mods(), &self.settings.keys)
+                == Some(Command::Menu(MenuAction::Switcher));
+        if !switcher_press {
+            // Only a quick press-and-release of the switcher key swaps to
+            // the last note.
+            self.switcher_tap = false;
+        }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal if self.command_key(event, now) => {}
             Mode::Normal if escape && self.label.is_some() => self.escape(now),
@@ -2173,11 +2567,11 @@ impl App {
                     }
                 }
             },
-            Mode::ConfirmDelete { dialog, page } => {
+            Mode::ConfirmDelete { dialog, pages } => {
                 if enter {
-                    self.delete_page(&page, now);
+                    self.delete_pages(&pages, now);
                 } else if !escape {
-                    self.enter_mode(Mode::ConfirmDelete { dialog, page });
+                    self.enter_mode(Mode::ConfirmDelete { dialog, pages });
                 }
             }
             Mode::ConfirmUnlink { dialog, link } => {
@@ -2203,6 +2597,8 @@ impl App {
                 PickerKey::Close => {}
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
+            Mode::Switcher { picker, held } => self.switcher_key(picker, held, event, now),
+            Mode::Checklist(picker) => self.checklist_key(picker, event, now),
             Mode::Settings(editor) => self.settings_key(editor, event),
             Mode::Help(mut help) => {
                 // j, k and the arrows scroll it; any other key closes it.
@@ -2260,6 +2656,7 @@ struct SceneParts<'a> {
     mode: &'a Mode,
     expanded: Option<&'a Expanded>,
     focus: Focus,
+    focus_mode: FocusMode,
     label: &'a Option<(LinkRef, TextBuffer)>,
     vim: Option<char>,
     /// Whether the cursor blinks: the window has the keyboard.
@@ -2312,6 +2709,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         height,
         expanded: parts.expanded,
         focus: parts.focus,
+        focus_mode: parts.focus_mode,
         highlight,
         label_edit: parts.label.as_ref().map(|(link, buffer)| LabelEdit {
             link: link.clone(),
@@ -2323,6 +2721,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
         keys: parts.settings.keys.clone(),
+        scripts: parts.settings.scripts.clone(),
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
@@ -2554,6 +2953,10 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
+            UserEvent::ScriptFinished { name, result } => match result {
+                Ok(()) => self.set_status(format!("{name} ran")),
+                Err(why) => self.set_status(format!("Script {name} failed: {why}")),
+            },
         }
     }
 
@@ -2589,7 +2992,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => {
+                let before = self.modifiers;
                 self.modifiers = modifiers.state();
+                self.switcher_commit(before, now);
                 self.update_hover();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -2622,7 +3027,18 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(Some(start)) = self.grouping {
                     self.finish_group(start, now);
                 }
+                if let Some(Target::Band(x0, y0)) = self.drag {
+                    self.finish_band((x0, y0));
+                }
                 self.catch_up_pan();
+                if matches!(self.drag, Some(Target::Pan(..))) {
+                    // Let go of a pan: jump back so a note stays in frame.
+                    if let Mode::Graph(view) = &self.mode {
+                        let mut view = view.clone();
+                        view.keep_in_frame(&self.scene());
+                        self.enter_mode(Mode::Graph(view));
+                    }
+                }
                 self.drag = None;
                 self.update_hover();
             }

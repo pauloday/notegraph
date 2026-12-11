@@ -15,6 +15,14 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ParagraphKey(u32);
 
+impl ParagraphKey {
+    /// A key no buffer has ever issued: for tests.
+    #[cfg(test)]
+    pub(crate) fn never_issued() -> Self {
+        Self(u32::MAX)
+    }
+}
+
 /// A position in the buffer: zero-based line and `char` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Cursor {

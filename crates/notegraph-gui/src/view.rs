@@ -22,12 +22,18 @@
 //!   on the end itself removes the link.
 //!
 //! With a single note there is no right panel.
+//!
+//! In focus mode ([`Scene::focus_mode`]) none of that chrome is drawn:
+//! the main note's text column is centred in the window — directly on
+//! the backdrop, or framed in the note's background — and only it is
+//! hit.
 
 use std::collections::HashMap;
 
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
+use notegraph_core::session::FocusMode;
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
@@ -89,6 +95,9 @@ pub const LABEL_MAX_COLUMNS: usize = 40;
 const MIN_EXPANDED_ROWS: f32 = 6.0;
 /// Narrowest wrap width, for very small windows.
 const MIN_COLUMNS: usize = 8;
+/// Wrap width of the text column in focus mode: a comfortable measure,
+/// narrower if the window is too small.
+const FOCUS_COLUMNS: usize = 70;
 /// What the top bar says when the expanded note's link was removed.
 const NOT_LINKED: &str = "not linked";
 /// The links that pin a section open, and close a pinned one.
@@ -1120,6 +1129,9 @@ pub struct Scene<'a> {
     /// The expanded section, if any.
     pub expanded: Option<&'a Expanded>,
     pub focus: Focus,
+    /// The editor's focus mode: with it on, the chrome (gutter, panels,
+    /// scrollbars) is hidden and the text column is centred.
+    pub focus_mode: FocusMode,
     /// A main paragraph to mark in the gutter: the one a link is being
     /// added to.
     pub highlight: Option<usize>,
@@ -1134,6 +1146,8 @@ pub struct Scene<'a> {
     pub panel_help: bool,
     /// The active key chord overrides, for the help's key list.
     pub keys: notegraph_core::settings::KeyBindings,
+    /// The script shortcuts, for the help's key list.
+    pub scripts: notegraph_core::settings::Scripts,
     /// How many sections the right panel shows in full; more are shown
     /// as titlebars only.
     pub max_visible_sections: usize,
@@ -1755,6 +1769,13 @@ impl Screen {
 
     fn frame(&self, scene: &Scene, pane: Pane) -> Option<Frame> {
         let m = scene.metrics;
+        // In focus mode only the centred text column exists.
+        if scene.focus_mode != FocusMode::Off {
+            return match pane {
+                Pane::Primary => self.focus_frame(scene),
+                Pane::Section => None,
+            };
+        }
         let layout = scene.layout();
         let (clip, pad) = match pane {
             Pane::Primary => (layout.main, m.px(PADDING)),
@@ -1772,6 +1793,32 @@ impl Screen {
             x: clip.x + pad,
             top: clip.y + pad,
             columns: columns(clip, pad, m),
+            view: (clip.h - 2.0 * pad).max(m.line_height),
+        })
+    }
+
+    /// The editor's frame in focus mode: the text column centred in the
+    /// window at a comfortable measure, full height, with the usual
+    /// padding.
+    fn focus_frame(&self, scene: &Scene) -> Option<Frame> {
+        let m = scene.metrics;
+        scene.primary()?;
+        let pad = m.px(PADDING);
+        let fit = ((scene.width - 2.0 * pad) / m.advance).floor().max(0.0) as usize;
+        let columns = fit.clamp(MIN_COLUMNS, FOCUS_COLUMNS);
+        let w = (columns as f32 * m.advance + 2.0 * pad).min(scene.width);
+        let clip = Rect {
+            x: ((scene.width - w) / 2.0).round(),
+            y: 0.0,
+            w,
+            h: scene.height,
+        };
+        Some(Frame {
+            pane: Pane::Primary,
+            clip,
+            x: clip.x + pad,
+            top: clip.y + pad,
+            columns,
             view: (clip.h - 2.0 * pad).max(m.line_height),
         })
     }
@@ -2128,7 +2175,8 @@ impl Screen {
             (true, Some(right)) => {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
-                let rows = empty_panel_rows(columns, scene.panel_help, &scene.keys).len();
+                let rows =
+                    empty_panel_rows(columns, scene.panel_help, &scene.keys, &scene.scripts).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2190,6 +2238,17 @@ impl Screen {
 
     /// What is under (`x`, `y`).
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
+        // In focus mode only the centred text column can be hit.
+        if scene.focus_mode != FocusMode::Off {
+            return self
+                .frame(scene, Pane::Primary)
+                .filter(|f| f.clip.contains(x, y))
+                .and_then(|_| self.text_at(scene, Pane::Primary, x, y))
+                .map_or(Hit::Nothing, |cursor| Hit::Text {
+                    pane: Pane::Primary,
+                    cursor,
+                });
+        }
         let layout = scene.layout();
         let m = scene.metrics;
         // The section's bar sits over the list's, so it is found first.
@@ -2285,6 +2344,23 @@ impl Screen {
 
     /// Scrolls whatever is under (`x`, `y`) by `dy` physical pixels.
     pub fn scroll_by(&mut self, scene: &Scene, x: f32, y: f32, dy: f32) {
+        if scene.focus_mode != FocusMode::Off {
+            // The wheel scrolls the centred column.
+            let Some(frame) = self.frame(scene, Pane::Primary) else {
+                return;
+            };
+            if !frame.clip.contains(x, y) {
+                return;
+            }
+            if let Some(page) = scene.primary() {
+                let scroll = self
+                    .scrolls(Pane::Primary)
+                    .entry(page.id().clone())
+                    .or_default();
+                *scroll = (*scroll + dy).max(0.0);
+            }
+            return;
+        }
         let layout = scene.layout();
         let section = self
             .frame(scene, Pane::Section)
@@ -2324,6 +2400,13 @@ impl Screen {
     ) {
         let theme = scene.theme;
         canvas.clear(theme.background.0);
+        if scene.focus_mode != FocusMode::Off {
+            self.update_scroll(scene, Pane::Primary);
+            self.draw_focus(canvas, fonts, scene, cursor_visible);
+            self.pins = Vec::new();
+            self.follow_cursor = false;
+            return;
+        }
         let layout = scene.layout();
         self.update_scroll(scene, Pane::Primary);
         self.update_scroll(scene, Pane::Section);
@@ -2446,6 +2529,40 @@ impl Screen {
             theme.background.0,
             color,
         );
+    }
+
+    /// Focus mode: the text column centred, with no gutter, panels or
+    /// scrollbars. `TextWithBackground` frames the column in the note's
+    /// own background; `TextOnly` draws the text on the backdrop.
+    fn draw_focus(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        cursor_visible: bool,
+    ) {
+        let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
+            return;
+        };
+        if scene.focus_mode == FocusMode::TextWithBackground {
+            let theme = scene.theme;
+            let fill = note_color(scene, page).unwrap_or(theme.surface.0);
+            frame.clip.fill(canvas, fill);
+            let bw = border_width(scene.metrics) as i32;
+            canvas.stroke_rect(
+                frame.clip.x as i32,
+                frame.clip.y as i32,
+                frame.clip.w as i32,
+                frame.clip.h as i32,
+                bw,
+                theme.border.0,
+            );
+        }
+        let area = self.area(&frame, page, &text);
+        let focused = scene.focus == Focus::Pane(Pane::Primary);
+        let cursor = focused && cursor_visible;
+        let current = (scene.dim_others && focused).then(|| page.cursor().line);
+        draw_page(canvas, fonts, scene, page, &area, cursor, current);
     }
 
     /// The main panel's page.
@@ -2589,7 +2706,7 @@ impl Screen {
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys);
+            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys, &scene.scripts);
             for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
@@ -3209,11 +3326,12 @@ fn empty_panel_rows(
     columns: usize,
     help: bool,
     keys: &notegraph_core::settings::KeyBindings,
+    scripts: &notegraph_core::settings::Scripts,
 ) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
     let help = match help {
-        true => crate::help::wrapped(columns, keys),
+        true => crate::help::wrapped(columns, keys, scripts),
         false => vec![(
             false,
             format!(
@@ -3320,6 +3438,7 @@ mod tests {
             height: 600.0,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
+            focus_mode: FocusMode::Off,
             highlight: None,
             label_edit: None,
             dim_others: false,
@@ -3328,6 +3447,7 @@ mod tests {
             note_size: (56.0, 80.0),
             panel_help: true,
             keys: notegraph_core::settings::KeyBindings::default(),
+            scripts: notegraph_core::settings::Scripts::default(),
             max_visible_sections: 3,
             section_stack: &[],
             current_file: "test.canvas",
@@ -5397,6 +5517,111 @@ mod tests {
     }
 
     #[test]
+    fn focus_mode_centres_the_text_column_and_hides_the_chrome() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        // The column is centred at a comfortable measure, full height:
+        // 70 columns of 10 plus the 16 padding on each side.
+        let frame = screen.frame(&focused, Pane::Primary).unwrap();
+        assert_eq!(frame.columns, FOCUS_COLUMNS);
+        assert_eq!(
+            frame.clip,
+            Rect {
+                x: 134.0,
+                y: 0.0,
+                w: 732.0,
+                h: 600.0
+            }
+        );
+        assert_eq!(frame.x, 134.0 + 16.0);
+        // No expanded section, and the wrap width follows the column.
+        assert!(screen.frame(&focused, Pane::Section).is_none());
+        assert_eq!(screen.columns(&focused, Pane::Primary), FOCUS_COLUMNS);
+        // Off: the usual panels, starting at the window's left edge.
+        let normal = screen.frame(&base, Pane::Primary).unwrap();
+        assert_eq!(normal.clip.x, 0.0);
+        assert_ne!(normal.clip, frame.clip);
+        // A narrow window narrows the column rather than overflowing:
+        // 26 columns fit, centred with 4 pixels to spare each side.
+        let narrow = Scene {
+            width: 300.0,
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let frame = screen.frame(&narrow, Pane::Primary).unwrap();
+        assert_eq!(frame.columns, 26);
+        assert_eq!(frame.clip.right(), 296.0);
+        assert!(frame.columns < FOCUS_COLUMNS);
+    }
+
+    #[test]
+    fn focus_mode_hit_testing_follows_the_centred_column() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextWithBackground,
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        // Inside the column: a text hit in the primary pane, the same one
+        // a drag would get.
+        let hit = screen.hit(&focused, 500.0, 30.0);
+        let Hit::Text { pane, cursor } = &hit else {
+            panic!("expected a text hit, got {hit:?}");
+        };
+        assert_eq!(*pane, Pane::Primary);
+        assert_eq!(
+            *cursor,
+            screen
+                .text_at(&focused, Pane::Primary, 500.0, 30.0)
+                .unwrap()
+        );
+        // Just inside the column's left edge, still text; outside it
+        // (where the normal layout's gutter and panels would be), nothing.
+        assert!(matches!(
+            screen.hit(&focused, 134.0, 300.0),
+            Hit::Text { .. }
+        ));
+        assert_eq!(screen.hit(&focused, 133.0, 300.0), Hit::Nothing);
+        assert_eq!(screen.hit(&focused, 10.0, 300.0), Hit::Nothing);
+        // Off: the same point in the left margin is the main panel's text.
+        assert!(matches!(screen.hit(&base, 10.0, 300.0), Hit::Text { .. }));
+    }
+
+    #[test]
+    fn focus_mode_scrolls_only_the_centred_column_with_the_wheel() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let mut screen = Screen::default();
+        screen.scroll_by(&focused, 500.0, 300.0, 10.0);
+        assert_eq!(screen.scroll(&focused, Panel::Main), 10.0);
+        // Outside the column the wheel does nothing.
+        screen.scroll_by(&focused, 10.0, 300.0, 10.0);
+        assert_eq!(screen.scroll(&focused, Panel::Main), 10.0);
+        // Off: the wheel over the main panel scrolls it, as usual.
+        screen.scroll_by(&base, 10.0, 300.0, 10.0);
+        assert!(screen.scroll(&base, Panel::Main) > 0.0);
+    }
+
+    #[test]
     fn page_layout_stacks_title_then_paragraphs() {
         let m = test_metrics();
         let (doc, root, _) = linked_document(&["short", "a paragraph long enough to wrap"]);
@@ -6375,6 +6600,126 @@ mod tests {
         assert!(
             !(y0..y1).any(|y| (shared_x..shared_x + 2).any(|x| still(y, x))),
             "the dragged group's border is not drawn"
+        );
+    }
+
+    #[test]
+    fn group_borders_are_drawn_per_kind_solid_double_dashed_dotted() {
+        use notegraph_core::grid::{self, GroupKind};
+        let (mut doc, root, _, _) = grid_document();
+        let cells = grid::cells(&doc);
+        let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        // The group's box, the same whatever its kind; the window is
+        // 1000x600 in tests.
+        let rect = view.groups(&scene(&doc, &ws, &m, &theme))[0].1;
+        let (w, h) = (1000usize, 600usize);
+        let bw = crate::graph::frame_width(&m) as usize;
+        let dash = m.px(DASH) as usize;
+        let color = theme.border.0;
+        // Across the box's top edge: how many pixels are filled, the
+        // longest filled run, and how many rows the line is thick.
+        let mut stats = Vec::new();
+        for kind in GroupKind::ALL {
+            doc.set_group_kind(&g, kind);
+            let scene = scene(&doc, &ws, &m, &theme);
+            let groups = view.groups(&scene);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw_group_borders(&mut canvas, &scene, &groups, None, bw as f32);
+            let y = rect.y.round() as usize;
+            let x0 = rect.x.round() as usize;
+            let x1 = rect.right().round() as usize;
+            // The edge's interior, clear of the vertical edges' corners.
+            let ix0 = x0 + 2 * bw;
+            let ix1 = x1 - 2 * bw;
+            let mut filled = 0;
+            let mut run = 0;
+            let mut longest = 0;
+            for x in ix0..ix1 {
+                if pixels[y * w + x] == color {
+                    filled += 1;
+                    run += 1;
+                    longest = longest.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            let thick = (y..y + 2 * bw + 2)
+                .filter(|&yy| (ix0..ix1).any(|x| pixels[yy * w + x] == color))
+                .count();
+            stats.push((kind, filled, ix1 - ix0, longest, thick));
+        }
+        let by = |kind| stats.iter().find(|(k, ..)| *k == kind).unwrap();
+        // Freeform: one solid line as thick as the border width.
+        assert_eq!(
+            by(GroupKind::Freeform),
+            &(
+                GroupKind::Freeform,
+                by(GroupKind::Freeform).1,
+                by(GroupKind::Freeform).2,
+                by(GroupKind::Freeform).1,
+                bw
+            ),
+            "solid, full width"
+        );
+        // Row: a double line, twice as thick.
+        assert_eq!(by(GroupKind::Row).4, 2 * bw, "double line");
+        assert_eq!(by(GroupKind::Row).3, by(GroupKind::Row).1, "full width");
+        // Column: dashed, so gaps and runs no longer than a dash.
+        assert!(by(GroupKind::Column).1 < by(GroupKind::Column).2, "gaps");
+        assert!(by(GroupKind::Column).3 <= dash, "dashes");
+        // Stack: dotted, runs no longer than the border width.
+        assert!(by(GroupKind::Stack).1 < by(GroupKind::Stack).2, "gaps");
+        assert!(by(GroupKind::Stack).3 <= bw, "dots");
+    }
+
+    #[test]
+    fn notes_in_a_group_are_placed_within_its_box_per_the_groups_kind() {
+        use notegraph_core::grid::{self, Cell, GroupKind};
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let a = doc.create_linked_page(&root, 1).unwrap();
+        let b = doc.create_linked_page(&root, 2).unwrap();
+        // Scattered over a 3x2 box: root (0,0), a (1,0), b (2,1).
+        grid::move_note(&mut doc, &b, Cell { col: 2, row: 1 });
+        let (g, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 2, row: 1 });
+        let ws = workspace(&doc, &root);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
+        view.zoom = OVERVIEW_ZOOM * 0.8;
+        let at = |doc: &Document, ids: [&NodeId; 3]| {
+            let scene = scene(doc, &ws, &m, &theme);
+            let nodes = view.nodes(&scene);
+            ids.map(|id| nodes.iter().find(|n| &n.page == id).unwrap().rect)
+        };
+        // Freeform: the notes stay at their own cells, b below the others.
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert_eq!(r.y, n.y);
+        assert!(c.y > n.y, "b on the row below");
+        // Row: all across the box's top row, left-to-right.
+        doc.set_group_kind(&g, GroupKind::Row);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert!(r.y == n.y && n.y == c.y, "one row: {r:?} {n:?} {c:?}");
+        assert!(r.x < n.x && n.x < c.x, "left-to-right");
+        // Column: down the box's left, top-to-bottom.
+        doc.set_group_kind(&g, GroupKind::Column);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert_eq!(r.x, n.x, "root and a in the left column");
+        assert!(n.y > r.y, "a below root");
+        assert!(c.y == r.y && c.x > r.x, "b wraps to the next column");
+        // Stack: all piled at the box's top left cell.
+        doc.set_group_kind(&g, GroupKind::Stack);
+        let [r, n, c] = at(&doc, [&root, &a, &b]);
+        assert!(
+            r.x == n.x && n.x == c.x && r.y == n.y && n.y == c.y,
+            "one pile"
         );
     }
 
@@ -7370,7 +7715,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
-        let rows = empty_panel_rows(columns, true, &scene.keys);
+        let rows = empty_panel_rows(columns, true, &scene.keys, &scene.scripts);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -7381,11 +7726,12 @@ mod tests {
         // Hidden by the setting: the hint and the key for the help,
         // with nothing to scroll.
         let keys = scene.keys.clone();
+        let scripts = scene.scripts.clone();
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let rows = empty_panel_rows(columns, false, &keys);
+        let rows = empty_panel_rows(columns, false, &keys, &scripts);
         assert_eq!(rows.last().unwrap().1, "F1: help");
         assert_eq!(rows.len(), 4);
         let screen = Screen::default();

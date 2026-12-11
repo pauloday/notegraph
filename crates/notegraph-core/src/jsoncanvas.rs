@@ -41,7 +41,10 @@
 //! keeping their other fields (`background`, ...). A
 //! group's `notegraphBackground` (string) is its own map background, a
 //! name `settings_bg` takes; the standard `background`, an image, is
-//! left alone. This module is the one mapping layer between those node
+//! left alone. A group's `notegraphKind` (string: `row`, `column` or
+//! `stack`) is its layout [`grid::GroupKind`], written only when not the
+//! default: absent or unknown reads as freeform, so files saved before
+//! kinds existed, or by newer builds, still load. This module is the one mapping layer between those node
 //! fields and [`grid::Group`]'s, on top of the group queries in
 //! [`crate::grid`] (`notes_in_group`, `group_at`, `groups_of`,
 //! `set_group_label`, `set_group_color`).
@@ -49,16 +52,21 @@
 //! Every edge between two pages is read as a link. Anything else — other
 //! node types, other edges, unknown fields — is kept and written back
 //! unchanged. Node positions are recomputed on save: by [`layout`], or
-//! from the notes' cells once arranged by hand, so the file looks
-//! sensible in other canvas viewers.
+//! from the notes' cells once arranged by hand (see
+//! [`crate::grid::layout_document`], the entry point the `notegraph
+//! layout` subcommand calls), so the file looks sensible in other canvas
+//! viewers. [`Canvas::save`] and [`write_atomic`] are the file side of
+//! that: saving a canvas to its path, atomically.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
 use crate::document::{Document, End, Link, LinkId};
-use crate::grid::{self, Cell, Group};
+use crate::grid::{self, Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session as LogSession};
 use crate::page::Page;
@@ -92,7 +100,7 @@ const PAGE_FIELDS: [&str; 11] = [
     "sessions",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
-const GROUP_FIELDS: [&str; 9] = [
+const GROUP_FIELDS: [&str; 10] = [
     "id",
     "type",
     "x",
@@ -102,6 +110,7 @@ const GROUP_FIELDS: [&str; 9] = [
     "color",
     "label",
     "notegraphBackground",
+    "notegraphKind",
 ];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
@@ -357,6 +366,9 @@ impl Canvas {
         if let Some(background) = group.background {
             node.insert("notegraphBackground".into(), json!(background.name()));
         }
+        if let Some(kind) = group.kind.name() {
+            node.insert("notegraphKind".into(), json!(kind));
+        }
         Value::Object(node)
     }
 
@@ -489,6 +501,24 @@ impl Canvas {
         self.extra_link_fields.insert(id, extra);
         true
     }
+
+    /// Writes the canvas to `path`, atomically (see [`write_atomic`]).
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        write_atomic(path, &self.to_json())
+    }
+}
+
+/// Writes `text` to `path` atomically, creating its directory: a crash
+/// mid-save leaves the old file intact.
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path)
 }
 
 fn take_array(top: &mut Map<String, Value>, key: &'static str) -> Result<Vec<Value>, CanvasError> {
@@ -534,6 +564,10 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
         .get("notegraphBackground")
         .and_then(Value::as_str)
         .and_then(Wallpaper::parse);
+    group.kind = fields
+        .get("notegraphKind")
+        .and_then(Value::as_str)
+        .map_or(GroupKind::Freeform, GroupKind::from_name);
     let extra = fields
         .iter()
         .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))
@@ -951,6 +985,69 @@ mod tests {
     }
 
     #[test]
+    fn group_kinds_round_trip_and_missing_or_unknown_read_as_freeform() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        let (id, _) = grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 1 });
+        // The default kind is left out of the file, so old files load
+        // the same way.
+        let value: Value = serde_json::from_str(&Canvas::new(doc.clone()).to_json()).unwrap();
+        assert!(
+            value["nodes"][0].get("notegraphKind").is_none(),
+            "freeform is not written"
+        );
+        assert_eq!(
+            Canvas::from_json(&Canvas::new(doc.clone()).to_json())
+                .unwrap()
+                .document
+                .group(&id)
+                .unwrap()
+                .kind,
+            grid::GroupKind::Freeform
+        );
+        // Each kind is written under its name and reads back.
+        for kind in grid::GroupKind::ALL {
+            let mut doc = doc.clone();
+            grid::set_group_kind(&mut doc, &id, kind);
+            let json = Canvas::new(doc).to_json();
+            let value: Value = serde_json::from_str(&json).unwrap();
+            match kind.name() {
+                Some(name) => assert_eq!(value["nodes"][0]["notegraphKind"], name),
+                None => assert!(value["nodes"][0].get("notegraphKind").is_none()),
+            }
+            let loaded = Canvas::from_json(&json).unwrap();
+            let group = loaded.document.group(&id).unwrap();
+            assert_eq!(group.kind, kind);
+            assert_eq!(
+                grid::notes_in_group(&loaded.document, group),
+                vec![root.clone()]
+            );
+        }
+        // A file from before kinds existed (or a newer build's unknown
+        // kind) reads as freeform.
+        let old = r#"{"nodes":[
+            {"id":"g","type":"group","x":-120,"y":-60,"width":1160,"height":400},
+            {"id":"a","type":"text","x":0,"y":0,"width":400,"height":60,"title":"A","text":""},
+            {"id":"b","type":"text","x":640,"y":0,"width":400,"height":60,"title":"B","text":""}],
+            "edges":[],"notegraph":{"grid":{"width":640,"height":400}}}"#;
+        let canvas = Canvas::from_json(old).unwrap();
+        assert_eq!(
+            canvas.document.groups()[0].kind,
+            grid::GroupKind::Freeform,
+            "no notegraphKind: the default"
+        );
+        let mut weird = serde_json::from_str::<Value>(old).unwrap();
+        weird["nodes"][0]["notegraphKind"] = json!("spiral");
+        let canvas = Canvas::from_json(&weird.to_string()).unwrap();
+        assert_eq!(
+            canvas.document.groups()[0].kind,
+            grid::GroupKind::Freeform,
+            "an unknown kind: the default"
+        );
+    }
+
+    #[test]
     fn groups_saved_with_the_old_row_gap_keep_their_cells() {
         // Rows were 80 apart and groups had 20 to spare above and below:
         // a group round cells (0, 0) to (1, 1) of 60-tall notes.
@@ -1303,5 +1400,55 @@ mod tests {
             (json!("textfile"), json!("./todo.md"))
         );
         assert_eq!((node.get("text"), node.get("sessions")), (None, None));
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn write_atomic_creates_directories_and_leaves_no_temp_file() {
+        let dir = temp_dir("write-atomic");
+        let path = dir.join("nested/notes.canvas");
+        write_atomic(&path, "one").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        write_atomic(&path, "two, longer").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two, longer");
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        assert!(
+            !PathBuf::from(temp).exists(),
+            "the temp file is renamed away"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_round_trips_and_layout_document_makes_the_file_arranged() {
+        let dir = temp_dir("save-layout");
+        let path = dir.join("notes.canvas");
+        // An unarranged file: no notegraph.grid, so no cells are read.
+        let canvas = sample();
+        assert!(!crate::grid::arranged(&canvas.document));
+        canvas.save(&path).unwrap();
+        let mut loaded = Canvas::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!crate::grid::arranged(&loaded.document));
+        // Arranging and saving writes notegraph.grid and the cells, and
+        // the saved file reads back arranged.
+        crate::grid::layout_document(&mut loaded.document);
+        assert!(crate::grid::arranged(&loaded.document));
+        loaded.save(&path).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved["notegraph"]["grid"].is_object(), "grid pitch written");
+        let again = Canvas::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(crate::grid::arranged(&again.document));
+        assert_eq!(
+            crate::grid::cells(&again.document),
+            crate::grid::cells(&loaded.document)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

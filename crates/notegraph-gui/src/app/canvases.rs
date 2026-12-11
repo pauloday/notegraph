@@ -26,6 +26,14 @@ pub(super) const ROOT: &str = "\u{1f}root";
 pub(super) const LINKED: char = '\u{1f}';
 
 impl App {
+    /// The page `id` in the open file or in any linked canvas.
+    pub(super) fn page_in_any_file(&self, id: &NodeId) -> Option<&Page> {
+        self.file
+            .document
+            .page(id)
+            .or_else(|| self.others.iter().find_map(|o| o.canvas.document.page(id)))
+    }
+
     /// Drops the group being dragged in the group or canvas overview into
     /// the cell under it: the group and the notes seated in it move
     /// there, into another canvas's file if the cell is in its part of

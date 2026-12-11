@@ -6,11 +6,13 @@
 //! small: `{"view": "map", "map": {...}}` and the like. Anything missing
 //! or malformed reads as the fresh start's.
 //!
-//! A new view (focus mode, a checklist, ...) plugs in one place:
+//! A new view (a checklist, ...) plugs in one place:
 //! a `View` variant with its name in `View::name` and `View::from_name`,
 //! and its own state as a `Session` field read in [`Session::from_value`]
 //! and written in [`Session::to_value`], each lenient so older files
-//! without it still open.
+//! without it still open. Editor-local state that is not a view of its
+//! own, like the focus mode (`Session::focus`), plugs in the same way:
+//! one field, read and written leniently.
 
 use serde_json::{json, Map, Value};
 
@@ -26,6 +28,8 @@ pub enum View {
     Editor,
     /// The canvas view.
     Map,
+    /// The global checklist: every checkbox in every note.
+    Checklist,
     /// The settings view, on the file's settings or the user's defaults.
     Settings(Scope),
 }
@@ -38,6 +42,7 @@ impl View {
         match self {
             View::Editor => None,
             View::Map => Some("map"),
+            View::Checklist => Some("checklist"),
             View::Settings(Scope::File) => Some("settings"),
             View::Settings(Scope::Defaults) => Some("default_settings"),
         }
@@ -49,9 +54,56 @@ impl View {
     fn from_name(name: &str) -> Self {
         match name {
             "map" => View::Map,
+            "checklist" => View::Checklist,
             "settings" => View::Settings(Scope::File),
             "default_settings" => View::Settings(Scope::Defaults),
             _ => View::Editor,
+        }
+    }
+}
+
+/// The editor's focus mode: the panels' chrome hidden and the text
+/// column centred. Editor-local state, kept in the session so it comes
+/// back, but not a `View` of its own (the editor stays the view).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FocusMode {
+    /// The panels, as usual.
+    #[default]
+    Off,
+    /// Just the text, drawn on the backdrop.
+    TextOnly,
+    /// The text on the note's own background, framed.
+    TextWithBackground,
+}
+
+impl FocusMode {
+    /// The mode's name in `notegraph.state`, or `None` for `Off`, the
+    /// fresh start, which is written as no `focus` at all.
+    fn name(&self) -> Option<&'static str> {
+        match self {
+            FocusMode::Off => None,
+            FocusMode::TextOnly => Some("text_only"),
+            FocusMode::TextWithBackground => Some("text_with_background"),
+        }
+    }
+
+    /// The mode a saved name reads as; one this build does not know
+    /// reads as `Off`.
+    fn from_name(name: &str) -> Self {
+        match name {
+            "text_only" => FocusMode::TextOnly,
+            "text_with_background" => FocusMode::TextWithBackground,
+            _ => FocusMode::Off,
+        }
+    }
+
+    /// The next mode when the focus key is pressed: the cycle
+    /// Off -> TextOnly -> TextWithBackground -> Off.
+    pub fn next(&self) -> Self {
+        match self {
+            FocusMode::Off => FocusMode::TextOnly,
+            FocusMode::TextOnly => FocusMode::TextWithBackground,
+            FocusMode::TextWithBackground => FocusMode::Off,
         }
     }
 }
@@ -101,6 +153,8 @@ pub struct Session {
     pub settings_cursor: Option<Cursor>,
     /// Notes pinned on the map's screen, kept while the map is closed.
     pub pins: Vec<Pin>,
+    /// The editor's focus mode, while it is on.
+    pub focus: FocusMode,
 }
 
 impl Session {
@@ -164,6 +218,9 @@ impl Session {
             map,
             settings_cursor: get("settings_cursor").and_then(cursor_from),
             pins,
+            focus: get("focus")
+                .and_then(Value::as_str)
+                .map_or(FocusMode::Off, FocusMode::from_name),
         }
     }
 
@@ -216,6 +273,9 @@ impl Session {
                 .collect();
             out.insert("pins".into(), Value::Array(pins));
         }
+        if let Some(focus) = self.focus.name() {
+            out.insert("focus".into(), focus.into());
+        }
         Value::Object(out)
     }
 }
@@ -259,6 +319,7 @@ mod tests {
                 note: NodeId::from("a"),
                 at: (0.25, 0.5),
             }],
+            focus: FocusMode::TextWithBackground,
         }
     }
 
@@ -276,6 +337,7 @@ mod tests {
     fn every_view_round_trips_through_its_saved_name() {
         for (view, name) in [
             (View::Map, "map"),
+            (View::Checklist, "checklist"),
             (View::Settings(Scope::File), "settings"),
             (View::Settings(Scope::Defaults), "default_settings"),
         ] {
@@ -298,7 +360,7 @@ mod tests {
         // A view from a newer (or removed) build: the session still opens.
         for odd in [
             json!({"view": "focus", "focus": {"note": "a"}}),
-            json!({"view": "checklist", "checklist": [1, 2]}),
+            json!({"view": "board", "board": [1, 2]}),
         ] {
             let session = Session::from_value(&odd);
             assert_eq!(session.view, View::Editor, "{odd}");
@@ -314,6 +376,39 @@ mod tests {
             Session::from_value(&json!({"view": "map"})).to_value(),
             json!({"view": "map"})
         );
+    }
+
+    #[test]
+    fn focus_mode_round_trips_and_older_files_read_as_off() {
+        for (mode, name) in [
+            (FocusMode::TextOnly, "text_only"),
+            (FocusMode::TextWithBackground, "text_with_background"),
+        ] {
+            let session = Session {
+                focus: mode,
+                ..Session::default()
+            };
+            let value = session.to_value();
+            assert_eq!(value["focus"], json!(name));
+            assert_eq!(Session::from_value(&value), session);
+        }
+        // Off is the fresh start: no `focus` written at all.
+        assert_eq!(Session::default().to_value(), json!({}));
+        // Missing or unknown names read as Off.
+        for odd in [json!({}), json!({"focus": null}), json!({"focus": "wide"})] {
+            assert_eq!(Session::from_value(&odd).focus, FocusMode::Off, "{odd}");
+        }
+        assert_eq!(
+            Session::from_value(&json!({"focus": "text_only"})).focus,
+            FocusMode::TextOnly
+        );
+    }
+
+    #[test]
+    fn focus_mode_cycles_off_text_only_text_with_background() {
+        assert_eq!(FocusMode::Off.next(), FocusMode::TextOnly);
+        assert_eq!(FocusMode::TextOnly.next(), FocusMode::TextWithBackground);
+        assert_eq!(FocusMode::TextWithBackground.next(), FocusMode::Off);
     }
 
     #[test]

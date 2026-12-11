@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use notegraph_core::grid::{self, table_layout, Cell};
+use notegraph_core::grid::{self, table_layout, Cell, GroupKind};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
@@ -141,6 +141,27 @@ pub enum Stage {
     CanvasOverview,
 }
 
+/// How a group's border is drawn for its [`GroupKind`]: solid, a double
+/// line, dashed or dotted, so each kind looks distinct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BorderStyle {
+    Solid,
+    Double,
+    Dashed,
+    Dotted,
+}
+
+impl BorderStyle {
+    fn of(kind: GroupKind) -> Self {
+        match kind {
+            GroupKind::Freeform => Self::Solid,
+            GroupKind::Row => Self::Double,
+            GroupKind::Column => Self::Dashed,
+            GroupKind::Stack => Self::Dotted,
+        }
+    }
+}
+
 /// A note as the canvas view draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -218,9 +239,18 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
+    /// The notes selected on the map, drawn with a highlight frame.
+    pub selected: &'a [NodeId],
+    /// While a rubber-band drag selects notes: the rectangle dragged so
+    /// far, on screen, drawn over the notes.
+    pub band: Option<Rect>,
     /// The linked canvas the selected note, or the group being dragged,
     /// is in; `None` for the open file.
     pub canvas: Option<&'a NodeId>,
+    /// While a note is dragged over this canvas in an overview: the
+    /// cell it would land in here, highlighted with the snap grid (the
+    /// canvas the drag may cross into, not necessarily the source).
+    pub drop_cell: Option<Cell>,
     /// Which notes to draw: all (`None`); all but the pinned ones, with
     /// everything else (`Some(false)`); or the pinned ones alone
     /// (`Some(true)`), drawn over every canvas.
@@ -258,6 +288,83 @@ pub enum MapHit {
     Nothing,
 }
 
+/// The notes selected on the map, as a set: shift-click adds or removes
+/// one, a rubber-band drag selects an area, a command a whole group.
+/// Esc clears it. Kept in the order the notes were added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    notes: Vec<NodeId>,
+}
+
+impl Selection {
+    /// Whether `page` is in the set.
+    pub fn contains(&self, page: &NodeId) -> bool {
+        self.notes.contains(page)
+    }
+
+    /// Whether nothing is selected.
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    /// How many notes are selected.
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    /// The selected notes, in the order they were added.
+    pub fn iter(&self) -> impl Iterator<Item = &NodeId> {
+        self.notes.iter()
+    }
+
+    /// Adds `page` if it is not in the set, removes it if it is.
+    pub fn toggle(&mut self, page: &NodeId) {
+        if let Some(at) = self.notes.iter().position(|n| n == page) {
+            self.notes.remove(at);
+        } else {
+            self.notes.push(page.clone());
+        }
+    }
+
+    /// Keeps only `page` in the set.
+    pub fn collapse(&mut self, page: NodeId) {
+        self.notes.clear();
+        self.notes.push(page);
+    }
+
+    /// Replaces the set with `notes`, dropping any that repeat.
+    pub fn set(&mut self, notes: impl IntoIterator<Item = NodeId>) {
+        self.notes.clear();
+        for note in notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+
+    /// Removes `page` from the set, if it is in.
+    pub fn remove(&mut self, page: &NodeId) {
+        self.notes.retain(|n| n != page);
+    }
+
+    /// Empties the set.
+    pub fn clear(&mut self) {
+        self.notes.clear();
+    }
+}
+
+/// The notes whose frame intersects `rect`: a rubber-band drag's catch.
+pub fn notes_within(nodes: &[Node], rect: &Rect) -> Vec<NodeId> {
+    nodes
+        .iter()
+        .filter(|n| {
+            let overlap = n.rect.intersect(rect);
+            overlap.w > 0.0 && overlap.h > 0.0
+        })
+        .map(|n| n.page.clone())
+        .collect()
+}
+
 /// Where the canvas view is looking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphView {
@@ -269,6 +376,8 @@ pub struct GraphView {
     pub seed: u64,
     /// How far each scrolled note is scrolled, in canvas units.
     pub scroll: HashMap<NodeId, f32>,
+    /// The notes selected on the map (shift-click, rubber-band, group).
+    pub selected: Selection,
 }
 
 impl GraphView {
@@ -279,6 +388,7 @@ impl GraphView {
             zoom: 1.0,
             seed: fresh_seed(),
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -320,6 +430,14 @@ impl GraphView {
     pub fn pan(&mut self, scene: &Scene, dx: f32, dy: f32) {
         self.origin = (self.origin.0 + dx, self.origin.1 + dy);
         self.keep_in_frame(scene);
+    }
+
+    /// Moves the canvas by (`dx`, `dy`) physical pixels with no clamping:
+    /// while a drag pans, the view follows the pointer through empty
+    /// space between canvases, and [`Self::keep_in_frame`] snaps it back
+    /// when the drag is let go.
+    pub fn pan_free(&mut self, dx: f32, dy: f32) {
+        self.origin = (self.origin.0 + dx, self.origin.1 + dy);
     }
 
     /// Moves the canvas the least needed to keep a note in frame, of
@@ -450,14 +568,15 @@ impl GraphView {
 
     /// The labels of groups that have one, and of `editing` (a group and
     /// its label as typed so far, shown even empty), placed in the order
-    /// the groups are drawn, each clear of the notes and of those before
-    /// it where it can be.
+    /// the groups are drawn. Each is anchored to its group's box — across
+    /// the top edge, two paddings in from the left corner — so it stays
+    /// on the same edge while the map pans and zooms, and follows the box
+    /// while the group is dragged.
     pub fn group_tags(&self, scene: &Scene, editing: Option<(&NodeId, &str)>) -> Vec<GroupTag> {
-        let (nodes, groups) = self.layout(scene);
+        let (_, groups) = self.layout(scene);
         let m = scene.metrics;
         let grid = m.info_grid();
         let pad = m.px(MAP_LABEL_PAD);
-        let mut taken: Vec<Rect> = nodes.iter().map(|n| n.rect).collect();
         let mut tags = Vec::new();
         for (id, rect) in groups {
             let typed = editing.filter(|(g, _)| **g == id).map(|(_, t)| t);
@@ -474,26 +593,27 @@ impl GraphView {
                 grid.line_height() + 2.0 * pad,
             );
             // In the group overview the label is an editable area on the
-            // upper left edge of the block, outside it, not a tag on an
-            // edge or centred in it.
-            let (r, edge) = if self.stage() == Stage::GroupOverview {
-                (
-                    Rect {
-                        x: rect.x,
-                        y: rect.y - size.1,
-                        w: size.0,
-                        h: size.1,
-                    },
-                    BoxEdge::Top,
-                )
+            // upper left edge of the block, outside it, not a tag across
+            // the edge. Elsewhere it always goes across the top edge, two
+            // paddings in from the left corner, whatever covers it there.
+            let r = if self.stage() == Stage::GroupOverview {
+                Rect {
+                    x: rect.x,
+                    y: rect.y - size.1,
+                    w: size.0,
+                    h: size.1,
+                }
             } else {
-                place_tag(&rect, size, 2.0 * pad, &taken)
+                Rect {
+                    x: rect.x + 2.0 * pad,
+                    y: rect.y - size.1 / 2.0,
+                    w: size.0,
+                    h: size.1,
+                }
             };
-            taken.push(r);
             tags.push(GroupTag {
                 group: id,
                 rect: r,
-                edge,
                 text,
             });
         }
@@ -758,7 +878,9 @@ impl GraphView {
         let (places, groups) = if stage != Stage::Full || grid::arranged(scene.document) {
             let cells = grid::cells(scene.document);
             let units = node_units(scene);
-            let places = table_layout(&cells, units, |id| slots[id]);
+            // Notes in a row/column/stack group are placed per its kind
+            // within its box; the boxes themselves keep to their cells.
+            let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
             let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
             (places, groups)
         } else {
@@ -998,12 +1120,14 @@ impl GraphView {
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
-    /// The groups' borders: each group's box edges as solid segments in
-    /// its own color (`bw` thick, on the edges), and where two groups'
-    /// borders lie on the same line, the overlap drawn dashed in their
-    /// two colors. The group being dragged (`moving_group`) has no
-    /// border: the highlight shows where it would land. No grid lines
-    /// are drawn.
+    /// The groups' borders: each group's box edges in its own color
+    /// (`bw` thick, on the edges), drawn in the style of its
+    /// [`GroupKind`] — freeform solid, row a double line, column
+    /// dashed, stack dotted — so each kind looks distinct. Where two
+    /// solid borders lie on the same line, the overlap is drawn dashed
+    /// in their two colors. The group being dragged (`moving_group`)
+    /// has no border: the highlight shows where it would land. No grid
+    /// lines are drawn.
     pub(crate) fn draw_group_borders(
         &self,
         canvas: &mut Canvas,
@@ -1015,8 +1139,8 @@ impl GraphView {
         let theme = scene.theme;
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
-        // (vertical, line coordinate, from, to, color)
-        let mut segs: Vec<(bool, i32, i32, i32, u32)> = Vec::new();
+        // (vertical, line coordinate, from, to, color, style)
+        let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle)> = Vec::new();
         for (id, rect) in groups {
             if moving_group == Some(id) {
                 continue;
@@ -1028,11 +1152,12 @@ impl GraphView {
                 .group_color(g)
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
+            let style = BorderStyle::of(g.kind);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-            segs.push((false, y, x, x + w + t, color));
-            segs.push((false, y + h, x, x + w + t, color));
-            segs.push((true, x, y, y + h + t, color));
-            segs.push((true, x + w, y, y + h + t, color));
+            segs.push((false, y, x, x + w + t, color, style));
+            segs.push((false, y + h, x, x + w + t, color, style));
+            segs.push((true, x, y, y + h + t, color, style));
+            segs.push((true, x + w, y, y + h + t, color, style));
         }
         let mut seg = |vertical: bool, at: i32, from: i32, to: i32, color: u32| {
             if vertical {
@@ -1041,14 +1166,41 @@ impl GraphView {
                 canvas.fill_rect(from, at, to - from, t, color);
             }
         };
-        for &(vertical, at, from, to, color) in &segs {
-            seg(vertical, at, from, to, color);
+        for &(vertical, at, from, to, color, style) in &segs {
+            match style {
+                BorderStyle::Solid => seg(vertical, at, from, to, color),
+                BorderStyle::Double => {
+                    seg(vertical, at, from, to, color);
+                    seg(vertical, at + t, from, to, color);
+                }
+                BorderStyle::Dashed => {
+                    let mut pos = from;
+                    while pos < to {
+                        let len = dash.min(to - pos);
+                        seg(vertical, at, pos, pos + len, color);
+                        pos += len + dash;
+                    }
+                }
+                BorderStyle::Dotted => {
+                    let mut pos = from;
+                    while pos < to {
+                        let len = t.min(to - pos);
+                        seg(vertical, at, pos, pos + len, color);
+                        pos += len + dash;
+                    }
+                }
+            }
         }
-        // Overlapping borders of two groups on one line: dashed in both
-        // colors over the overlap.
-        for (i, &(v1, at1, from1, to1, c1)) in segs.iter().enumerate() {
-            for &(v2, at2, from2, to2, c2) in &segs[i + 1..] {
-                if v1 != v2 || at1 != at2 || c1 == c2 {
+        // Overlapping solid borders of two groups on one line: dashed in
+        // both colors over the overlap.
+        for (i, &(v1, at1, from1, to1, c1, s1)) in segs.iter().enumerate() {
+            for &(v2, at2, from2, to2, c2, s2) in &segs[i + 1..] {
+                if v1 != v2
+                    || at1 != at2
+                    || c1 == c2
+                    || s1 != BorderStyle::Solid
+                    || s2 != BorderStyle::Solid
+                {
                     continue;
                 }
                 let (lo, hi) = (from1.max(from2), to1.min(to2));
@@ -1240,6 +1392,33 @@ impl GraphView {
         }
     }
 
+    /// The grid cell under the screen point (`x`, `y`), for placing a
+    /// new note there: the canvas point's snap cell, the inverse of the
+    /// layout's math (see [`grid::drop_cell`]). A note moved there swaps
+    /// with the one seated in the cell, if any, and joins the group
+    /// whose box holds it, if any.
+    pub fn cell_under(&self, scene: &Scene, x: f32, y: f32) -> Cell {
+        let scale = unit(scene.metrics) * self.zoom;
+        let point = grid::Point {
+            x: ((x - self.origin.0) / scale) as i64,
+            y: ((y - self.origin.1) / scale) as i64,
+        };
+        let cells = grid::cells(scene.document);
+        let heights = self.slot_heights(scene);
+        grid::drop_cell(&cells, node_units(scene), |id| heights[id], point)
+    }
+
+    /// Each note's height in canvas units as [`Self::layout`] places
+    /// them: at full size its text's (capped), in the overviews the
+    /// overview's box for all.
+    fn slot_heights<'a>(&self, scene: &Scene<'a>) -> HashMap<&'a NodeId, i64> {
+        if self.stage() == Stage::Full {
+            full_heights(scene, &HashMap::new(), self.zoom).0
+        } else {
+            overview_heights(scene)
+        }
+    }
+
     /// Pans by what moving every note `shift` cells looks like in the
     /// overview, so after [`grid::move_note`] shifts the grid nothing
     /// moves on screen.
@@ -1255,6 +1434,32 @@ impl GraphView {
         let nodes = self.nodes(scene);
         let node = nodes.into_iter().rev().find(|n| n.rect.contains(x, y))?;
         Some(node.page)
+    }
+
+    /// Adds `page` to the selection if it is not in, removes it if it is
+    /// (shift-click).
+    pub fn toggle_selected(&mut self, page: &NodeId) {
+        self.selected.toggle(page);
+    }
+
+    /// Keeps only `page` selected (a plain click on it).
+    pub fn collapse_selected(&mut self, page: NodeId) {
+        self.selected.collapse(page);
+    }
+
+    /// Selects every note whose frame intersects `rect` (a rubber-band
+    /// drag released over it).
+    pub fn select_within(&mut self, scene: &Scene, rect: &Rect) {
+        self.selected.set(notes_within(&self.nodes(scene), rect));
+    }
+
+    /// Selects every note seated in `group` (select all in group).
+    pub fn select_group(&mut self, scene: &Scene, group: &NodeId) {
+        let Some(group) = scene.document.group(group) else {
+            return;
+        };
+        self.selected
+            .set(grid::notes_in_group(scene.document, group));
     }
 
     /// Pans so paragraph `line` of `page` is centred on `at`: the note's
@@ -1359,6 +1564,14 @@ impl GraphView {
             },
             None => editing.clone(),
         };
+        // Where a note being dragged would land, in whichever canvas it
+        // is over: the target canvas shows the snap grid and the cell.
+        let drop = editing.moving.and_then(|offset| {
+            let from = editing.canvas.cloned().unwrap_or_else(|| NodeId::from(""));
+            editing
+                .note
+                .and_then(|note| self.drop_target(scene, &from, Dragged::Note(note), offset))
+        });
         // Pinned notes of every canvas over all the rest, when any is.
         let layers: &[Option<bool>] = match scene.pins.is_empty() {
             true => &[None],
@@ -1367,18 +1580,28 @@ impl GraphView {
         for &layer in layers {
             for shown in &quiet {
                 let (view, sub) = self.canvas_view(scene, shown);
+                let cell = match &drop {
+                    Some((to, cell)) if *to == shown.id => Some(*cell),
+                    _ => None,
+                };
                 let plain = Editing {
                     layer,
+                    drop_cell: cell,
                     ..Editing::default()
                 };
                 view.draw_contents(canvas, fonts, &sub, &plain);
             }
+            let own_cell = match &drop {
+                Some((to, cell)) if to.as_str().is_empty() => Some(*cell),
+                _ => None,
+            };
             self.draw_contents(
                 canvas,
                 fonts,
                 scene,
                 &Editing {
                     layer,
+                    drop_cell: own_cell,
                     ..own.clone()
                 },
             );
@@ -1504,8 +1727,11 @@ impl GraphView {
         let group_overview = self.stage() == Stage::GroupOverview;
         let bw = frame_width(m);
         let pad = tm.px(NODE_PAD);
-        let grid_shown =
-            !top && overview && (editing.moving.is_some() || editing.grouping.is_some());
+        let grid_shown = !top
+            && overview
+            && (editing.moving.is_some()
+                || editing.grouping.is_some()
+                || editing.drop_cell.is_some());
         // The cells the drag would land on, highlighted once the notes
         // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
@@ -1513,7 +1739,13 @@ impl GraphView {
             // A pinned note moves its pin, not into a cell.
             let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
-                let target = self.drop_cell(scene, note, offset);
+                // In another canvas the target cell comes ready-made.
+                let target = editing
+                    .drop_cell
+                    .or_else(|| self.drop_cell(scene, note, offset));
+                highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
+            } else if editing.drop_cell.is_some() {
+                let target = editing.drop_cell;
                 highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
             } else if editing.grouping.is_some() {
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
@@ -1586,6 +1818,7 @@ impl GraphView {
                 continue;
             };
             let edited = editing.note == Some(&node.page);
+            let chosen = editing.selected.contains(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
             match grounds.get(&node.page) {
@@ -1595,7 +1828,7 @@ impl GraphView {
             if group_overview {
                 // A solid box of its color, as in the canvas overview;
                 // selected, its frame dashed as in the overview.
-                if edited {
+                if edited || chosen {
                     let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
                     let off = colored.map_or(theme.info.0, |c| c.0);
                     canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
@@ -1634,7 +1867,7 @@ impl GraphView {
                 frame,
                 &visible,
             );
-            if edited && self.reflowed() {
+            if (edited || chosen) && self.reflowed() {
                 // Selected in the overview: its whole frame dashed in the
                 // selection between its own color, like its links; a
                 // note with no color, pale itself, between info's.
@@ -1652,6 +1885,31 @@ impl GraphView {
                     let band = (band, one_row(&area, line));
                     draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
                 }
+            } else if chosen {
+                // In the selection at full size: the frame dashed in the
+                // selection between its own color, as in the overview.
+                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let off = colored.map_or(theme.info.0, |c| c.0);
+                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
+            }
+        }
+        // The rubber-band being dragged, over the notes.
+        if let Some(band) = editing.band {
+            let shown = band.intersect(&window);
+            if shown.w > 0.0 && shown.h > 0.0 {
+                let outline = (
+                    shown.x as i32,
+                    shown.y as i32,
+                    shown.w as i32,
+                    shown.h as i32,
+                );
+                canvas.dashed_rect(
+                    outline,
+                    bw as i32,
+                    dash as i32,
+                    theme.selection.0,
+                    theme.border.0,
+                );
             }
         }
         // Over the notes too, outlined just outside them.
@@ -1806,62 +2064,13 @@ pub fn nearest(nodes: &[Node], from: &Rect, dir: Dir) -> Option<NodeId> {
         .map(|(_, page)| page.clone())
 }
 
-/// Which edge of its group's box a label sits across.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoxEdge {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
-/// A group's label as shown: its box on screen, at full size, and text.
+/// A group's label as shown: its box on screen, across the top edge of
+/// its group's box, at full size, and text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupTag {
     pub group: NodeId,
     pub rect: Rect,
-    pub edge: BoxEdge,
     pub text: String,
-}
-
-/// Where a label `size` (width, height) goes across an edge of `rect`,
-/// `inset` from its corners: the top edge, else the bottom, the left or
-/// the right, the first it fits along that covers none of `taken`; else
-/// the first it fits along; else the top.
-pub fn place_tag(rect: &Rect, size: (f32, f32), inset: f32, taken: &[Rect]) -> (Rect, BoxEdge) {
-    let (w, h) = size;
-    let across = w + 2.0 * inset <= rect.w;
-    let down = h + 2.0 * inset <= rect.h;
-    let at = |edge| {
-        let (x, y) = match edge {
-            BoxEdge::Top => (rect.x + inset, rect.y - h / 2.0),
-            BoxEdge::Bottom => (rect.x + inset, rect.bottom() - h / 2.0),
-            BoxEdge::Left => (rect.x - w / 2.0, rect.y + inset),
-            BoxEdge::Right => (rect.right() - w / 2.0, rect.y + inset),
-        };
-        (Rect { x, y, w, h }, edge)
-    };
-    let edges = [BoxEdge::Top, BoxEdge::Bottom, BoxEdge::Left, BoxEdge::Right];
-    let fitting: Vec<_> = edges
-        .into_iter()
-        .filter(|e| match e {
-            BoxEdge::Top | BoxEdge::Bottom => across,
-            BoxEdge::Left | BoxEdge::Right => down,
-        })
-        .map(at)
-        .collect();
-    let clear = |r: &Rect| {
-        taken.iter().all(|t| {
-            let i = r.intersect(t);
-            i.w <= 0.0 || i.h <= 0.0
-        })
-    };
-    fitting
-        .iter()
-        .find(|(r, _)| clear(r))
-        .or(fitting.first())
-        .copied()
-        .unwrap_or_else(|| at(BoxEdge::Top))
 }
 
 /// A label as one line: one from another app may have line breaks or
@@ -2499,8 +2708,9 @@ fn draw_stipple(
     origin: (i32, i32),
     shift: (i64, i64),
 ) {
-    let cell = m.px(STIPPLE_CELL).max(3.0);
-    let dot = m.px(STIPPLE_DOT).max(1.0) as i32;
+    // Zoomed in: the stipple's grid and marks twice their usual size.
+    let cell = m.px(STIPPLE_CELL * 2.0).max(3.0);
+    let dot = m.px(STIPPLE_DOT * 2.0).max(1.0) as i32;
     let mut colors = [t.background, t.border, t.selection, t.info, t.important];
     let surface = luminance(t.surface.0);
     colors.sort_by(|a, b| {
@@ -2509,7 +2719,7 @@ fn draw_stipple(
     });
     // Marks reach this far past their cell, so cells just outside the
     // window are drawn too.
-    let reach = (m.px(STIPPLE_MARK_MAX) / cell).ceil() as i64;
+    let reach = (m.px(STIPPLE_MARK_MAX * 2.0) / cell).ceil() as i64;
     let (width, height) = canvas.size();
     let first = |o: i32| (-o as f32 / cell).floor() as i64 - reach;
     let last = |o: i32, size: usize| ((size as f32 - o as f32) / cell).ceil() as i64 + reach;
@@ -2668,6 +2878,142 @@ fn luminance(rgb: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::{Focus, Pane};
+    use notegraph_core::{Document, Workspace};
+
+    /// A document whose root links a child, with a short-labelled group
+    /// round both cells; the group's id and the root's.
+    fn grouped_document() -> (Document, NodeId, NodeId) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let child = doc.create_linked_page(&root, 1).unwrap();
+        doc.page_mut(&child).unwrap().insert("Child\nbody");
+        let cells = grid::cells(&doc);
+        let (group, _) = grid::add_group(&mut doc, cells[&root], cells[&child]);
+        doc.set_group_label(&group, Some("A".into()));
+        (doc, group, root)
+    }
+
+    /// A scene of `doc` like the view tests' one: a 1000x600 window.
+    fn grouped_scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            focus_mode: notegraph_core::session::FocusMode::Off,
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            scripts: Default::default(),
+            vim: None,
+            wallpaper: Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn a_group_label_stays_anchored_to_the_top_left_of_its_box_across_pan_and_zoom() {
+        let (doc, group, root) = grouped_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = grouped_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let pad = m.px(MAP_LABEL_PAD);
+        let zooms = [1.0, 0.7, 0.45, 0.3, 0.25, 0.2, GROUP_OVERVIEW_ZOOM * 0.8];
+        for zoom in zooms {
+            // The wheel's zoom and the keys' pan, as `app/map_keys.rs`
+            // drives them.
+            view.zoom_at(&scene, zoom / view.zoom, (500.0, 300.0));
+            assert_eq!(view.zoom, zoom);
+            for (dx, dy) in [(0.0, 0.0), (173.0, -87.0), (-241.0, 129.0)] {
+                view.pan(&scene, dx, dy);
+                let origin = view.origin;
+                let tags = view.group_tags(&scene, None);
+                assert_eq!(tags.len(), 1, "one label at zoom {zoom}");
+                let tag = &tags[0];
+                assert_eq!(tag.group, group);
+                let grect = view
+                    .groups(&scene)
+                    .into_iter()
+                    .find(|(id, _)| *id == group)
+                    .unwrap()
+                    .1;
+                if view.stage() == Stage::GroupOverview {
+                    // On the block's upper left edge, outside it.
+                    assert!(
+                        (tag.rect.x - grect.x).abs() <= 1.0,
+                        "left aligned at zoom {zoom}, origin {origin:?}"
+                    );
+                    assert!(
+                        (tag.rect.bottom() - grect.y).abs() <= 1.0,
+                        "above the top edge at zoom {zoom}, origin {origin:?}"
+                    );
+                } else {
+                    // Across the top edge, two paddings in from the left
+                    // corner, whatever the zoom and wherever the map pans.
+                    assert!(
+                        (tag.rect.x - (grect.x + 2.0 * pad)).abs() <= 1.0,
+                        "two paddings in from the left corner at zoom {zoom}, origin {origin:?}"
+                    );
+                    assert!(
+                        (tag.rect.y + tag.rect.h / 2.0 - grect.y).abs() <= 1.0,
+                        "across the top edge at zoom {zoom}, origin {origin:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn group_tag_at_finds_the_label_where_group_tags_puts_it() {
+        let (doc, group, root) = grouped_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = grouped_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        for zoom in [1.0, 0.45, 0.25, GROUP_OVERVIEW_ZOOM * 0.8] {
+            view.zoom = zoom;
+            let tag = &view.group_tags(&scene, None)[0];
+            // The drawn box hits the group, at the column of the point.
+            assert_eq!(
+                view.group_tag_at(&scene, None, tag.rect.x + 1.0, tag.rect.y + 1.0),
+                Some((group.clone(), 0)),
+                "top left of the drawn label at zoom {zoom}"
+            );
+            let col = 1;
+            let x = tag.rect.x + m.px(MAP_LABEL_PAD) + col as f32 * m.info_grid().advance();
+            assert_eq!(
+                view.group_tag_at(&scene, None, x, tag.rect.y + 1.0),
+                Some((group.clone(), col)),
+                "column {col} of the drawn label at zoom {zoom}"
+            );
+        }
+    }
 
     #[test]
     fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
@@ -2706,6 +3052,7 @@ mod tests {
             zoom,
             seed: 0,
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -2722,6 +3069,112 @@ mod tests {
         );
     }
 
+    /// A scene with one note, in a 1000x600 window, as the view tests
+    /// build one.
+    fn noted_scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: crate::view::Focus::Pane(crate::view::Pane::Primary),
+            focus_mode: notegraph_core::session::FocusMode::Off,
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            scripts: Default::default(),
+            vim: None,
+            wallpaper: Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn repeated_zoom_out_at_the_centre_clamps_at_min_zoom_and_crosses_every_stage() {
+        let doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = noted_scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let centre = (scene.width / 2.0, scene.height / 2.0);
+        // Zooming out a step at a time, as the command keys do, from
+        // full size: each stage of the map comes, in order.
+        let mut stages = vec![view.stage()];
+        while view.zoom > min_zoom(&scene) {
+            view.zoom_at(&scene, 0.8, centre);
+            if view.stage() != *stages.last().unwrap() {
+                stages.push(view.stage());
+            }
+        }
+        assert_eq!(
+            stages,
+            [
+                Stage::Full,
+                Stage::Overview,
+                Stage::GroupOverview,
+                Stage::CanvasOverview
+            ]
+        );
+        assert_eq!(view.zoom, min_zoom(&scene), "clamped, not below");
+        view.zoom_at(&scene, 0.01, centre);
+        assert_eq!(view.zoom, min_zoom(&scene), "still clamped");
+    }
+
+    #[test]
+    fn zoom_in_at_the_centre_caps_at_full_size_and_keeps_the_centre_fixed() {
+        let doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = noted_scene(&doc, &ws, &m, &theme);
+        let centre = (scene.width / 2.0, scene.height / 2.0);
+        let mut view = GraphView::new(&scene);
+        // Within one stage the anchor is the centre itself: the canvas
+        // point under it stays put, up to the whole-pixel rounding of
+        // `keep_in_frame`.
+        let origin = view.origin;
+        let zoom = view.zoom;
+        view.zoom_at(&scene, 0.8, centre);
+        let ratio = view.zoom / zoom;
+        let expected = (
+            centre.0 - (centre.0 - origin.0) * ratio,
+            centre.1 - (centre.1 - origin.1) * ratio,
+        );
+        assert!(
+            (view.origin.0 - expected.0).abs() <= 0.5 && (view.origin.1 - expected.1).abs() <= 0.5,
+            "the centre stays put: {:?} vs {expected:?}",
+            view.origin
+        );
+        // Zooming in caps at full size.
+        view.zoom_at(&scene, 1000.0, centre);
+        assert_eq!(view.zoom, 1.0, "capped");
+        view.zoom_at(&scene, 1.25, centre);
+        assert_eq!(view.zoom, 1.0, "still capped");
+    }
+
     #[test]
     fn each_opening_of_the_map_shows_another_stretch_of_background() {
         let view = |seed| GraphView {
@@ -2729,61 +3182,11 @@ mod tests {
             zoom: 1.0,
             seed,
             scroll: HashMap::new(),
+            selected: Selection::default(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
         assert_eq!(view(7).pattern_shift(), view(7).pattern_shift());
-    }
-
-    #[test]
-    fn a_group_label_goes_on_the_top_edge_unless_it_covers_something() {
-        let rect = Rect {
-            x: 0.0,
-            y: 100.0,
-            w: 400.0,
-            h: 300.0,
-        };
-        let size = (100.0, 20.0);
-        let (r, edge) = place_tag(&rect, size, 10.0, &[]);
-        assert_eq!(edge, BoxEdge::Top);
-        assert_eq!((r.x, r.y), (10.0, 90.0), "across the top edge");
-        // A note under the top: the bottom edge.
-        let note = Rect {
-            x: 0.0,
-            y: 80.0,
-            w: 200.0,
-            h: 40.0,
-        };
-        assert_eq!(place_tag(&rect, size, 10.0, &[note]).1, BoxEdge::Bottom);
-        // Notes under the top and the bottom: the left edge.
-        let high = Rect {
-            x: 60.0,
-            y: 80.0,
-            w: 200.0,
-            h: 40.0,
-        };
-        let low = Rect { y: 380.0, ..high };
-        assert_eq!(place_tag(&rect, size, 10.0, &[high, low]).1, BoxEdge::Left);
-        // And one at the left's corner: the right edge.
-        let left = Rect {
-            x: -20.0,
-            y: 100.0,
-            w: 30.0,
-            h: 30.0,
-        };
-        let all = [high, low, left];
-        assert_eq!(place_tag(&rect, size, 10.0, &all).1, BoxEdge::Right);
-        // Too narrow a box for it across: down a side.
-        let narrow = Rect { w: 90.0, ..rect };
-        assert_eq!(place_tag(&narrow, size, 10.0, &[]).1, BoxEdge::Left);
-        // Everything covered: still the first edge it fits along.
-        let all = Rect {
-            x: -100.0,
-            y: 0.0,
-            w: 600.0,
-            h: 600.0,
-        };
-        assert_eq!(place_tag(&rect, size, 10.0, &[all]).1, BoxEdge::Top);
     }
 
     #[test]
@@ -2851,5 +3254,301 @@ mod tests {
         assert_eq!(luminance(0x000000), 0.0);
         assert!((luminance(0xffffff) - 1.0).abs() < 1e-6);
         assert!(luminance(0xc0392b) < luminance(0xd9d6cc), "red stands out");
+    }
+
+    /// A scene with `document` on an 800x600 window, for map layout
+    /// tests.
+    fn test_scene<'a>(
+        document: &'a notegraph_core::Document,
+        workspace: &'a notegraph_core::Workspace,
+        metrics: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document,
+            theme,
+            workspace,
+            metrics,
+            focus_mode: notegraph_core::session::FocusMode::Off,
+            width: 800.0,
+            height: 600.0,
+            expanded: None,
+            focus: crate::view::Focus::Pane(crate::view::Pane::Primary),
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (40.0, 80.0),
+            panel_help: false,
+            keys: Default::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            vim: None,
+            wallpaper: Default::default(),
+            recolor: None,
+            group_background: None,
+            pins: &[],
+            scripts: Default::default(),
+            current_file: "test.canvas",
+            canvases: &[],
+            current_path: "",
+            link_edges: &[],
+            canvas_slots: &[],
+        }
+    }
+
+    /// A document of four notes on a grid: "Root" at (0,0), "Alpha" at
+    /// (0,1), "Beta" at (1,1), "Gamma" far away at (5,5).
+    fn gridded_document() -> (Document, Vec<NodeId>, NodeId) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let alpha = doc.create_page();
+        doc.page_mut(&alpha).unwrap().insert("Alpha");
+        let beta = doc.create_page();
+        doc.page_mut(&beta).unwrap().insert("Beta");
+        let gamma = doc.create_page();
+        doc.page_mut(&gamma).unwrap().insert("Gamma");
+        for (id, col, row) in [(&root, 0, 0), (&alpha, 0, 1), (&beta, 1, 1), (&gamma, 5, 5)] {
+            doc.page_mut(id).unwrap().set_cell(Some(Cell { col, row }));
+        }
+        (doc, vec![root, alpha, beta, gamma.clone()], gamma)
+    }
+
+    fn scene<'a>(
+        doc: &'a Document,
+        ws: &'a Workspace,
+        m: &'a Metrics,
+        theme: &'a Theme,
+    ) -> Scene<'a> {
+        Scene {
+            document: doc,
+            theme,
+            workspace: ws,
+            metrics: m,
+            width: 1000.0,
+            height: 600.0,
+            expanded: None,
+            focus: Focus::Pane(Pane::Primary),
+            focus_mode: notegraph_core::session::FocusMode::Off,
+            highlight: None,
+            label_edit: None,
+            dim_others: false,
+            note_size: (56.0, 80.0),
+            panel_help: true,
+            keys: notegraph_core::settings::KeyBindings::default(),
+            max_visible_sections: 3,
+            section_stack: &[],
+            current_file: "test.canvas",
+            canvases: &[],
+            canvas_slots: &[],
+            current_path: "/test.canvas",
+            link_edges: &[],
+            scripts: Default::default(),
+            vim: None,
+            wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            recolor: None,
+            group_background: None,
+            pins: &[],
+        }
+    }
+
+    #[test]
+    fn cell_under_maps_screen_points_to_the_grid_cells_under_them() {
+        let mut doc = notegraph_core::Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        doc.page_mut(&root)
+            .unwrap()
+            .set_cell(Some(Cell { col: 0, row: 0 }));
+        let a = doc.create_page();
+        doc.page_mut(&a).unwrap().insert("A");
+        doc.page_mut(&a)
+            .unwrap()
+            .set_cell(Some(Cell { col: 2, row: 0 }));
+        // A group over column 1, rows 0 to 1: a note placed under a
+        // point in its box joins it.
+        grid::add_group(&mut doc, Cell { col: 1, row: 0 }, Cell { col: 1, row: 1 });
+        let workspace = notegraph_core::Workspace::new(&doc, &[], &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = test_scene(&doc, &workspace, &m, &theme);
+        // Window 800 wide, notes 40% of it: 320 units, 560 apart.
+        let view = GraphView {
+            origin: (0.0, 0.0),
+            zoom: 1.0,
+            seed: 0,
+            scroll: HashMap::new(),
+            selected: Default::default(),
+        };
+        let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
+        assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
+        assert_eq!(
+            at(439.0, 10.0),
+            Cell { col: 0, row: 0 },
+            "its band ends at 440"
+        );
+        assert_eq!(at(441.0, 10.0), Cell { col: 1, row: 0 }, "the gap bisected");
+        assert_eq!(
+            at(1121.0, 10.0),
+            Cell { col: 2, row: 0 },
+            "over the other note"
+        );
+        assert_eq!(
+            at(10.0, 200.0),
+            Cell { col: 0, row: 1 },
+            "empty space below"
+        );
+        assert_eq!(
+            at(441.0, 200.0),
+            Cell { col: 1, row: 1 },
+            "in the group's box"
+        );
+        // Panned: the same canvas point under another screen point.
+        let view = GraphView {
+            origin: (100.0, 50.0),
+            ..view
+        };
+        assert_eq!(
+            view.cell_under(&scene, 110.0, 60.0),
+            Cell { col: 0, row: 0 }
+        );
+        // The cell under a point in the group's box is in the group, so
+        // a note moved there joins it.
+        let cell = view.cell_under(&scene, 541.0, 250.0);
+        assert!(doc.groups()[0].contains(cell));
+        let new = doc.create_page();
+        grid::move_note(&mut doc, &new, cell);
+        let group = doc.groups()[0].clone();
+        assert!(grid::notes_in_group(&doc, &group).contains(&new));
+    }
+
+    #[test]
+    fn a_selection_toggles_collapses_and_clears() {
+        let mut sel = Selection::default();
+        assert!(sel.is_empty());
+        sel.toggle(&NodeId::from("a"));
+        sel.toggle(&NodeId::from("b"));
+        assert_eq!(sel.len(), 2);
+        assert!(sel.contains(&NodeId::from("a")));
+        sel.toggle(&NodeId::from("a"));
+        assert!(!sel.contains(&NodeId::from("a")));
+        assert_eq!(sel.len(), 1);
+        sel.collapse(NodeId::from("c"));
+        assert_eq!(sel.iter().collect::<Vec<_>>(), [&NodeId::from("c")]);
+        sel.set([NodeId::from("x"), NodeId::from("x"), NodeId::from("y")]);
+        assert_eq!(sel.len(), 2, "repeats drop out");
+        sel.remove(&NodeId::from("x"));
+        assert_eq!(sel.iter().collect::<Vec<_>>(), [&NodeId::from("y")]);
+        sel.clear();
+        assert!(sel.is_empty());
+    }
+
+    #[test]
+    fn a_rubber_band_catches_exactly_the_frames_it_intersects() {
+        let node = |id: &str, x: f32, y: f32| Node {
+            page: NodeId::from(id),
+            rect: Rect {
+                x,
+                y,
+                w: 100.0,
+                h: 50.0,
+            },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
+        };
+        let nodes = [
+            node("a", 0.0, 0.0),
+            node("b", 200.0, 0.0),
+            node("c", 0.0, 200.0),
+        ];
+        let band = Rect {
+            x: -10.0,
+            y: -10.0,
+            w: 150.0,
+            h: 100.0,
+        };
+        assert_eq!(
+            notes_within(&nodes, &band),
+            [NodeId::from("a")],
+            "only the intersecting frame"
+        );
+        // Touching an edge exactly catches nothing.
+        let edge = Rect {
+            x: 100.0,
+            y: 0.0,
+            w: 100.0,
+            h: 50.0,
+        };
+        assert!(notes_within(&nodes, &edge).is_empty());
+        let all = Rect {
+            x: -100.0,
+            y: -100.0,
+            w: 1000.0,
+            h: 1000.0,
+        };
+        assert_eq!(notes_within(&nodes, &all).len(), 3);
+    }
+
+    #[test]
+    fn a_rubber_band_on_the_map_selects_the_notes_it_touches() {
+        let (doc, ids, _) = gridded_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        assert_eq!(nodes.len(), 4);
+        // A band over the first note's frame alone.
+        let rect = nodes[0].rect;
+        view.select_within(&scene, &rect);
+        assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&nodes[0].page]);
+        // A band over everything selects all.
+        let all = Rect {
+            x: -10_000.0,
+            y: -10_000.0,
+            w: 20_000.0,
+            h: 20_000.0,
+        };
+        view.select_within(&scene, &all);
+        assert_eq!(view.selected.len(), 4);
+        // Shift-click toggles one out of, then back into, the selection.
+        view.toggle_selected(&ids[1]);
+        assert!(!view.selected.contains(&ids[1]));
+        view.toggle_selected(&ids[1]);
+        assert!(view.selected.contains(&ids[1]));
+        view.collapse_selected(ids[2].clone());
+        assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&ids[2]]);
+    }
+
+    #[test]
+    fn select_all_in_group_selects_every_note_seated_in_it() {
+        let (mut doc, ids, _) = gridded_document();
+        // A group over cells (0,0) to (1,2): Root, Alpha and Beta in it.
+        let (group, _) =
+            grid::add_group(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 2 });
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.select_group(&scene, &group);
+        let mut selected: Vec<&NodeId> = view.selected.iter().collect();
+        selected.sort_by_key(|id| id.as_str().to_owned());
+        let mut want: Vec<NodeId> = ids[..3].to_vec();
+        want.sort_by_key(|id| id.as_str().to_owned());
+        assert_eq!(
+            selected,
+            want.iter().collect::<Vec<_>>(),
+            "every note in the group, and not the one outside it"
+        );
+        // A group id that is not one does nothing.
+        let before = view.selected.clone();
+        view.select_group(&scene, &ids[3]);
+        assert_eq!(view.selected, before);
     }
 }

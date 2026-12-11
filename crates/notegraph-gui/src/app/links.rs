@@ -14,7 +14,8 @@ use super::{App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
 use crate::overlay::{
-    Choice, ColorChoices, Confirm, MapNote, Menu, MenuAction, MenuSpec, PickItem, Picker,
+    Choice, ColorChoices, Confirm, ListItem, ListPicker, MapNote, Menu, MenuAction, MenuSpec,
+    PickItem, Picker,
 };
 
 use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side};
@@ -74,8 +75,9 @@ impl App {
             group: group
                 .and_then(|id| document.group(id))
                 .map(|g| g.color.clone()),
+            group_kind: group.and_then(|id| document.group(id)).map(|g| g.kind),
             note: page
-                .and_then(|id| document.page(id))
+                .and_then(|id| self.page_in_any_file(id))
                 .map(|p| p.color().map(str::to_owned)),
             link: link
                 .and_then(|l| l.doc())
@@ -86,7 +88,8 @@ impl App {
     }
 
     /// Gives `page` (or `link`) canvas preset color `preset`, or none.
-    /// Inter-canvas edges have no color, so they are left alone.
+    /// Inter-canvas edges have no color, so they are left alone. A page
+    /// in a linked canvas is recolored in that canvas's file.
     fn recolor(
         &mut self,
         page: Option<NodeId>,
@@ -96,8 +99,21 @@ impl App {
     ) {
         let color = preset.map(|n| n.to_string());
         if let Some(page) = page {
-            if let Some(page) = self.file.document.page_mut(&page) {
-                page.set_color(color);
+            if let Some(note) = self.file.document.page_mut(&page) {
+                note.set_color(color);
+            } else if let Some(other) = self
+                .others
+                .iter_mut()
+                .find(|o| o.canvas.document.page(&page).is_some())
+            {
+                if let Some(note) = other.canvas.document.page_mut(&page) {
+                    note.set_color(color);
+                }
+                if !self.linked_dirty.contains(&other.id) {
+                    self.linked_dirty.push(other.id.clone());
+                }
+            } else {
+                return;
             }
         } else if let Some(LinkRef::Doc(link)) = link {
             self.file.document.set_link_color(link, color);
@@ -275,7 +291,9 @@ impl App {
     ) {
         match action {
             MenuAction::Help => self.enter_mode(Mode::Help(
-                crate::help::Help::default().with_keys(self.settings.keys.clone()),
+                crate::help::Help::default()
+                    .with_keys(self.settings.keys.clone())
+                    .with_scripts(self.settings.scripts.clone()),
             )),
             // Expanded by the menu itself.
             MenuAction::Submenu(_) => {}
@@ -306,6 +324,12 @@ impl App {
                     .map_or_else(String::new, |w| w.name());
                 let picker = super::settings_mode::group_background_picker(&current);
                 self.open_picker(picker, Purpose::GroupWallpaper(group), now);
+            }
+            MenuAction::GroupKind(kind) => {
+                if let Some(group) = self.menu_group.take() {
+                    self.file.document.set_group_kind(&group, kind);
+                    self.changed(now);
+                }
             }
             MenuAction::GroupLabel => {
                 let Some(group) = self.menu_group.take() else {
@@ -342,6 +366,7 @@ impl App {
                 let picker = super::settings_mode::background_picker(&current);
                 self.open_picker(picker, Purpose::Wallpaper, now);
             }
+            MenuAction::Checklist => self.open_checklist(now),
             MenuAction::Index if self.map.is_some() => {
                 let picker = self.map_index_picker();
                 self.open_picker(picker, Purpose::Centre, now);
@@ -350,6 +375,14 @@ impl App {
                 self.enter_mode(Mode::Graph(GraphView::new(&self.scene())));
                 self.set_cursor_icon(CursorIcon::Grab);
             }
+            MenuAction::ZoomIn | MenuAction::ZoomOut => {
+                // From the palette over the map: zoom it, and back to it.
+                if let Some(view) = self.map.take() {
+                    self.enter_mode(Mode::Graph(view));
+                    self.zoom_key(action == MenuAction::ZoomIn);
+                }
+            }
+            MenuAction::SelectGroup => self.select_group_at_pointer(now),
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
@@ -371,6 +404,7 @@ impl App {
                 }
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
+            MenuAction::ExtractParagraph => self.prompt_extract_paragraph(now),
             MenuAction::LastEdited => {
                 let primary = self.workspace.primary().cloned();
                 let last = self
@@ -397,9 +431,16 @@ impl App {
                     self.note_picker("type a title to open a note", primary.as_ref(), false);
                 self.open_picker(picker, Purpose::Open, now);
             }
+            MenuAction::Switcher => {
+                let picker = self.index_switcher();
+                self.enter_mode(Mode::Switcher {
+                    picker: Box::new(picker),
+                    held: false,
+                });
+            }
             MenuAction::DeleteNote => {
                 if let Some(page) = page {
-                    self.ask_delete(page);
+                    self.ask_delete(vec![page]);
                 }
             }
             MenuAction::Open => self.choose_file(),
@@ -491,6 +532,43 @@ impl App {
         self.request_redraw();
     }
 
+    /// The index switcher: every note but the current one, in the index's
+    /// order (most recently edited first, then by how recently opened —
+    /// so the top entry is the last note, `Workspace::last`), as list
+    /// items whose payloads are their ids.
+    pub(super) fn index_switcher(&self) -> ListPicker<NodeId> {
+        let primary = self.workspace.primary();
+        let items = self
+            .workspace
+            .index(&self.file.document)
+            .into_iter()
+            .filter(|(id, _)| Some(id) != primary)
+            .map(|(id, title)| {
+                let label = match title.trim() {
+                    "" => "Untitled".to_owned(),
+                    title => title.to_owned(),
+                };
+                ListItem::new(label, id)
+            })
+            .collect();
+        ListPicker::new("type a title to switch notes", items)
+    }
+
+    /// Opens `id` in the main panel, the same path the index's picker
+    /// takes (so the workspace's recency lists stay consistent), leaving
+    /// the map if the switcher was opened on it.
+    pub(super) fn switch_to_note(&mut self, id: &NodeId, now: Instant) {
+        if self.file.document.page(id).is_none() {
+            self.enter_mode(Mode::Normal);
+            return;
+        }
+        self.map = None;
+        self.map_note = None;
+        self.enter_mode(Mode::Normal);
+        self.open_page(id, now);
+        self.focus = Focus::Pane(Pane::Primary);
+    }
+
     /// Shows `picker` over the window, for `purpose`, its cursor visible.
     pub(super) fn open_picker(&mut self, picker: Picker, purpose: Purpose, now: Instant) {
         self.enter_mode(Mode::PickNote {
@@ -522,6 +600,10 @@ impl App {
             (Purpose::Link(from), Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
                 self.link_across(from, &id, now);
             }
+            (Purpose::ExtractParagraph(from), Choice::Item(how)) => {
+                self.extract_paragraph(from, how == "linked", now)
+            }
+            (Purpose::ExtractParagraph(_), Choice::New(_)) => {}
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -537,7 +619,10 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
+                    Purpose::Wallpaper
+                    | Purpose::GroupWallpaper(_)
+                    | Purpose::LogSession(_)
+                    | Purpose::ExtractParagraph(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
@@ -647,6 +732,52 @@ impl App {
         self.open_page(&target, now);
         // Ready to type under its title.
         self.vim.insert();
+    }
+
+    /// Asks in a picker whether the current paragraph's new note is linked
+    /// back to its source note.
+    fn prompt_extract_paragraph(&mut self, now: Instant) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        let line = self.file.document.page(&id).map_or(0, |p| p.cursor().line);
+        let items = vec![
+            PickItem {
+                label: "Link it to this note".to_owned(),
+                value: "linked".to_owned(),
+                group: "",
+            },
+            PickItem {
+                label: "Leave it unlinked".to_owned(),
+                value: "unlinked".to_owned(),
+                group: "",
+            },
+        ];
+        let picker = Picker::new(
+            "extract the paragraph into a new note",
+            items,
+            false,
+            "Choose",
+        );
+        self.open_picker(picker, Purpose::ExtractParagraph((id, line)), now);
+        self.request_redraw();
+    }
+
+    /// Moves paragraph `from` (page, line) into its own note, linked back
+    /// to the source note if `linked`, and opens the new note.
+    pub(super) fn extract_paragraph(&mut self, from: (NodeId, usize), linked: bool, now: Instant) {
+        let key = self.file.document.page(&from.0).map(|p| p.key(from.1));
+        let Some(key) = key else {
+            return;
+        };
+        let Some(target) = self.file.document.extract_paragraph(&from.0, key, linked) else {
+            return;
+        };
+        self.workspace.touch(&target);
+        self.open_page(&target, now);
+        // A new note is for typing into.
+        self.vim.insert();
+        self.changed(now);
     }
 
     /// A click in the gutter beside paragraph `line` of `side` while a
