@@ -1666,8 +1666,9 @@ fn chladni(x: i64, y: i64, t: &Tones) -> u8 {
 
 /// Fireball (dark): a continuous cloudy firestorm rather than a grid:
 /// seven octaves of self-warped noise, banded from the lightest tone to
-/// the darkest and never back - even bands solid, odd bands dithered
-/// into the next darker one, so the fire only ever cools as it spreads.
+/// the darkest and never back - every band bayer-dithered into the next
+/// darker one, so the edges stay soft and the fire only ever cools as it
+/// spreads.
 fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Billows warped by themselves, so the fire stays cloudy and
@@ -1681,17 +1682,17 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     // One brightness axis, lightest to darkest; the glow only nudges it.
     let n = n * 0.85 + glow * 0.15;
     // Ordered lightest to darkest: the surface color at the hot core,
-    // then the important and info tints down to the dark ground.
-    let levels = [t.base, t.important, t.ink_imp, t.ink_info, t.dark];
+    // then the important and info tints down to the ink ground, the
+    // darkest tone, so nothing light hides at the dark end.
+    let levels = [t.base, t.important, t.ink_imp, t.ink_info, t.ink];
     // The lightest band runs about 10% wider.
     let band =
         ((n + 0.025) * (levels.len() as f32 - 1.0)).clamp(0.0, levels.len() as f32 - 1.0 - 1e-6);
     let i = band.floor() as usize;
     let f = band - i as f32;
-    // Alternate solid and dithered bands, always toward the darker tone;
-    // the top band is a dithered octave between the lightest color and
-    // the next.
-    if !i.is_multiple_of(2) || bayer(x, y) < f {
+    // Every band dithers into the next darker one, so the edges stay
+    // soft and the fire only ever cools as it spreads.
+    if bayer(x, y) < f {
         levels[i]
     } else {
         levels[i + 1]
