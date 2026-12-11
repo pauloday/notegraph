@@ -36,6 +36,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Cobbles => cobbles,
         Wallpaper::Tartan => tartan,
         Wallpaper::Gears => gears,
+        Wallpaper::Pcb => pcb,
         Wallpaper::Moire => moire,
         Wallpaper::Damask => damask,
         Wallpaper::Mandala => mandala,
@@ -855,7 +856,7 @@ fn tartan(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Side of a gear's cell, in texels.
-const GEAR_CELL: i64 = 40;
+const GEAR_CELL: i64 = 64;
 
 /// Gears (machine, light): one gear per cell on a hexagonal packing
 /// (alternate rows shifted half a cell across), its tooth count and turn
@@ -894,7 +895,7 @@ fn gears(x: i64, y: i64, t: &Tones) -> u8 {
     let rise = (phase / 0.08).min(1.0);
     let fall = ((0.5 - phase) / 0.08).clamp(0.0, 1.0);
     let tooth = rise * fall;
-    let rim = 14.0 + 4.5 * tooth;
+    let rim = 22.4 + 7.2 * tooth;
     if r > rim + 0.8 {
         // The plate between gears, with the odd scuff.
         return if unit(hash(x ^ 0x6eb, y)) < 0.01 {
@@ -903,17 +904,17 @@ fn gears(x: i64, y: i64, t: &Tones) -> u8 {
             t.base
         };
     }
-    if (r - rim).abs() < 0.9 {
+    if (r - rim).abs() < 1.4 {
         return t.dark;
     }
-    if r > rim - 1.8 && tooth < 0.5 {
+    if r > rim - 2.9 && tooth < 0.5 {
         // The side of a tooth, in shade.
         return t.mid;
     }
-    if r < 7.5 {
+    if r < 12.0 {
         // The hub, around the axle hole.
-        return if r < 4.5 {
-            if r < 1.2 {
+        return if r < 7.2 {
+            if r < 1.9 {
                 t.light
             } else {
                 t.dark
@@ -1611,6 +1612,40 @@ fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
+/// Side of a pcb cell, in texels.
+const PCB: i64 = 24;
+
+/// Pcb (artificial, light): a green printed circuit board: each cell
+/// carries a copper trace along some of its edges chosen at random, some
+/// cells a solder pad, a few a via - canvas green board, deep traces.
+fn pcb(x: i64, y: i64, t: &Tones) -> u8 {
+    let (cx, cy) = (x.div_euclid(PCB), y.div_euclid(PCB));
+    let (lx, ly) = (x.rem_euclid(PCB), y.rem_euclid(PCB));
+    let h = hash(cx ^ 0x9cb, cy);
+    let green = ALL_TONES[TONE_COUNT - 6 + 3];
+    // A solder pad on some cells: a light square ringed deep.
+    if unit(h) < 0.3 && (7..17).contains(&lx) && (7..17).contains(&ly) {
+        return if (8..16).contains(&lx) && (8..16).contains(&ly) {
+            t.light
+        } else {
+            t.deep
+        };
+    }
+    // Traces along the edges the cell's hash picks.
+    let trace = (h & 1 == 1 && ly < 2)
+        || (h & 2 == 2 && lx < 2)
+        || (h & 4 == 4 && ly >= PCB - 2)
+        || (h & 8 == 8 && lx >= PCB - 2);
+    if trace {
+        return t.deep;
+    }
+    // A via or two.
+    if unit(h >> 8) < 0.15 && (lx - 12).pow(2) + (ly - 12).pow(2) < 4 {
+        return t.deep;
+    }
+    green
+}
+
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
 /// arithmetic on the binary digits of the coordinates, which tiles the
 /// plane with blocks of hatching, nested triangles and staircases that
@@ -1666,7 +1701,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 35);
+        assert_eq!(count, 36);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
