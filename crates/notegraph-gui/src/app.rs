@@ -2589,11 +2589,21 @@ impl App {
             Mode::PickNote {
                 mut picker,
                 purpose,
-            } => match self.picker_key(&mut picker, event) {
-                PickerKey::Stay => self.enter_mode(Mode::PickNote { picker, purpose }),
-                PickerKey::Close => {}
-                PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
-            },
+            } => {
+                // Pressing the link chord again cancels a pending link
+                // (Esc closes the picker already).
+                let again = !event.repeat
+                    && matches!(&purpose, Purpose::Link(_))
+                    && crate::keymap::resolve(&event.logical_key, self.mods(), &self.settings.keys)
+                        == Some(Command::Menu(MenuAction::LinkParagraph));
+                if !again {
+                    match self.picker_key(&mut picker, event) {
+                        PickerKey::Stay => self.enter_mode(Mode::PickNote { picker, purpose }),
+                        PickerKey::Close => {}
+                        PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
+                    }
+                }
+            }
             Mode::Switcher { picker, held } => self.switcher_key(picker, held, event, now),
             Mode::Checklist(picker) => self.checklist_key(picker, event, now),
             Mode::Settings(editor) => self.settings_key(editor, event),

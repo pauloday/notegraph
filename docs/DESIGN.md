@@ -335,7 +335,8 @@ prompt, verbatim). This document summarizes the design derived from it.
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
-  that paragraph (see *Add link* below). A mark fills the gutter from
+  that paragraph (see *Add link* below). While a link from a paragraph is
+  being picked, its mark stays too. A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
   the same rows. The mark is edged in solid `selection`: its top and
@@ -415,8 +416,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+`) keeps the paragraph marked, then asks
-  for a page in a picker (most recently edited first). Like every
+- **Add link** (the gutter `+`, or the Ctrl+L command key for the
+  paragraph under the cursor, anchored at its `ParagraphKey`) keeps the
+  paragraph marked, then asks
+  for a page in a picker (most recently edited first). The title and
+  empty paragraphs refuse, with a status line; Esc closes the picker and
+  pressing the chord again cancels it. Like every
   picker, the field has no colon prompt; while empty it shows a dim
   italic reminder, here "Enter: new note, titled as typed · Tab
   completes" (elsewhere e.g. "type a title to open a note", "choose a
@@ -518,6 +523,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   keeps a link on the old key, which follows the removal to the
   neighbouring line),
   Ctrl+Alt+G select every note in the group under the pointer
+  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
+  asks whether to link it back to the source note; the paragraph moves
+  into the new note's title, and a linked extraction keeps a link on the
+  old key, which follows the removal to the neighbouring line),
+  Ctrl+L a link from the current paragraph to a note (see *Add link*;
+  Esc or the chord again cancels, the source paragraph stays marked
+  while picking), Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
   background, and back).
   Menus show a command's key at the right of its row
@@ -1292,10 +1304,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     small regex with no library: `.` any character, `*` repeats the one
     before, `^` and `$` anchor to the paragraph, `\` escapes; it ignores
     case unless it has a capital.
-  - Ctrl+H, Ctrl+L, Ctrl+J and Ctrl+K work with vim on or off: to the main
-    panel; to the right panel (expanding its first section); to the next
+  - Ctrl+H, Ctrl+J and Ctrl+K work with vim on or off: to the main
+    panel; to the next
     and previous section while one is expanded, else to the main note's
-    next and previous linked paragraph.
+    next and previous linked paragraph. (Ctrl+L is the link command key:
+    it links the current paragraph, vim or not.)
 - **Help** (F1, or above Settings in the editor's and map background's
   menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,

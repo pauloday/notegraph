@@ -36,7 +36,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Editor keys:",
         &[
-            "Ctrl+H / Ctrl+L: the main panel / the right panel's sections.",
+            "Ctrl+H: the main panel.",
             "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
@@ -262,7 +262,7 @@ mod tests {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
         let help = Help::default();
-        let big = help.frame(2000.0, 2000.0, &m);
+        let big = help.frame(2000.0, 2200.0, &m);
         let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
