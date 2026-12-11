@@ -398,18 +398,7 @@ pub struct GraphView {
     pub scroll: HashMap<NodeId, f32>,
     /// The notes selected on the map (shift-click, rubber-band, group).
     pub selected: Selection,
-    /// The last layout worked out, with the key it was worked out for:
-    /// rebuilt only when the document or the view changes, not on every
-    /// hit test and redraw.
-    layout_cache: LayoutCache,
 }
-
-/// What a cached [`GraphView`] layout was worked out for.
-type LayoutKey = (u64, u32, (f32, f32), u32, u8, Vec<(NodeId, f32)>);
-
-/// The cached layout itself, shared cheaply on a cache hit.
-type LayoutCache =
-    std::cell::RefCell<Option<(LayoutKey, std::rc::Rc<(Vec<Node>, Vec<(NodeId, Rect)>)>)>>;
 
 impl GraphView {
     /// A full-size view centred on the main note (or the first one).
@@ -420,7 +409,6 @@ impl GraphView {
             seed: fresh_seed(),
             scroll: HashMap::new(),
             selected: Selection::default(),
-            layout_cache: Default::default(),
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -869,26 +857,6 @@ impl GraphView {
 
     /// The notes and the groups' boxes on screen.
     fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
-        let key: LayoutKey = (
-            scene.document.version(),
-            self.zoom.to_bits(),
-            self.origin,
-            self.node_width(scene).to_bits(),
-            self.stage() as u8,
-            self.scroll.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-        );
-        if let Some((k, cached)) = self.layout_cache.borrow().as_ref() {
-            if *k == key {
-                return (cached.0.clone(), cached.1.clone());
-            }
-        }
-        let (nodes, groups) = self.compute_layout(scene);
-        *self.layout_cache.borrow_mut() =
-            Some((key, std::rc::Rc::new((nodes.clone(), groups.clone()))));
-        (nodes, groups)
-    }
-
-    fn compute_layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
@@ -3635,7 +3603,6 @@ mod tests {
             seed: 0,
             scroll: HashMap::new(),
             selected: Selection::default(),
-            layout_cache: Default::default(),
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -3767,7 +3734,6 @@ mod tests {
             seed,
             scroll: HashMap::new(),
             selected: Selection::default(),
-            layout_cache: Default::default(),
         };
         assert_ne!(fresh_seed(), fresh_seed());
         assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
@@ -3966,7 +3932,6 @@ mod tests {
             seed: 0,
             scroll: HashMap::new(),
             selected: Default::default(),
-            layout_cache: Default::default(),
         };
         let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
         assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
