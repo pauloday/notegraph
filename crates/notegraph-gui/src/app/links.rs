@@ -347,9 +347,22 @@ impl App {
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
             MenuAction::Background => {
-                let current = self.settings.wallpaper.name();
+                // On a linked canvas's menu the background is that
+                // canvas's, not the root file's.
+                let linked = self
+                    .menu_canvas
+                    .as_ref()
+                    .filter(|id| !id.as_str().is_empty());
+                let current = match linked.and_then(|id| self.others.iter().find(|o| &o.id == id)) {
+                    Some(other) => other.wallpaper.name(),
+                    None => self.settings.wallpaper.name(),
+                };
                 let picker = super::settings_mode::background_picker(&current);
-                self.open_picker(picker, Purpose::Wallpaper, now);
+                let purpose = match linked {
+                    Some(id) => Purpose::CanvasWallpaper(id.clone()),
+                    None => Purpose::Wallpaper,
+                };
+                self.open_picker(picker, purpose, now);
             }
             MenuAction::Checklist => self.open_checklist(now),
             MenuAction::Index if self.map.is_some() => {
@@ -597,6 +610,9 @@ impl App {
             (Purpose::Wallpaper, Choice::Item(name) | Choice::New(name)) => {
                 self.set_wallpaper(&name)
             }
+            (Purpose::CanvasWallpaper(id), Choice::Item(name) | Choice::New(name)) => {
+                self.set_canvas_wallpaper(&id, &name, now)
+            }
             (Purpose::GroupWallpaper(group), Choice::Item(name) | Choice::New(name)) => {
                 let wallpaper = Wallpaper::parse(&name);
                 if wallpaper.is_some() || name.is_empty() {
@@ -628,7 +644,10 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
+                    Purpose::Wallpaper
+                    | Purpose::CanvasWallpaper(_)
+                    | Purpose::GroupWallpaper(_)
+                    | Purpose::LogSession(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),

@@ -138,6 +138,8 @@ enum Purpose {
     Centre,
     /// Make the chosen wallpaper the map's background.
     Wallpaper,
+    /// Make the chosen wallpaper this linked canvas's background.
+    CanvasWallpaper(NodeId),
     /// Make the chosen wallpaper (empty: the map's) this group's
     /// background.
     GroupWallpaper(NodeId),
