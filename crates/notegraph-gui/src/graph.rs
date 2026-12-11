@@ -264,9 +264,10 @@ pub struct Editing<'a> {
     /// is in; `None` for the open file.
     pub canvas: Option<&'a NodeId>,
     /// While a note is dragged over this canvas in an overview: the
-    /// cell it would land in here, highlighted with the snap grid (the
-    /// canvas the drag may cross into, not necessarily the source).
-    pub drop_cell: Option<Cell>,
+    /// cells it and every selected note with it would land in here,
+    /// highlighted with the snap grid (the canvas the drag may cross
+    /// into, not necessarily the source).
+    pub drop_cells: Vec<Cell>,
     /// Which notes to draw: all (`None`); all but the pinned ones, with
     /// everything else (`Some(false)`); or the pinned ones alone
     /// (`Some(true)`), drawn over every canvas.
@@ -1285,6 +1286,40 @@ impl GraphView {
         }
     }
 
+    /// The cells a dragged note and, when it is in a multi-selection,
+    /// every selected note with it would land in, in `document`'s canvas:
+    /// the drop `target` cell plus each selected note's cell shifted by
+    /// the same delta.
+    fn landing_cells(
+        document: &notegraph_core::Document,
+        selected: &[NodeId],
+        page: &NodeId,
+        target: Cell,
+    ) -> Vec<Cell> {
+        let mut out = vec![target];
+        let cells = grid::cells(document);
+        if selected.len() > 1 && selected.contains(page) {
+            if let Some(&from) = cells.get(page) {
+                let delta = Cell {
+                    col: target.col - from.col,
+                    row: target.row - from.row,
+                };
+                for note in selected {
+                    if let Some(&c) = cells.get(note) {
+                        let to = Cell {
+                            col: c.col + delta.col,
+                            row: c.row + delta.row,
+                        };
+                        if !out.contains(&to) {
+                            out.push(to);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The cells `marked` — where the dragged note or group would land —
     /// as one box inverting the pixels under it, extending half a gap
     /// past the outer cells plus half a border width. Drawn first, under
@@ -1700,20 +1735,42 @@ impl GraphView {
         for &layer in layers {
             for shown in &quiet {
                 let (view, sub) = self.canvas_view(scene, shown);
-                let cell = match &drop {
-                    Some((to, cell)) if *to == shown.id => Some(*cell),
-                    _ => None,
+                let cells = match &drop {
+                    Some((to, cell)) if *to == shown.id => {
+                        let from = editing.canvas.cloned().unwrap_or_else(|| NodeId::from(""));
+                        let doc = if from.as_str().is_empty() {
+                            Some(scene.document)
+                        } else {
+                            scene
+                                .canvases
+                                .iter()
+                                .find(|c| c.id == from)
+                                .map(|c| &c.canvas.document)
+                        };
+                        match (doc, editing.note) {
+                            (Some(doc), Some(note)) => {
+                                Self::landing_cells(doc, editing.selected, note, *cell)
+                            }
+                            _ => vec![*cell],
+                        }
+                    }
+                    _ => Vec::new(),
                 };
                 let plain = Editing {
                     layer,
-                    drop_cell: cell,
+                    drop_cells: cells,
                     ..Editing::default()
                 };
                 view.draw_contents(canvas, fonts, &sub, &plain);
             }
-            let own_cell = match &drop {
-                Some((to, cell)) if to.as_str().is_empty() => Some(*cell),
-                _ => None,
+            let own_cells = match &drop {
+                Some((to, cell)) if to.as_str().is_empty() => match editing.note {
+                    Some(note) => {
+                        Self::landing_cells(scene.document, editing.selected, note, *cell)
+                    }
+                    None => vec![*cell],
+                },
+                _ => Vec::new(),
             };
             self.draw_contents(
                 canvas,
@@ -1721,7 +1778,7 @@ impl GraphView {
                 scene,
                 &Editing {
                     layer,
-                    drop_cell: own_cell,
+                    drop_cells: own_cells,
                     ..own.clone()
                 },
             );
@@ -1857,7 +1914,7 @@ impl GraphView {
             && overview
             && (editing.moving.is_some()
                 || editing.grouping.is_some()
-                || editing.drop_cell.is_some());
+                || !editing.drop_cells.is_empty());
         // The cells the drag would land on, highlighted once the notes
         // and groups are drawn (under the notes, over the group fills).
         let mut highlight: Option<Box<dyn Fn(Cell) -> bool>> = None;
@@ -1865,14 +1922,20 @@ impl GraphView {
             // A pinned note moves its pin, not into a cell.
             let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
             if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
-                // In another canvas the target cell comes ready-made.
+                // In another canvas the target cells come ready-made.
                 let target = editing
-                    .drop_cell
+                    .drop_cells
+                    .first()
+                    .copied()
                     .or_else(|| self.drop_cell(scene, note, offset));
-                highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
-            } else if editing.drop_cell.is_some() {
-                let target = editing.drop_cell;
-                highlight = Some(Box::new(move |cell: Cell| Some(cell) == target));
+                if let Some(target) = target {
+                    let targets =
+                        Self::landing_cells(scene.document, editing.selected, note, target);
+                    highlight = Some(Box::new(move |cell: Cell| targets.contains(&cell)));
+                }
+            } else if !editing.drop_cells.is_empty() {
+                let targets = editing.drop_cells.clone();
+                highlight = Some(Box::new(move |cell: Cell| targets.contains(&cell)));
             } else if editing.grouping.is_some() {
                 highlight = Some(Box::new(move |cell: Cell| within(grouped, cell)));
             }
@@ -4201,6 +4264,26 @@ mod tests {
         let cells = grid::cells(&doc);
         assert_eq!(cells[&ids[3]], Cell { col: 0, row: 0 });
         assert_eq!(cells[&ids[0]], Cell { col: 3, row: 5 }, "swapped out");
+    }
+
+    #[test]
+    fn the_drop_highlight_covers_every_selected_notes_landing_cell() {
+        let (doc, ids, _) = gridded_document();
+        // Root (0,0), Alpha (0,1), Beta (1,1) selected; Gamma (5,5) not.
+        let selected = [ids[0].clone(), ids[1].clone(), ids[2].clone()];
+        // Dragging Root to (2, 0) lands the selection on (2,0), (2,1), (3,1).
+        let cells = GraphView::landing_cells(&doc, &selected, &ids[0], Cell { col: 2, row: 0 });
+        assert_eq!(
+            cells,
+            vec![
+                Cell { col: 2, row: 0 },
+                Cell { col: 2, row: 1 },
+                Cell { col: 3, row: 1 }
+            ]
+        );
+        // A dragged note outside the selection lands alone.
+        let cells = GraphView::landing_cells(&doc, &selected, &ids[3], Cell { col: 0, row: 0 });
+        assert_eq!(cells, vec![Cell { col: 0, row: 0 }]);
     }
 
     /// A document of two notes with `n` links between them (one per

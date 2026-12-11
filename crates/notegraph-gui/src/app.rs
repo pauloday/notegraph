@@ -772,7 +772,7 @@ impl App {
                 selected: &selected,
                 band,
                 canvas: self.map_canvas.as_ref(),
-                drop_cell: None,
+                drop_cells: Vec::new(),
                 layer: None,
             };
             view.draw(&mut canvas, fonts, &scene, &editing);
