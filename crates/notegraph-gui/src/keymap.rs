@@ -155,7 +155,7 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the last note; held and pressed again, the index list to cycle (release to open)",
     },
     CommandKey {
-        key: "Ctrl+L",
+        key: "Ctrl+G",
         action: Command::Menu(MenuAction::Checklist),
         does: "the checklist: every checkbox in every note",
     },
@@ -178,6 +178,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         key: "Ctrl+-",
         action: Command::Menu(MenuAction::ZoomOut),
         does: "the map further away",
+    },
+    CommandKey {
+        key: "Ctrl+Alt+G",
+        action: Command::Menu(MenuAction::SelectGroup),
+        does: "select every note in the group under the pointer (on the map)",
     },
     CommandKey {
         key: "Ctrl+O",
@@ -205,7 +210,7 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "split the selected note's map cell into two, one above the other",
     },
     CommandKey {
-        key: "Ctrl+G",
+        key: "Ctrl+Shift+G",
         action: Command::Menu(MenuAction::GroupChecklist),
         does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
     },
@@ -285,6 +290,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::Map => Some("map"),
             MenuAction::ZoomIn => Some("zoom_in"),
             MenuAction::ZoomOut => Some("zoom_out"),
+            MenuAction::SelectGroup => Some("select_group"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             MenuAction::ExtractParagraph => Some("extract_paragraph"),
@@ -907,7 +913,7 @@ mod tests {
         scripts.set("steal", "Ctrl+N", "./s.sh").unwrap();
         assert_eq!(
             resolve(&character("n"), CTRL, &KeyBindings::default()),
-            Some(MenuAction::NewNote),
+            Some(Command::Menu(MenuAction::NewNote)),
             "the built-in command still wins"
         );
         assert_eq!(

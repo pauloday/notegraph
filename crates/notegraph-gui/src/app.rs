@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::grid;
+use notegraph_core::grid::{self, Cell};
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{FocusMode, Pin, Session};
@@ -159,10 +159,10 @@ enum Mode {
     },
     /// The help page.
     Help(Help),
-    /// Asking whether to delete `page`.
+    /// Asking whether to delete the `pages` (one, or the map's selection).
     ConfirmDelete {
         dialog: Confirm,
-        page: NodeId,
+        pages: Vec<NodeId>,
     },
     /// Asking whether to remove a link that has a label.
     ConfirmUnlink {
@@ -251,6 +251,9 @@ enum Target {
     /// Moves a whole canvas in the canvas overview (see
     /// `App::canvas_drag`).
     MoveCanvas,
+    /// Selects notes with a rubber-band rectangle; the pointer was
+    /// pressed here (Shift held, from empty space).
+    Band(f32, f32),
 }
 
 pub struct App {
@@ -272,6 +275,9 @@ pub struct App {
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
+    /// While a rubber-band drag selects notes on the map: where the
+    /// pointer was pressed, once it has been.
+    banding: Option<(f32, f32)>,
     /// The group the canvas view's menu was opened in.
     menu_group: Option<NodeId>,
     /// Notes pinned on the map's screen, kept while the map is closed.
@@ -484,6 +490,7 @@ impl App {
             map_hub: None,
             group_label: None,
             grouping: None,
+            banding: None,
             menu_group: None,
             pins: Vec::new(),
             file_name: path
@@ -746,6 +753,8 @@ impl App {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
         } {
+            let selected: Vec<NodeId> = view.selected.iter().cloned().collect();
+            let band = self.banding.map(|start| rect_between(start, pointer));
             let editing = Editing {
                 note: self.map_note.as_ref(),
                 typing: self.map_typing,
@@ -759,6 +768,8 @@ impl App {
                 moving,
                 moving_group,
                 grouping,
+                selected: &selected,
+                band,
                 canvas: self.map_canvas.as_ref(),
                 layer: None,
             };
@@ -1041,21 +1052,32 @@ impl App {
         self.changed(now);
     }
 
-    /// Asks whether to delete `page`.
-    fn ask_delete(&mut self, page: NodeId) {
-        let title = self
-            .file
-            .document
-            .page(&page)
-            .map_or("", |p| p.title().trim());
-        let question = if title.is_empty() {
-            "Delete this untitled note?".to_owned()
+    /// Asks whether to delete `pages`: one note, or the map's selection.
+    fn ask_delete(&mut self, pages: Vec<NodeId>) {
+        let question = if let [page] = pages.as_slice() {
+            let title = self
+                .file
+                .document
+                .page(page)
+                .map_or("", |p| p.title().trim());
+            if title.is_empty() {
+                "Delete this untitled note?".to_owned()
+            } else {
+                format!("Delete \u{201c}{title}\u{201d}?")
+            }
         } else {
-            format!("Delete \u{201c}{title}\u{201d}?")
+            format!("Delete {} notes?", pages.len())
         };
-        let lines = vec![question, "Its links are removed too.".to_owned()];
+        let lines = vec![question, "Their links are removed too.".to_owned()];
         let dialog = Confirm::new(lines, "Delete");
-        self.enter_mode(Mode::ConfirmDelete { dialog, page });
+        self.enter_mode(Mode::ConfirmDelete { dialog, pages });
+    }
+
+    /// Deletes each of `pages` in turn.
+    fn delete_pages(&mut self, pages: &[NodeId], now: Instant) {
+        for page in pages {
+            self.delete_page(page, now);
+        }
     }
 
     /// Deletes `page`; the next most recently opened page takes its place.
@@ -1071,6 +1093,11 @@ impl App {
         }
         if self.map_note.as_ref() == Some(page) {
             self.map_note = None;
+        }
+        let gone = page.clone();
+        self.with_view(|view, _| view.selected.remove(&gone));
+        if let Some(view) = &mut self.map {
+            view.selected.remove(page);
         }
         if self.file.document.pages().is_empty() {
             self.file.document = Document::new();
@@ -1182,6 +1209,8 @@ impl App {
             Some(Target::MapNote) => self.drag_map_note(),
             Some(Target::MapThumb(grab)) => self.drag_map_thumb(grab),
             Some(Target::MoveNote(..) | Target::MoveGroup(..)) => self.request_redraw(),
+            // The rubber-band is drawn from where the pointer is now.
+            Some(Target::Band(..)) => self.request_redraw(),
             Some(Target::MoveCanvas) => self.drag_canvas(),
             // Pointers report far more often than frames are drawn: the
             // pan is applied once, when the frame is drawn.
@@ -1261,13 +1290,44 @@ impl App {
         }
         let cell = target.map(|(_, cell)| cell);
         let before = grid::places(&self.file.document);
-        // Dropped on a cell sharing an edge with the note's own: the two
-        // cells merge instead of the note swapping.
-        let shift = match view.drop_merge(&self.scene(), &id, offset) {
-            Some((a, b)) => grid::merge_cells(&mut self.file.document, a, b)
-                .map(|_| grid::Cell { col: 0, row: 0 }),
-            None => cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell)),
+        // A drag moves the whole selection when the dragged note is in it.
+        let moving: Vec<NodeId> = if view.selected.len() > 1 && view.selected.contains(&id) {
+            view.selected.iter().cloned().collect()
+        } else {
+            vec![id.clone()]
         };
+        let mut shift = None;
+        if moving.len() == 1 {
+            // Dropped on a cell sharing an edge with the note's own: the
+            // two cells merge instead of the note moving.
+            shift = match view.drop_merge(&self.scene(), &id, offset) {
+                Some((a, b)) => grid::merge_cells(&mut self.file.document, a, b)
+                    .map(|_| grid::Cell { col: 0, row: 0 }),
+                None => cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell)),
+            };
+        } else if let Some(cell) = cell {
+            let delta = grid::cells(&self.file.document)
+                .get(&id)
+                .copied()
+                .map(|from| Cell {
+                    col: cell.col - from.col,
+                    row: cell.row - from.row,
+                });
+            if let Some(delta) = delta {
+                for note in &moving {
+                    let Some(from) = grid::cells(&self.file.document).get(note).copied() else {
+                        continue;
+                    };
+                    let to = Cell {
+                        col: from.col + delta.col,
+                        row: from.row + delta.row,
+                    };
+                    if let Some(found) = grid::move_note(&mut self.file.document, note, to) {
+                        shift.get_or_insert(found);
+                    }
+                }
+            }
+        }
         if shift.is_some() {
             let path = self.full_path.clone();
             self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
@@ -1368,6 +1428,15 @@ impl App {
         self.enter_mode(Mode::Graph(view));
         self.request_redraw();
         true
+    }
+
+    /// Ends a rubber-band drag from `start`: selects every note whose
+    /// frame the rectangle to the pointer touches.
+    fn finish_band(&mut self, start: (f32, f32)) {
+        self.banding = None;
+        let rect = rect_between(start, self.pointer_xy());
+        self.with_view(|view, scene| view.select_within(scene, &rect));
+        self.request_redraw();
     }
 
     /// Ends drawing a group, dragged from `start` to the pointer: a group
@@ -1895,6 +1964,15 @@ impl App {
                 let same = self.map_note == Some(id.clone()) && self.map_canvas.is_none();
                 let extend = self.modifiers.shift_key() && same;
                 self.map_canvas = None;
+                // Shift-click toggles the note in the selection; a plain
+                // click collapses the selection to it.
+                if self.modifiers.shift_key() {
+                    let id = id.clone();
+                    self.with_view(|view, _| view.toggle_selected(&id));
+                } else {
+                    let id = id.clone();
+                    self.with_view(|view, _| view.collapse_selected(id));
+                }
                 if let Some(page) = self.file.document.page_mut(&id) {
                     page.move_to(cursor, extend);
                 }
@@ -1923,14 +2001,21 @@ impl App {
             }
             MapHit::Nothing => {
                 // Zoomed out, a click on a note selects it, and dragging
-                // pans either way.
+                // pans either way. Shift-drag from empty space instead
+                // selects a rubber-band area.
                 self.map_note = None;
                 self.map_group = None;
                 self.map_canvas = None;
                 self.leave_label();
-                self.drag = Some(Target::Pan(x, y));
-                if view.reflowed() {
-                    self.overview_press(view, clicked, (x, y), now);
+                if self.modifiers.shift_key() {
+                    self.banding = Some((x, y));
+                    self.drag = Some(Target::Band(x, y));
+                } else {
+                    self.with_view(|view, _| view.selected.clear());
+                    self.drag = Some(Target::Pan(x, y));
+                    if view.reflowed() {
+                        self.overview_press(view, clicked, (x, y), now);
+                    }
                 }
             }
         }
@@ -2188,11 +2273,11 @@ impl App {
                 Click::Stay => self.enter_mode(Mode::Menu { menu, page, link }),
                 Click::Close => {}
             },
-            Mode::ConfirmDelete { dialog, page } => match dialog.button_at(x, y) {
-                Some(ConfirmButton::Confirm) => self.delete_page(&page, now),
+            Mode::ConfirmDelete { dialog, pages } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.delete_pages(&pages, now),
                 Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {}
                 // The dialog is modal: other clicks do nothing.
-                None => self.enter_mode(Mode::ConfirmDelete { dialog, page }),
+                None => self.enter_mode(Mode::ConfirmDelete { dialog, pages }),
             },
             Mode::ConfirmUnlink { dialog, link } => match dialog.button_at(x, y) {
                 Some(ConfirmButton::Confirm) => self.unlink(link, now),
@@ -2458,11 +2543,11 @@ impl App {
                     }
                 }
             },
-            Mode::ConfirmDelete { dialog, page } => {
+            Mode::ConfirmDelete { dialog, pages } => {
                 if enter {
-                    self.delete_page(&page, now);
+                    self.delete_pages(&pages, now);
                 } else if !escape {
-                    self.enter_mode(Mode::ConfirmDelete { dialog, page });
+                    self.enter_mode(Mode::ConfirmDelete { dialog, pages });
                 }
             }
             Mode::ConfirmUnlink { dialog, link } => {
@@ -2917,6 +3002,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if let Some(Some(start)) = self.grouping {
                     self.finish_group(start, now);
+                }
+                if let Some(Target::Band(x0, y0)) = self.drag {
+                    self.finish_band((x0, y0));
                 }
                 self.catch_up_pan();
                 self.drag = None;

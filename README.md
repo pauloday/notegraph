@@ -67,7 +67,11 @@ not arranged yet.
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the
-  file keeps the arrangement). Zoomed out past 15%, a group overview:
+  file keeps the arrangement). Shift-click adds or removes a note from a
+  multi-selection, Shift-drag from empty space selects a rubber-band area,
+  Ctrl+G selects every note in the group under the pointer, and Esc clears
+  it; dragging, moving or deleting acts on all selected notes. Zoomed out
+  past 15%, a group overview:
   each group is a block, filled in its color with its name on its upper
   left edge, every note a solid box of its color (as in the canvas
   overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a
@@ -150,17 +154,16 @@ not arranged yet.
   the command palette: every command there, one a row, to find by
   typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
   last note (held and pressed again: the index list, release to open),
-  Ctrl+E the note
-  checklist (every checkbox in every note: Space ticks or clears the
-  highlighted one, Enter opens its note there), Ctrl+E the note
-  edited last (again: back), Ctrl+M
-  the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
-  a file, Ctrl+, settings, Ctrl+D the current paragraph as its own note
-  (linked or not), Ctrl+G on the map a checklist note for the group under
-  the cursor (one `- [ ] ` line per note in it, each linked to its note;
-  run again, it updates the same note); menus show
-  the map and back, Ctrl+O open a file, Ctrl+, settings, F11 focus mode (text only, then with the note's background, and back); menus show
-  each command's key beside it. Any of them can be remapped in Settings
+  Ctrl+E the note edited last (again: back), Ctrl+G the checklist (every
+  checkbox in every note: Space ticks or clears the highlighted one, Enter
+  opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
+  map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
+  paragraph as its own note (linked or not), Ctrl+Shift+G on the map a
+  checklist note for the group under the cursor (one `- [ ] ` line per
+  note in it, each linked to its note; run again, it updates the same
+  note), Ctrl+Alt+G selects every note in the group under the pointer,
+  F11 focus mode (text only, then with the note's background, and back);
+  menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). Settings' "+ Script shortcut" link
   adds a chord that runs a script: press the chord, then type the

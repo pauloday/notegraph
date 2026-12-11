@@ -520,21 +520,22 @@ prompt, verbatim). This document summarizes the design derived from it.
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),
   Ctrl+T the index switcher (below), Ctrl+E the note edited most recently
-  Ctrl+T the checklist (below), Ctrl+E the note edited most recently
   besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
-  Ctrl+M the map (and, on it, back to the editor), Ctrl+= / Ctrl+- zoom
+  Ctrl+G the checklist (every checkbox in every note, below), Ctrl+M the
+  map (and, on it, back to the editor), Ctrl+= / Ctrl+- zoom
   the map in and out about the window's centre (one wheel notch each,
   through the same `zoom_at` path, so the overview thresholds behave
   identically; elsewhere they do nothing), Ctrl+O open a file,
   Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
   asks whether to link it back to the source note; the paragraph moves
   into the new note's title, and a linked extraction keeps a link on the
-  old key, which follows the removal to the neighbouring line).
+  old key, which follows the removal to the neighbouring line),
+  Ctrl+Shift+G (on the map) a checklist note for the group under the
+  cursor, Ctrl+Alt+G select every note in the group under the pointer
+  (on the map), F11 focus mode (text only, then with the note's
+  background, and back).
   Menus show a command's key at the right of its row
-  Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
-  Ctrl+, settings, Ctrl+G (on the map) a checklist note for the group
-  under the cursor. Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
   - Each command can be remapped with a `keys.<action>` setting (see
@@ -1058,6 +1059,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     makes a new canvas file, links it, and zooms out to here.
     Right-clicking a linked canvas offers "Unlink canvas", which unlinks
     it and opens it in a window of its own.
+  - *Selecting notes.* Several notes can be selected at once: Shift-click
+    adds a note to the selection or removes it, a plain click collapses
+    the selection to that note, Shift-drag from empty space selects the
+    notes a rubber-band rectangle touches on release, and Ctrl+G selects
+    every note seated in the group under the pointer (`grid::notes_in_group`).
+    Selected notes are framed in dashes in the selection color, at every
+    zoom. Esc clears the selection (before stepping out as usual), and
+    dragging a selected note — or `m` + direction keys — moves the whole
+    selection together, as does `dd`, which asks before deleting them all.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;

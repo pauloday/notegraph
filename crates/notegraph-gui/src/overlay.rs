@@ -36,6 +36,8 @@ pub enum MenuAction {
     ZoomIn,
     /// Zoom the map out one step, about the window's centre.
     ZoomOut,
+    /// Select every note in the group under the pointer, on the map.
+    SelectGroup,
     /// Make an empty note and open it.
     NewNote,
     /// Make an empty log note and open it.
