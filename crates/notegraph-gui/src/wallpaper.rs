@@ -84,7 +84,7 @@ pub(crate) const TONES: Tones = Tones {
 };
 
 /// How many tones there are: the theme's colors and blends of them, then
-/// the six canvas preset colors (`"1"` to `"6"`).
+/// the six canvas preset colors (`"red"` to `"purple"`).
 pub(crate) const TONE_COUNT: usize = 23;
 
 /// Every tone's index, for textures that pick a color at random.
@@ -580,7 +580,7 @@ mod tests {
             let (w, h) = (300, 200);
             let mut pixels = vec![0; w * h];
             // The palette is the base theme colors and blends of them,
-            // plus the six canvas colors (the `color_n` settings), which
+            // plus the six canvas colors (the red..purple settings), which
             // the mandala's accent dots use.
             let mut allowed = colors(&theme).to_vec();
             allowed.extend(theme.canvas.iter().map(|c| c.0));

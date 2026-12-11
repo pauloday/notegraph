@@ -218,7 +218,7 @@ not arranged yet.
   percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
-  theme colors and six canvas colors (`"1"` to `"6"`), related
+  theme colors and six canvas colors (`red` to `purple`), related
   settings side by side in columns. `script.*` lines are script shortcuts
   (`chord | command`, added with the header's "+ Script shortcut" link);
   the header links also edit your default settings (kept in

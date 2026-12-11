@@ -209,14 +209,17 @@ pub const COLORS: &[ColorKey] =
     color_keys![background, surface, text, dim, border, info, selection, important,];
 
 /// The settings of the colors notes and links can be given: a canvas
-/// file's preset colors `"1"` to `"6"` (red, orange, yellow, green, cyan
-/// and purple), in order.
-pub const CANVAS_COLORS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+/// file's preset colors, named red, orange, yellow, green, cyan and
+/// purple, in order.
+pub const CANVAS_COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "cyan", "purple"];
 
-/// The canvas preset a color name refers to: the JSON Canvas spec's
-/// `"1"` to `"6"`, or the legacy `"color_1"` to `"color_6"` still read
-/// from older files.
+/// The canvas preset a color name refers to: its name (`"red"` to
+/// `"purple"`), the JSON Canvas spec's `"1"` to `"6"`, or the legacy
+/// `"color_1"` to `"color_6"` still read from older files.
 fn canvas_index(name: &str) -> Option<usize> {
+    if let Some(i) = CANVAS_COLORS.iter().position(|n| *n == name) {
+        return Some(i);
+    }
     if let Some(n) = name.parse::<usize>().ok().filter(|n| (1..=6).contains(n)) {
         return Some(n - 1);
     }
@@ -245,8 +248,8 @@ const COLORS_COMMENT: &str = "\
 Colors, as #rrggbb. surface: panels, gutters and scrollbars. dim:
 secondary text and comments. border: borders and rules. info: links
 and link marks. Hovered and selected items use selection; destructive
-actions use important. 1 to 6 are the colors notes and links
-can be given (a canvas file's red, orange, yellow, green, cyan, purple).
+actions use important. red to purple are the colors notes and
+links can be given (a canvas file's presets, also known as 1 to 6).
 ";
 
 /// What a known setting holds, which decides how the editor shows it.
@@ -1098,7 +1101,7 @@ fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
                 if script_name(name).is_some() {
                     return Some((p, &rest[..name.len()], Kind::Script));
                 }
-                if name.starts_with("color_") && canvas_index(name).is_some() {
+                if canvas_index(name).is_some() {
                     return Some((p, &rest[..name.len()], Kind::Color));
                 }
             }
@@ -2420,7 +2423,7 @@ mod tests {
         );
         let colors: Vec<_> = Wallpaper::color_names().collect();
         assert!(colors.contains(&"info"));
-        assert!(colors.contains(&"1"));
+        assert!(colors.contains(&"red"));
     }
 
     #[test]
@@ -2473,7 +2476,7 @@ mod tests {
         assert_eq!(solid("surface"), Some(theme.surface));
         assert_eq!(solid(" text "), Some(theme.text));
         assert_eq!(solid("important"), Some(theme.important), "any color");
-        assert_eq!(solid("2"), Some(theme.canvas[1]));
+        assert_eq!(solid("orange"), Some(theme.canvas[1]));
         assert_eq!(solid("#102030"), Some(Color(0x102030)));
         assert_eq!(solid("102030"), Some(Color(0x102030)));
         assert_eq!(solid("#abc"), Some(Color(0xaabbcc)));
@@ -2867,7 +2870,7 @@ mod tests {
             "font: ".len() + FONT_LINK_COLUMNS + COLUMN_GAP,
             "room for a font link"
         );
-        let colors = row("1:");
+        let colors = row("red:");
         assert!(colors.starts_with("background: #ffffff"));
         let settings = parse(&text);
         assert_eq!(settings, Settings::default());
@@ -2877,7 +2880,12 @@ mod tests {
         assert_eq!(cells[0].value, "#ffffff");
         assert_eq!(cells[0].end, "background: #ffffff".len());
         assert_eq!(cells[1].end, colors.len());
-        assert_eq!(parse("3: #010203").theme.canvas[2], Color(0x010203));
+        assert_eq!(parse("yellow: #010203").theme.canvas[2], Color(0x010203));
+        assert_eq!(
+            parse("3: #010203").theme.canvas[2],
+            Color(0x010203),
+            "spec id"
+        );
         assert_eq!(
             parse("color_3: #010203").theme.canvas[2],
             Color(0x010203),
@@ -2904,11 +2912,11 @@ mod tests {
         text.insert("abc");
         let row = text.buffer().line(line).to_owned();
         assert!(
-            row.starts_with("background: #ffffffabc        1:"),
+            row.starts_with("background: #ffffffabc        red:"),
             "{row:?}"
         );
         let below = text.buffer().line(line + 1).to_owned();
-        assert_eq!(below.find("2:"), row.find("1:"), "{below:?}");
+        assert_eq!(below.find("orange:"), row.find("red:"), "{below:?}");
         assert_eq!(cursor(&text), Cursor { line, col: 22 });
         // Up and down keep to the column; Enter goes on in reading order.
         text.apply(EditCommand::Move(Motion::Down));
@@ -2927,28 +2935,28 @@ mod tests {
                 line: line + 1,
                 col
             },
-            "2"
+            "orange"
         );
         text.apply(EditCommand::Move(Motion::Up));
         assert_eq!(cursor(&text).line, line);
-        assert_eq!(cursor(&text).col, text.buffer().line(line).len(), "1");
+        assert_eq!(cursor(&text).col, text.buffer().line(line).len(), "red");
         // A trailing space typed in the first column is kept while typing.
         assert!(text.move_to(Cursor { line, col: 22 }, false));
         text.insert(" ");
         assert_eq!(cursor(&text), Cursor { line, col: 23 });
         let row = text.buffer().line(line).to_owned();
         assert!(
-            row.starts_with("background: #ffffffabc         1:"),
+            row.starts_with("background: #ffffffabc         red:"),
             "{row:?}"
         );
         // Undo takes the space back, alignment and all.
         text.apply(EditCommand::Undo);
         let (row, below) = (text.buffer().line(line), text.buffer().line(line + 1));
         assert!(
-            row.starts_with("background: #ffffffabc        1:"),
+            row.starts_with("background: #ffffffabc        red:"),
             "{row:?}"
         );
-        assert_eq!(row.find("1:"), below.find("2:"));
+        assert_eq!(row.find("red:"), below.find("orange:"));
     }
 
     #[test]

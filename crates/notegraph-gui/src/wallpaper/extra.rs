@@ -1017,7 +1017,7 @@ const MANDALA: i64 = 72;
 /// the surface; the second-biggest ring, the smooth circle, is one of
 /// the border, background or selection colors, chosen at random per
 /// tile, and the heart and the ring of dots inside it take a random one
-/// of the six canvas preset colors (`"1"` to `"6"`), per tile.
+/// of the six canvas preset colors (`"red"` to `"purple"`), per tile.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
@@ -1258,7 +1258,7 @@ const LEAF_CELL: f32 = 70.0;
 /// Leaf (light): the Voronoi grid drawn as leaf outlines, with a vane
 /// fractal running along each edge: the edge itself is the midrib, and
 /// diagonal veins branch off it, finer and finer. Mostly green (canvas
-/// color `"4"`) with yellow (canvas color `"3"`) veins.
+/// color `"green"`) with yellow (canvas color `"yellow"`) veins.
 fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
     let p = (x as f32 + 0.5, y as f32 + 0.5);
     let (gx, gy) = (

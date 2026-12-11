@@ -727,8 +727,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     anything hovered such as a gutter mark, and the outline beside the
     selected and linked paragraphs; it absorbed the former
     `highlight`) and `important` (destructive actions). Beside them,
-    `"1"` to `"6"`: the colors notes and links can be given, for
-    a canvas file's preset colors `"1"` to `"6"` (red, orange, yellow,
+    `red` to `purple`: the colors notes and links can be given, for
+    a canvas file's preset colors (the spec's `"1"` to `"6"`; red, orange,
     green, cyan, purple by default). Everything is drawn in exactly
     these colors, with no tints or transparency; only glyph edges are
     antialiased. The former `control` and `highlight` colors are gone;
