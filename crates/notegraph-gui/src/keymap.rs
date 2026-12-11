@@ -205,6 +205,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the current paragraph as its own note, unlinked",
     },
     CommandKey {
+        key: "Ctrl+Shift+L",
+        action: Command::Menu(MenuAction::NewLinkedNote),
+        does: "a new blank note linked to the current paragraph, open in the side panel",
+    },
+    CommandKey {
         key: "Ctrl+R",
         action: Command::FocusMode,
         does: "focus mode: framed, then wallpaper, and back",
@@ -286,6 +291,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::ExtractParagraphLinked => Some("extract_paragraph_linked"),
             MenuAction::ExtractParagraphUnlinked => Some("extract_paragraph_unlinked"),
             MenuAction::LinkParagraph => Some("link_paragraph"),
+            MenuAction::NewLinkedNote => Some("new_linked_note"),
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),
@@ -676,6 +682,10 @@ mod tests {
             "Ctrl+L moves right"
         );
         assert_eq!(
+            command_key(&character("L"), ctrl_shift),
+            Some(Command::Menu(MenuAction::NewLinkedNote))
+        );
+        assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),
             Some(Command::Menu(MenuAction::Help))
         );
@@ -695,7 +705,7 @@ mod tests {
             assert_eq!(key_for_command_default(&command.action), command.key);
             let letter = command.key.rsplit('+').next().unwrap();
             assert!(
-                !(command.key.starts_with("Ctrl+") && editing.contains(&letter)),
+                !(command.key == format!("Ctrl+{letter}") && editing.contains(&letter)),
                 "{} is taken by editing",
                 command.key
             );

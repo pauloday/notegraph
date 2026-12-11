@@ -414,6 +414,7 @@ impl App {
             MenuAction::ExtractParagraphLinked => self.extract_focused_paragraph(true, now),
             MenuAction::ExtractParagraphUnlinked => self.extract_focused_paragraph(false, now),
             MenuAction::LinkParagraph => self.start_link_from_cursor(now),
+            MenuAction::NewLinkedNote => self.new_blank_linked(now),
             MenuAction::LastEdited => {
                 let primary = self.workspace.primary().cloned();
                 let last = self
@@ -744,6 +745,54 @@ impl App {
             self.open_page(&target, now);
             self.vim.insert();
         }
+    }
+
+    /// A new blank note linked to the focused editor's current
+    /// paragraph, expanded in the side panel, ready to type into.
+    pub(super) fn new_blank_linked(&mut self, now: Instant) {
+        let Some(id) = self.focused_page() else {
+            return;
+        };
+        let line = {
+            let Some(page) = self.file.document.page(&id) else {
+                return;
+            };
+            let Some(key) = page.link_anchor() else {
+                self.set_status("Nothing to link: the title or an empty paragraph");
+                return;
+            };
+            page.line_of(key).unwrap_or_else(|| page.cursor().line)
+        };
+        let Some(target) = self.file.document.create_linked_page(&id, line) else {
+            return;
+        };
+        let link = self
+            .file
+            .document
+            .connections(&id, line)
+            .into_iter()
+            .find(|c| c.page == target)
+            .map(|c| c.link);
+        self.leave_label();
+        self.expanded = Some(Expanded {
+            page: target.clone(),
+            link,
+            main_line: line,
+            line: 0,
+            pinned: false,
+        });
+        self.sync_expanded();
+        let key = (target.clone(), 0);
+        self.section_stack.retain(|k| *k != key);
+        self.section_stack.insert(0, key);
+        if let Some(page) = self.file.document.page_mut(&target) {
+            page.set_cursor(Cursor { line: 0, col: 0 });
+        }
+        self.focus = Focus::Pane(Pane::Section);
+        self.screen.reveal = link;
+        self.workspace.touch(&target);
+        self.vim.insert();
+        self.changed(now);
     }
 
     /// A new note titled `title` (possibly empty), linked as a whole to

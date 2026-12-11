@@ -61,6 +61,9 @@ pub enum MenuAction {
     /// anchor is the cursor's paragraph (the gutter `+` links the
     /// clicked one); the title or an empty paragraph refuses.
     LinkParagraph,
+    /// A new blank note linked to the current paragraph, expanded in
+    /// the side panel for typing into.
+    NewLinkedNote,
     /// Pick a note to open, most recently edited first.
     Index,
     /// Switch to another note: a quick tap of the command key swaps to
@@ -535,6 +538,7 @@ impl Menu {
                 ),
             ]),
             item("Link paragraph\u{2026}", MenuAction::LinkParagraph, true),
+            item("New linked note", MenuAction::NewLinkedNote, true),
             item("Cut", MenuAction::Cut, spec.can_copy),
             item("Copy", MenuAction::Copy, spec.can_copy),
             item("Paste", MenuAction::Paste, spec.can_paste),
