@@ -3415,7 +3415,8 @@ pub(crate) fn draw_chars(
 mod tests {
     use super::*;
     use crate::graph::{
-        label_box, min_zoom, Editing, GraphView, Stage, GROUP_OVERVIEW_ZOOM, OVERVIEW_ZOOM,
+        label_box, min_zoom, Editing, GraphView, Stage, FULL_ZOOM, GROUP_OVERVIEW_ZOOM,
+        OVERVIEW_ZOOM,
     };
     use notegraph_core::settings::Wallpaper;
     use notegraph_core::{EditCommand, Motion};
@@ -3665,7 +3666,7 @@ mod tests {
                 .map(|n| (n.rect.x / view.zoom, n.rect.y / view.zoom))
                 .collect()
         };
-        let overview = OVERVIEW_ZOOM;
+        let overview = FULL_ZOOM;
         let steady = |view: &mut GraphView, zooms: &[f32]| {
             view.zoom = zooms[0];
             let first = places(view);
@@ -3995,13 +3996,17 @@ mod tests {
 
         // Down to the overview the notes shrink with the canvas, all their
         // text wrapped as at full size.
-        for zoom in [0.75, OVERVIEW_ZOOM] {
+        for zoom in [0.75, FULL_ZOOM] {
             view.zoom = zoom;
             assert_eq!(view.stage(), Stage::Full);
             assert!(!view.reflowed());
-            assert_eq!(view.text_scale(&scene), zoom);
+            // Text scale rounds to whole half-pixels of the font size.
+            assert!(
+                (view.text_scale(&scene) - zoom).abs() <= 0.5 / m.font_px(),
+                "{zoom}"
+            );
             let shrunk = view.nodes(&scene);
-            let h = shrunk[0].rect.h / zoom;
+            let h = shrunk[0].rect.h / view.text_scale(&scene);
             assert!((h - full[0].rect.h).abs() <= 2.0 / zoom, "{zoom}");
             for (a, b) in shrunk[0].text.lines.iter().zip(&full[0].text.lines) {
                 assert_eq!(a.rows, b.rows, "no reflow at {zoom}");
@@ -4009,7 +4014,7 @@ mod tests {
         }
 
         // Then the one change of size: the overview, its text larger.
-        view.zoom = OVERVIEW_ZOOM - 0.001;
+        view.zoom = FULL_ZOOM - 0.001;
         assert_eq!(view.stage(), Stage::Overview);
         assert!(view.text_scale(&scene) > OVERVIEW_ZOOM);
         let overview = view.nodes(&scene);

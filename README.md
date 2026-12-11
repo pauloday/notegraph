@@ -63,7 +63,7 @@ not arranged yet.
 - Experimental: "Map" in the right-click menu shows every note on a 2D
   canvas, where the file places them, with their links and labels. Drag
   to pan; the wheel zooms out (Ctrl+= / Ctrl+- from the keyboard, about
-  the window's centre), notes shrinking whole, and past 50% to an
+  the window's centre), notes shrinking whole, and past 42.5% to an
   overview (each note's title alone, as large as fits; the selected note
   framed in dashes) where dragging a note moves it on a grid, shown while
   you drag (onto another, they swap; the

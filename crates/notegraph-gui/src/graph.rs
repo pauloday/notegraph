@@ -5,7 +5,7 @@
 //! `table_layout`), the same arrangement at every zoom, one canvas unit
 //! to a logical pixel at full size.
 //! Zooming out shrinks notes and their text with the canvas, every note
-//! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
+//! keeping all of its text, down to [`FULL_ZOOM`]. Below that the map
 //! is an overview, the one change of size: every note alike, showing its
 //! title alone as large as fits, the text shrinking with the canvas down
 //! to 4 logical pixels. In the overview
@@ -88,6 +88,11 @@ const MIN_VISIBLE_PX: f32 = 60.0;
 /// text, shrinking with the canvas, down to here, where it is too small
 /// to read well.
 pub const OVERVIEW_ZOOM: f32 = 0.5;
+
+/// The zoom below which notes stop keeping all their text: 15% below
+/// [`OVERVIEW_ZOOM`], so contents stay readable a little longer when
+/// zooming out.
+pub const FULL_ZOOM: f32 = OVERVIEW_ZOOM * 0.85;
 
 /// The zoom below which the map is the group overview: groups become
 /// blocks, and notes solid boxes of their colors over them, with their
@@ -790,7 +795,7 @@ impl GraphView {
     /// the zoom limits.
     pub fn zoom_at(&mut self, scene: &Scene, factor: f32, at: (f32, f32)) {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
-        let crossing = (zoom >= OVERVIEW_ZOOM) != (self.zoom >= OVERVIEW_ZOOM);
+        let crossing = (zoom >= FULL_ZOOM) != (self.zoom >= FULL_ZOOM);
         // The overview places notes differently: crossing into or out of
         // it keeps the note nearest `at` where it was against `at`, as a
         // share of its frame, so zooming back returns to the same place.
@@ -1034,7 +1039,7 @@ impl GraphView {
     }
 
     /// Whether the map is an overview, where notes show only some of
-    /// their text: zoomed out past [`OVERVIEW_ZOOM`].
+    /// their text: zoomed out past [`FULL_ZOOM`].
     pub fn reflowed(&self) -> bool {
         self.stage() != Stage::Full
     }
@@ -1042,7 +1047,7 @@ impl GraphView {
     /// How much of themselves notes show at this zoom, without knowing
     /// whether the file has groups.
     pub fn stage(&self) -> Stage {
-        if self.zoom >= OVERVIEW_ZOOM {
+        if self.zoom >= FULL_ZOOM {
             Stage::Full
         } else if self.zoom >= GROUP_OVERVIEW_ZOOM {
             Stage::Overview
@@ -3834,6 +3839,8 @@ mod tests {
         };
         assert_eq!(view(1.0).stage(), Stage::Full);
         assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
+        assert_eq!(view(FULL_ZOOM).stage(), Stage::Full, "contents 15% longer");
+        assert_eq!(view(FULL_ZOOM * 0.9).stage(), Stage::Overview);
         assert_eq!(view(OVERVIEW_ZOOM * 0.8).stage(), Stage::Overview);
         assert_eq!(view(GROUP_OVERVIEW_ZOOM).stage(), Stage::Overview);
         assert_eq!(

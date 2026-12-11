@@ -915,7 +915,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     keeps the canvas point at its centre where it is. Zooming
     out, notes and their text shrink with the canvas, each note keeping
     all of its text, wrapped as at full size, down to the *overview
-    zoom*, 50%. Below that, the one change of size, the map is an
+    zoom*, 42.5%. Below that, the one change of size, the map is an
     overview, where notes are moved: text is 1.25 times the canvas's
     scale. Every note is the same size, as tall as a title and three
     one-row paragraphs, and shows its title alone, centred, as large as

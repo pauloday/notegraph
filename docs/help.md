@@ -64,7 +64,7 @@ inserting, a highlight selecting.
 | Name | Shortcut | Description |
 | ---- | -------- | ----------- |
 | Pan | Drag | Drag to pan (free through empty space while you hold; releasing snaps back to a note). |
-| Zoom | Wheel, Ctrl+=/Ctrl+- | Wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file. |
+| Zoom | Wheel, Ctrl+=/Ctrl+- | Wheel or Ctrl+=/Ctrl+- to zoom; below 42.5% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file. |
 | Type into | Click | Click text or a link's label to type into it, a shared curve to cycle its links; Esc steps back out of the map. |
 | Select neighbour | Arrows | Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note. |
 | Multi-select | Shift-click, Shift-drag | Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; `select_group` (Ctrl+G) selects every note in the group under the pointer; Esc clears the selection. Selected notes are dashed; dragging or deleting acts on them all. |
