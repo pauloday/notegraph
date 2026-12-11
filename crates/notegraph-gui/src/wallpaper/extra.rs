@@ -1264,62 +1264,71 @@ fn stump(x: i64, y: i64, t: &Tones) -> u8 {
 /// Side of a shell's Voronoi cell, in texels.
 const SHELL_CELL: f32 = 90.0;
 
-/// Side of a leaf's Voronoi cell, in texels.
-const LEAF_CELL: f32 = 70.0;
+/// The fern's cell, in texels: one big fern per cell.
+const FERN: (f32, f32) = (320.0, 420.0);
 
-/// Leaf (light): a Voronoi grid with leafy branches growing off each
-/// edge into the cell. The grid and the branches are the dim color, the
-/// leaves are green (canvas color `"green"`), and the background showing
-/// between them is the selection color: about 85% green, 10% selection,
-/// 5% dim.
+/// One branch of the frond: a segment from (`x`, `y`) at `ang` (0 is
+/// up), then two shorter child branches at `depth` levels down.
+fn branch(
+    segs: &mut [(f32, f32, f32, f32); 320],
+    n: &mut usize,
+    x: f32,
+    y: f32,
+    ang: f32,
+    len: f32,
+    depth: u32,
+) {
+    let (x1, y1) = (x + len * ang.sin(), y - len * ang.cos());
+    if *n < segs.len() {
+        segs[*n] = (x, y, x1, y1);
+        *n += 1;
+    }
+    if depth == 0 {
+        return;
+    }
+    branch(segs, n, x1, y1, ang - 0.85, len * 0.55, depth - 1);
+    branch(segs, n, x1, y1, ang + 0.85, len * 0.55, depth - 1);
+}
+
+/// Distance from (`px`, `py`) to the segment (`a`, `b`).
+fn seg_dist(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+    ((px - (a.0 + t * dx)).powi(2) + (py - (a.1 + t * dy)).powi(2)).sqrt()
+}
+
+/// Leaf (light): one big fern fractal per cell - a stem with leaflets
+/// branching off both sides, each leaflet itself branched - drawn green
+/// (canvas color `"green"`) on a selection-colored background.
 fn leaf(x: i64, y: i64, t: &Tones) -> u8 {
-    let p = (x as f32 + 0.5, y as f32 + 0.5);
-    let (gx, gy) = (
-        (p.0 / LEAF_CELL).floor() as i64,
-        (p.1 / LEAF_CELL).floor() as i64,
+    let (fx, fy) = (
+        x.rem_euclid(FERN.0 as i64) as f32,
+        y.rem_euclid(FERN.1 as i64) as f32,
     );
-    let (mut d1, mut d2, mut s1, mut s2) = (f32::MAX, f32::MAX, (0.0, 0.0), (0.0, 0.0));
-    for j in gy - 1..=gy + 1 {
-        for i in gx - 1..=gx + 1 {
-            let h = hash(i ^ 0x1eaf, j);
-            let c = (
-                (i as f32 + 0.1 + 0.8 * unit(h)) * LEAF_CELL,
-                (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * LEAF_CELL,
-            );
-            let d = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
-            if d < d1 {
-                (d2, d1, s2, s1) = (d1, d, s1, c);
-            } else if d < d2 {
-                (d2, s2) = (d, c);
-            }
-        }
+    let mut segs = [(0.0f32, 0.0, 0.0, 0.0); 320];
+    let mut n = 0;
+    let (cx, base, top) = (FERN.0 * 0.5, FERN.1 * 0.92, FERN.1 * 0.08);
+    let steps = 12;
+    for i in 0..steps {
+        let t = i as f32 / steps as f32;
+        let y0 = base + (top - base) * t;
+        let y1 = base + (top - base) * (t + 1.0 / steps as f32);
+        // The stem.
+        branch(&mut segs, &mut n, cx, y0, 0.0, (y1 - y0).abs(), 0);
+        // A leaflet pair, longer near the base.
+        let len = 165.0 * (1.0 - t).powf(0.7) + 14.0;
+        branch(&mut segs, &mut n, cx, y0, 0.75, len, 2);
+        branch(&mut segs, &mut n, cx, y0, -0.75, len, 2);
     }
-    let green = ALL_TONES[TONE_COUNT - 6 + 3];
-    let e = d2 - d1;
-    // The grid itself.
-    if e < 0.9 {
-        return t.faint;
+    let d = segs[..n]
+        .iter()
+        .map(|&(a, b, c, d)| seg_dist(fx, fy, (a, b), (c, d)))
+        .fold(f32::MAX, f32::min);
+    if d < 7.0 {
+        ALL_TONES[TONE_COUNT - 6 + 3]
+    } else {
+        t.selection
     }
-    // Along the edge and across it, for the branches.
-    let m = ((s1.0 + s2.0) / 2.0, (s1.1 + s2.1) / 2.0);
-    let (ex, ey) = (s2.0 - s1.0, s2.1 - s1.1);
-    let el = (ex * ex + ey * ey).sqrt().max(1e-3);
-    let along = ((p.0 - m.0) * ex + (p.1 - m.1) * ey) / el;
-    // The leafy branches: veins growing off the edge at a diagonal, each
-    // order finer and longer than the last.
-    for k in 0..3 {
-        let k = k as f32;
-        let f = 0.35 * (k + 1.0);
-        let v = ((along * f + e * f * 1.7 + 2.5 * k).rem_euclid(1.0) * 2.0 - 1.0).abs();
-        if v < 0.07 - 0.015 * k && e < 6.0 + 5.0 * k {
-            return t.faint;
-        }
-    }
-    // The background showing between the leaves.
-    if e < 4.5 {
-        return t.selection;
-    }
-    green
 }
 
 /// Shell (light): a spiral shell in every Voronoi area, like the stumps
