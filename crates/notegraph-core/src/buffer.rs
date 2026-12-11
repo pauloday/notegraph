@@ -85,6 +85,10 @@ pub enum EditCommand {
     /// one to a list item or plain paragraph (Ctrl+Enter). Only a page
     /// has checkboxes: a bare buffer ignores it.
     ToggleCheck,
+    /// Sorts the run of unordered checkbox items around the cursor,
+    /// completed ones last, or first when they were last (Ctrl+Shift+Enter).
+    /// Only a page has lists: a bare buffer ignores it.
+    SortChecks,
 }
 
 /// Undo steps kept per buffer.
@@ -467,6 +471,19 @@ impl TextBuffer {
         });
     }
 
+    /// Replaces the lines from `start` with `(key, text)` pairs, each
+    /// line keeping the key it is given, so links follow their
+    /// paragraph when lines are reordered. As part of a [`Self::step`],
+    /// the whole reorder is one undo step.
+    pub fn set_lines_with_keys(&mut self, start: usize, lines: Vec<(ParagraphKey, String)>) {
+        for (i, (key, text)) in lines.into_iter().enumerate() {
+            self.keys[start + i] = key;
+            self.lines[start + i] = text;
+        }
+        self.anchor = None;
+        self.place(self.cursor);
+    }
+
     /// Inserts a line with `text` and a new key before line `at`.
     pub fn insert_line(&mut self, at: usize, text: String) {
         self.edit(None, |b| {
@@ -670,7 +687,10 @@ impl TextBuffer {
                     then(b);
                 });
             }
-            EditCommand::NextCell | EditCommand::PreviousCell | EditCommand::ToggleCheck => {}
+            EditCommand::NextCell
+            | EditCommand::PreviousCell
+            | EditCommand::ToggleCheck
+            | EditCommand::SortChecks => {}
             EditCommand::Replace(c, n) => {
                 let Cursor { line, col } = self.cursor;
                 if n == 0 || col + n > self.line_len(line) {
