@@ -1075,12 +1075,11 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
 /// Side of a carpet tile, in texels.
 const CARPET: i64 = 64;
 
-/// Carpet (light): a Turkish-carpet tile, mirrored each way: a dark frame
-/// with an important-colored inner line, a big lozenge medallion in the
-/// info color (the cool dominant) with a dark rim and ink-info core,
-/// quarter-medallions in the corners and a hexagonal dot lattice in the
-/// important tint across the field - a mix of hot and cool, slightly
-/// more cool.
+/// Carpet (light): a Turkish-carpet tile, mirrored each way: a hexagonal
+/// frame, dark outside an important-colored line, a big lozenge medallion
+/// in the info color (the cool dominant) with a dark rim and ink-info
+/// core, quarter-medallions in the corners and a hexagonal dot lattice
+/// across the field - a mix of hot and cool, slightly more cool.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (cx, cy) = (x.div_euclid(CARPET), y.div_euclid(CARPET));
     let h = hash(cx ^ 0xcafe, cy);
@@ -1088,12 +1087,14 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     // Folded into the quadrant about the tile's centre.
     let u = (x.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
     let v = (y.rem_euclid(CARPET) - CARPET / 2).abs() as f32;
-    let edge = u.max(v);
-    // The frame.
-    if edge > 29.0 {
+    // The frame: a hexagonal border, dark outside a red line.
+    let hex = u
+        .max((0.5 * u + 0.8660254 * v).abs())
+        .max((0.5 * u - 0.8660254 * v).abs());
+    if hex > 26.0 {
         return t.dark;
     }
-    if edge > 26.5 {
+    if hex > 23.5 {
         return t.important;
     }
     // The central lozenge medallion.
@@ -1111,8 +1112,8 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
         return t.ink_sel;
     }
     // Quarter-medallions in the corners.
-    let c = ((u - 22.0).powi(2) + (v - 22.0).powi(2)).sqrt();
-    if u > 14.0 && v > 14.0 {
+    let c = ((u - 18.0).powi(2) + (v - 18.0).powi(2)).sqrt();
+    if u > 12.0 && v > 12.0 {
         if (c - 5.0).abs() < 0.8 {
             return t.selection;
         }
