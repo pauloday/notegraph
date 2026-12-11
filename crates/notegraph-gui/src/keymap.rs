@@ -196,8 +196,13 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
     },
     CommandKey {
         key: "Ctrl+D",
-        action: Command::Menu(MenuAction::ExtractParagraph),
-        does: "the current paragraph as its own note",
+        action: Command::Menu(MenuAction::ExtractParagraphLinked),
+        does: "the current paragraph as its own note, linked to this one",
+    },
+    CommandKey {
+        key: "Ctrl+Shift+D",
+        action: Command::Menu(MenuAction::ExtractParagraphUnlinked),
+        does: "the current paragraph as its own note, unlinked",
     },
     CommandKey {
         key: "F11",
@@ -278,7 +283,8 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::SelectGroup => Some("select_group"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
-            MenuAction::ExtractParagraph => Some("extract_paragraph"),
+            MenuAction::ExtractParagraphLinked => Some("extract_paragraph_linked"),
+            MenuAction::ExtractParagraphUnlinked => Some("extract_paragraph_unlinked"),
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),
@@ -657,7 +663,11 @@ mod tests {
         );
         assert_eq!(
             command_key(&character("d"), CTRL),
-            Some(Command::Menu(MenuAction::ExtractParagraph))
+            Some(Command::Menu(MenuAction::ExtractParagraphLinked))
+        );
+        assert_eq!(
+            command_key(&character("D"), ctrl_shift),
+            Some(Command::Menu(MenuAction::ExtractParagraphUnlinked))
         );
         assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),
