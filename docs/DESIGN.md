@@ -1072,13 +1072,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     is a text box across its frame, always at full size whatever the
     zoom and drawn over everything else, framed in the group's color
     like a link's label (the text in `info_font`, one line, never cut
-    short). It goes across the top edge, two paddings in from the left
-    corner, unless it would cover a note or an earlier group's label
-    there, then across the bottom, the left or the right edge (down
-    from the top corner), the first clear one it fits along; if none is
-    clear, the first it fits along (`graph::place_tag`). A click on it
-    types into it in place, as a link's label; Enter or Esc finishes, a
-    click elsewhere too.
+    short). It always goes across the top edge, two paddings in from the
+    left corner (`graph::GraphView::group_tags`), anchored to the group's
+    box, so it stays on the same edge while the map pans and zooms and a
+    dragged group takes it with the box, pinned to the same corner. A
+    click on it types into it in place, as a link's label; Enter or Esc
+    finishes, a click elsewhere too.
   - *Editing.* Above the overview, a click in a note's text or
     in a label puts the cursor there to type, as in the editor. The note
     becomes the main note, the one Esc returns to, and its frame is
