@@ -112,7 +112,7 @@ not arranged yet.
   notes and to size the notes (six widths and six heights). Hovering a
   color or size in a right-click menu previews it.
 - Hover the gutter beside a paragraph and click `+` to link it (or press
-  the gutter +, or "Link paragraph…" in the menu, to link the paragraph under the cursor): pick
+  the gutter +, to link the paragraph beside it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
   it. While the picker is open the source paragraph stays highlighted in

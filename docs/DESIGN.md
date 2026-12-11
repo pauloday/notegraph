@@ -420,12 +420,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+`, or "Link paragraph…" in the menu for the
-  paragraph under the cursor, anchored at its `ParagraphKey`) keeps the
+- **Add link** (the gutter `+`, anchored at the clicked paragraph's
+  `ParagraphKey`) keeps the
   paragraph marked, then asks
   for a page in a picker (most recently edited first). The title and
-  empty paragraphs refuse, with a status line; Esc closes the picker and
-  pressing the chord again cancels it. Like every
+  empty paragraphs refuse, with a status line; Esc closes the picker.
+  Like every
   picker, the field has no colon prompt; while empty it shows a dim
   italic reminder, here "Enter: new note, titled as typed · Tab
   completes" (elsewhere e.g. "type a title to open a note", "choose a
@@ -1345,8 +1345,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the cursor focus between the
     editor's panels geometrically, never via links: H and L to the panel
     left and right (the main note, the expanded section), J and K down
-    and up the right panel's sections (vim on or off). "Link paragraph"
-    in the menu links the current paragraph, vim or not.
+    and up the right panel's sections (vim on or off).
 - **Help** (F1, or above Settings in the editor's and map background's
   menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,

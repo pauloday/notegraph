@@ -290,7 +290,6 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::Settings => Some("settings"),
             MenuAction::ExtractParagraphLinked => Some("extract_paragraph_linked"),
             MenuAction::ExtractParagraphUnlinked => Some("extract_paragraph_unlinked"),
-            MenuAction::LinkParagraph => Some("link_paragraph"),
             MenuAction::NewLinkedNote => Some("new_linked_note"),
             _ => None,
         },

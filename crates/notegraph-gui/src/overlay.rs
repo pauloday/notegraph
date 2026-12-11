@@ -57,10 +57,6 @@ pub enum MenuAction {
     /// Move the current paragraph into its own note, unlinked, and open
     /// the new note.
     ExtractParagraphUnlinked,
-    /// Link the current paragraph to a note, from the command key: the
-    /// anchor is the cursor's paragraph (the gutter `+` links the
-    /// clicked one); the title or an empty paragraph refuses.
-    LinkParagraph,
     /// A new blank note linked to the current paragraph, expanded in
     /// the side panel for typing into.
     NewLinkedNote,
@@ -526,18 +522,13 @@ impl Menu {
             canvas_row(),
             Entry::Separator,
             Entry::Items(vec![
+                command("To note (linked)", MenuAction::ExtractParagraphLinked, true),
                 command(
-                    "Extract paragraph (linked)",
-                    MenuAction::ExtractParagraphLinked,
-                    true,
-                ),
-                command(
-                    "Extract paragraph (unlinked)",
+                    "To note (unlinked)",
                     MenuAction::ExtractParagraphUnlinked,
                     true,
                 ),
             ]),
-            item("Link paragraph\u{2026}", MenuAction::LinkParagraph, true),
             item("New linked note", MenuAction::NewLinkedNote, true),
             item("Cut", MenuAction::Cut, spec.can_copy),
             item("Copy", MenuAction::Copy, spec.can_copy),
@@ -2645,7 +2636,6 @@ mod tests {
                 MenuAction::LinkCanvas,
                 MenuAction::ExtractParagraphLinked,
                 MenuAction::ExtractParagraphUnlinked,
-                MenuAction::LinkParagraph,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
