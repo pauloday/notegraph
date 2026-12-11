@@ -174,8 +174,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
     `{"view": "map", "map": {"x": 500, "y": 120, "zoom": 0.8, "note": "a"}}`:
-    `view` (`map`, `settings` or `default_settings`; absent for the
-    editor; a name a build does not know reads as the editor, so files
+    `view` (`map`, `checklist`, `settings` or `default_settings`; absent
+    for the editor; a name a build does not know reads as the editor, so files
     from newer or older builds still open — a new view adds its name in
     one place, `session::View`), the main note's `cursor` (`[line, col]`),
     the `expanded`
@@ -510,8 +510,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   the top of the window as wide as a picker, below a line to type into.
   It finds commands as menus do.
 - **Views.** The window shows one mode at a time: the panels, the map,
-  the settings view, or an overlay on them (a menu, picker, dialog or
-  the help page). The mode changes in one place — `App::enter_mode` in
+  the checklist, the settings view, or an overlay on them (a menu,
+  picker, dialog or the help page). The mode changes in one place — `App::enter_mode` in
   `app.rs`, where an overlay opened over the map keeps the map aside to
   close back to — and each mode's keys are one arm of the input routing
   there, so a new view plugs in one transition and one key arm. What was
@@ -520,6 +520,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   has the keyboard: F1 help, Ctrl+Shift+P the palette, Ctrl+N a new
   note, Ctrl+P the index (on the map, the picker that centres a note),
   Ctrl+T the index switcher (below), Ctrl+E the note edited most recently
+  Ctrl+T the checklist (below), Ctrl+E the note edited most recently
   besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
   Ctrl+M the map (and, on it, back to the editor), Ctrl+= / Ctrl+- zoom
@@ -576,6 +577,16 @@ prompt, verbatim). This document summarizes the design derived from it.
   an entry opens it. Opening a note goes the same path as the index
   picker's (`open_page`, so the workspace's open/edited lists stay
   consistent), leaving the map if it was open.
+- **Checklist** (Ctrl+T, "Checklist" in the menus): every checkbox
+  paragraph in every note, in document order, in a list picker built on
+  open from `Document::checkboxes`, each row labelled with its tick and
+  its note's title, with the open/total counts in a header above the
+  list. Space ticks or clears the highlighted checkbox, writing through
+  `Page::toggle_check` to its note (the list is then rebuilt, keeping
+  what was typed); Enter or a click on a row opens its note in the
+  editor, the cursor on that paragraph; Esc or a click outside closes.
+  Opened from the map it keeps the map aside like any overlay, and it
+  is the `checklist` view in `notegraph.state`.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.
@@ -1243,8 +1254,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     - Enter types into the selected note in normal mode, `i` and `a` in
       insert mode (before or after the cursor); from the overview they
       zoom to full size first. `gd` opens it in the editor.
-    - `o`: a new note in the first free cell right of the selected one
-      in its row, typed into in insert mode at full size.
+    - `o`: a new note in the grid cell under the pointer (the snap
+      cell holding it, the inverse of the layout's math,
+      `GraphView::cell_under` over `grid::drop_cell`), typed into in
+      insert mode at full size. Over a note's box the new note swaps
+      with it; over empty space it takes the free cell under the
+      pointer, the grid extending as far as needed; inside a group's
+      box it joins the group. With the pointer never seen, in the
+      first free cell right of the selected one in its row instead.
     - `m`, then `h j k l`: move the selected note a cell at a time on
       the grid, swapping as dragging does (the map goes to the overview
       first); Enter, Esc or `m` again finish. The status box says so

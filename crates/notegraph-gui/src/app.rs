@@ -7,6 +7,7 @@
 //! [`links`]; the settings editor's handling is in [`settings_mode`].
 
 mod canvases;
+mod checklist;
 use canvases::full_path;
 mod links;
 mod log_notes;
@@ -181,6 +182,8 @@ enum Mode {
         picker: Box<ListPicker<NodeId>>,
         held: bool,
     },
+    /// The global checklist: every checkbox in every note, in a list.
+    Checklist(Box<ListPicker<checklist::CheckItem>>),
     Settings(Box<SettingsEditor>),
     /// The canvas view, instead of the panels.
     Graph(GraphView),
@@ -204,6 +207,7 @@ impl Mode {
             Mode::Menu { .. }
                 | Mode::PickNote { .. }
                 | Mode::Switcher { .. }
+                | Mode::Checklist(_)
                 | Mode::Help(_)
                 | Mode::ConfirmDelete { .. }
                 | Mode::ConfirmUnlink { .. }
@@ -784,6 +788,10 @@ impl App {
             }
             Mode::Switcher { picker, .. } => {
                 picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
+            }
+            Mode::Checklist(picker) => {
+                checklist::draw_header(&mut canvas, fonts, m, theme, w, &self.file.document);
+                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor);
             }
             Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
             Mode::Help(help) => help.draw(&mut canvas, fonts, m, theme, (w, h)),
@@ -2013,6 +2021,7 @@ impl App {
                 }
                 CursorIcon::Default
             }
+            Mode::Checklist(_) => CursorIcon::Default,
             Mode::Settings(_) => self.settings_hover(x, y),
             Mode::Help(_) => CursorIcon::Default,
             Mode::Graph(_) => map_icon,
@@ -2075,6 +2084,12 @@ impl App {
             return;
         }
         let size = self.window_size();
+        if let Mode::Checklist(picker) = &mut self.mode {
+            let rows = (dy / self.metrics.line_height()).round() as i32;
+            picker.scroll_by(if rows == 0 { dy.signum() as i32 } else { rows });
+            self.update_hover();
+            return;
+        }
         let picker = match &mut self.mode {
             Mode::Normal => None,
             Mode::PickNote { picker, .. } => Some(&mut **picker),
@@ -2110,6 +2125,8 @@ impl App {
             | Mode::ConfirmUnlink { .. }
             | Mode::ConfirmFileChanged { .. }
             | Mode::Graph(_) => return,
+            // Scrolled above, before the shared picker handling.
+            Mode::Checklist(_) => None,
         };
         if let Some(picker) = picker {
             let rows = (dy / self.metrics.line_height()).round() as i32;
@@ -2192,6 +2209,22 @@ impl App {
                         self.enter_mode(Mode::Switcher { picker, held });
                     }
                     // A click outside closes the switcher.
+                    None => {}
+                }
+            }
+            Mode::Checklist(mut picker) => {
+                let m = &self.metrics;
+                match picker.item_at(x, y, width, height, m) {
+                    // A click on an entry chooses it, as Enter does.
+                    Some(at) => {
+                        picker.select(at);
+                        let outcome = picker.key(crate::overlay::ListKey::Enter);
+                        self.checklist_outcome(picker, outcome, now);
+                    }
+                    None if picker.contains(x, y, width, height, m) => {
+                        self.enter_mode(Mode::Checklist(picker));
+                    }
+                    // A click outside closes the checklist.
                     None => {}
                 }
             }
@@ -2416,6 +2449,7 @@ impl App {
                 PickerKey::Chosen(choice) => self.note_chosen(purpose, choice, now),
             },
             Mode::Switcher { picker, held } => self.switcher_key(picker, held, event, now),
+            Mode::Checklist(picker) => self.checklist_key(picker, event, now),
             Mode::Settings(editor) => self.settings_key(editor, event),
             Mode::Help(mut help) => {
                 // j, k and the arrows scroll it; any other key closes it.

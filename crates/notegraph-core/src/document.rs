@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use crate::buffer::ParagraphKey;
 use crate::grid::{Cell, Group, GroupKind};
 use crate::id::NodeId;
+use crate::markdown;
 use crate::page::Page;
 use crate::settings::Wallpaper;
 use crate::{Cursor, EditCommand, Motion};
@@ -44,6 +45,20 @@ pub struct Connection {
     pub link: LinkId,
     pub page: NodeId,
     pub line: usize,
+}
+
+/// A checkbox paragraph of a note: where it is and what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkbox {
+    /// The note holding it.
+    pub page: NodeId,
+    /// Its paragraph's key, so the checkbox is found again through
+    /// edits (see [`Document::line_of`]).
+    pub key: ParagraphKey,
+    /// Whether it is ticked.
+    pub checked: bool,
+    /// The item's text, after its list marker and checkbox.
+    pub text: String,
 }
 
 /// All pages of one file, in creation order, and their links.
@@ -143,6 +158,30 @@ impl Document {
 
     pub fn pages(&self) -> &[Page] {
         &self.pages
+    }
+
+    /// Every checkbox paragraph in the document, in document order:
+    /// pages in creation order, each its paragraphs top to bottom (a
+    /// log note's locked header excluded; headings, table rows and
+    /// plain paragraphs have no checkbox).
+    pub fn checkboxes(&self) -> Vec<Checkbox> {
+        let mut out = Vec::new();
+        for page in &self.pages {
+            for line in page.body_start()..page.buffer().line_count() {
+                let text = page.buffer().line(line);
+                let paragraph = markdown::parse(text);
+                let Some(check) = paragraph.check else {
+                    continue;
+                };
+                out.push(Checkbox {
+                    page: page.id().clone(),
+                    key: page.key(line),
+                    checked: check.checked,
+                    text: text.chars().skip(paragraph.hang).collect(),
+                });
+            }
+        }
+        out
     }
 
     /// The input files of every log or file note, for choosing a title
@@ -653,6 +692,56 @@ mod tests {
         assert_eq!(doc.pages().len(), 1);
         assert_eq!(doc.pages()[0].title(), "");
         assert!(doc.links().is_empty());
+    }
+
+    #[test]
+    fn checkboxes_lists_every_task_in_document_order() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert(
+            "Root\n- [ ] milk\n- [x] eggs\n  - [ ] nested\nplain\n# heading\n1. [ ] numbered",
+        );
+        let other = titled(&mut doc, "Other\n* [X] done star");
+        let boxes = doc.checkboxes();
+        let shown: Vec<(&NodeId, bool, &str)> = boxes
+            .iter()
+            .map(|c| (&c.page, c.checked, c.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (&root, false, "milk"),
+                (&root, true, "eggs"),
+                (&root, false, "nested"),
+                (&root, false, "numbered"),
+                (&other, true, "done star"),
+            ],
+            "nested items count, plain and heading lines do not"
+        );
+        // Each names its paragraph by key, found again after an edit.
+        for c in &boxes {
+            let page = doc.page(&c.page).unwrap();
+            let line = page.line_of(c.key).unwrap();
+            assert!(page.buffer().line(line).contains(&c.text));
+        }
+    }
+
+    #[test]
+    fn toggling_a_listed_checkbox_through_the_page_updates_the_source() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\n- [ ] milk");
+        let key = doc.checkboxes()[0].key;
+        let page = doc.page_mut(&root).unwrap();
+        let line = page.line_of(key).unwrap();
+        assert!(page.toggle_check(line));
+        assert!(doc.checkboxes()[0].checked);
+        assert_eq!(doc.checkboxes()[0].text, "milk");
+        // Toggled back through the same key.
+        let page = doc.page_mut(&root).unwrap();
+        let line = page.line_of(key).unwrap();
+        assert!(page.toggle_check(line));
+        assert!(!doc.checkboxes()[0].checked);
     }
 
     #[test]

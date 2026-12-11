@@ -17,7 +17,7 @@ const MENU_PAD_X: f32 = 12.0;
 const MENU_PAD_Y: f32 = 4.0;
 const MENU_SEPARATOR_HEIGHT: f32 = 9.0;
 const PICKER_WIDTH: f32 = 520.0;
-const PICKER_TOP: f32 = 48.0;
+pub(crate) const PICKER_TOP: f32 = 48.0;
 const PICKER_PAD: f32 = 10.0;
 const SCROLLBAR_WIDTH: f32 = 4.0;
 const STATUS_PAD: f32 = 8.0;
@@ -57,6 +57,8 @@ pub enum MenuAction {
     /// other note opens, its highlight cycled by further presses and
     /// committed by releasing the chord (see `keymap::COMMAND_KEYS`).
     Switcher,
+    /// List every checkbox in every note, to tick and open from.
+    Checklist,
     /// Open the note edited most recently, besides the main one, in the
     /// main panel.
     LastEdited,
@@ -473,6 +475,7 @@ impl Menu {
             Entry::Items(vec![
                 command("Map", MenuAction::Map, true),
                 command("Index", MenuAction::Index, true),
+                command("Checklist", MenuAction::Checklist, true),
             ]),
             Entry::Separator,
         ];
@@ -1065,6 +1068,7 @@ impl Menu {
         }
         let mut background = vec![
             item("Index", MenuAction::Index),
+            item("Checklist", MenuAction::Checklist),
             Entry::Separator,
             Entry::Items(new),
             Entry::Separator,
@@ -2574,6 +2578,7 @@ mod tests {
             [
                 MenuAction::Map,
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
@@ -2688,11 +2693,12 @@ mod tests {
             menu.item_at(at_col(col), entry_y(&menu, row, &m), &m)
                 .and_then(|i| menu.action(i))
         };
-        // "Map | Index" now share the row evenly, each centred in its
-        // half.
-        let share = menu.columns as f32 / 2.0;
+        // "Map | Index | Checklist" now share the row evenly, each
+        // centred in its third.
+        let share = menu.columns as f32 / 3.0;
         assert_eq!(action(0, share * 0.5), Some(MenuAction::Map));
         assert_eq!(action(0, share * 1.5), Some(MenuAction::Index));
+        assert_eq!(action(0, share * 2.5), Some(MenuAction::Checklist));
         assert!(matches!(menu.entries[1], Entry::Separator));
         // Below, a section of its own: each new note command owns a third
         // of the menu's width, its label centred in it.
@@ -2737,7 +2743,11 @@ mod tests {
                     .collect()
             })
             .collect();
-        assert_eq!(rows[0], [MenuAction::Index], "Index first on the map");
+        assert_eq!(
+            rows[0],
+            [MenuAction::Index, MenuAction::Checklist],
+            "Index and the checklist first on the map"
+        );
         assert_eq!(rows[2], new, "then the new notes, split");
     }
 
@@ -2811,6 +2821,7 @@ mod tests {
             actions(&menu),
             [
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,

@@ -31,7 +31,9 @@ impl App {
         };
         let view = match &self.mode {
             Mode::Settings(editor) => View::Settings(editor.scope),
-            // A menu or picker over the map closes back to it.
+            // A menu, picker or the checklist over the map closes back
+            // to it.
+            Mode::Checklist(_) if map.is_none() => View::Checklist,
             _ if map.is_some() => View::Map,
             _ => View::Editor,
         };
@@ -97,6 +99,12 @@ impl App {
             view
         });
         match (session.view, map) {
+            (View::Checklist, map) => {
+                self.open_checklist(std::time::Instant::now());
+                // Closing the checklist goes back to the map, if it was
+                // open.
+                self.map = map;
+            }
             (View::Settings(scope), map) => {
                 let mut editor = self.settings_editor(scope);
                 if let Some(cursor) = session.settings_cursor {

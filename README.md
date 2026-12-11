@@ -124,7 +124,8 @@ not arranged yet.
   note goes by `log: ` and its file's name.
 - File notes (+File) show and edit a file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
-- Right-click for the menu: Map and Index (pages by last edit) in its
+- Right-click for the menu: Map, Index (pages by last edit) and
+  Checklist in its
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new
   linked note (titled with the selected text, when there is some),
@@ -150,6 +151,8 @@ not arranged yet.
   typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
   last note (held and pressed again: the index list, release to open),
   Ctrl+E the note
+  checklist (every checkbox in every note: Space ticks or clears the
+  highlighted one, Enter opens its note there), Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
   a file, Ctrl+, settings, Ctrl+D the current paragraph as its own note
@@ -172,7 +175,8 @@ not arranged yet.
   `gg G` go through notes in grid order, `] [` round the notes linked
   to the selected one, `/` finds a note by title, `zo` switches to the
   overview and back, Enter edits the selected note in normal mode (`i`
-  `a` in insert mode), `o` adds a note beside it, `m` then `h j k l`
+  `a` in insert mode), `o` adds a note in the grid cell under the
+  pointer, `m` then `h j k l`
   moves it, `gp` pins it, `dd` deletes it. Esc steps back a level:
   insert, normal, selected, nothing, out of the map.
 - Settings are saved in the notes file (its `settings` object, holding

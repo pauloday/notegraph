@@ -155,6 +155,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the last note; held and pressed again, the index list to cycle (release to open)",
     },
     CommandKey {
+        key: "Ctrl+L",
+        action: Command::Menu(MenuAction::Checklist),
+        does: "the checklist: every checkbox in every note",
+    },
+    CommandKey {
         key: "Ctrl+E",
         action: Command::Menu(MenuAction::LastEdited),
         does: "the note edited last, besides this one (again: back)",
@@ -275,6 +280,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::NewNote => Some("new_note"),
             MenuAction::Index => Some("index"),
             MenuAction::Switcher => Some("switcher"),
+            MenuAction::Checklist => Some("checklist"),
             MenuAction::LastEdited => Some("last_edited"),
             MenuAction::Map => Some("map"),
             MenuAction::ZoomIn => Some("zoom_in"),

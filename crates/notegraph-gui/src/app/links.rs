@@ -357,6 +357,7 @@ impl App {
                 let picker = super::settings_mode::background_picker(&current);
                 self.open_picker(picker, Purpose::Wallpaper, now);
             }
+            MenuAction::Checklist => self.open_checklist(now),
             MenuAction::Index if self.map.is_some() => {
                 let picker = self.map_index_picker();
                 self.open_picker(picker, Purpose::Centre, now);

@@ -399,7 +399,7 @@ impl App {
                     }
                 }
             }
-            MapAction::NewNote => self.new_note_beside(selected, now),
+            MapAction::NewNote => self.new_note_at_cursor(selected, now),
             MapAction::StartMove => {
                 let pinned = selected
                     .as_ref()
@@ -560,9 +560,10 @@ impl App {
         self.set_status(format!("Checklist note for \u{201c}{name}\u{201d}"));
     }
 
-    /// `o`: a new note, in the first free cell right of `beside` in its
-    /// row, typed into.
-    fn new_note_beside(&mut self, beside: Option<NodeId>, now: Instant) {
+    /// `o`: a new note, in the grid cell under the pointer, typed into.
+    /// The pointer unset (the window never saw it), in the first free
+    /// cell right of `beside` in its row instead.
+    fn new_note_at_cursor(&mut self, beside: Option<NodeId>, now: Instant) {
         let Some(view) = self.shown_view() else {
             return;
         };
@@ -572,12 +573,23 @@ impl App {
         let Some(page) = self.map_note.clone() else {
             return;
         };
-        let cells = grid::cells(&self.file.document);
-        if let Some(mut cell) = beside.and_then(|b| cells.get(&b).copied()) {
+        let (x, y) = self.pointer_xy();
+        let cell = if x >= 0.0 && y >= 0.0 {
+            self.shown_view()
+                .map(|view| view.cell_under(&self.scene(), x, y))
+        } else {
+            None
+        };
+        let cell = cell.or_else(|| {
+            let cells = grid::cells(&self.file.document);
+            let mut cell = beside.and_then(|b| cells.get(&b).copied())?;
             cell.col += 1;
             while cells.iter().any(|(id, c)| *c == cell && *id != page) {
                 cell.col += 1;
             }
+            Some(cell)
+        });
+        if let Some(cell) = cell {
             if let Some(shift) = grid::move_note(&mut self.file.document, &page, cell) {
                 self.with_view(|view, scene| view.follow_shift(scene, shift));
             }
