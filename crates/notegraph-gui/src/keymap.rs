@@ -157,6 +157,16 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         action: MenuAction::Settings,
         does: "settings",
     },
+    CommandKey {
+        key: "Ctrl+Alt+W",
+        action: MenuAction::SplitCellHorizontal,
+        does: "split the selected note's map cell into two, side by side",
+    },
+    CommandKey {
+        key: "Ctrl+Alt+T",
+        action: MenuAction::SplitCellVertical,
+        does: "split the selected note's map cell into two, one above the other",
+    },
 ];
 
 /// Keys of commands the editors handle themselves, shown in menus beside
@@ -206,6 +216,8 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Map => Some("map"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
+            MenuAction::SplitCellHorizontal => Some("split_cell_horizontal"),
+            MenuAction::SplitCellVertical => Some("split_cell_vertical"),
             _ => None,
         })
 }
@@ -658,6 +670,37 @@ mod tests {
             key_for_keys(&MenuAction::Copy, &keys),
             "Ctrl+C",
             "editing key"
+        );
+    }
+
+    #[test]
+    fn the_split_cell_commands_resolve_from_their_chords() {
+        let keys = KeyBindings::default();
+        let ctrl_alt = CTRL_ALT;
+        assert_eq!(
+            resolve(&character("w"), ctrl_alt, &keys),
+            Some(MenuAction::SplitCellHorizontal)
+        );
+        assert_eq!(
+            resolve(&character("t"), ctrl_alt, &keys),
+            Some(MenuAction::SplitCellVertical)
+        );
+        assert_eq!(key_for(&MenuAction::SplitCellHorizontal), "Ctrl+Alt+W");
+        assert_eq!(
+            action_name(&MenuAction::SplitCellVertical),
+            Some("split_cell_vertical")
+        );
+        // An override moves the command like any other.
+        let mut keys = KeyBindings::default();
+        assert!(keys.set("split_cell_horizontal", "ctrl+alt+b"));
+        assert_eq!(
+            resolve(&character("b"), CTRL_ALT, &keys),
+            Some(MenuAction::SplitCellHorizontal)
+        );
+        assert_eq!(
+            resolve(&character("w"), CTRL_ALT, &keys),
+            None,
+            "moved away"
         );
     }
 

@@ -92,6 +92,12 @@ pub enum MenuAction {
     GroupLabel,
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
+    /// Split the selected note's grid cell on the map into two, side by
+    /// side.
+    SplitCellHorizontal,
+    /// Split the selected note's grid cell on the map into two, one above
+    /// the other.
+    SplitCellVertical,
     /// Show every command there, one a row, to find by typing.
     Palette,
     /// Expand the menu's submenu `n` to its side.
