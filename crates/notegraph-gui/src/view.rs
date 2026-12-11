@@ -3365,15 +3365,15 @@ pub(crate) fn draw_scrollbar(
         edge.fill(canvas, theme.border.0);
     }
     match chrome {
-        // Fancy is not offered for the chrome; if a file asks for it,
-        // the fill is rounded like any non-square theme.
-        BorderTheme::Rounded | BorderTheme::Fancy => {
+        BorderTheme::Rounded => {
             let radius = (2.0 * border).max(2.0).round() as i32;
             for (px, py) in corner_cut(t.x as i32, t.y as i32, t.w as i32, t.h as i32, radius) {
                 canvas.fill_rect(px, py, 1, 1, theme.background.0);
             }
         }
-        BorderTheme::Square => {}
+        // Fancy is not offered for the chrome; if a file asks for it,
+        // the fill is square like the border.
+        BorderTheme::Square | BorderTheme::Fancy => {}
     }
 }
 

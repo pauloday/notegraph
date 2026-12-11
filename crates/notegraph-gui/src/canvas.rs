@@ -360,7 +360,7 @@ impl<'a> Canvas<'a> {
         theme: BorderTheme,
     ) {
         self.fill_rect(x, y, w, h, color);
-        if theme != BorderTheme::Square {
+        if theme == BorderTheme::Rounded {
             for (px, py) in corner_cut(x, y, w, h, radius) {
                 self.fill_rect(px, py, 1, 1, around);
             }
@@ -402,8 +402,9 @@ fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them, fancy rounds them and adds finials outside each corner —
-/// never inside the rectangle.
+/// round them, fancy is square with a spike at each corner and a wide
+/// triangle on each edge, all outside the rectangle — never inside the
+/// border.
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -422,7 +423,61 @@ pub fn border_geometry(
     };
     match theme {
         BorderTheme::Square => edges(&mut geometry),
-        BorderTheme::Rounded | BorderTheme::Fancy => {
+        BorderTheme::Fancy => {
+            // Square corners, a single spike at each of them, and a wide
+            // triangle on each edge (base corner to corner, apex out at
+            // the middle) — an ornate picture frame. Every ornament lies
+            // strictly outside the rectangle, so nothing is drawn inside
+            // the border.
+            edges(&mut geometry);
+            let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
+            let f = (2 * t).max(3);
+            // Corner spikes: apex `f` out along the corner's diagonal,
+            // tip angle 30 degrees (half-angle 15 from the diagonal).
+            for &(cx, cy, dx, dy) in &[
+                (x, y, -1, -1),
+                (x + w - 1, y, 1, -1),
+                (x, y + h - 1, -1, 1),
+                (x + w - 1, y + h - 1, 1, 1),
+            ] {
+                for k in 0..=f {
+                    let half = ((f - k) as f32 * (15.0_f32).tan()).round() as i32;
+                    for j in -half..=half {
+                        let (px, py) = (cx + dx * k - dy * j, cy + dy * k + dx * j);
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+            // Edge triangles: base the whole edge, apex `f` out at its
+            // middle.
+            let mid_x = x + w / 2;
+            let mid_y = y + h / 2;
+            for px in x..x + w {
+                let depth =
+                    (f as f32 * (1.0 - 2.0 * (px - mid_x).abs() as f32 / w as f32)).ceil() as i32;
+                for d in 0..depth {
+                    for (px, py) in [(px, y - 1 - d), (px, y + h + d)] {
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+            for py in y..y + h {
+                let depth =
+                    (f as f32 * (1.0 - 2.0 * (py - mid_y).abs() as f32 / h as f32)).ceil() as i32;
+                for d in 0..depth {
+                    for (px, py) in [(x - 1 - d, py), (x + w + d, py)] {
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+        }
+        BorderTheme::Rounded => {
             let r = corner_radius(w, h, t);
             geometry.rects.push((x + r, y, w - 2 * r, t));
             geometry.rects.push((x + r, y + h - t, w - 2 * r, t));
@@ -446,38 +501,6 @@ pub fn border_geometry(
                         }
                     }
                 }
-            }
-            if theme == BorderTheme::Fancy {
-                // Finials: a diamond at each corner and a smaller diamond
-                // stud at each edge's middle, all strictly outside the
-                // rectangle, so nothing is drawn inside the border.
-                let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
-                let mut diamond = |cx: i32, cy: i32, f: i32| {
-                    for dx in -f..=f {
-                        for dy in -f..=f {
-                            if dx.abs() + dy.abs() <= f {
-                                let (px, py) = (cx + dx, cy + dy);
-                                if outside(px, py) {
-                                    geometry.pixels.push((px, py));
-                                }
-                            }
-                        }
-                    }
-                };
-                let f = (2 * t).max(3);
-                for &(cx, cy) in &[
-                    (x, y),
-                    (x + w - 1, y),
-                    (x, y + h - 1),
-                    (x + w - 1, y + h - 1),
-                ] {
-                    diamond(cx, cy, f);
-                }
-                let s = t.max(2);
-                diamond(x + w / 2, y, s);
-                diamond(x + w / 2, y + h - 1, s);
-                diamond(x, y + h / 2, s);
-                diamond(x + w - 1, y + h / 2, s);
             }
         }
     }
@@ -851,46 +874,34 @@ mod tests {
     }
 
     #[test]
-    fn fancy_adds_finials_outside_the_border_and_nothing_inside() {
+    fn fancy_is_square_with_corner_spikes_and_wide_edge_triangles_outside() {
         let (x, y, w, h, t) = (3, 4, 15, 9, 2);
         let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
-        let rounded = border_geometry(BorderTheme::Rounded, x, y, w, h, t);
-        // The border itself is the rounded one: same rects, and every
-        // pixel inside the rectangle matches rounded's.
-        assert_eq!(fancy.rects, rounded.rects);
-        assert_eq!(fancy.cut, rounded.cut);
+        let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
+        // The border itself is square: the four straight edges, no cuts.
+        assert_eq!(fancy.rects, square.rects);
+        assert!(fancy.cut.is_empty(), "square corners, not rounded");
         let inside = |&(px, py): &(i32, i32)| (x..x + w).contains(&px) && (y..y + h).contains(&py);
-        let fancy_inside: Vec<_> = fancy.pixels.iter().filter(|p| inside(p)).collect();
-        let rounded_inside: Vec<_> = rounded.pixels.iter().filter(|p| inside(p)).collect();
-        assert_eq!(fancy_inside, rounded_inside, "nothing extra inside");
-        // The finials lie strictly outside the rectangle.
-        let finials: Vec<_> = fancy.pixels.iter().filter(|p| !inside(p)).collect();
-        assert!(!finials.is_empty(), "there are finials");
         assert!(
-            finials
-                .iter()
-                .all(|&&(px, py)| { px < x || px >= x + w || py < y || py >= y + h }),
-            "every finial pixel is outside"
+            fancy.pixels.iter().all(|p| !inside(p)),
+            "every ornament pixel is strictly outside: nothing inside the border"
         );
-        // A diamond finial at each corner — wrapping around it, not a
-        // triangle on its outside — and a stud at each edge's middle.
-        let finials: Vec<(i32, i32)> = finials.into_iter().copied().collect();
         let f = (2 * t).max(3);
+        let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
+        // A single-point spike at each corner, apex f out along the diagonal.
+        assert!(at(x - f, y - f), "the top left spike's apex");
         assert!(
-            finials.contains(&(x - 1, y - 1)) && finials.contains(&(x - f, y)),
-            "the top left finial reaches along the top edge"
+            at(x + w - 1 + f, y + h - 1 + f),
+            "the bottom right spike's apex"
         );
+        // A wide triangle on each edge: base corner to corner, apex out at
+        // the middle.
+        assert!(at(x + w / 2, y - f), "the top edge triangle's apex");
+        assert!(at(x + w / 4, y - 1), "the top triangle's base is wide");
+        assert!(at(x - f, y + h / 2), "the left edge triangle's apex");
         assert!(
-            finials.contains(&(x + 1, y - 1)),
-            "the finial wraps around the corner: a diamond, not a triangle"
-        );
-        assert!(
-            finials.contains(&(x + w / 2, y - 1)),
-            "a stud above the top edge's middle"
-        );
-        assert!(
-            finials.contains(&(x - 1, y + h / 2)),
-            "a stud left of the left edge's middle"
+            at(x + w - 1 + f, y + h / 2),
+            "the right edge triangle's apex"
         );
     }
 

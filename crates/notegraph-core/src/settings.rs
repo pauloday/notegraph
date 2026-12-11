@@ -1606,8 +1606,9 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
-    /// An ornate picture frame: rounded corners with finials drawn
-    /// outside them, never inside the border. Notes and groups only.
+    /// An ornate picture frame: square corners with a single spike at
+    /// each and a wide triangle on each edge, all drawn outside the
+    /// border, never inside it. Notes and groups only.
     Fancy,
 }
 
