@@ -1603,22 +1603,8 @@ impl Wallpaper {
         "lyapunov",
         "chladni",
         "bitfield",
-        "blueprint",
-        "denim",
-        "synthwave",
-        "sprinkles",
-        "signal",
-        "neon",
         "carbon",
         "pegboard",
-        "aurora",
-        "fireflies",
-        "embers",
-        "sunset",
-        "posy",
-        "poppies",
-        "storm",
-        "fulgurite",
         "background",
         "surface",
         "text",
@@ -2505,8 +2491,8 @@ mod tests {
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert!(kind.next("stipple").is_some());
-        assert_eq!(kind.next("bitfield").as_deref(), Some("blueprint"));
-        assert_eq!(kind.next("fulgurite").as_deref(), Some("background"));
+        assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
+        assert_eq!(kind.next("pegboard").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));
