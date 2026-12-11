@@ -552,7 +552,9 @@ impl App {
         let info_size = self.settings.info_size.unwrap_or(size);
         let scale = scale as f32;
         self.fonts.set_size(size * scale, info_size * scale);
-        self.metrics = Metrics::new(&mut self.fonts, scale).with_border(self.settings.border_width);
+        self.metrics = Metrics::new(&mut self.fonts, scale)
+            .with_border(self.settings.border_width)
+            .with_borders(self.settings.borders);
     }
 
     /// Switches to new settings. A font that is not installed (yet: it

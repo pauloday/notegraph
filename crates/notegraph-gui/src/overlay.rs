@@ -4,9 +4,10 @@
 
 use notegraph_core::fuzzy;
 use notegraph_core::grid::GroupKind;
+use notegraph_core::settings::BorderTheme;
 use notegraph_core::{EditCommand, Motion, TextBuffer, Theme};
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Rgb};
 use crate::editor::{Face, LineStyle, TextArea, TextLayout};
 use crate::link::draw_link;
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect, DASH, PADDING};
@@ -145,6 +146,25 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 /// the one equal to `current` in brackets.
 /// The canvas commands row: a dim `Canvas:` heading, then `New` and
 /// `Link`, sharing the same shape as a size row.
+/// A scrollbar thumb in `color` on a `background` track, shaped by the
+/// chrome's border theme: square, with rounded corners cut back to the
+/// track, or ornate with a notch across its middle.
+fn draw_thumb(
+    canvas: &mut Canvas,
+    (x, y, w, h): (i32, i32, i32, i32),
+    color: Rgb,
+    background: Rgb,
+    chrome: BorderTheme,
+    m: &Metrics,
+) {
+    let radius = (m.px(2.0) * 2.0).max(2.0).round() as i32;
+    canvas.fill_shaped_rect((x, y, w, h), radius, color, background, chrome);
+    if chrome == BorderTheme::Ornate {
+        let mid = (y as f32 + h as f32 / 2.0).round() as i32;
+        canvas.fill_rect(x, mid, w, 1, background);
+    }
+}
+
 fn canvas_row() -> Entry {
     let item = |label: &str, action, enabled| Item {
         label: label.to_owned(),
@@ -1249,7 +1269,12 @@ impl Menu {
         let r = self.rect;
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         canvas.set_clip(x, y, w, h);
         let pad_x = m.px(MENU_PAD_X);
         let pad_y = m.px(MENU_PAD_Y);
@@ -1842,7 +1867,12 @@ impl Picker {
         // The list first, so the field's border is drawn over its top.
         let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
         let pad = m.px(PICKER_PAD);
         let row_h = Self::row_height(m);
@@ -1922,13 +1952,13 @@ impl Picker {
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
-            let color = theme.border.0;
-            canvas.fill_rect(
-                bar_x as i32,
-                thumb_y as i32,
-                bar_w as i32,
-                thumb_h as i32,
-                color,
+            draw_thumb(
+                canvas,
+                (bar_x as i32, thumb_y as i32, bar_w as i32, thumb_h as i32),
+                theme.border.0,
+                theme.background.0,
+                m.borders().chrome,
+                m,
             );
         }
         canvas.reset_clip();
@@ -1940,7 +1970,12 @@ impl Picker {
             field.h as i32,
         );
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
         let text_x = field.x + pad;
@@ -2242,7 +2277,12 @@ impl<T: Clone> ListPicker<T> {
         // The list first, so the field's border is drawn over its top.
         let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
         let pad = m.px(PICKER_PAD);
         let row_h = Self::row_height(m);
@@ -2289,12 +2329,13 @@ impl<T: Clone> ListPicker<T> {
             let thumb_y = list_top + (track - thumb_h) * self.scroll as f32 / max_scroll;
             let bar_w = m.px(SCROLLBAR_WIDTH).max(1.0);
             let bar_x = list.x + list.w - bar_w - m.px(3.0);
-            canvas.fill_rect(
-                bar_x as i32,
-                thumb_y as i32,
-                bar_w as i32,
-                thumb_h as i32,
+            draw_thumb(
+                canvas,
+                (bar_x as i32, thumb_y as i32, bar_w as i32, thumb_h as i32),
                 theme.border.0,
+                theme.background.0,
+                m.borders().chrome,
+                m,
             );
         }
         canvas.reset_clip();
@@ -2306,7 +2347,12 @@ impl<T: Clone> ListPicker<T> {
             field.h as i32,
         );
         canvas.fill_rect(x, y, w, h, theme.background.0);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         canvas.set_clip(x, y, w, h);
         let text_top = field.y + pad;
         let text_x = field.x + pad;
@@ -2445,7 +2491,12 @@ impl Confirm {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         let pad = 2.0 * m.px(PICKER_PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         for (i, line) in self.lines.iter().enumerate() {

@@ -197,7 +197,11 @@ not arranged yet.
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
   one, or use "Background…" in the map's right-click menu), `border_width`,
-  `note_width` and `note_height` (the map's notes, in percent of the window),
+  `note_border`, `group_border` and `chrome_border` (the border style of
+  the map's notes, of groups, and of the chrome — panels, menus, dialogs,
+  scrollbars: `rounded` (the default), `square` or `ornate`; click a value
+  to switch it), `note_width` and `note_height` (the map's notes, in
+  percent of the window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
   theme colors and six canvas colors (`color_1` to `color_6`), related

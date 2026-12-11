@@ -59,6 +59,12 @@ const SECTIONS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Settings:",
+        &[
+            "note_border, group_border, chrome_border: the border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded, square or ornate.",
+        ],
+    ),
+    (
         "Map:",
         &[
             "Drag to pan (free through empty space while you hold; releasing snaps back to a note), wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
@@ -221,7 +227,12 @@ impl Help {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         let pad = m.px(PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         let inner = Rect {
@@ -262,7 +273,7 @@ mod tests {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
         let help = Help::default();
-        let big = help.frame(2000.0, 2000.0, &m);
+        let big = help.frame(2000.0, 2400.0, &m);
         let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);

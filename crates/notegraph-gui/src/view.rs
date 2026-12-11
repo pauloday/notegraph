@@ -35,12 +35,13 @@ use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::session::FocusMode;
 use notegraph_core::table;
-use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
-    Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX, WRAP_COLUMNS,
+    settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
+    WRAP_COLUMNS,
 };
+use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 
-use crate::canvas::{Canvas, Rgb};
+use crate::canvas::{corner_cut, Canvas, Rgb};
 use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
 use crate::fonts;
 use crate::link::{draw_link, LinkFont};
@@ -267,6 +268,8 @@ pub struct Metrics {
     info_advance: f32,
     /// Thickness of borders and info lines, in logical pixels.
     border: f32,
+    /// The border style of each surface: notes, groups, chrome.
+    borders: notegraph_core::settings::BorderThemes,
     /// The text size, in physical pixels.
     font_px: f32,
 }
@@ -283,6 +286,7 @@ impl Metrics {
             info_line_height: fonts.info.line_height(),
             info_advance: fonts.info.face_mut().glyph('M').advance.max(1.0),
             border: BORDER_WIDTH,
+            borders: notegraph_core::settings::BorderThemes::default(),
             font_px: font.px(),
         }
     }
@@ -299,6 +303,7 @@ impl Metrics {
             info_line_height: (self.info_line_height * t).round().max(1.0),
             info_advance: self.info_advance * t,
             border: self.border,
+            borders: self.borders,
             font_px: self.font_px * t,
         }
     }
@@ -337,6 +342,17 @@ impl Metrics {
             border: logical,
             ..self
         }
+    }
+
+    /// These metrics with the surfaces' border themes (`note_border`,
+    /// `group_border`, `chrome_border`).
+    pub fn with_borders(self, borders: notegraph_core::settings::BorderThemes) -> Self {
+        Self { borders, ..self }
+    }
+
+    /// The border style of each surface: notes, groups, chrome.
+    pub fn borders(&self) -> notegraph_core::settings::BorderThemes {
+        self.borders
     }
 
     pub fn line_height(&self) -> f32 {
@@ -379,6 +395,7 @@ pub fn test_metrics() -> Metrics {
         info_line_height: 20.0,
         info_advance: 10.0,
         border: BORDER_WIDTH,
+        borders: notegraph_core::settings::BorderThemes::default(),
         font_px: 16.0,
     }
 }
@@ -2422,7 +2439,7 @@ impl Screen {
                     thumb: bar.drawn_thumb(reach),
                     ..bar
                 };
-                draw_scrollbar(canvas, theme, &bar, None);
+                draw_scrollbar(canvas, theme, &bar, None, scene.metrics.borders().chrome);
             }
         }
         let mut pins = Vec::new();
@@ -2469,7 +2486,13 @@ impl Screen {
             w: scene.width,
             h: scene.height,
         };
-        let (bw, radius) = (border_width(m), m.px(CORNER_RADIUS).round());
+        // The chrome's corners are square in the square theme, rounded
+        // otherwise (ornate shows in the dialogs and scrollbars).
+        let radius = match m.borders().chrome {
+            BorderTheme::Square => 0.0,
+            _ => m.px(CORNER_RADIUS).round(),
+        };
+        let (bw, radius) = (border_width(m), radius);
         let gutter = layout.gutter;
         let mid = gutter.x + gutter.w / 2.0;
         // A mark's stretch of either edge it touches is in selection too,
@@ -2549,12 +2572,15 @@ impl Screen {
             let fill = note_color(scene, page).unwrap_or(theme.surface.0);
             frame.clip.fill(canvas, fill);
             let bw = border_width(scene.metrics) as i32;
-            canvas.stroke_rect(
-                frame.clip.x as i32,
-                frame.clip.y as i32,
-                frame.clip.w as i32,
-                frame.clip.h as i32,
+            canvas.stroke_border(
+                (
+                    frame.clip.x as i32,
+                    frame.clip.y as i32,
+                    frame.clip.w as i32,
+                    frame.clip.h as i32,
+                ),
                 bw,
+                scene.metrics.borders().chrome,
                 theme.border.0,
             );
         }
@@ -3286,12 +3312,15 @@ fn draw_top_bar(
 /// A blocky scrollbar: a background track and a surface thumb, in the
 /// selection color while hovered or dragged. With `border`, the thumb has
 /// a border that thick on its left, top and bottom (its right side is the
-/// window's edge); without, the caller outlines it.
+/// window's edge); without, the caller outlines it. The thumb's shape
+/// follows the chrome's border `theme`: square, with rounded corners cut
+/// back to the track, or ornate with a notch across its middle.
 pub(crate) fn draw_scrollbar(
     canvas: &mut Canvas,
     theme: &Theme,
     bar: &Scrollbar,
     border: Option<f32>,
+    chrome: BorderTheme,
 ) {
     bar.track.fill(canvas, theme.background.0);
     let t = bar.thumb;
@@ -3309,6 +3338,20 @@ pub(crate) fn draw_scrollbar(
         },
     ] {
         edge.fill(canvas, theme.border.0);
+    }
+    match chrome {
+        BorderTheme::Rounded => {
+            let radius = (2.0 * border).max(2.0).round() as i32;
+            for (px, py) in corner_cut(t.x as i32, t.y as i32, t.w as i32, t.h as i32, radius) {
+                canvas.fill_rect(px, py, 1, 1, theme.background.0);
+            }
+        }
+        BorderTheme::Ornate => {
+            let mid = (t.y + t.h / 2.0).round() as i32;
+            let h = (border / 2.0).round().max(1.0) as i32;
+            canvas.fill_rect(t.x as i32, mid, t.w as i32, h, theme.border.0);
+        }
+        BorderTheme::Square => {}
     }
 }
 
@@ -6552,7 +6595,11 @@ mod tests {
         doc.set_group_color(&a, Some("4".into()));
         doc.set_group_color(&b, Some("5".into()));
         let ws = workspace(&doc, &root);
-        let m = test_metrics();
+        // The square theme draws the per-kind segments these check.
+        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
+            groups: BorderTheme::Square,
+            ..Default::default()
+        });
         let theme = Theme::default();
         let scene = scene(&doc, &ws, &m, &theme);
         let mut view = GraphView::new(&scene);
@@ -6610,7 +6657,11 @@ mod tests {
         let cells = grid::cells(&doc);
         let (g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
         let ws = workspace(&doc, &root);
-        let m = test_metrics();
+        // The square theme draws the per-kind segments these check.
+        let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
+            groups: BorderTheme::Square,
+            ..Default::default()
+        });
         let theme = Theme::default();
         let mut view = GraphView::new(&scene(&doc, &ws, &m, &theme));
         view.zoom = OVERVIEW_ZOOM * 0.8;
@@ -6676,6 +6727,59 @@ mod tests {
         // Stack: dotted, runs no longer than the border width.
         assert!(by(GroupKind::Stack).1 < by(GroupKind::Stack).2, "gaps");
         assert!(by(GroupKind::Stack).3 <= bw, "dots");
+    }
+
+    #[test]
+    fn group_borders_follow_the_groups_border_theme() {
+        use notegraph_core::grid;
+        let (mut doc, root, _, _) = grid_document();
+        let cells = grid::cells(&doc);
+        let (_g, _) = grid::add_group(&mut doc, cells[&root], cells[&root]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let draw = |groups_theme: BorderTheme| {
+            let m = test_metrics().with_borders(notegraph_core::settings::BorderThemes {
+                groups: groups_theme,
+                ..Default::default()
+            });
+            let scene = scene(&doc, &ws, &m, &theme);
+            let mut view = GraphView::new(&scene);
+            view.zoom = OVERVIEW_ZOOM * 0.8;
+            let groups = view.groups(&scene);
+            let (w, h) = (1000usize, 600usize);
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            view.draw_group_borders(
+                &mut canvas,
+                &scene,
+                &groups,
+                None,
+                crate::graph::frame_width(&m),
+            );
+            (pixels, groups[0].1)
+        };
+        let color = theme.border.0;
+        let at = |pixels: &[u32], x: usize, y: usize| pixels[y * 1000 + x];
+        let bw = crate::graph::frame_width(&test_metrics()) as usize;
+        // Rounded (the default): the box's corner pixel is left out, its
+        // top edge's middle is drawn.
+        let (pixels, rect) = draw(BorderTheme::Rounded);
+        let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);
+        let mid_x = (rect.x + rect.w / 2.0).round() as usize;
+        assert_eq!(at(&pixels, x, y), 0, "the corner is cut");
+        assert_eq!(at(&pixels, mid_x, y), color, "the top edge is drawn");
+        // Ornate: a second line inside the box's top edge.
+        let (pixels, rect) = draw(BorderTheme::Ornate);
+        let y = rect.y.round() as usize;
+        let mid_x = (rect.x + rect.w / 2.0).round() as usize;
+        assert_eq!(at(&pixels, mid_x, y), color, "the outer line");
+        assert_eq!(at(&pixels, mid_x, y + 2 * bw), color, "the inner line");
+        // Square: no inner line, corner drawn.
+        let (pixels, rect) = draw(BorderTheme::Square);
+        let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);
+        let mid_x = (rect.x + rect.w / 2.0).round() as usize;
+        assert_eq!(at(&pixels, x, y), color, "the corner is square");
+        assert_eq!(at(&pixels, mid_x, y + 2 * bw), 0, "no inner line");
     }
 
     #[test]
@@ -7248,7 +7352,7 @@ mod tests {
         };
         let at = |x: usize, y: usize| y * 40 + x;
         let mut canvas = Canvas::new(&mut pixels, 40, 40);
-        draw_scrollbar(&mut canvas, &theme, &bar, Some(2.0));
+        draw_scrollbar(&mut canvas, &theme, &bar, Some(2.0), BorderTheme::Square);
         assert_eq!(pixels[at(5, 5)], theme.surface.0);
         assert_eq!(pixels[at(5, 20)], theme.background.0);
         // A border on the left, top and bottom; the right side is open.

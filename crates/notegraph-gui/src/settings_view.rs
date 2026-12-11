@@ -336,7 +336,13 @@ impl SettingsEditor {
         };
         self.drawn.bar = (range > 0.0).then(|| Scrollbar::new(track, self.scroll, range, view, m));
         if let Some(bar) = &self.drawn.bar {
-            draw_scrollbar(canvas, theme, bar, Some(border_width(m)));
+            draw_scrollbar(
+                canvas,
+                theme,
+                bar,
+                Some(border_width(m)),
+                m.borders().chrome,
+            );
         }
         self.drawn.x = x;
         self.drawn.origin = top - self.scroll;
@@ -626,12 +632,10 @@ impl StyleDialog {
             h,
         };
         r.fill(canvas, theme.background.0);
-        canvas.stroke_rect(
-            r.x as i32,
-            r.y as i32,
-            r.w as i32,
-            r.h as i32,
+        canvas.stroke_border(
+            (r.x as i32, r.y as i32, r.w as i32, r.h as i32),
             border_width(m) as i32,
+            m.borders().chrome,
             theme.border.0,
         );
         let (x, mut top) = (r.x + pad, r.y + pad);

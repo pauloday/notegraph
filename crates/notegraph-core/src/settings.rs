@@ -9,6 +9,11 @@
 //! editing, [`SettingsText`] lets only the values change, and [`store`]
 //! writes them back.
 //!
+//! Among the fixed settings, `note_border`, `group_border` and
+//! `chrome_border` each pick a [`BorderTheme`] (rounded, square or
+//! ornate) for one surface: the map's notes, groups, or the chrome
+//! (panels, menus, dialogs, scrollbars).
+//!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
 //! instead of its default, which the app keeps in its own command key
@@ -38,6 +43,9 @@ pub const SETTINGS_BG: &str = "settings_bg";
 /// What [`SETTINGS_BG`] was called before, still read from older files.
 const LEGACY_SETTINGS_BG: &str = "wallpaper";
 pub const BORDER_WIDTH: &str = "border_width";
+pub const NOTE_BORDER: &str = "note_border";
+pub const GROUP_BORDER: &str = "group_border";
+pub const CHROME_BORDER: &str = "chrome_border";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
@@ -661,6 +669,9 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
         (BORDER_WIDTH, Kind::Number),
+        (NOTE_BORDER, Kind::Choice(BorderTheme::NAMES)),
+        (GROUP_BORDER, Kind::Choice(BorderTheme::NAMES)),
+        (CHROME_BORDER, Kind::Choice(BorderTheme::NAMES)),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
         (MAX_VISIBLE_SECTIONS, Kind::Number),
@@ -716,6 +727,16 @@ fn groups() -> Vec<Group> {
             one(BORDER_WIDTH),
         ),
         (
+            "The border style of the map's notes, of groups, and of the chrome\n\
+             (panels, menus, dialogs, scrollbars), each one of rounded (the\n\
+             default), square or ornate: click a value to pick the next.\n",
+            vec![vec![
+                Some(NOTE_BORDER),
+                Some(GROUP_BORDER),
+                Some(CHROME_BORDER),
+            ]],
+        ),
+        (
             "The map's notes at full size, in percent of the window, 10 to 100: their\n\
              width, and the height taller notes stop at and scroll.\n",
             vec![vec![Some(NOTE_WIDTH), Some(NOTE_HEIGHT)]],
@@ -767,6 +788,9 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         PANEL_HELP => defaults.panel_help.to_string(),
         SETTINGS_BG => defaults.wallpaper.name(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
+        NOTE_BORDER => defaults.borders.notes.name().to_owned(),
+        GROUP_BORDER => defaults.borders.groups.name().to_owned(),
+        CHROME_BORDER => defaults.borders.chrome.name().to_owned(),
         NOTE_WIDTH => format!("{}", defaults.note_width),
         NOTE_HEIGHT => format!("{}", defaults.note_height),
         MAX_VISIBLE_SECTIONS => defaults.max_visible_sections.to_string(),
@@ -1590,6 +1614,60 @@ impl Fill {
     }
 }
 
+/// How a surface's border is drawn: the shape of its corners and any
+/// ornament on them. Each of the app's three surfaces — the map's notes,
+/// groups, and the chrome (panels, menus, dialogs, scrollbars) — has its
+/// own, from the `note_border`, `group_border` and `chrome_border`
+/// settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderTheme {
+    /// Corners cut back to arcs (the default).
+    #[default]
+    Rounded,
+    /// Plain square corners.
+    Square,
+    /// A doubled line with finials on the corners.
+    Ornate,
+}
+
+impl BorderTheme {
+    /// Every theme, in [`BorderTheme::NAMES`] order.
+    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Ornate];
+
+    /// The themes' names, as stored in a setting and offered in the
+    /// settings view's list.
+    pub const NAMES: &'static [&'static str] = &["rounded", "square", "ornate"];
+
+    /// The theme's name, as stored in a setting.
+    pub fn name(self) -> &'static str {
+        Self::NAMES[Self::ALL.iter().position(|t| *t == self).unwrap_or(0)]
+    }
+
+    /// Parses a theme's name; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        Self::NAMES
+            .iter()
+            .position(|n| *n == text)
+            .map(|i| Self::ALL[i])
+    }
+}
+
+impl std::fmt::Display for BorderTheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The border themes of the app's three surfaces: the map's notes,
+/// groups, and the chrome (panels, menus, dialogs, scrollbars).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BorderThemes {
+    pub notes: BorderTheme,
+    pub groups: BorderTheme,
+    pub chrome: BorderTheme,
+}
+
 /// How link text is drawn, on top of the link font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextStyle {
@@ -1661,6 +1739,9 @@ pub struct Settings {
     pub wallpaper: Wallpaper,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
+    /// The border style of the map's notes, groups and the chrome
+    /// (panels, menus, dialogs, scrollbars).
+    pub borders: BorderThemes,
     /// The map's notes' width at full size, in percent of the window's.
     pub note_width: f32,
     /// The most a map note is tall at full size, in percent of the
@@ -1697,6 +1778,7 @@ impl Default for Settings {
             panel_help: false,
             wallpaper: Wallpaper::default(),
             border_width: 2.0,
+            borders: BorderThemes::default(),
             note_width: 30.0,
             note_height: 80.0,
             max_visible_sections: 3,
@@ -1783,6 +1865,21 @@ impl Settings {
                     let width = value.parse::<f32>().ok();
                     if let Some(width) = width.filter(|w| BORDER_WIDTH_RANGE.contains(w)) {
                         settings.border_width = width;
+                    }
+                }
+                NOTE_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.notes = theme;
+                    }
+                }
+                GROUP_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.groups = theme;
+                    }
+                }
+                CHROME_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.chrome = theme;
                     }
                 }
                 NOTE_WIDTH | NOTE_HEIGHT => {
@@ -2454,6 +2551,68 @@ mod tests {
         assert_eq!(width("4"), 4.0);
         assert_eq!(width("0"), 2.0, "too thin: kept");
         assert_eq!(width("9"), 2.0, "too thick: kept");
+    }
+
+    #[test]
+    fn border_themes_parse_and_display_round_trip() {
+        assert_eq!(BorderTheme::default(), BorderTheme::Rounded);
+        for theme in BorderTheme::ALL {
+            assert_eq!(BorderTheme::parse(theme.name()), Some(theme));
+            assert_eq!(BorderTheme::parse(&theme.to_string()), Some(theme));
+        }
+        assert_eq!(BorderTheme::parse(" spiffy "), None);
+        assert_eq!(BorderTheme::parse(""), None);
+        assert_eq!(BorderTheme::NAMES.len(), BorderTheme::ALL.len());
+    }
+
+    #[test]
+    fn the_border_theme_settings_default_to_rounded_and_round_trip() {
+        let base = Settings::default();
+        assert_eq!(
+            base.borders,
+            BorderThemes {
+                notes: BorderTheme::Rounded,
+                groups: BorderTheme::Rounded,
+                chrome: BorderTheme::Rounded,
+            }
+        );
+        // The settings view shows the built-in defaults.
+        let text = default_settings(Scope::File);
+        assert!(text.contains("\nnote_border: rounded"));
+        assert!(text.contains("group_border: rounded"));
+        assert!(text.contains("chrome_border: rounded"));
+        assert_eq!(kind_of(NOTE_BORDER), Some(Kind::Choice(BorderTheme::NAMES)));
+        assert!(
+            !kind_of(GROUP_BORDER).unwrap().is_typed(),
+            "clicked, not typed"
+        );
+
+        // Parsing each surface's setting, and keeping the old on junk.
+        let set = Settings::parse("note_border: square\ngroup_border: ornate", &base);
+        assert_eq!(set.borders.notes, BorderTheme::Square);
+        assert_eq!(set.borders.groups, BorderTheme::Ornate);
+        assert_eq!(set.borders.chrome, BorderTheme::Rounded, "untouched");
+        let junk = Settings::parse("chrome_border: curly", &base);
+        assert_eq!(junk.borders.chrome, BorderTheme::Rounded, "kept");
+
+        // A value that differs from the default is stored; at the
+        // default it is left out, as with every setting.
+        let mut values = Values::new();
+        let edited = text
+            .replace("note_border: rounded", "note_border: ornate")
+            .replace("chrome_border: rounded", "chrome_border: square");
+        store(&edited, &mut values, &Values::new());
+        assert_eq!(values.get(NOTE_BORDER), Some(&Value::from("ornate")));
+        assert_eq!(values.get(CHROME_BORDER), Some(&Value::from("square")));
+        assert!(
+            !values.contains_key(GROUP_BORDER),
+            "still the default: left out"
+        );
+        let parsed = Settings::from_values(&values, &Values::new());
+        assert_eq!(parsed.borders.notes, BorderTheme::Ornate);
+        assert_eq!(parsed.borders.chrome, BorderTheme::Square);
+        store(&text, &mut values, &Values::new());
+        assert!(values.is_empty(), "back to the defaults: {values:?}");
     }
 
     #[test]
