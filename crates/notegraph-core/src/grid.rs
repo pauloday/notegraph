@@ -1,11 +1,12 @@
 //! The grid notes are arranged on by hand.
 //!
 //! Every note has a [`Cell`]: a column and a row. Until a note is moved,
-//! notes take the cells of the tree layout (see
-//! [`crate::jsoncanvas::layout`]), each note one row. Moving a note gives
-//! every note its current cell, so nothing is rearranged again; a note
-//! moved onto another swaps places with it. Notes made later go to their
-//! tree cell, or the first free one below it in its column.
+//! notes take their automatic cell (see [`auto_cells`]): connected
+//! components of the link graph packed as near-square blocks, linked
+//! notes seated close. Moving a note gives every note its current cell,
+//! so nothing is rearranged again; a note moved onto another swaps
+//! places with it. Notes made later go to their automatic cell, or the
+//! first free one below it in its column.
 //!
 //! A [`Group`] is a box round a rectangle of cells (a JSON Canvas group
 //! node). Adding one fixes every note's cell, like a move, so the box
@@ -33,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::document::Document;
 use crate::id::NodeId;
-use crate::jsoncanvas::{tree_cells, Rect, COLUMN_GAP, NODE_WIDTH, ROW_GAP};
+use crate::jsoncanvas::{Rect, COLUMN_GAP, ROW_GAP};
 use crate::settings::Wallpaper;
 
 /// A place on the grid.
@@ -309,11 +310,11 @@ pub fn arranged(document: &Document) -> bool {
     document.pages().iter().any(|p| p.cell().is_some())
 }
 
-/// Arranges the notes by hand: gives every note the cell it has now (its
-/// tree cell, or the first free one below it in its column), so nothing
-/// is rearranged automatically again. Does nothing once any note has a
-/// cell of its own (see [`arranged`]), so calling it again changes
-/// nothing.
+/// Arranges the notes by hand: gives every note the cell it has now
+/// (its automatic cell, or the first free one below it in its column),
+/// so nothing is rearranged automatically again. Does nothing once any
+/// note has a cell of its own (see [`arranged`]), so calling it again
+/// changes nothing.
 pub fn arrange(document: &mut Document) {
     if !arranged(document) {
         pin(document);
@@ -428,11 +429,12 @@ pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
     Some((first, last))
 }
 
-/// Every note's cell: its own, else its tree cell; a note whose cell is
-/// already taken goes to the first free one below it in its column.
-/// Notes with cells of their own are seated first, in page order.
+/// Every note's cell: its own, else its automatic cell (see
+/// [`auto_cells`]); a note whose cell is already taken goes to the first
+/// free one below it in its column. Notes with cells of their own are
+/// seated first, in page order, and never moved by this.
 pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
-    let tree = tree_cells(document);
+    let auto = auto_cells(document);
     let mut taken = HashSet::new();
     let mut cells = HashMap::new();
     let own = document.pages().iter().filter_map(|p| Some((p, p.cell()?)));
@@ -440,12 +442,86 @@ pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {
         .pages()
         .iter()
         .filter(|p| p.cell().is_none())
-        .map(|p| (p, tree[p.id()]));
+        .map(|p| (p, auto[p.id()]));
     for (page, mut cell) in own.chain(rest).collect::<Vec<_>>() {
         while !taken.insert(cell) {
             cell.row += 1;
         }
         cells.insert(page.id().clone(), cell);
+    }
+    cells
+}
+
+/// The cells notes without one of their own get: each connected
+/// component of the link graph packed as a near-square block,
+/// breadth-first within it so linked notes sit close, seated in a
+/// snake (row ends keep going the same way) so neighbours stay
+/// adjacent, and the blocks shelved left to right into a near-square
+/// grid overall, so the used area is neither a long row nor a tall
+/// column. Linear-ish in notes and links.
+fn auto_cells(document: &Document) -> HashMap<NodeId, Cell> {
+    let pages = document.pages();
+    let index: HashMap<&NodeId, usize> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, page)| (page.id(), i))
+        .collect();
+    let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); pages.len()];
+    for link in document.links() {
+        let [a, b] = &link.ends;
+        if let (Some(&i), Some(&j)) = (index.get(&a.page), index.get(&b.page)) {
+            neighbours[i].push(j);
+            if i != j {
+                neighbours[j].push(i);
+            }
+        }
+    }
+    let width = ((pages.len() as f64).sqrt().ceil() as i64).max(1);
+    let mut cells = HashMap::with_capacity(pages.len());
+    let mut seen = vec![false; pages.len()];
+    let (mut col, mut row, mut shelf) = (0, 0, 0);
+    for start in 0..pages.len() {
+        if seen[start] {
+            continue;
+        }
+        // The component of `start`, breadth-first, so a note's linked
+        // notes are next in line to be seated beside it.
+        let mut component = Vec::new();
+        let mut queue = std::collections::VecDeque::from([start]);
+        seen[start] = true;
+        while let Some(i) = queue.pop_front() {
+            component.push(i);
+            for &j in &neighbours[i] {
+                if !seen[j] {
+                    seen[j] = true;
+                    queue.push_back(j);
+                }
+            }
+        }
+        let k = component.len() as i64;
+        let block = ((k as f64).sqrt().ceil() as i64).max(1);
+        let height = (k + block - 1) / block;
+        if col > 0 && col + block > width {
+            col = 0;
+            row += shelf;
+            shelf = 0;
+        }
+        for (i, &page) in component.iter().enumerate() {
+            let i = i as i64;
+            let (mut c, r) = (i % block, i / block);
+            if r % 2 == 1 {
+                c = block - 1 - c;
+            }
+            cells.insert(
+                pages[page].id().clone(),
+                Cell {
+                    col: col + c,
+                    row: row + r,
+                },
+            );
+        }
+        col += block;
+        shelf = shelf.max(height);
     }
     cells
 }
@@ -728,6 +804,7 @@ pub fn metrics(document: &Document, rects: &HashMap<NodeId, Rect>) -> LayoutMetr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jsoncanvas::NODE_WIDTH;
 
     /// A root note linked to two others, and a fourth on its own.
     fn document() -> (Document, Vec<NodeId>) {
@@ -891,14 +968,19 @@ mod tests {
     #[test]
     fn a_new_note_takes_the_first_free_cell_below_its_own() {
         let (mut doc, ids) = document();
-        // The note on its own moves down a row, to where a new note's
-        // tree cell will be.
-        move_note(&mut doc, &ids[3], cell(0, 3));
         let new = doc.create_page();
         doc.page_mut(&new).unwrap().insert("New");
+        assert_eq!(
+            cells(&doc)[&new],
+            cell(0, 2),
+            "the new note's automatic cell"
+        );
+        // A note pinned onto that cell keeps it, so the new note goes to
+        // the first free cell below.
+        doc.page_mut(&ids[3]).unwrap().set_cell(Some(cell(0, 2)));
         let cells = cells(&doc);
-        assert_eq!(cells[&ids[3]], cell(0, 3));
-        assert_eq!(cells[&new], cell(0, 4));
+        assert_eq!(cells[&ids[3]], cell(0, 2), "the pinned cell is respected");
+        assert_eq!(cells[&new], cell(0, 3));
         let all: HashSet<_> = cells.values().collect();
         assert_eq!(all.len(), cells.len(), "no two notes share a cell");
     }
@@ -1464,12 +1546,18 @@ mod tests {
         ];
         for (name, json) in files {
             let canvas = crate::jsoncanvas::Canvas::from_json(json).unwrap();
+            // Groups are not shown without a grid, so the unarranged
+            // variant drops them too.
             let mut unarranged = canvas.document.clone();
             let ids: Vec<NodeId> = unarranged.pages().iter().map(|p| p.id().clone()).collect();
             for id in ids {
                 if let Some(page) = unarranged.page_mut(&id) {
                     page.set_cell(None);
                 }
+            }
+            let groups: Vec<NodeId> = unarranged.groups().iter().map(|g| g.id.clone()).collect();
+            for id in groups {
+                unarranged.remove_group(&id);
             }
             out.push((format!("{name} (as saved)"), canvas.document.clone()));
             out.push((format!("{name} (unarranged)"), unarranged));
@@ -1495,9 +1583,9 @@ mod tests {
     fn the_automatic_layout_meets_the_benchmark_thresholds() {
         let thresholds: &[(&str, f64, f64, f64)] = &[
             // name, max link length, max aspect ratio, min compactness
-            ("chain-16", 9_600.0, 100.0, 1.0),
-            ("star-17", 29_411.0, 3.3, 0.53),
-            ("dense-40", 191_337.0, 4.9, 0.12),
+            ("chain-16", 8_400.0, 3.1, 0.99),
+            ("star-17", 25_000.0, 3.9, 0.85),
+            ("dense-40", 94_000.0, 3.6, 0.94),
             (
                 "docs/examples/agent-reply.canvas (as saved)",
                 10_996.0,
@@ -1506,14 +1594,14 @@ mod tests {
             ),
             (
                 "docs/examples/agent-reply.canvas (unarranged)",
-                19_877.0,
-                15.3,
-                0.25,
+                10_700.0,
+                3.2,
+                0.99,
             ),
             ("agent-worklog.canvas (as saved)", 55_798.0, 1.2, 0.83),
-            ("agent-worklog.canvas (unarranged)", 96_481.0, 1.2, 0.18),
+            ("agent-worklog.canvas (unarranged)", 63_000.0, 1.8, 0.86),
             ("multicanvas.canvas (as saved)", 43_447.0, 9.8, 0.54),
-            ("multicanvas.canvas (unarranged)", 48_690.0, 6.9, 0.18),
+            ("multicanvas.canvas (unarranged)", 45_600.0, 3.1, 0.71),
         ];
         let docs = benchmark_documents();
         for (name, max_link_length, max_aspect, min_compactness) in thresholds {
