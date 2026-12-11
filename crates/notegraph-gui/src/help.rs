@@ -36,12 +36,11 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Editor keys:",
         &[
-            "Ctrl+H / Ctrl+L: the main panel / the right panel's sections.",
-            "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
+            "Ctrl+H/J/K/L: move the cursor focus between the panels — H/L left/right (main note, section), J/K down/up the sections.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
             "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",
-            "Ctrl+D: the current paragraph as its own note (asked: linked to this one or not).",
+            "Ctrl+D / Ctrl+Shift+D: the paragraph as its own note (linked / unlinked).",
             "Ctrl+T: the checklist, every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes.",
             "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
             "File notes (+File): edit a file that already exists; input file: picks it.",
@@ -52,17 +51,23 @@ const SECTIONS: &[(&str, &[&str])] = &[
         &[
             "h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).",
             "i a I A o O: insert; Esc back to normal.",
-            "x X, D C s, r, p P, u Ctrl+R: delete, change, replace, put, undo, redo.",
+            "x X, D C s, r, p P, u: delete, change, replace, put, undo (Ctrl+Y redoes).",
             "d c y + motion, or dd cc yy: on whole paragraphs (3dd).",
             "v + motion, then y d c: select, copy, delete or change.",
             "/text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.",
         ],
     ),
     (
+        "Settings:",
+        &[
+            "note_border, group_border, chrome_border: the border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded or square.",
+        ],
+    ),
+    (
         "Map:",
         &[
             "Drag to pan (free through empty space while you hold; releasing snaps back to a note), wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
-            "Click text to type into a note; Esc steps back: to normal mode, to the note selected, to nothing, out of the map.",
+            "Click text or a link's label to type into it, a shared curve to cycle its links; Esc steps back out of the map.",
             "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
             "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+G selects every note in the group under the pointer; Esc clears the selection. Selected notes are dashed; dragging or deleting acts on them all.",
         ],
@@ -76,10 +81,10 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note under the pointer.",
             "m then h j k l: move the note on the grid (Enter when done); u (or Ctrl+Z) undo a move at this zoom; gp pin; dd delete (the selection, when there is one); : palette.",
             "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+Alt+G selects every note in the group under the pointer; Esc clears the selection.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note (under the pointer), +Group (overview), sizes and backgrounds.",
             "Ctrl+G the checklist (every checkbox in every note).",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note (under the pointer), +Group (overview), sizes and backgrounds.",
             "A group's name sits on its border: click it to type a new one, Enter or Esc when done. Its kind sets how its notes sit in the box (a row across the top, a column down the left, a stack piled at the top left) and its border's style.",
         ],
     ),
@@ -221,7 +226,12 @@ impl Help {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
         let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        canvas.stroke_rect(x, y, w, h, border_width(m) as i32, theme.border.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
         let pad = m.px(PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
         let inner = Rect {
@@ -262,7 +272,7 @@ mod tests {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
         let help = Help::default();
-        let big = help.frame(2000.0, 2000.0, &m);
+        let big = help.frame(2000.0, 2400.0, &m);
         let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);

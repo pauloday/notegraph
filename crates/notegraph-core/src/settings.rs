@@ -9,6 +9,11 @@
 //! editing, [`SettingsText`] lets only the values change, and [`store`]
 //! writes them back.
 //!
+//! Among the fixed settings, `note_border`, `group_border` and
+//! `chrome_border` each pick a [`BorderTheme`] (rounded, square or
+//! square) for one surface: the map's notes, groups, or the chrome
+//! (panels, menus, dialogs, scrollbars).
+//!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
 //! instead of its default, which the app keeps in its own command key
@@ -37,7 +42,11 @@ pub const PANEL_HELP: &str = "panel_help";
 pub const SETTINGS_BG: &str = "settings_bg";
 /// What [`SETTINGS_BG`] was called before, still read from older files.
 const LEGACY_SETTINGS_BG: &str = "wallpaper";
+pub const FOCUS_BG: &str = "focus_bg";
 pub const BORDER_WIDTH: &str = "border_width";
+pub const NOTE_BORDER: &str = "note_border";
+pub const GROUP_BORDER: &str = "group_border";
+pub const CHROME_BORDER: &str = "chrome_border";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
@@ -660,7 +669,11 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (VIM, Kind::Bool),
         (PANEL_HELP, Kind::Bool),
         (SETTINGS_BG, Kind::Choice(Wallpaper::NAMES)),
+        (FOCUS_BG, Kind::Choice(FocusBg::NAMES)),
         (BORDER_WIDTH, Kind::Number),
+        (NOTE_BORDER, Kind::Choice(BorderTheme::NAMES)),
+        (GROUP_BORDER, Kind::Choice(BorderTheme::NAMES)),
+        (CHROME_BORDER, Kind::Choice(BorderTheme::NAMES)),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
         (MAX_VISIBLE_SECTIONS, Kind::Number),
@@ -711,9 +724,24 @@ fn groups() -> Vec<Group> {
             one(SETTINGS_BG),
         ),
         (
+            "In focus mode, what is drawn outside the note's frame: the surface\n\
+             color or the map's wallpaper. Click the value to pick one.\n",
+            one(FOCUS_BG),
+        ),
+        (
             "Thickness of borders and of the lines beside linked paragraphs, in\n\
              pixels, 1 to 8.\n",
             one(BORDER_WIDTH),
+        ),
+        (
+            "The border style of the map's notes, of groups, and of the chrome\n\
+             (panels, menus, dialogs, scrollbars), each one of rounded (the\n\
+             default) or square: click a value to pick the next.\n",
+            vec![vec![
+                Some(NOTE_BORDER),
+                Some(GROUP_BORDER),
+                Some(CHROME_BORDER),
+            ]],
         ),
         (
             "The map's notes at full size, in percent of the window, 10 to 100: their\n\
@@ -766,7 +794,11 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         VIM => defaults.vim.to_string(),
         PANEL_HELP => defaults.panel_help.to_string(),
         SETTINGS_BG => defaults.wallpaper.name(),
+        FOCUS_BG => defaults.focus_bg.name().to_owned(),
         BORDER_WIDTH => format!("{}", defaults.border_width),
+        NOTE_BORDER => defaults.borders.notes.name().to_owned(),
+        GROUP_BORDER => defaults.borders.groups.name().to_owned(),
+        CHROME_BORDER => defaults.borders.chrome.name().to_owned(),
         NOTE_WIDTH => format!("{}", defaults.note_width),
         NOTE_HEIGHT => format!("{}", defaults.note_height),
         MAX_VISIBLE_SECTIONS => defaults.max_visible_sections.to_string(),
@@ -1238,9 +1270,6 @@ pub enum Wallpaper {
     Starfield,
     /// Dense speckled grains with a few flecks of the selection color.
     Granite,
-    /// Television snow with faint scanlines and a few streaks of the info
-    /// color.
-    Static,
     /// Contour lines of an endless relief map.
     Topo,
     /// Printed-circuit traces, vias and chips.
@@ -1251,8 +1280,6 @@ pub enum Wallpaper {
     Arcade,
     /// Interfering ripples from scattered drops.
     Ripples,
-    /// Fivefold waves that never repeat.
-    Quasicrystal,
     /// Reaction-diffusion labyrinths and spots.
     Turing,
     /// Streams of rising bubbles.
@@ -1312,20 +1339,18 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 41] = [
+    pub const ALL: [Wallpaper; 39] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
         Wallpaper::Arcs,
         Wallpaper::Starfield,
         Wallpaper::Granite,
-        Wallpaper::Static,
         Wallpaper::Topo,
         Wallpaper::Circuit,
         Wallpaper::Metropolis,
         Wallpaper::Arcade,
         Wallpaper::Ripples,
-        Wallpaper::Quasicrystal,
         Wallpaper::Turing,
         Wallpaper::Fizz,
         Wallpaper::Truchet,
@@ -1356,20 +1381,18 @@ impl Wallpaper {
         Wallpaper::Bitfield,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 41] = [
+    const TEXTURES: [&'static str; 39] = [
         "stipple",
         "weave",
         "bubbles",
         "arcs",
         "starfield",
         "granite",
-        "static",
         "topo",
         "circuit",
         "metropolis",
         "arcade",
         "ripples",
-        "quasicrystal",
         "turing",
         "fizz",
         "truchet",
@@ -1400,19 +1423,17 @@ impl Wallpaper {
         "bitfield",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 41] = [
+    const CATEGORIES: [&'static str; 39] = [
         "Abstract",
         "Artificial",
         "Abstract",
         "Abstract",
         "Natural",
         "Abstract",
-        "Abstract",
         "Natural",
         "Artificial",
         "Artificial",
         "Artificial",
-        "Abstract",
         "Abstract",
         "Abstract",
         "Natural",
@@ -1458,19 +1479,14 @@ impl Wallpaper {
         "arcs",
         "starfield",
         "granite",
-        "static",
-        "woodgrain",
         "topo",
         "circuit",
         "metropolis",
-        "blueprint",
         "arcade",
         "ripples",
-        "quasicrystal",
         "turing",
         "fizz",
         "truchet",
-        "denim",
         "terrazzo",
         "parquet",
         "dunes",
@@ -1483,25 +1499,11 @@ impl Wallpaper {
         "cobbles",
         "tartan",
         "gears",
-        "synthwave",
-        "fireflies",
         "moire",
         "ulam",
-        "aurora",
-        "sprinkles",
-        "signal",
-        "embers",
-        "berries",
-        "poppies",
-        "neon",
-        "sunset",
-        "holly",
         "damask",
         "briar",
-        "posy",
         "mandala",
-        "storm",
-        "fulgurite",
         "mosaic",
         "stump",
         "maze",
@@ -1590,6 +1592,58 @@ impl Fill {
     }
 }
 
+/// How a surface's border is drawn: the shape of its corners and any
+/// ornament on them. Each of the app's three surfaces — the map's notes,
+/// groups, and the chrome (panels, menus, dialogs, scrollbars) — has its
+/// own, from the `note_border`, `group_border` and `chrome_border`
+/// settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderTheme {
+    /// Corners cut back to arcs (the default).
+    #[default]
+    Rounded,
+    /// Plain square corners.
+    Square,
+}
+
+impl BorderTheme {
+    /// Every theme, in [`BorderTheme::NAMES`] order.
+    pub const ALL: [BorderTheme; 2] = [Self::Rounded, Self::Square];
+
+    /// The themes' names, as stored in a setting and offered in the
+    /// settings view's list.
+    pub const NAMES: &'static [&'static str] = &["rounded", "square"];
+
+    /// The theme's name, as stored in a setting.
+    pub fn name(self) -> &'static str {
+        Self::NAMES[Self::ALL.iter().position(|t| *t == self).unwrap_or(0)]
+    }
+
+    /// Parses a theme's name; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        Self::NAMES
+            .iter()
+            .position(|n| *n == text)
+            .map(|i| Self::ALL[i])
+    }
+}
+
+impl std::fmt::Display for BorderTheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The border themes of the app's three surfaces: the map's notes,
+/// groups, and the chrome (panels, menus, dialogs, scrollbars).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BorderThemes {
+    pub notes: BorderTheme,
+    pub groups: BorderTheme,
+    pub chrome: BorderTheme,
+}
+
 /// How link text is drawn, on top of the link font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextStyle {
@@ -1640,6 +1694,38 @@ impl std::fmt::Display for TextStyle {
     }
 }
 
+/// What is drawn outside the note's frame in focus mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusBg {
+    /// The theme's surface color.
+    #[default]
+    Surface,
+    /// The canvas wallpaper, as on the map.
+    Wallpaper,
+}
+
+impl FocusBg {
+    /// The values offered in the setting's list.
+    pub const NAMES: &'static [&'static str] = &["surface", "wallpaper"];
+
+    /// The value's name in the file.
+    pub fn name(self) -> &'static str {
+        match self {
+            FocusBg::Surface => "surface",
+            FocusBg::Wallpaper => "wallpaper",
+        }
+    }
+
+    /// The value a saved name reads as; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "surface" => Some(FocusBg::Surface),
+            "wallpaper" => Some(FocusBg::Wallpaper),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub font_size: f32,
@@ -1659,8 +1745,13 @@ pub struct Settings {
     pub panel_help: bool,
     /// The texture the map is drawn on.
     pub wallpaper: Wallpaper,
+    /// What focus mode draws outside the note's frame.
+    pub focus_bg: FocusBg,
     /// Thickness of borders and info lines, in pixels before scaling.
     pub border_width: f32,
+    /// The border style of the map's notes, groups and the chrome
+    /// (panels, menus, dialogs, scrollbars).
+    pub borders: BorderThemes,
     /// The map's notes' width at full size, in percent of the window's.
     pub note_width: f32,
     /// The most a map note is tall at full size, in percent of the
@@ -1696,7 +1787,9 @@ impl Default for Settings {
             vim: true,
             panel_help: false,
             wallpaper: Wallpaper::default(),
+            focus_bg: FocusBg::default(),
             border_width: 2.0,
+            borders: BorderThemes::default(),
             note_width: 30.0,
             note_height: 80.0,
             max_visible_sections: 3,
@@ -1779,10 +1872,30 @@ impl Settings {
                         settings.wallpaper = wallpaper;
                     }
                 }
+                FOCUS_BG => {
+                    if let Some(focus_bg) = FocusBg::parse(value) {
+                        settings.focus_bg = focus_bg;
+                    }
+                }
                 BORDER_WIDTH => {
                     let width = value.parse::<f32>().ok();
                     if let Some(width) = width.filter(|w| BORDER_WIDTH_RANGE.contains(w)) {
                         settings.border_width = width;
+                    }
+                }
+                NOTE_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.notes = theme;
+                    }
+                }
+                GROUP_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.groups = theme;
+                    }
+                }
+                CHROME_BORDER => {
+                    if let Some(theme) = BorderTheme::parse(value) {
+                        settings.borders.chrome = theme;
                     }
                 }
                 NOTE_WIDTH | NOTE_HEIGHT => {
@@ -2284,7 +2397,7 @@ mod tests {
         let kind = kind_of(SETTINGS_BG).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
-        assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
+        assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
@@ -2352,6 +2465,47 @@ mod tests {
         store(&text.replace("weave", "arcs"), &mut values, &Values::new());
         assert_eq!(values.get(SETTINGS_BG), Some(&Value::from("arcs")));
         assert!(!values.contains_key(LEGACY_SETTINGS_BG), "renamed");
+    }
+
+    #[test]
+    fn focus_bg_is_a_surface_or_wallpaper_choice_defaulting_to_surface() {
+        let kind = kind_of(FOCUS_BG).unwrap();
+        assert_eq!(kind, Kind::Choice(FocusBg::NAMES));
+        assert!(!kind.is_typed(), "a click picks it");
+        assert_eq!(kind.next("surface").as_deref(), Some("wallpaper"));
+        assert_eq!(
+            kind.next("wallpaper").as_deref(),
+            Some("surface"),
+            "round again"
+        );
+        assert_eq!(kind.next("junk").as_deref(), Some("surface"));
+        assert_eq!(Settings::default().focus_bg, FocusBg::Surface);
+        assert_eq!(FocusBg::parse("surface"), Some(FocusBg::Surface));
+        assert_eq!(FocusBg::parse(" wallpaper "), Some(FocusBg::Wallpaper));
+        assert_eq!(FocusBg::parse("junk"), None);
+        let mut values = Values::new();
+        values.insert(FOCUS_BG.into(), "wallpaper".into());
+        assert_eq!(
+            Settings::from_values(&values, &Values::new()).focus_bg,
+            FocusBg::Wallpaper
+        );
+        values.insert(FOCUS_BG.into(), "junk".into());
+        assert_eq!(
+            Settings::from_values(&values, &Values::new()).focus_bg,
+            FocusBg::Surface,
+            "unknown names are ignored"
+        );
+        let text = view_text(Scope::File, &Values::new(), &Values::new());
+        assert!(text.contains("focus_bg: surface"), "{text}");
+        let mut stored = Values::new();
+        store(
+            &text.replace("focus_bg: surface", "focus_bg: wallpaper"),
+            &mut stored,
+            &Values::new(),
+        );
+        assert_eq!(stored.get(FOCUS_BG), Some(&Value::from("wallpaper")));
+        store(&text, &mut stored, &Values::new());
+        assert!(!stored.contains_key(FOCUS_BG), "the default is left out");
     }
 
     #[test]
@@ -2454,6 +2608,68 @@ mod tests {
         assert_eq!(width("4"), 4.0);
         assert_eq!(width("0"), 2.0, "too thin: kept");
         assert_eq!(width("9"), 2.0, "too thick: kept");
+    }
+
+    #[test]
+    fn border_themes_parse_and_display_round_trip() {
+        assert_eq!(BorderTheme::default(), BorderTheme::Rounded);
+        for theme in BorderTheme::ALL {
+            assert_eq!(BorderTheme::parse(theme.name()), Some(theme));
+            assert_eq!(BorderTheme::parse(&theme.to_string()), Some(theme));
+        }
+        assert_eq!(BorderTheme::parse(" spiffy "), None);
+        assert_eq!(BorderTheme::parse(""), None);
+        assert_eq!(BorderTheme::NAMES.len(), BorderTheme::ALL.len());
+    }
+
+    #[test]
+    fn the_border_theme_settings_default_to_rounded_and_round_trip() {
+        let base = Settings::default();
+        assert_eq!(
+            base.borders,
+            BorderThemes {
+                notes: BorderTheme::Rounded,
+                groups: BorderTheme::Rounded,
+                chrome: BorderTheme::Rounded,
+            }
+        );
+        // The settings view shows the built-in defaults.
+        let text = default_settings(Scope::File);
+        assert!(text.contains("\nnote_border: rounded"));
+        assert!(text.contains("group_border: rounded"));
+        assert!(text.contains("chrome_border: rounded"));
+        assert_eq!(kind_of(NOTE_BORDER), Some(Kind::Choice(BorderTheme::NAMES)));
+        assert!(
+            !kind_of(GROUP_BORDER).unwrap().is_typed(),
+            "clicked, not typed"
+        );
+
+        // Parsing each surface's setting, and keeping the old on junk.
+        let set = Settings::parse("note_border: square\ngroup_border: square", &base);
+        assert_eq!(set.borders.notes, BorderTheme::Square);
+        assert_eq!(set.borders.groups, BorderTheme::Square);
+        assert_eq!(set.borders.chrome, BorderTheme::Rounded, "untouched");
+        let junk = Settings::parse("chrome_border: curly", &base);
+        assert_eq!(junk.borders.chrome, BorderTheme::Rounded, "kept");
+
+        // A value that differs from the default is stored; at the
+        // default it is left out, as with every setting.
+        let mut values = Values::new();
+        let edited = text
+            .replace("note_border: rounded", "note_border: square")
+            .replace("chrome_border: rounded", "chrome_border: square");
+        store(&edited, &mut values, &Values::new());
+        assert_eq!(values.get(NOTE_BORDER), Some(&Value::from("square")));
+        assert_eq!(values.get(CHROME_BORDER), Some(&Value::from("square")));
+        assert!(
+            !values.contains_key(GROUP_BORDER),
+            "still the default: left out"
+        );
+        let parsed = Settings::from_values(&values, &Values::new());
+        assert_eq!(parsed.borders.notes, BorderTheme::Square);
+        assert_eq!(parsed.borders.chrome, BorderTheme::Square);
+        store(&text, &mut values, &Values::new());
+        assert!(values.is_empty(), "back to the defaults: {values:?}");
     }
 
     #[test]

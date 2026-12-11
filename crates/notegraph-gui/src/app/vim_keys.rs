@@ -1,10 +1,10 @@
-//! Vim keys in the editors, and Ctrl+H/J/K/L between the panels and
+//! Vim keys in the editors, and Ctrl+H/J/K between the panels and
 //! sections.
 
 use std::time::Instant;
 
 use notegraph_core::vim::{self, Action, Pattern};
-use notegraph_core::{Cursor, EditCommand, Motion};
+use notegraph_core::{EditCommand, Motion};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
@@ -34,10 +34,14 @@ pub(super) fn vim_key(event: &KeyEvent, ctrl: bool, other: bool) -> vim::Key {
 }
 
 impl App {
-    /// Ctrl+H to the main panel, Ctrl+L to the right one (expanding its
-    /// first section), Ctrl+J and Ctrl+K to the next and previous section,
-    /// or in the main panel to the next and previous linked paragraph.
-    /// Returns whether `event` was one of them.
+    /// Ctrl+H to the main panel, Ctrl+J and Ctrl+K to the next and
+    /// previous section, or in the main panel to the next and previous
+    /// linked paragraph. (Ctrl+L is a command key: it links the current
+    /// paragraph, see `keymap::COMMAND_KEYS`.) Ctrl+H/J/K/L move the
+    /// cursor focus geometrically between the panels — H and L left and
+    /// right (the main panel, the expanded section), J and K down and up
+    /// the right panel's sections — never via links. Returns whether
+    /// `event` was one of them.
     pub(super) fn panel_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
         if !mods.ctrl || mods.other() {
@@ -46,70 +50,60 @@ impl App {
         let Key::Character(c) = &event.logical_key else {
             return false;
         };
-        match c.to_ascii_lowercase().as_str() {
-            "h" => self.focus_main(now),
-            "l" => self.focus_right(now),
-            "j" => self.step_section(true, now),
-            "k" => self.step_section(false, now),
+        let key = c.to_ascii_lowercase();
+        match key.as_str() {
+            "h" | "j" | "k" | "l" => self.move_focus(&key, now),
             _ => return false,
         }
         true
     }
 
-    fn focus_main(&mut self, now: Instant) {
-        self.leave_label();
-        if self.expanded.is_some() && !self.pinned() {
-            self.collapse();
-        }
-        self.focus = Focus::Pane(Pane::Primary);
-        self.after_input(now);
-    }
-
-    fn focus_right(&mut self, now: Instant) {
-        self.leave_label();
-        if self.expanded.is_some() {
-            self.focus = Focus::Pane(Pane::Section);
-            self.after_input(now);
-        } else if !self.scene().shown().is_empty() {
-            self.expand(0, now);
-        }
-    }
-
-    fn step_section(&mut self, next: bool, now: Instant) {
+    /// Moves the cursor focus one panel over, geometrically: `h` to the
+    /// panel left (the main note), `l` to the panel right (the expanded
+    /// section, expanding the first one if none is), `j`/`k` down/up the
+    /// right panel's sections.
+    fn move_focus(&mut self, key: &str, now: Instant) {
         self.leave_label();
         let scene = self.scene();
-        let expanded = scene.expanded_section();
         let count = scene.shown().len();
-        let primary = scene.primary().map(|p| p.id().clone());
-        let line = scene.current_line();
-        match (&self.focus, expanded) {
-            (Focus::Pane(Pane::Section), Some(index)) => {
-                let index = if next {
-                    (index + 1).min(count.saturating_sub(1))
-                } else {
-                    index.saturating_sub(1)
+        let expanded = scene.expanded_section();
+        match key {
+            "h" => {
+                if self.expanded.is_some() && !self.pinned() {
+                    self.collapse();
+                }
+                self.focus = Focus::Pane(Pane::Primary);
+            }
+            "l" => match expanded {
+                Some(_) => self.focus = Focus::Pane(Pane::Section),
+                None if count > 0 => self.expand(0, now),
+                None => return self.after_input(now),
+            },
+            "j" | "k" => {
+                if count == 0 {
+                    return self.after_input(now);
+                }
+                let index = match (&self.focus, expanded) {
+                    (Focus::Pane(Pane::Section), Some(i)) => {
+                        if key == "j" {
+                            (i + 1).min(count - 1)
+                        } else {
+                            i.saturating_sub(1)
+                        }
+                    }
+                    _ => {
+                        if key == "j" {
+                            0
+                        } else {
+                            count - 1
+                        }
+                    }
                 };
                 self.expand(index, now);
             }
-            _ => {
-                let Some(primary) = primary else { return };
-                let lines = self.file.document.linked_lines(&primary);
-                let target = if next {
-                    lines.into_iter().find(|&l| l > line)
-                } else {
-                    lines.into_iter().rev().find(|&l| l < line)
-                };
-                if let (Some(target), Some(page)) = (target, self.file.document.page_mut(&primary))
-                {
-                    page.set_cursor(Cursor {
-                        line: target,
-                        col: 0,
-                    });
-                }
-                self.focus = Focus::Pane(Pane::Primary);
-                self.after_input(now);
-            }
+            _ => return,
         }
+        self.after_input(now);
     }
 
     /// Handles `event` with vim keys in a focused editor. Returns whether

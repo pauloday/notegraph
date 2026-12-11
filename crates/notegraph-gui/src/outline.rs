@@ -116,7 +116,9 @@ impl Outline {
                 .collect(),
             bounds: Area::new(bounds),
             width,
-            radius: (radius.round() as i32).max(width),
+            // A radius below 1 would draw no corner at all; any radius up
+            // to the width is allowed, so a square theme can pass 0.
+            radius: (radius.round() as i32).max(1),
         }
     }
 

@@ -70,10 +70,11 @@ pub enum FocusMode {
     /// The panels, as usual.
     #[default]
     Off,
-    /// Just the text, drawn on the backdrop.
-    TextOnly,
-    /// The text on the note's own background, framed.
-    TextWithBackground,
+    /// The note's frame filled with the note's own color and stroked in
+    /// that color.
+    Framed,
+    /// The note's frame filled with the canvas wallpaper.
+    Wallpaper,
 }
 
 impl FocusMode {
@@ -82,8 +83,8 @@ impl FocusMode {
     fn name(&self) -> Option<&'static str> {
         match self {
             FocusMode::Off => None,
-            FocusMode::TextOnly => Some("text_only"),
-            FocusMode::TextWithBackground => Some("text_with_background"),
+            FocusMode::Framed => Some("framed"),
+            FocusMode::Wallpaper => Some("wallpaper"),
         }
     }
 
@@ -91,19 +92,19 @@ impl FocusMode {
     /// reads as `Off`.
     fn from_name(name: &str) -> Self {
         match name {
-            "text_only" => FocusMode::TextOnly,
-            "text_with_background" => FocusMode::TextWithBackground,
+            "framed" => FocusMode::Framed,
+            "wallpaper" => FocusMode::Wallpaper,
             _ => FocusMode::Off,
         }
     }
 
     /// The next mode when the focus key is pressed: the cycle
-    /// Off -> TextOnly -> TextWithBackground -> Off.
+    /// Off -> Framed -> Wallpaper -> Off.
     pub fn next(&self) -> Self {
         match self {
-            FocusMode::Off => FocusMode::TextOnly,
-            FocusMode::TextOnly => FocusMode::TextWithBackground,
-            FocusMode::TextWithBackground => FocusMode::Off,
+            FocusMode::Off => FocusMode::Framed,
+            FocusMode::Framed => FocusMode::Wallpaper,
+            FocusMode::Wallpaper => FocusMode::Off,
         }
     }
 }
@@ -319,7 +320,7 @@ mod tests {
                 note: NodeId::from("a"),
                 at: (0.25, 0.5),
             }],
-            focus: FocusMode::TextWithBackground,
+            focus: FocusMode::Wallpaper,
         }
     }
 
@@ -381,8 +382,8 @@ mod tests {
     #[test]
     fn focus_mode_round_trips_and_older_files_read_as_off() {
         for (mode, name) in [
-            (FocusMode::TextOnly, "text_only"),
-            (FocusMode::TextWithBackground, "text_with_background"),
+            (FocusMode::Framed, "framed"),
+            (FocusMode::Wallpaper, "wallpaper"),
         ] {
             let session = Session {
                 focus: mode,
@@ -394,21 +395,28 @@ mod tests {
         }
         // Off is the fresh start: no `focus` written at all.
         assert_eq!(Session::default().to_value(), json!({}));
-        // Missing or unknown names read as Off.
-        for odd in [json!({}), json!({"focus": null}), json!({"focus": "wide"})] {
+        // Missing or unknown names read as Off, as do the names of the
+        // modes this build replaced.
+        for odd in [
+            json!({}),
+            json!({"focus": null}),
+            json!({"focus": "wide"}),
+            json!({"focus": "text_only"}),
+            json!({"focus": "text_with_background"}),
+        ] {
             assert_eq!(Session::from_value(&odd).focus, FocusMode::Off, "{odd}");
         }
         assert_eq!(
-            Session::from_value(&json!({"focus": "text_only"})).focus,
-            FocusMode::TextOnly
+            Session::from_value(&json!({"focus": "framed"})).focus,
+            FocusMode::Framed
         );
     }
 
     #[test]
-    fn focus_mode_cycles_off_text_only_text_with_background() {
-        assert_eq!(FocusMode::Off.next(), FocusMode::TextOnly);
-        assert_eq!(FocusMode::TextOnly.next(), FocusMode::TextWithBackground);
-        assert_eq!(FocusMode::TextWithBackground.next(), FocusMode::Off);
+    fn focus_mode_cycles_off_framed_wallpaper() {
+        assert_eq!(FocusMode::Off.next(), FocusMode::Framed);
+        assert_eq!(FocusMode::Framed.next(), FocusMode::Wallpaper);
+        assert_eq!(FocusMode::Wallpaper.next(), FocusMode::Off);
     }
 
     #[test]

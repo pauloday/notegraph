@@ -1,8 +1,9 @@
 //! The canvas view (experimental, "Map" in the menu): every note drawn
 //! at its place on the 2D canvas, with its links as curves between them.
 //!
-//! Notes are placed by the core's tree layout, the same arrangement the
-//! file is saved with, one canvas unit to a logical pixel at full size.
+//! Notes are placed by the core's grid layout (`grid::cells` and
+//! `table_layout`), the same arrangement at every zoom, one canvas unit
+//! to a logical pixel at full size.
 //! Zooming out shrinks notes and their text with the canvas, every note
 //! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
 //! is an overview, the one change of size: every note alike, showing its
@@ -22,10 +23,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell, GroupKind};
-use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
-use notegraph_core::settings::Wallpaper;
+use notegraph_core::settings::{BorderTheme, Wallpaper};
 use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
@@ -60,13 +61,15 @@ const NOTE_SCROLLBAR: f32 = 14.0;
 /// typed into on the map may come before the canvas pans.
 const AUTOPAN_MARGIN: f32 = 48.0;
 
-/// How many places along each half of its curve a label that would be
-/// out of sight is tried at.
-const LABEL_STEPS: usize = 40;
-
-/// How many half-label steps up and down a label is tried at to find a
-/// place clear of notes.
+/// The places along a link's curve its label is tried at, as `t` values
+/// out from the middle, each tried on alternating sides of the curve.
+const LABEL_TS: [f32; 7] = [0.5, 0.625, 0.375, 0.75, 0.25, 0.875, 0.125];
+/// How many places up and down the default label spot [`curve_label`] tries.
 const LABEL_TRIES: usize = 24;
+
+/// Extra room between a label tried on the side of its curve and the
+/// curve itself, beyond half the curve's width, in logical pixels.
+const LABEL_SIDE_GAP: f32 = 2.0;
 
 /// The narrowest a note is at full size, in canvas units, whatever its
 /// width setting and the window's.
@@ -213,6 +216,19 @@ impl Edge {
     }
 }
 
+/// The one curve drawn between a pair of notes at full size, shared by
+/// every link joining them: the curve between the pair's closest
+/// paragraph anchors, and the links it stands for, in document order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairCurve {
+    /// The notes at its two ends, in sorted order.
+    pub pages: [NodeId; 2],
+    /// The curve's control points, from one end to the other.
+    pub points: [(f32, f32); 4],
+    /// The links sharing it, in the order the document lists them.
+    pub links: Vec<LinkId>,
+}
+
 /// What is being edited in the canvas view, to draw with a cursor.
 #[derive(Debug, Clone, Default)]
 pub struct Editing<'a> {
@@ -283,6 +299,10 @@ pub struct MapBackdrop {
 pub enum MapHit {
     /// A link's label box, at this column of its text.
     Label(LinkRef, usize),
+    /// A curve shared by the links between two notes, with the links it
+    /// stands for in document order: a click cycles through them (see
+    /// [`cycle_link`]).
+    Curve(Vec<LinkId>),
     /// A note, at this place in its text.
     Note(NodeId, Cursor),
     Nothing,
@@ -872,21 +892,15 @@ impl GraphView {
                 .collect();
             (texts, slots, HashSet::new())
         };
-        // The overviews, where notes are moved, are a grid of equal
-        // cells; once notes are arranged by hand, every zoom keeps to
-        // the grid.
-        let (places, groups) = if stage != Stage::Full || grid::arranged(scene.document) {
-            let cells = grid::cells(scene.document);
-            let units = node_units(scene);
-            // Notes in a row/column/stack group are placed per its kind
-            // within its box; the boxes themselves keep to their cells.
-            let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
-            let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
-            (places, groups)
-        } else {
-            let places = layout_with(scene.document, node_units(scene), |page| slots[page.id()]);
-            (places, Vec::new())
-        };
+        // Every stage keeps to the grid of cells: notes are moved on it
+        // in the overviews, and once arranged by hand at every zoom.
+        let cells = grid::cells(scene.document);
+        let units = node_units(scene);
+        // Notes in a row/column/stack group are placed per its kind
+        // within its box; the boxes themselves keep to their cells.
+        let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
+        let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
+        let (places, groups) = (places, groups);
         let groups = groups
             .into_iter()
             .map(|(id, r)| {
@@ -1137,8 +1151,34 @@ impl GraphView {
         bw: f32,
     ) {
         let theme = scene.theme;
+        let gtheme = scene.metrics.borders().groups;
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
+        // A freeform group's box is drawn whole, in the groups' border
+        // theme, unless that is square, when its segments below draw it.
+        if gtheme != BorderTheme::Square {
+            for (id, rect) in groups {
+                if moving_group == Some(id) {
+                    continue;
+                }
+                let Some(g) = scene.document.group(id) else {
+                    continue;
+                };
+                if BorderStyle::of(g.kind) != BorderStyle::Solid {
+                    continue;
+                }
+                let color = scene
+                    .group_color(g)
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                canvas.stroke_border(
+                    (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                    t,
+                    gtheme,
+                    color,
+                );
+            }
+        }
         // (vertical, line coordinate, from, to, color, style)
         let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle)> = Vec::new();
         for (id, rect) in groups {
@@ -1168,6 +1208,8 @@ impl GraphView {
         };
         for &(vertical, at, from, to, color, style) in &segs {
             match style {
+                // Themed boxes were drawn above instead.
+                BorderStyle::Solid if gtheme != BorderTheme::Square => {}
                 BorderStyle::Solid => seg(vertical, at, from, to, color),
                 BorderStyle::Double => {
                     seg(vertical, at, from, to, color);
@@ -1200,6 +1242,8 @@ impl GraphView {
                     || c1 == c2
                     || s1 != BorderStyle::Solid
                     || s2 != BorderStyle::Solid
+                    // Themed boxes overlap without the dashed in-between.
+                    || gtheme != BorderTheme::Square
                 {
                     continue;
                 }
@@ -1325,7 +1369,8 @@ impl GraphView {
     }
 
     /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
-    /// is empty) or a note. Nothing once notes have reflowed, when their
+    /// is empty), a note, or a curve shared by several links (which
+    /// carries them all). Nothing once notes have reflowed, when their
     /// text is not all shown.
     /// `selected` is the note selected, whose scrollbar thumb moves
     /// its links' ends.
@@ -1347,7 +1392,13 @@ impl GraphView {
             .iter()
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == editing)
             .collect();
-        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
+        // The labels keep clear of the groups' labels too, as drawn.
+        let taken: Vec<Rect> = self
+            .group_tags(scene, None)
+            .into_iter()
+            .map(|tag| tag.rect)
+            .collect();
+        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window(), &taken);
         for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
@@ -1364,6 +1415,13 @@ impl GraphView {
                     clip: node.rect,
                 };
                 return MapHit::Note(node.page.clone(), area.cursor_at(x, y, m));
+            }
+        }
+        // A curve shared by a pair of notes, as drawn at full size.
+        let reach = frame_width(m);
+        for pair in pair_curves(&edges) {
+            if curve_distance(&pair.points, x, y) <= reach {
+                return MapHit::Curve(pair.links);
             }
         }
         MapHit::Nothing
@@ -1805,8 +1863,22 @@ impl GraphView {
             color: edge_color(e),
             dashes: selected(e).then_some((theme.selection.0, dash)),
         };
-        for edge in &edges {
-            draw_curve(canvas, &edge.points, frame_width(m), stroke(edge), &window);
+        // At full size the links between the same two notes share one
+        // curve, between the pair's closest paragraph anchors; zoomed
+        // out every link keeps its own curve, as before.
+        let pairs = (self.stage() == Stage::Full).then(|| pair_curves(&edges));
+        let drawn: Vec<(&[(f32, f32); 4], &Edge)> = match &pairs {
+            Some(pairs) => pairs
+                .iter()
+                .map(|pair| {
+                    let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
+                    (&pair.points, edge)
+                })
+                .collect(),
+            None => edges.iter().map(|e| (&e.points, e)).collect(),
+        };
+        for (points, edge) in &drawn {
+            draw_curve(canvas, points, frame_width(m), stroke(edge), &window);
         }
         for node in &nodes {
             let rect = node.rect;
@@ -1821,13 +1893,11 @@ impl GraphView {
             let chosen = editing.selected.contains(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
-            match grounds.get(&node.page) {
-                Some(ground) if *ground == frame => rect.fill(canvas, theme.dim.0),
-                _ => rect.fill(canvas, frame),
-            }
+            let dimmed = matches!(grounds.get(&node.page), Some(ground) if *ground == frame);
             if group_overview {
                 // A solid box of its color, as in the canvas overview;
                 // selected, its frame dashed as in the overview.
+                rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
                 if edited || chosen {
                     let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
                     let off = colored.map_or(theme.info.0, |c| c.0);
@@ -1842,6 +1912,14 @@ impl GraphView {
                 h: rect.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
+            // The frame is a ring `bw` thick in the note's border theme:
+            // square (the plain ring filled before), rounded corners, or
+            canvas.stroke_border(
+                (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                bw as i32,
+                scene.metrics.borders().notes,
+                if dimmed { theme.dim.0 } else { frame },
+            );
             let area = TextArea {
                 layout: &node.text,
                 x: rect.x + pad,
@@ -1922,33 +2000,131 @@ impl GraphView {
             .filter(|_| !group_overview)
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
             .collect();
-        let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
-        for (edge, label) in labelled.into_iter().zip(labels) {
+        // The labels keep clear of the groups' labels too, as drawn (the
+        // dragged group's label where it is dragged to), and of the count
+        // badges on shared curves.
+        let mut taken: Vec<Rect> = if top {
+            Vec::new()
+        } else {
+            let typed = editing.group_label.map(|(g, b)| (g, b.text()));
+            let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
+            self.group_tags(scene, typed)
+                .into_iter()
+                .map(|mut tag| {
+                    if let Some((group, offset)) = editing.moving_group {
+                        if group == &tag.group {
+                            tag.rect.x += offset.0;
+                            tag.rect.y += offset.1;
+                        }
+                    }
+                    tag.rect
+                })
+                .collect()
+        };
+        // A shared curve of more than one link carries a count badge over
+        // its middle; the labels keep clear of the badges.
+        let badges: Vec<(&PairCurve, Label, String)> = pairs
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            // Only when the pair's links have more than one distinct
+            // label: identical labels already draw as one "label xN", and
+            // a bare "xN" on an unlabeled curve reads as erroneous.
+            .filter(|pair| pair.links.len() > 1)
+            .filter(|pair| {
+                let mut labels: Vec<&str> = edges
+                    .iter()
+                    .filter(|e| pair.links.contains(&e.link) && !e.label.is_empty())
+                    .map(|e| e.label.as_str())
+                    .collect();
+                labels.sort_unstable();
+                labels.dedup();
+                labels.len() > 1
+            })
+            .map(|pair| {
+                let text = format!("\u{d7}{}", pair.links.len());
+                let badge = curve_label(&pair.points, &text, &placed, &tm);
+                (pair, badge, text)
+            })
+            .collect();
+        taken.extend(badges.iter().map(|(_, badge, _)| badge.rect));
+        // Identical labels on the links of one pair of notes draw as one:
+        // "text xN" (the " xN" dim and italic when drawn).
+        let mut counts: HashMap<(Vec<NodeId>, String), usize> = HashMap::new();
+        for e in &labelled {
+            if e.label.is_empty() {
+                continue;
+            }
+            let mut pages = e.pages.to_vec();
+            pages.sort();
+            *counts.entry((pages, e.label.clone())).or_insert(0) += 1;
+        }
+        let mut drawn: Vec<(Vec<NodeId>, String)> = Vec::new();
+        let mut items: Vec<(&[(f32, f32); 4], String)> = Vec::new();
+        let mut shown: Vec<&Edge> = Vec::new();
+        for e in &labelled {
+            let mut pages = e.pages.to_vec();
+            pages.sort();
+            let key = (pages, e.label.clone());
+            if e.label.is_empty() || counts[&key] == 1 {
+                items.push((&e.points, e.label.clone()));
+                shown.push(e);
+            } else if !drawn.contains(&key) {
+                drawn.push(key.clone());
+                let n = counts[&key];
+                items.push((&e.points, format!("{} x{n}", e.label)));
+                shown.push(e);
+            }
+        }
+        let refs: Vec<(&[(f32, f32); 4], &str)> =
+            items.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let labels = place_labels(&refs, &placed, &tm, &window, &taken);
+        for (pair, badge, text) in &badges {
+            let r = badge.rect;
+            if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
+                continue;
+            }
+            let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
+            let Stroke { color, dashes } = stroke(edge);
+            draw_label_box(
+                canvas,
+                fonts,
+                &tm,
+                theme,
+                &r,
+                &badge.rows,
+                text,
+                color,
+                dashes,
+                bw,
+                None,
+            );
+        }
+        for ((edge, label), text) in shown.into_iter().zip(labels).zip(&items) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
             let Stroke { color, dashes } = stroke(edge);
-            r.fill(canvas, color);
-            if let Some((on, dash)) = dashes {
-                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-                canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
-            }
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
-            inner.fill(canvas, theme.background.0);
+            // A label no place was clear for is drawn dimmed.
+            let color = if label.dimmed { theme.dim.0 } else { color };
+            // Where the " xN" suffix starts, when the label is shared.
+            let dim_from = (text.1.len() > edge.label.len()).then_some(edge.label.len());
+            draw_label_box(
+                canvas,
+                fonts,
+                &tm,
+                theme,
+                &r,
+                &label.rows,
+                &text.1,
+                color,
+                dashes,
+                bw,
+                dim_from,
+            );
             let grid = tm.info_grid();
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
-            for (i, row) in label.rows.iter().enumerate() {
-                let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
-                let top = y + i as f32 * grid.line_height();
-                let face = fonts.face(Face::Info);
-                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
-            }
             if let Some((_, buffer)) = editing
                 .label
                 .as_ref()
@@ -2352,26 +2528,246 @@ fn curves<'e>(edges: &[&'e Edge]) -> Vec<(&'e [(f32, f32); 4], &'e str)> {
         .collect()
 }
 
+/// Whether `r` meets neither a note of `nodes`, each kept `clear` pixels
+/// clear, nor a rect in `others`.
+fn clear_of(r: &Rect, nodes: &[Node], others: &[&Rect], clear: f32) -> bool {
+    let meets = |a: &Rect, b: &Rect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    nodes.iter().all(|n| {
+        !meets(
+            r,
+            &Rect {
+                x: n.rect.x - clear,
+                y: n.rect.y - clear,
+                w: n.rect.w + 2.0 * clear,
+                h: n.rect.h + 2.0 * clear,
+            },
+        )
+    }) && others.iter().all(|o| !meets(r, o))
+}
+
+/// How much of `r` overlaps the notes of `nodes` (each kept `clear`
+/// pixels clear) and the rects in `others`, in square pixels.
+fn overlap_with(r: &Rect, nodes: &[Node], others: &[&Rect], clear: f32) -> f32 {
+    let area = |a: &Rect, b: &Rect| {
+        let o = a.intersect(b);
+        o.w * o.h
+    };
+    let notes: f32 = nodes
+        .iter()
+        .map(|n| {
+            area(
+                r,
+                &Rect {
+                    x: n.rect.x - clear,
+                    y: n.rect.y - clear,
+                    w: n.rect.w + 2.0 * clear,
+                    h: n.rect.h + 2.0 * clear,
+                },
+            )
+        })
+        .sum();
+    notes + others.iter().map(|o| area(r, o)).sum::<f32>()
+}
+
+/// `edges` grouped by the unordered pair of notes they join: one
+/// [`PairCurve`] per pair, in the order the pairs first appear, its
+/// curve the one whose ends (the pair's paragraph anchors) lie closest
+/// to each other, its links in the order `edges` lists them.
+fn pair_curves(edges: &[Edge]) -> Vec<PairCurve> {
+    let anchor_gap =
+        |points: &[(f32, f32); 4]| (points[3].0 - points[0].0).hypot(points[3].1 - points[0].1);
+    let mut pairs: Vec<PairCurve> = Vec::new();
+    for edge in edges {
+        let mut pages = edge.pages.clone();
+        pages.sort();
+        match pairs.iter_mut().find(|p| p.pages == pages) {
+            Some(pair) => {
+                pair.links.push(edge.link);
+                if anchor_gap(&edge.points) < anchor_gap(&pair.points) {
+                    pair.points = edge.points;
+                }
+            }
+            None => pairs.push(PairCurve {
+                pages,
+                points: edge.points,
+                links: vec![edge.link],
+            }),
+        }
+    }
+    pairs
+}
+
+/// How many points along a curve a click is tested against.
+const CURVE_STEPS: usize = 128;
+
+/// The least distance from (`x`, `y`) to the curve with control points
+/// `points`: whether a click lands on the curve.
+fn curve_distance(points: &[(f32, f32); 4], x: f32, y: f32) -> f32 {
+    (0..=CURVE_STEPS)
+        .map(|i| {
+            let (px, py) = bezier_at(points, i as f32 / CURVE_STEPS as f32);
+            (px - x).hypot(py - y)
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// The link a click on a shared curve steps to: the one after `current`
+/// among `links`, wrapping round, or the first when `current` is none of
+/// them or none is being edited.
+pub fn cycle_link(links: &[LinkId], current: Option<&LinkRef>) -> LinkId {
+    let at = links
+        .iter()
+        .position(|l| current == Some(&LinkRef::Doc(*l)))
+        .map_or(0, |i| (i + 1) % links.len());
+    links[at]
+}
+
+/// A label box at `rect` with its text `rows` (char ranges of `text`):
+/// filled in `color`, its frame dashed in `on` beside it when `dashes`,
+/// over the background, the text in the info face and `text` color, from
+/// char `dim_from` on dim and italic.
+#[allow(clippy::too_many_arguments)]
+fn draw_label_box(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    tm: &Metrics,
+    theme: &Theme,
+    rect: &Rect,
+    rows: &[Range<usize>],
+    text: &str,
+    color: Rgb,
+    dashes: Option<(Rgb, f32)>,
+    bw: f32,
+    dim_from: Option<usize>,
+) {
+    let r = *rect;
+    r.fill(canvas, color);
+    if let Some((on, dash)) = dashes {
+        let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
+    }
+    let inner = Rect {
+        x: r.x + bw,
+        y: r.y + bw,
+        w: r.w - 2.0 * bw,
+        h: r.h - 2.0 * bw,
+    };
+    inner.fill(canvas, theme.background.0);
+    let grid = tm.info_grid();
+    let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
+    for (i, row) in rows.iter().enumerate() {
+        let row_text: String = text.chars().skip(row.start).take(row.len()).collect();
+        let top = y + i as f32 * grid.line_height();
+        // From `dim_from` on, the text (a shared label's " xN") is dim italic.
+        let split = dim_from.filter(|at| *at > row.start && *at < row.start + row.len());
+        match split {
+            Some(at) => {
+                let at = at - row.start;
+                let head: String = row_text.chars().take(at).collect();
+                let tail: String = row_text.chars().skip(at).collect();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &head, x, top, theme.text.0);
+                let w = head.chars().count() as f32 * grid.advance();
+                let face = fonts.face(Face::Italic);
+                draw_chars(canvas, face, &grid, &tail, x + w, top, theme.dim.0);
+            }
+            None => {
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &row_text, x, top, theme.text.0);
+            }
+        }
+    }
+}
+
 /// Where the labels of `items` (each a curve's control points and its
 /// label's text) go, in order, so they show if they can: each where
 /// [`curve_label`] puts it when that is wholly in `window` and clear of
-/// the labels placed before it; else at the first point along its curve,
-/// out from the middle either way, where it is wholly in the window,
-/// clear of `nodes` and of the labels before it; else where
-/// `curve_label` put it.
+/// the labels placed before it and of `taken` (the count badges); else
+/// at the first point along its curve, out from the middle either way,
+/// where it is wholly in the window, clear of `nodes`, of `taken` and of
+/// the labels before it; else where `curve_label` put it.
+fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metrics) -> Label {
+    let grid = m.info_grid();
+    let pad = m.px(MAP_LABEL_PAD);
+    let clear = m.px(LABEL_CLEARANCE);
+    let (a, b) = (points[0].0, points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    let room = ((right - left - 2.0 * pad) / grid.advance())
+        .floor()
+        .max(0.0) as usize;
+    let columns = room.clamp(LABEL_MIN_COLUMNS, LABEL_MAX_COLUMNS);
+    let rows = wrap(label, columns);
+    let widest = rows
+        .iter()
+        .map(|r| {
+            label
+                .chars()
+                .skip(r.start)
+                .take(r.len())
+                .collect::<String>()
+        })
+        .map(|row| row.trim_end().chars().count())
+        .max()
+        .unwrap_or(0);
+    // One column more than the text, so the cursor fits after it.
+    let chars = (widest + 1).min(columns.max(1));
+    let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
+    let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
+    let (cx, cy) = bezier_at(points, 0.5);
+    let mut x = cx - w / 2.0;
+    if w <= right - left {
+        x = x.clamp(left, right - w);
+    }
+    let at = |y: f32| Rect {
+        x: x.round(),
+        y: y.round(),
+        w,
+        h,
+    };
+    let touches = |r: &Rect| {
+        let around = Rect {
+            x: r.x - clear,
+            y: r.y - clear,
+            w: r.w + 2.0 * clear,
+            h: r.h + 2.0 * clear,
+        };
+        nodes.iter().any(|n| {
+            let o = n.rect.intersect(&around);
+            o.w > 0.0 && o.h > 0.0
+        })
+    };
+    let top = cy - h / 2.0;
+    let step = (h / 2.0).max(1.0);
+    let rect = (0..=LABEL_TRIES)
+        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
+        .map(at)
+        .find(|r| !touches(r))
+        .unwrap_or_else(|| at(top));
+    Label {
+        rect,
+        rows,
+        dimmed: false,
+    }
+}
+/// Where the labels of `items` (each a curve's control points and its
+/// label's text) go, in order: each at the first candidate along its
+/// curve — the [`LABEL_TS`] places out from the middle, each on
+/// alternating sides of the curve — that is wholly in `window` and clear
+/// of every note of `nodes` by [`LABEL_CLEARANCE`] and of every rect in
+/// `taken` and every label placed before it; if none is free, at the
+/// candidate overlapping them least, marked dimmed. Deterministic: the
+/// same `items`, `nodes`, `m`, `window` and `taken` always place the
+/// labels alike.
 fn place_labels(
     items: &[(&[(f32, f32); 4], &str)],
     nodes: &[Node],
     m: &Metrics,
     window: &Rect,
+    taken: &[Rect],
 ) -> Vec<Label> {
     let clear = m.px(LABEL_CLEARANCE);
-    let meets = |a: &Rect, b: &Rect, by: f32| {
-        a.x < b.right() + by
-            && b.x < a.right() + by
-            && a.y < b.bottom() + by
-            && b.y < a.bottom() + by
-    };
     let inside = |r: &Rect| {
         r.x >= window.x
             && r.y >= window.y
@@ -2380,35 +2776,92 @@ fn place_labels(
     };
     let mut placed: Vec<Label> = Vec::with_capacity(items.len());
     for (points, text) in items {
-        let first = curve_label(points, text, nodes, m);
-        let free = |r: &Rect, placed: &[Label]| !placed.iter().any(|p| meets(r, &p.rect, 0.0));
-        if inside(&first.rect) && free(&first.rect, &placed) {
-            placed.push(first);
-            continue;
-        }
-        let (w, h) = (first.rect.w, first.rect.h);
-        let along = (1..=LABEL_STEPS).flat_map(|i| {
-            let d = 0.5 * i as f32 / LABEL_STEPS as f32;
-            [0.5 + d, 0.5 - d]
-        });
-        let moved = std::iter::once(0.5)
-            .chain(along)
-            .map(|t| {
-                let (x, y) = bezier_at(points, t);
-                Rect {
-                    x: (x - w / 2.0).round(),
-                    y: (y - h / 2.0).round(),
-                    w,
-                    h,
-                }
+        let (rows, w, h) = label_layout(points, text, m);
+        let candidates: Vec<Rect> = LABEL_TS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &t)| {
+                let first = if i % 2 == 0 { 1.0 } else { -1.0 };
+                [first, -first].map(|side| label_candidate(points, t, side, w, h, clear, m))
             })
-            .find(|r| {
-                inside(r) && free(r, &placed) && !nodes.iter().any(|n| meets(r, &n.rect, clear))
-            });
-        let rect = moved.unwrap_or(first.rect);
-        placed.push(Label { rect, ..first });
+            .collect();
+        let others: Vec<&Rect> = taken.iter().chain(placed.iter().map(|p| &p.rect)).collect();
+        let free = |r: &Rect| inside(r) && clear_of(r, nodes, &others, clear);
+        let overlap = |r: &Rect| overlap_with(r, nodes, &others, clear);
+        let label = match candidates.iter().find(|r| free(r)) {
+            Some(rect) => Label {
+                rect: *rect,
+                rows,
+                dimmed: false,
+            },
+            None => {
+                let rect = candidates
+                    .iter()
+                    .filter(|r| inside(r))
+                    .min_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+                    .or_else(|| {
+                        candidates
+                            .iter()
+                            .min_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+                    })
+                    .expect("at least one candidate");
+                Label {
+                    rect: *rect,
+                    rows,
+                    dimmed: true,
+                }
+            }
+        };
+        placed.push(label);
     }
     placed
+}
+
+/// The label box `w` by `h` at `t` along the curve with control points
+/// `points`, on `side` (±1) of it: centred off the curve by half the box
+/// plus half the curve's width, and kept within the room between the
+/// curve's ends where it fits.
+fn label_candidate(
+    points: &[(f32, f32); 4],
+    t: f32,
+    side: f32,
+    w: f32,
+    h: f32,
+    clear: f32,
+    m: &Metrics,
+) -> Rect {
+    let (x, y) = bezier_at(points, t);
+    let (tx, ty) = bezier_tangent(points, t);
+    let off = h / 2.0 + frame_width(m) / 2.0 + m.px(LABEL_SIDE_GAP);
+    let mut rect = Rect {
+        x: (x - ty * side * off - w / 2.0).round(),
+        y: (y + tx * side * off - h / 2.0).round(),
+        w,
+        h,
+    };
+    let (a, b) = (points[0].0, points[3].0);
+    let (left, right) = (a.min(b) + clear, a.max(b) - clear);
+    if w <= right - left {
+        rect.x = rect.x.clamp(left, right - w).round();
+    }
+    rect
+}
+
+/// The unit tangent of the curve with control points `points` at `t`.
+fn bezier_tangent(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
+    let [p0, p1, p2, p3] = *points;
+    let u = 1.0 - t;
+    let (a, b, c) = (3.0 * u * u, 6.0 * u * t, 3.0 * t * t);
+    let (dx, dy) = (
+        a * (p1.0 - p0.0) + b * (p2.0 - p1.0) + c * (p3.0 - p2.0),
+        a * (p1.1 - p0.1) + b * (p2.1 - p1.1) + c * (p3.1 - p2.1),
+    );
+    let len = dx.hypot(dy);
+    if len > 0.0 {
+        (dx / len, dy / len)
+    } else {
+        (1.0, 0.0)
+    }
 }
 
 /// For each of `scene`'s notes in a group, the color of the group's
@@ -2465,6 +2918,10 @@ fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
 pub struct Label {
     pub rect: Rect,
     pub rows: Vec<Range<usize>>,
+    /// Whether no place along its curve was clear of the notes and the
+    /// other labels, so it sits at the least-overlapping candidate,
+    /// drawn dimmed.
+    pub dimmed: bool,
 }
 
 impl Label {
@@ -2563,16 +3020,34 @@ fn draw_focus_marks(
     }
 }
 
-/// `edge`'s label where [`curve_label`] puts it.
+/// `edge`'s label where [`place_labels`] puts it alone.
 #[cfg(test)]
 pub fn label_box(edge: &Edge, nodes: &[Node], m: &Metrics) -> Label {
-    curve_label(&edge.points, &edge.label, nodes, m)
+    place_labels(
+        &[(&edge.points, edge.label.as_str())],
+        nodes,
+        m,
+        &Rect {
+            x: -10000.0,
+            y: -10000.0,
+            w: 20000.0,
+            h: 20000.0,
+        },
+        &[],
+    )
+    .into_iter()
+    .next()
+    .unwrap()
 }
 
-/// The label `label` of the curve with control points `points`: over
-/// its middle, wrapped to the room between its ends, moved up or down
-/// to the nearest place clear of `nodes`.
-fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metrics) -> Label {
+/// The label `label` of the curve with control points `points` laid out:
+/// the rows it wraps into to the room between the curve's ends, and the
+/// label box's width and height in pixels.
+fn label_layout(
+    points: &[(f32, f32); 4],
+    label: &str,
+    m: &Metrics,
+) -> (Vec<Range<usize>>, f32, f32) {
     let grid = m.info_grid();
     let pad = m.px(MAP_LABEL_PAD);
     let clear = m.px(LABEL_CLEARANCE);
@@ -2599,37 +3074,7 @@ fn curve_label(points: &[(f32, f32); 4], label: &str, nodes: &[Node], m: &Metric
     let chars = (widest + 1).min(columns.max(1));
     let w = (chars as f32 * grid.advance() + 2.0 * pad).round();
     let h = (rows.len() as f32 * grid.line_height() + 2.0 * pad).round();
-    let (cx, cy) = bezier_at(points, 0.5);
-    let mut x = cx - w / 2.0;
-    if w <= right - left {
-        x = x.clamp(left, right - w);
-    }
-    let at = |y: f32| Rect {
-        x: x.round(),
-        y: y.round(),
-        w,
-        h,
-    };
-    let touches = |r: &Rect| {
-        let around = Rect {
-            x: r.x - clear,
-            y: r.y - clear,
-            w: r.w + 2.0 * clear,
-            h: r.h + 2.0 * clear,
-        };
-        nodes.iter().any(|n| {
-            let o = n.rect.intersect(&around);
-            o.w > 0.0 && o.h > 0.0
-        })
-    };
-    let top = cy - h / 2.0;
-    let step = (h / 2.0).max(1.0);
-    let rect = (0..=LABEL_TRIES)
-        .flat_map(|i| [top + i as f32 * step, top - i as f32 * step])
-        .map(at)
-        .find(|r| !touches(r))
-        .unwrap_or_else(|| at(top));
-    Label { rect, rows }
+    (rows, w, h)
 }
 
 /// How a link's curve is drawn: in `color`, or, with `dashes`, in dashes
@@ -2928,6 +3373,7 @@ mod tests {
             scripts: Default::default(),
             vim: None,
             wallpaper: Wallpaper::Stipple,
+            focus_bg: notegraph_core::settings::FocusBg::Surface,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -3015,6 +3461,30 @@ mod tests {
         }
     }
 
+    /// A note as `place_labels` sees one, for label placement tests.
+    fn bare_node(id: &str, x: f32, y: f32, w: f32, h: f32) -> Node {
+        Node {
+            page: NodeId::from(id),
+            rect: Rect { x, y, w, h },
+            text: TextLayout {
+                lines: Vec::new(),
+                height: 0.0,
+            },
+            top: 0.0,
+            range: 0.0,
+        }
+    }
+
+    /// A window big enough that every candidate is inside it.
+    fn wide_window() -> Rect {
+        Rect {
+            x: -10000.0,
+            y: -10000.0,
+            w: 20000.0,
+            h: 20000.0,
+        }
+    }
+
     #[test]
     fn a_label_out_of_sight_moves_along_its_curve_into_the_window() {
         let m = crate::view::test_metrics();
@@ -3026,23 +3496,103 @@ mod tests {
         };
         let line = |y: f32| [(-800.0, y), (-400.0, y), (300.0, y), (380.0, y)];
         let (a, b) = (line(100.0), line(100.0));
-        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window);
+        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window, &[]);
         for label in &labels {
             let r = label.rect;
             assert!(r.x >= 0.0 && r.right() <= 400.0, "in the window: {r:?}");
         }
-        let (p, q) = (labels[0].rect, labels[1].rect);
+    }
+
+    #[test]
+    fn labels_keep_off_notes_and_each_other_and_place_the_same_every_time() {
+        let m = crate::view::test_metrics();
+        // A note across the middle of two links' curves.
+        let nodes = vec![bare_node("block", 180.0, 90.0, 40.0, 20.0)];
+        let line = |y: f32| [(0.0, y), (150.0, y), (250.0, y), (400.0, y)];
+        let items = [(&line(100.0), "because"), (&line(120.0), "then")];
+        let first = place_labels(&items, &nodes, &m, &wide_window(), &[]);
+        let second = place_labels(&items, &nodes, &m, &wide_window(), &[]);
+        assert_eq!(first, second, "deterministic across runs");
+        let clear = m.px(LABEL_CLEARANCE);
+        for label in &first {
+            assert!(!label.dimmed, "a free place was found: {:?}", label.rect);
+            for n in &nodes {
+                let around = Rect {
+                    x: n.rect.x - clear,
+                    y: n.rect.y - clear,
+                    w: n.rect.w + 2.0 * clear,
+                    h: n.rect.h + 2.0 * clear,
+                };
+                let o = label.rect.intersect(&around);
+                assert!(
+                    o.w <= 0.0 || o.h <= 0.0,
+                    "off the note: {:?} vs {:?}",
+                    label.rect,
+                    n.rect
+                );
+            }
+        }
+        let (p, q) = (first[0].rect, first[1].rect);
         let apart = p.right() <= q.x || q.right() <= p.x || p.bottom() <= q.y || q.bottom() <= p.y;
-        assert!(apart, "the second clear of the first: {p:?} {q:?}");
-        // One in sight already stays where it is.
-        let shown = [
-            (50.0, 100.0),
-            (150.0, 100.0),
-            (250.0, 100.0),
-            (350.0, 100.0),
+        assert!(apart, "the labels do not intersect: {p:?} {q:?}");
+    }
+
+    #[test]
+    fn labels_keep_clear_of_group_labels_among_the_taken_rects() {
+        let m = crate::view::test_metrics();
+        let curve = [(0.0, 100.0), (150.0, 100.0), (250.0, 100.0), (400.0, 100.0)];
+        // Group labels' boxes right where the first candidates go.
+        let (_, w, h) = label_layout(&curve, "because", &m);
+        let clear = m.px(LABEL_CLEARANCE);
+        let taken = vec![
+            label_candidate(&curve, 0.5, 1.0, w, h, clear, &m),
+            label_candidate(&curve, 0.5, -1.0, w, h, clear, &m),
         ];
-        let label = &place_labels(&[(&shown, "x")], &[], &m, &window)[0];
-        assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
+        let labels = place_labels(&[(&curve, "because")], &[], &m, &wide_window(), &taken);
+        assert!(!labels[0].dimmed, "a later candidate was free");
+        for t in &taken {
+            let o = labels[0].rect.intersect(t);
+            assert!(
+                o.w <= 0.0 || o.h <= 0.0,
+                "clear of the group label: {:?} vs {t:?}",
+                labels[0].rect
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_with_no_free_place_sits_at_the_least_overlapping_candidate_dimmed() {
+        let m = crate::view::test_metrics();
+        // A note over the whole curve: no candidate is clear of it.
+        let nodes = vec![bare_node("wall", -100.0, 0.0, 600.0, 300.0)];
+        let curve = [(0.0, 100.0), (150.0, 100.0), (250.0, 100.0), (400.0, 100.0)];
+        let items = [(&curve, "because")];
+        let first = place_labels(&items, &nodes, &m, &wide_window(), &[]);
+        let second = place_labels(&items, &nodes, &m, &wide_window(), &[]);
+        assert_eq!(first, second, "deterministic across runs");
+        assert!(
+            first[0].dimmed,
+            "no candidate was free: {:?}",
+            first[0].rect
+        );
+        // The least-overlapping candidate, of all the candidates.
+        let (_, w, h) = label_layout(&curve, "because", &m);
+        let clear = m.px(LABEL_CLEARANCE);
+        let candidates: Vec<Rect> = LABEL_TS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &t)| {
+                let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                [side, -side].map(|s| label_candidate(&curve, t, s, w, h, clear, &m))
+            })
+            .collect();
+        let best = candidates
+            .iter()
+            .min_by(|a, b| {
+                overlap_with(a, &nodes, &[], clear).total_cmp(&overlap_with(b, &nodes, &[], clear))
+            })
+            .unwrap();
+        assert_eq!(first[0].rect, *best);
     }
 
     #[test]
@@ -3103,6 +3653,7 @@ mod tests {
             scripts: Default::default(),
             vim: None,
             wallpaper: Wallpaper::Stipple,
+            focus_bg: notegraph_core::settings::FocusBg::Surface,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -3284,6 +3835,7 @@ mod tests {
             section_stack: &[],
             vim: None,
             wallpaper: Default::default(),
+            focus_bg: Default::default(),
             recolor: None,
             group_background: None,
             pins: &[],
@@ -3346,6 +3898,7 @@ mod tests {
             scripts: Default::default(),
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+            focus_bg: notegraph_core::settings::FocusBg::Surface,
             recolor: None,
             group_background: None,
             pins: &[],
@@ -3550,5 +4103,130 @@ mod tests {
         let before = view.selected.clone();
         view.select_group(&scene, &ids[3]);
         assert_eq!(view.selected, before);
+    }
+
+    /// A document of two notes with `n` links between them (one per
+    /// paragraph pair, each labelled), plus a third note linked to the
+    /// first one's title: the document, the pair's link ids in document
+    /// order, the side link, and the two pages.
+    fn paired_document(n: usize) -> (Document, Vec<LinkId>, LinkId, NodeId, NodeId) {
+        let mut doc = Document::new();
+        let a = doc.pages()[0].id().clone();
+        let body = |prefix: &str| {
+            std::iter::once("Title".to_owned())
+                .chain((1..=n).map(|i| format!("{prefix}{i}")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        doc.page_mut(&a).unwrap().insert(&body("a"));
+        let b = doc.create_page();
+        doc.page_mut(&b).unwrap().insert(&body("b"));
+        let c = doc.create_page();
+        doc.page_mut(&c).unwrap().insert("C");
+        let mut links = Vec::new();
+        for i in 1..=n {
+            links.push(doc.add_link((&a, i), (&b, i), &format!("link{i}")).unwrap());
+        }
+        let side = doc.add_link((&c, 0), (&a, 0), "side").unwrap();
+        (doc, links, side, a, b)
+    }
+
+    #[test]
+    fn n_links_between_one_pair_share_one_curve_and_keep_n_labels() {
+        let (doc, links, side, a, b) = paired_document(3);
+        let ws = Workspace::new(&doc, std::slice::from_ref(&a), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        assert_eq!(view.stage(), Stage::Full);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes, None);
+        assert_eq!(edges.len(), 4, "every link keeps its own edge");
+        let pairs = pair_curves(&edges);
+        assert_eq!(pairs.len(), 2, "one curve per unordered pair of notes");
+        let mut want = [a.clone(), b.clone()];
+        want.sort();
+        let shared = pairs.iter().find(|p| p.pages == want).unwrap();
+        assert_eq!(shared.links, links, "the shared curve's links, in order");
+        let gap = |p: &[(f32, f32); 4]| (p[3].0 - p[0].0).hypot(p[3].1 - p[0].1);
+        let closest = edges
+            .iter()
+            .filter(|e| links.contains(&e.link))
+            .min_by(|x, y| gap(&x.points).total_cmp(&gap(&y.points)))
+            .unwrap();
+        assert_eq!(
+            shared.points, closest.points,
+            "the curve between the pair's closest paragraph anchors"
+        );
+        // A distinct pair still gets a distinct curve of its own.
+        let lone = pairs.iter().find(|p| p.links == [side]).unwrap();
+        assert_eq!(lone.links.len(), 1);
+        assert_ne!(
+            lone.points, shared.points,
+            "distinct pairs, distinct curves"
+        );
+        // Every link's label is still placed, on its own curve.
+        let labelled: Vec<&Edge> = edges.iter().filter(|e| !e.label.is_empty()).collect();
+        let labels = place_labels(&curves(&labelled), &nodes, &m, &scene.window(), &[]);
+        assert_eq!(labels.len(), labelled.len());
+        let pair_labels = labelled
+            .iter()
+            .zip(&labels)
+            .filter(|(e, _)| links.contains(&e.link))
+            .count();
+        assert_eq!(pair_labels, 3, "N links on one pair still get N labels");
+    }
+
+    #[test]
+    fn a_click_on_a_shared_curve_lands_on_all_its_links() {
+        let (doc, links, _side, a, _b) = paired_document(3);
+        let ws = Workspace::new(&doc, std::slice::from_ref(&a), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes, None);
+        let shared = pair_curves(&edges)
+            .into_iter()
+            .find(|p| p.links == links)
+            .unwrap();
+        let mut found = None;
+        for i in 1..CURVE_STEPS {
+            let t = i as f32 / CURVE_STEPS as f32;
+            let (x, y) = bezier_at(&shared.points, t);
+            if let MapHit::Curve(got) = view.hit(&scene, x, y, None, None) {
+                found = Some(got);
+                break;
+            }
+        }
+        assert_eq!(found, Some(links), "the shared curve carries its links");
+        // Far from every curve, a click lands on nothing.
+        let (x, y) = bezier_at(&shared.points, 0.5);
+        assert_eq!(view.hit(&scene, x + 5000.0, y, None, None), MapHit::Nothing);
+    }
+
+    #[test]
+    fn a_click_on_a_shared_curve_cycles_through_its_links() {
+        let (_doc, links, side, _a, _b) = paired_document(3);
+        assert_eq!(cycle_link(&links, None), links[0], "none edited: the first");
+        assert_eq!(cycle_link(&links, Some(&LinkRef::Doc(links[0]))), links[1]);
+        assert_eq!(cycle_link(&links, Some(&LinkRef::Doc(links[1]))), links[2]);
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Doc(links[2]))),
+            links[0],
+            "wraps round"
+        );
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Doc(side))),
+            links[0],
+            "a link outside the pair restarts"
+        );
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Edge("edge".into()))),
+            links[0],
+            "an inter-canvas link restarts"
+        );
     }
 }

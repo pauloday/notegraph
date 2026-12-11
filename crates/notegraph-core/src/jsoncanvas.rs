@@ -750,21 +750,6 @@ impl Tree<'_> {
     }
 }
 
-/// Each page's cell in the tree layout, one row to a page (see
-/// [`crate::grid`]).
-pub fn tree_cells(document: &Document) -> HashMap<NodeId, Cell> {
-    layout_with(document, 0, |_| 0)
-        .into_iter()
-        .map(|(id, rect)| {
-            let cell = Cell {
-                col: rect.x / COLUMN_GAP,
-                row: rect.y / ROW_GAP,
-            };
-            (id, cell)
-        })
-        .collect()
-}
-
 /// The grid's column and row pitch in the file: a column a node and a
 /// gap wide, a row the tallest node and a gap tall, so nodes never
 /// overlap in other viewers.

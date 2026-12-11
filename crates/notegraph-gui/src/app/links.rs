@@ -127,21 +127,6 @@ impl App {
     /// group under it; or, from the `keyboard`, for the selected note
     /// (the background, with none).
     pub(super) fn open_map_menu(&mut self, keyboard: bool) {
-        // Over a linked canvas (on a note of it, or anywhere in it but in
-        // the canvas overview), its file becomes the active one: its menus
-        // are the open file's.
-        if let (false, Mode::Graph(view)) = (keyboard, &self.mode) {
-            let (x, y) = self.pointer_xy();
-            let scene = self.scene();
-            let on_note = view.hit_any(&scene, (x, y), None, None).0;
-            let on_note = on_note.or_else(|| view.neighbour_note_at(&scene, x, y).map(|(c, _)| c));
-            let area = (view.stage() != crate::graph::Stage::CanvasOverview)
-                .then(|| view.canvas_at(&scene, x, y))
-                .filter(|c| !c.as_str().is_empty());
-            if let Some(canvas) = on_note.or(area) {
-                self.switch_to(&canvas, Instant::now());
-            }
-        }
         let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
@@ -383,6 +368,12 @@ impl App {
                 }
             }
             MenuAction::SelectGroup => self.select_group_at_pointer(now),
+            MenuAction::NewNote if self.map.is_some() && matches!(self.mode, Mode::Menu { .. }) => {
+                // The menu was opened on the map: the new note lands in
+                // the cell under the pointer. new_note_at_cursor re-enters
+                // this match in Mode::Normal, past this guard.
+                self.new_note_at_cursor(None, now);
+            }
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();
@@ -404,7 +395,9 @@ impl App {
                 }
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
-            MenuAction::ExtractParagraph => self.prompt_extract_paragraph(now),
+            MenuAction::ExtractParagraphLinked => self.extract_focused_paragraph(true, now),
+            MenuAction::ExtractParagraphUnlinked => self.extract_focused_paragraph(false, now),
+            MenuAction::LinkParagraph => self.start_link_from_cursor(now),
             MenuAction::LastEdited => {
                 let primary = self.workspace.primary().cloned();
                 let last = self
@@ -517,6 +510,26 @@ impl App {
             .collect()
     }
 
+    /// Starts linking the cursor's paragraph, the command key's job: the
+    /// anchor is the cursor's [`Page::link_anchor`], and the title or an
+    /// empty paragraph refuses, with a status line. Then the gutter's
+    /// flow takes over ([`Self::start_add_link`]): the paragraph stays
+    /// highlighted while the target note is picked.
+    pub(super) fn start_link_from_cursor(&mut self, now: Instant) {
+        let Some(primary) = self.workspace.primary().cloned() else {
+            return;
+        };
+        let Some(page) = self.file.document.page(&primary) else {
+            return;
+        };
+        let Some(key) = page.link_anchor() else {
+            self.set_status("Nothing to link: the title or an empty paragraph");
+            return;
+        };
+        let line = page.line_of(key).unwrap_or_else(|| page.cursor().line);
+        self.start_add_link(line, now);
+    }
+
     /// A click on the gutter beside main paragraph `line`: asks which note
     /// to link it to, or the title of a new one.
     pub(super) fn start_add_link(&mut self, line: usize, now: Instant) {
@@ -600,10 +613,6 @@ impl App {
             (Purpose::Link(from), Choice::Item(id)) if id.contains(super::canvases::LINKED) => {
                 self.link_across(from, &id, now);
             }
-            (Purpose::ExtractParagraph(from), Choice::Item(how)) => {
-                self.extract_paragraph(from, how == "linked", now)
-            }
-            (Purpose::ExtractParagraph(_), Choice::New(_)) => {}
             (purpose, Choice::Item(id)) => {
                 let page = NodeId::from(id.as_str());
                 if self.file.document.page(&page).is_none() {
@@ -619,10 +628,7 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper
-                    | Purpose::GroupWallpaper(_)
-                    | Purpose::LogSession(_)
-                    | Purpose::ExtractParagraph(_) => {}
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
@@ -734,33 +740,15 @@ impl App {
         self.vim.insert();
     }
 
-    /// Asks in a picker whether the current paragraph's new note is linked
-    /// back to its source note.
-    fn prompt_extract_paragraph(&mut self, now: Instant) {
+    /// Moves the focused editor's cursor paragraph into its own note,
+    /// linked back to the source note if `linked`, and opens the new
+    /// note.
+    fn extract_focused_paragraph(&mut self, linked: bool, now: Instant) {
         let Some(id) = self.focused_page() else {
             return;
         };
         let line = self.file.document.page(&id).map_or(0, |p| p.cursor().line);
-        let items = vec![
-            PickItem {
-                label: "Link it to this note".to_owned(),
-                value: "linked".to_owned(),
-                group: "",
-            },
-            PickItem {
-                label: "Leave it unlinked".to_owned(),
-                value: "unlinked".to_owned(),
-                group: "",
-            },
-        ];
-        let picker = Picker::new(
-            "extract the paragraph into a new note",
-            items,
-            false,
-            "Choose",
-        );
-        self.open_picker(picker, Purpose::ExtractParagraph((id, line)), now);
-        self.request_redraw();
+        self.extract_paragraph((id, line), linked, now);
     }
 
     /// Moves paragraph `from` (page, line) into its own note, linked back

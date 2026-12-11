@@ -203,6 +203,20 @@ impl Page {
         self.buffer.line_of(key)
     }
 
+    /// The key of the paragraph the cursor is on, as the anchor to link
+    /// from: `None` for the title line, a log note's header line or an
+    /// empty paragraph — those are not anchors.
+    pub fn link_anchor(&self) -> Option<ParagraphKey> {
+        let line = self.cursor().line;
+        if line < self.body_start() {
+            return None;
+        }
+        if self.buffer.line(line).trim().is_empty() {
+            return None;
+        }
+        Some(self.key(line))
+    }
+
     /// Removes the paragraph `key` names and returns its text. `None`
     /// for the title line, a log note's header line, an empty paragraph
     /// or a key the page does not have: those never move. The removed
@@ -1924,6 +1938,46 @@ mod tests {
         assert_eq!(
             (titled.title_hint(), titled.shown_title()),
             (None, "Build".into())
+        );
+    }
+
+    #[test]
+    fn the_link_anchor_is_the_cursors_paragraph_key_but_never_the_title_or_an_empty_line() {
+        let mut page = page("t", &["first", "", "  ", "third"]);
+        // The title (line 0) is not an anchor: it links the whole note.
+        page.set_cursor(at(0, 2));
+        assert_eq!(page.link_anchor(), None, "title");
+        // Empty paragraphs are not anchors either.
+        page.set_cursor(at(2, 0));
+        assert_eq!(page.link_anchor(), None, "empty");
+        page.set_cursor(at(3, 0));
+        assert_eq!(page.link_anchor(), None, "blank");
+        // A paragraph with text is: its key names its line.
+        page.set_cursor(at(1, 3));
+        let key = page.link_anchor().expect("a paragraph");
+        assert_eq!(key, page.key(1));
+        assert_eq!(page.line_of(key), Some(1));
+        page.set_cursor(at(4, 0));
+        let key = page.link_anchor().expect("the last paragraph");
+        assert_eq!(page.line_of(key), Some(4));
+        // The anchor follows the paragraph through an edit: splitting the
+        // line at the cursor moves the key to the new line with the text.
+        page.set_cursor(at(1, 0));
+        let key = page.link_anchor().expect("before the split");
+        page.apply(EditCommand::Newline, 90);
+        assert_eq!(page.line_of(key), Some(2), "key moved with the text");
+    }
+
+    #[test]
+    fn a_log_notes_header_lines_are_not_link_anchors() {
+        let mut p = log_page();
+        let start = p.body_start();
+        p.set_cursor(at(1, 0));
+        assert_eq!(p.link_anchor(), None, "a header line");
+        p.set_cursor(at(start, 0));
+        assert_eq!(
+            p.line_of(p.link_anchor().expect("the session's first line")),
+            Some(start)
         );
     }
 }

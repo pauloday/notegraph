@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use notegraph_core::settings::BorderTheme;
+
 use crate::backdrop::Tile;
 
 /// A color packed as `0x00RRGGBB`, the pixel format frames are presented in.
@@ -327,6 +329,44 @@ impl<'a> Canvas<'a> {
         self.dashed_vline(x + w - t, y, y + h, t, dash, on);
     }
 
+    /// Draws a border `t` pixels thick just inside the rectangle
+    /// `(x, y, w, h)`, in the style of `theme`: corners cut to arcs
+    /// (rounded) or plain (square). See [`border_geometry`].
+    pub fn stroke_border(
+        &mut self,
+        (x, y, w, h): (i32, i32, i32, i32),
+        t: i32,
+        theme: BorderTheme,
+        color: Rgb,
+    ) {
+        let geometry = border_geometry(theme, x, y, w, h, t);
+        for &(rx, ry, rw, rh) in &geometry.rects {
+            self.fill_rect(rx, ry, rw, rh, color);
+        }
+        for &(px, py) in &geometry.pixels {
+            self.fill_rect(px, py, 1, 1, color);
+        }
+    }
+
+    /// Fills the rectangle `(x, y, w, h)` in `color`, shaped by `theme`:
+    /// square, or with its corners cut back to arcs of `radius` (the cut
+    /// pixels painted in `around`) for rounded.
+    pub fn fill_shaped_rect(
+        &mut self,
+        (x, y, w, h): (i32, i32, i32, i32),
+        radius: i32,
+        color: Rgb,
+        around: Rgb,
+        theme: BorderTheme,
+    ) {
+        self.fill_rect(x, y, w, h, color);
+        if theme == BorderTheme::Rounded {
+            for (px, py) in corner_cut(x, y, w, h, radius) {
+                self.fill_rect(px, py, 1, 1, around);
+            }
+        }
+    }
+
     /// The part of a rectangle inside the clip rectangle, as half-open
     /// pixel ranges.
     fn clip_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
@@ -337,6 +377,103 @@ impl<'a> Canvas<'a> {
         let y1 = y.saturating_add(h).clamp(cy0 as i32, cy1 as i32) as usize;
         (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
     }
+}
+
+/// The geometry of a border drawn in a [`BorderTheme`], before any color
+/// is applied: the rectangles and the single pixels that make it up, and
+/// for a rounded border the corner pixels it cuts away.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BorderGeometry {
+    /// Filled rectangles as (x, y, w, h).
+    pub rects: Vec<(i32, i32, i32, i32)>,
+    /// Single pixels as (x, y).
+    pub pixels: Vec<(i32, i32)>,
+    /// Corner pixels a rounded border leaves out, as (x, y).
+    pub cut: Vec<(i32, i32)>,
+}
+
+/// The radius of a rounded border's corner arcs for a border `t` pixels
+/// thick in a `w`×`h` rectangle: three times the thickness, at least 4,
+/// and never more than half the rectangle.
+fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
+    (3 * t).max(4).min(w / 2).min(h / 2).max(1)
+}
+
+/// The geometry of the border `t` pixels thick just inside the rectangle
+/// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
+/// four straight edges, rounded stops them short of the corners and arcs
+/// round them.
+pub fn border_geometry(
+    theme: BorderTheme,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    t: i32,
+) -> BorderGeometry {
+    let t = t.max(1);
+    let mut geometry = BorderGeometry::default();
+    let edges = |g: &mut BorderGeometry| {
+        g.rects.push((x, y, w, t));
+        g.rects.push((x, y + h - t, w, t));
+        g.rects.push((x, y, t, h));
+        g.rects.push((x + w - t, y, t, h));
+    };
+    match theme {
+        BorderTheme::Square => edges(&mut geometry),
+        BorderTheme::Rounded => {
+            let r = corner_radius(w, h, t);
+            geometry.rects.push((x + r, y, w - 2 * r, t));
+            geometry.rects.push((x + r, y + h - t, w - 2 * r, t));
+            geometry.rects.push((x, y + r, t, h - 2 * r));
+            geometry.rects.push((x + w - t, y + r, t, h - 2 * r));
+            let rf = r as f32;
+            for &(cx, cy, sx, sy) in &[
+                (x, y, 1, 1),
+                (x + w - 1, y, -1, 1),
+                (x, y + h - 1, 1, -1),
+                (x + w - 1, y + h - 1, -1, -1),
+            ] {
+                for u in 0..r {
+                    for v in 0..r {
+                        let d = (u as f32 + 0.5 - rf).hypot(v as f32 + 0.5 - rf);
+                        let (px, py) = (cx + sx * u, cy + sy * v);
+                        if d > rf {
+                            geometry.cut.push((px, py));
+                        } else if d > rf - t as f32 {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    geometry
+}
+
+/// The pixels of the rectangle's four corners outside quarter circles of
+/// `radius` about the points `radius` in from each corner: what a rounded
+/// fill of the rectangle cuts away, to paint in the surrounding color.
+pub fn corner_cut(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i32)> {
+    let r = radius.max(1).min(w / 2).min(h / 2).max(1);
+    let rf = r as f32;
+    let mut cut = Vec::new();
+    for &(cx, cy, sx, sy) in &[
+        (x, y, 1, 1),
+        (x + w - 1, y, -1, 1),
+        (x, y + h - 1, 1, -1),
+        (x + w - 1, y + h - 1, -1, -1),
+    ] {
+        for u in 0..r {
+            for v in 0..r {
+                let d = (u as f32 + 0.5 - rf).hypot(v as f32 + 0.5 - rf);
+                if d > rf {
+                    cut.push((cx + sx * u, cy + sy * v));
+                }
+            }
+        }
+    }
+    cut
 }
 
 /// Width in pixels of a recording's mask atlas.
@@ -632,6 +769,90 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, 5, 5);
         canvas.stroke_rect(0, 0, 5, 5, 2, BLACK);
         assert_eq!(pixels.iter().filter(|&&p| p == WHITE).count(), 1);
+    }
+
+    #[test]
+    fn border_geometry_is_distinct_per_theme() {
+        let square = border_geometry(BorderTheme::Square, 0, 0, 20, 12, 2);
+        assert_eq!(square.rects.len(), 4, "the four straight edges");
+        assert!(square.pixels.is_empty() && square.cut.is_empty());
+
+        let rounded = border_geometry(BorderTheme::Rounded, 0, 0, 20, 12, 2);
+        assert_eq!(
+            rounded.rects.len(),
+            4,
+            "the edges stop short of the corners"
+        );
+        assert!(!rounded.pixels.is_empty(), "the corner arcs");
+        assert!(!rounded.cut.is_empty(), "the corners are cut away");
+        assert!(rounded.cut.contains(&(0, 0)), "the very corner is cut");
+        assert!(!square.cut.contains(&(0, 0)));
+        // The arcs keep the edge pixels one in from the corner.
+        let r = corner_radius(20, 12, 2);
+        assert!(rounded.pixels.contains(&(r - 1, 0)) || rounded.pixels.contains(&(0, r - 1)));
+
+        assert_ne!(square, rounded);
+    }
+
+    #[test]
+    fn border_geometry_keeps_to_the_rectangle() {
+        for theme in BorderTheme::ALL {
+            let g = border_geometry(theme, 3, 4, 15, 9, 2);
+            for &(x, y, w, h) in &g.rects {
+                assert!(
+                    x >= 3 && y >= 4 && x + w <= 18 && y + h <= 13,
+                    "{theme:?} rect"
+                );
+            }
+            for &(x, y) in g.pixels.iter().chain(&g.cut) {
+                assert!(
+                    (3..18).contains(&x) && (4..13).contains(&y),
+                    "{theme:?} pixel ({x}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_border_draws_each_theme_inside_the_rect() {
+        let at = |theme: BorderTheme| {
+            let mut pixels = vec![WHITE; 14 * 14];
+            let mut canvas = Canvas::new(&mut pixels, 14, 14);
+            canvas.stroke_border((1, 1, 12, 12), 2, theme, BLACK);
+            pixels
+        };
+        let square = at(BorderTheme::Square);
+        let rounded = at(BorderTheme::Rounded);
+        // Square corners are drawn; rounded cuts the corner pixel away.
+        assert_eq!(square[14 + 1], BLACK);
+        assert_eq!(rounded[14 + 1], WHITE, "the corner is cut");
+        // Both stay inside the rectangle: row 0 untouched.
+        for pixels in [&square, &rounded] {
+            assert!(pixels[..14].iter().all(|&p| p == WHITE));
+        }
+    }
+
+    #[test]
+    fn fill_shaped_rect_cuts_rounded_corners_only() {
+        let mut pixels = vec![WHITE; 8 * 8];
+        let mut canvas = Canvas::new(&mut pixels, 8, 8);
+        canvas.fill_shaped_rect((1, 1, 6, 6), 3, BLACK, WHITE, BorderTheme::Rounded);
+        assert_eq!(pixels[8 + 1], WHITE, "the corner is cut to the surround");
+        assert_eq!(pixels[4 * 8 + 4], BLACK, "the middle is filled");
+        let mut pixels = vec![WHITE; 8 * 8];
+        let mut canvas = Canvas::new(&mut pixels, 8, 8);
+        canvas.fill_shaped_rect((1, 1, 6, 6), 3, BLACK, WHITE, BorderTheme::Square);
+        assert_eq!(pixels[8 + 1], BLACK, "square keeps the corner");
+        // The cut pixels are exactly the corner arc's outside.
+        let r = 3;
+        let kept = (0..r)
+            .flat_map(|u| (0..r).map(move |v| (u, v)))
+            .filter(|&(u, v)| {
+                let d = (u as f32 + 0.5 - r as f32).hypot(v as f32 + 0.5 - r as f32);
+                d <= r as f32
+            })
+            .count();
+        assert_eq!(corner_cut(1, 1, 6, 6, 3).len(), 4 * r - kept);
     }
 
     #[test]

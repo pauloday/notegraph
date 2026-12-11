@@ -212,7 +212,6 @@ pub fn draw(
         Wallpaper::Arcs => arcs,
         Wallpaper::Starfield => starfield,
         Wallpaper::Granite => granite,
-        Wallpaper::Static => snow,
         Wallpaper::Stipple => return,
         Wallpaper::Solid(fill) => return canvas.clear(fill.color(theme).0),
         other => match extra::shade(other) {
@@ -423,25 +422,6 @@ fn granite(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Static: television snow, each texel its own random shade, the rows
-/// faintly lighter or darker by turns like scanlines, and now and then a
-/// short streak of the info color across a row.
-fn snow(x: i64, y: i64, t: &Tones) -> u8 {
-    let row = (unit(hash(0x51, y)) - 0.5) * 0.12;
-    let streak = hash(x.div_euclid(9) ^ 0x6d, y);
-    if unit(streak) < 0.002 && x.rem_euclid(9) < 1 + (streak >> 20) as i64 % 4 {
-        return t.info;
-    }
-    let level = unit(hash(x ^ 0x1f1f, y)) + row;
-    if level < 0.16 {
-        t.dark
-    } else if level > 0.8 {
-        t.light
-    } else {
-        t.base
-    }
-}
-
 /// A 4×4 ordered-dither threshold for texel (`x`, `y`), 0 to 15/16.
 pub(crate) fn bayer(x: i64, y: i64) -> f32 {
     const MATRIX: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -522,12 +502,11 @@ mod tests {
 
     #[test]
     fn every_texture_is_mostly_surface_with_both_other_tones() {
-        let textures: [(&str, Shade); 5] = [
+        let textures: [(&str, Shade); 4] = [
             ("weave", weave),
             ("bubbles", bubbles),
             ("arcs", arcs),
             ("granite", granite),
-            ("static", snow),
         ];
         for (name, shade) in textures {
             let [light, base, dark, ..] = shares(shade, 200);
@@ -540,15 +519,11 @@ mod tests {
     }
 
     #[test]
-    fn granite_and_static_fleck_a_little_of_one_bright_color() {
+    fn granite_flecks_a_little_of_one_bright_color() {
         let granite = shares(granite, 200);
         assert!(granite[TONES.selection as usize] > 0.001);
         assert!(granite[TONES.selection as usize] < 0.01, "subtly");
         assert_eq!(granite[TONES.info as usize], 0.0);
-        let snow = shares(snow, 400);
-        assert!(snow[TONES.info as usize] > 0.0005);
-        assert!(snow[TONES.info as usize] < 0.01, "subtly");
-        assert_eq!(snow[TONES.selection as usize], 0.0);
     }
 
     #[test]
@@ -793,7 +768,6 @@ mod tests {
                 Wallpaper::Arcs => arcs,
                 Wallpaper::Starfield => starfield,
                 Wallpaper::Granite => granite,
-                Wallpaper::Static => snow,
                 other => match extra::shade(other) {
                     Some(shade) => shade,
                     None => continue,
