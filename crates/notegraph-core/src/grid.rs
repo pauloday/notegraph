@@ -310,14 +310,19 @@ pub fn arranged(document: &Document) -> bool {
     document.pages().iter().any(|p| p.cell().is_some())
 }
 
-/// Arranges the notes by hand: gives every note the cell it has now
-/// (its automatic cell, or the first free one below it in its column),
-/// so nothing is rearranged automatically again. Does nothing once any
-/// note has a cell of its own (see [`arranged`]), so calling it again
-/// changes nothing.
+/// Arranges the notes by hand: gives every note without a cell of its
+/// own the cell it has now (its automatic cell, or the first free one
+/// below it in its column), so nothing is rearranged automatically
+/// again. Notes that already have a cell keep it exactly (see
+/// [`arranged`]), and once every note has one calling it again changes
+/// nothing.
 pub fn arrange(document: &mut Document) {
-    if !arranged(document) {
-        pin(document);
+    for (id, cell) in cells(document) {
+        if let Some(page) = document.page_mut(&id) {
+            if page.cell().is_none() {
+                page.set_cell(Some(cell));
+            }
+        }
     }
 }
 
@@ -1009,7 +1014,7 @@ mod tests {
         arrange(&mut doc);
         assert!(arranged(&doc), "every note keeps its cell now");
         let layout = cells(&doc);
-        assert_eq!(layout[&ids[0]], cell(0, 0), "the tree cell");
+        assert_eq!(layout[&ids[0]], cell(0, 0), "the automatic cell");
         arrange(&mut doc);
         assert_eq!(cells(&doc), layout, "a second arrange changes nothing");
         // A note moved by hand keeps its cell through arrange.
@@ -1026,9 +1031,32 @@ mod tests {
         layout_document(&mut doc);
         assert!(arranged(&doc), "every note has a cell now");
         let layout = cells(&doc);
-        assert_eq!(layout[&ids[0]], cell(0, 0), "the tree cell");
+        assert_eq!(layout[&ids[0]], cell(0, 0), "the automatic cell");
         layout_document(&mut doc);
         assert_eq!(cells(&doc), layout, "running twice changes nothing");
+    }
+
+    #[test]
+    fn layout_document_never_touches_already_arranged_notes() {
+        let (mut doc, ids) = document();
+        // One note arranged by hand, the rest not yet.
+        doc.page_mut(&ids[3]).unwrap().set_cell(Some(cell(4, 2)));
+        let before = cells(&doc);
+        layout_document(&mut doc);
+        assert!(arranged(&doc), "the rest are arranged now");
+        let after = cells(&doc);
+        assert_eq!(
+            after[&ids[3]],
+            cell(4, 2),
+            "the arranged note keeps its cell"
+        );
+        for id in &ids[..3] {
+            assert_eq!(after[id], before[id], "note {id} keeps its cell");
+        }
+        // A fully arranged document is left exactly as it is.
+        let snapshot = cells(&doc);
+        layout_document(&mut doc);
+        assert_eq!(cells(&doc), snapshot);
     }
 
     #[test]

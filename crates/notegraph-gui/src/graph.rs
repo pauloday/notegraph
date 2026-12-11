@@ -1,8 +1,9 @@
 //! The canvas view (experimental, "Map" in the menu): every note drawn
 //! at its place on the 2D canvas, with its links as curves between them.
 //!
-//! Notes are placed by the core's tree layout, the same arrangement the
-//! file is saved with, one canvas unit to a logical pixel at full size.
+//! Notes are placed by the core's grid layout (`grid::cells` and
+//! `table_layout`), the same arrangement at every zoom, one canvas unit
+//! to a logical pixel at full size.
 //! Zooming out shrinks notes and their text with the canvas, every note
 //! keeping all of its text, down to [`OVERVIEW_ZOOM`]. Below that the map
 //! is an overview, the one change of size: every note alike, showing its
@@ -22,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use notegraph_core::grid::{self, table_layout, Cell, GroupKind};
-use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
+use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
 use notegraph_core::settings::Wallpaper;
@@ -872,21 +873,15 @@ impl GraphView {
                 .collect();
             (texts, slots, HashSet::new())
         };
-        // The overviews, where notes are moved, are a grid of equal
-        // cells; once notes are arranged by hand, every zoom keeps to
-        // the grid.
-        let (places, groups) = if stage != Stage::Full || grid::arranged(scene.document) {
-            let cells = grid::cells(scene.document);
-            let units = node_units(scene);
-            // Notes in a row/column/stack group are placed per its kind
-            // within its box; the boxes themselves keep to their cells.
-            let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
-            let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
-            (places, groups)
-        } else {
-            let places = layout_with(scene.document, node_units(scene), |page| slots[page.id()]);
-            (places, Vec::new())
-        };
+        // Every stage keeps to the grid of cells: notes are moved on it
+        // in the overviews, and once arranged by hand at every zoom.
+        let cells = grid::cells(scene.document);
+        let units = node_units(scene);
+        // Notes in a row/column/stack group are placed per its kind
+        // within its box; the boxes themselves keep to their cells.
+        let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
+        let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
+        let (places, groups) = (places, groups);
         let groups = groups
             .into_iter()
             .map(|(id, r)| {
