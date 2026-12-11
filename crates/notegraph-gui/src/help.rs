@@ -1,13 +1,16 @@
 //! The help page: what the mouse and keys do, over the window until a
-//! click or a key closes it. The command keys are listed with their
-//! active chords (a `keys.<action>` override if there is one), so the
-//! page always says what the keys do.
+//! click or a key closes it. The document is `docs/help.md`, in Markdown:
+//! sections of tables with name, shortcut and description columns. The
+//! `{{command-keys}}` placeholder is filled in with the active command
+//! chords and the script shortcuts, so the page always says what the keys
+//! do now; a shortcut cell naming an action (in backticks) resolves to
+//! its active chord the same way.
 
 use notegraph_core::settings::{KeyBindings, Scripts};
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
-use crate::keymap::{key_for_command, COMMAND_KEYS, MENU_KEYS};
+use crate::keymap::{action_name, key_for_command, COMMAND_KEYS, MENU_KEYS};
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
 
 /// Space around the text, in pixels before scaling.
@@ -15,147 +18,218 @@ const PAD: f32 = 16.0;
 /// The widest the page gets, in columns.
 const MAX_COLUMNS: usize = 76;
 
-/// The help page's sections: a heading, then lines of keys or gestures
-/// and what they do. The command keys come from `keymap::COMMAND_KEYS`.
-const SECTIONS: &[(&str, &[&str])] = &[
-    (
-        "Mouse:",
-        &[
-            "Right-click: the menu for what is under the pointer; type in it to find any command.",
-            "Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it.",
-            "Double-click a note anywhere to open it in the main panel or map.",
-            "Middle-drag in the editor to pan the map from where the note is.",
-        ],
-    ),
-    (
-        "Menus:",
-        &[
-            "Type to find a command, Up/Down or Ctrl+J/K and Left or Ctrl+H to choose, Enter to run, Esc to clear or close. Dialogs (pickers, the checklist, the switcher) take Ctrl+H/J as left/down too.",
-        ],
-    ),
-    (
-        "Editor keys:",
-        &[
-            "Ctrl+H/J/K/L: move the cursor focus between the panels — H/L left/right (main note, section), J/K down/up the sections.",
-            "Ctrl+C X V A S: copy, cut, paste, select all, save.",
-            "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
-            "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",
-            "Ctrl+D / Ctrl+Shift+D: the paragraph as its own note (linked / unlinked).",
-            "Ctrl+T: the checklist, every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes.",
-            "Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session.",
-            "File notes (+File): edit a file that already exists; input file: picks it.",
-        ],
-    ),
-    (
-        "Vim keys (vim: true in Settings; the cursor is a block, a bar inserting, a highlight selecting):",
-        &[
-            "h j k l, w b e, 0 ^ $, gg G: move, with a count before (3w).",
-            "i a I A o O: insert; Esc back to normal.",
-            "x X, D C s, r, p P, u: delete, change, replace, put, undo (Ctrl+Y redoes).",
-            "d c y + motion, or dd cc yy: on whole paragraphs (3dd).",
-            "v + motion, then y d c: select, copy, delete or change.",
-            "/text ?text, n N: search forward or back and repeat; . is any character, * repeats, ^ $ anchor, \\ escapes; a capital makes it match case.",
-        ],
-    ),
-    (
-        "Settings:",
-        &[
-            "note_border, group_border, chrome_border: the border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded or square.",
-        ],
-    ),
-    (
-        "Map:",
-        &[
-            "Drag to pan (free through empty space while you hold; releasing snaps back to a note), wheel or Ctrl+=/Ctrl+- to zoom; below 50% the overview (drag a note to move it), below 15% the group overview, below 10% the canvas overview (drag a group or its note to move the group, elsewhere to move the canvas: onto another's middle to swap, left or right to go beside it, top or bottom to go above or below). Linked canvases sit round this one; drag a note across a border to move it into that file.",
-            "Click text or a link's label to type into it, a shared curve to cycle its links; Esc steps back out of the map.",
-            "Arrows: select the next note that way; Shift+arrows pan; Enter types into the selected note.",
-            "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+G selects every note in the group under the pointer; Esc clears the selection. Selected notes are dashed; dragging or deleting acts on them all.",
-        ],
-    ),
-    (
-        "Map vim keys:",
-        &[
-            "h j k l: select the note that way; H J K L pan; w b, gg G: next / previous, first / last note.",
-            "] [: round the notes linked to the selected one; zz centre; + - zoom; zo overview or full size.",
-            "/text ?text, n N: find a note by title as you type, and again.",
-            "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note under the pointer.",
-            "m then h j k l: move the note on the grid (Enter when done); u (or Ctrl+Z) undo a move at this zoom; gp pin; dd delete (the selection, when there is one); : palette.",
-            "Shift-click a note to add or remove it from the selection; Shift-drag from empty space selects a rubber-band area; Ctrl+Alt+G selects every note in the group under the pointer; Esc clears the selection.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note (under the pointer), +Group (overview), sizes and backgrounds.",
-            "Ctrl+G the checklist (every checkbox in every note).",
-            "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note (under the pointer), +Group (overview), sizes and backgrounds.",
-            "A group's name sits on its border: click it to type a new one, Enter or Esc when done. Its kind sets how its notes sit in the box (a row across the top, a column down the left, a stack piled at the top left) and its border's style.",
-        ],
-    ),
-];
+/// The help document, in Markdown. Edit `docs/help.md`.
+const HELP_MD: &str = include_str!("../../../docs/help.md");
 
-/// The help page's text: lines not indented are headings. The command
-/// keys are listed with their active chords, from `keys`, then the
-/// script shortcuts from `scripts`.
-pub fn text(keys: &KeyBindings, scripts: &Scripts) -> String {
-    let mut lines = vec!["Keys anywhere:".to_owned()];
-    for command in COMMAND_KEYS {
-        lines.push(format!(
-            "  {}: {}.",
-            key_for_command(&command.action, keys),
-            command.does
-        ));
-    }
-    lines.push(format!(
-        "  {MENU_KEYS}: the menu for the cursor's place or the selected note."
-    ));
-    lines.push(
-        "  Remap any of them in Settings: click a keys.* line, press the new chord.".to_owned(),
-    );
-    for script in scripts.iter() {
-        lines.push(format!(
-            "  {}: run {} with sh, the notes file's path as its argument.",
-            script.chord, script.command
-        ));
-    }
-    if !scripts.is_empty() {
-        lines.push(
-            "  Script shortcuts (Settings, + Script shortcut) run after the command keys above; scripts run with your own permissions.".to_owned(),
-        );
-    }
-    for (heading, items) in SECTIONS {
-        lines.push((*heading).to_owned());
-        lines.extend(items.iter().map(|item| format!("  {item}")));
-    }
-    lines.join("\n")
+/// The placeholder in the document the active command keys and script
+/// shortcuts are put into.
+const KEYS_PLACEHOLDER: &str = "{{command-keys}}";
+
+/// A parsed block of the help document.
+enum Block {
+    /// A Markdown heading.
+    Heading(String),
+    /// A Markdown table's rows, each name / shortcut / description.
+    Table(Vec<[String; 3]>),
+    /// A plain paragraph line.
+    Line(String),
 }
 
-/// The help text's rows wrapped at `columns`, each with whether it is a
-/// heading. A wrapped line's further rows hang under its text.
-pub fn wrapped(columns: usize, keys: &KeyBindings, scripts: &Scripts) -> Vec<(bool, String)> {
-    let columns = columns.max(8);
-    let mut rows = Vec::new();
-    for line in text(keys, scripts).lines() {
-        let heading = !line.starts_with(' ');
-        if line.chars().count() <= columns {
-            rows.push((heading, line.to_owned()));
+/// The help document parsed into blocks, with the `{{command-keys}}`
+/// placeholder replaced by the command keys' table: each command's action
+/// name, its active chord and what it does, then the menu keys and the
+/// script shortcuts.
+fn document(keys: &KeyBindings, scripts: &Scripts) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut table: Vec<[String; 3]> = Vec::new();
+    let mut skip = 0usize; // the table's header and separator rows
+    let flush = |table: &mut Vec<[String; 3]>, blocks: &mut Vec<Block>| {
+        if !table.is_empty() {
+            blocks.push(Block::Table(std::mem::take(table)));
+        }
+    };
+    for raw in HELP_MD.lines() {
+        let line = raw.trim();
+        if line.starts_with('|') {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+            let mut row = [String::new(), String::new(), String::new()];
+            for (i, cell) in cells.iter().take(3).enumerate() {
+                row[i] = (*cell).to_owned();
+            }
+            table.push(row);
             continue;
         }
-        let indent = line.len() - line.trim_start().len();
-        let hang = " ".repeat(indent + 2);
-        let mut row = " ".repeat(indent);
-        let mut empty = true;
-        for word in line.split_whitespace() {
-            let fits = row.chars().count() + 1 + word.chars().count() <= columns;
-            if !empty && !fits {
-                rows.push((heading, std::mem::replace(&mut row, hang.clone())));
-                empty = true;
-            }
-            if !empty {
-                row.push(' ');
-            }
-            row.push_str(word);
-            empty = false;
+        if !line.is_empty() && table.is_empty() {
+            skip = 0;
+        } else {
+            flush(&mut table, &mut blocks);
+            skip = 2; // a new table's header and separator
         }
-        rows.push((heading, row));
+        if line.is_empty() {
+            continue;
+        }
+        if line == KEYS_PLACEHOLDER {
+            blocks.push(Block::Table(command_keys_table(keys, scripts)));
+            continue;
+        }
+        if let Some(heading) = line.strip_prefix('#') {
+            blocks.push(Block::Heading(
+                heading.trim_start_matches('#').trim().to_owned(),
+            ));
+            continue;
+        }
+        blocks.push(Block::Line(line.to_owned()));
+    }
+    flush(&mut table, &mut blocks);
+    blocks
+}
+
+/// The command keys' table: each command's action name, its active chord
+/// and what it does, then the menu keys and the script shortcuts.
+fn command_keys_table(keys: &KeyBindings, scripts: &Scripts) -> Vec<[String; 3]> {
+    let mut rows: Vec<[String; 3]> = COMMAND_KEYS
+        .iter()
+        .map(|command| {
+            [
+                action_name(&command.action).unwrap_or("command").to_owned(),
+                key_for_command(&command.action, keys),
+                command.does.to_owned(),
+            ]
+        })
+        .collect();
+    rows.push([
+        "menu".to_owned(),
+        MENU_KEYS.to_owned(),
+        "the menu for the cursor's place or the selected note.".to_owned(),
+    ]);
+    for script in scripts.iter() {
+        rows.push([
+            "script".to_owned(),
+            script.chord.clone(),
+            format!(
+                "run {} with sh, the notes file's path as its argument.",
+                script.command
+            ),
+        ]);
     }
     rows
+}
+
+/// A shortcut cell resolved: an action name (in backticks or plain)
+/// becomes that command's active chord; anything else is literal.
+fn resolve_shortcut(cell: &str, keys: &KeyBindings) -> String {
+    let name = cell.trim_matches('`');
+    COMMAND_KEYS
+        .iter()
+        .find(|c| action_name(&c.action) == Some(name))
+        .map_or_else(|| cell.to_owned(), |c| key_for_command(&c.action, keys))
+}
+
+/// The help document's rows wrapped at `columns`, each with whether it
+/// is a heading. Tables render as three columns — name, shortcut,
+/// description — with a wrapped description hanging under itself.
+pub fn wrapped(columns: usize, keys: &KeyBindings, scripts: &Scripts) -> Vec<(bool, String)> {
+    let columns = columns.max(8);
+    let mut rows: Vec<(bool, String)> = Vec::new();
+    for block in document(keys, scripts) {
+        match block {
+            Block::Heading(heading) => rows.push((true, heading)),
+            Block::Line(line) => wrap_text(&mut rows, &line, columns),
+            Block::Table(table) => {
+                let table: Vec<[String; 3]> = table
+                    .into_iter()
+                    .map(|[name, shortcut, desc]| [name, resolve_shortcut(&shortcut, keys), desc])
+                    .collect();
+                let w1 = table
+                    .iter()
+                    .map(|r| r[0].chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .min(columns / 3);
+                let w2 = table
+                    .iter()
+                    .map(|r| r[1].chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .min(columns / 3);
+                let header = format!("  {:<w1$}  {:<w2$}  ", "Name", "Shortcut");
+                let mut header_rows = Vec::new();
+                wrap_words(&mut header_rows, &header, "Description", columns);
+                for (i, (_, row)) in header_rows.into_iter().enumerate() {
+                    rows.push((i == 0, row));
+                }
+                for [name, shortcut, desc] in &table {
+                    let prefix = format!("  {name:<w1$}  {shortcut:<w2$}  ");
+                    wrap_words(&mut rows, &prefix, desc, columns);
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// Wraps `text` at `columns` into `rows`, further rows hanging under its
+/// text.
+fn wrap_text(rows: &mut Vec<(bool, String)>, text: &str, columns: usize) {
+    if text.chars().count() <= columns {
+        rows.push((false, text.to_owned()));
+        return;
+    }
+    let indent = text.len() - text.trim_start().len();
+    let hang = " ".repeat(indent + 2);
+    let mut row = " ".repeat(indent);
+    let mut empty = true;
+    for word in text.split_whitespace() {
+        let fits = row.chars().count() + 1 + word.chars().count() <= columns;
+        if !empty && !fits {
+            rows.push((false, std::mem::replace(&mut row, hang.clone())));
+            empty = true;
+        }
+        if !empty {
+            row.push(' ');
+        }
+        row.push_str(word);
+        empty = false;
+    }
+    rows.push((false, row));
+}
+
+/// Wraps a table row's description at `columns`: the first line starts
+/// with `prefix` (the padded name and shortcut columns), further lines
+/// hang under the description. Too narrow for columns, the row wraps as
+/// plain text.
+fn wrap_words(rows: &mut Vec<(bool, String)>, prefix: &str, desc: &str, columns: usize) {
+    // Too narrow for the columns plus the row's longest word: wrap the
+    // row as plain text instead.
+    let longest = desc
+        .split_whitespace()
+        .map(|w| w.chars().count())
+        .max()
+        .unwrap_or(0);
+    if prefix.chars().count() + longest + 1 > columns {
+        wrap_text(rows, &format!("{} {}", prefix.trim_end(), desc), columns);
+        return;
+    }
+    let hang = " ".repeat(prefix.chars().count());
+    let mut row = prefix.to_owned();
+    let mut empty = true;
+    for word in desc.split_whitespace() {
+        let fits = row.chars().count() + 1 + word.chars().count() <= columns;
+        if !empty && !fits {
+            rows.push((false, std::mem::replace(&mut row, hang.clone())));
+            empty = true;
+        }
+        if !empty {
+            row.push(' ');
+        }
+        row.push_str(word);
+        empty = false;
+    }
+    rows.push((false, row));
 }
 
 /// The help page, scrolled `scroll` lines down, listing the keys with
@@ -272,7 +346,7 @@ mod tests {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
         let help = Help::default();
-        let big = help.frame(2000.0, 2400.0, &m);
+        let big = help.frame(2000.0, 6000.0, &m);
         let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
@@ -289,65 +363,103 @@ mod tests {
     }
 
     #[test]
-    fn the_text_wraps_to_a_narrow_panel_keeping_its_headings() {
+    fn the_document_renders_as_three_column_tables() {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
-        let rows = wrapped(30, &keys, &scripts);
+        let rows = wrapped(MAX_COLUMNS, &keys, &scripts);
+        assert!(rows.iter().all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
         assert!(
-            rows.iter().all(|(_, r)| r.chars().count() <= 30),
-            "{rows:?}"
+            rows.iter().any(|(h, r)| *h && r == "notegraph help"),
+            "the document's title: {rows:?}"
         );
-        assert!(rows.len() > text(&keys, &scripts).lines().count());
-        assert_eq!(rows[0], (true, "Keys anywhere:".to_owned()));
-        assert!(rows[1].1.starts_with("  F1"));
-        let long = rows
+        // Every table has a Name / Shortcut / Description header row.
+        let headers = rows
             .iter()
-            .position(|(_, r)| r.starts_with("  Ctrl+Shift+P"))
+            .filter(|(h, r)| {
+                *h && r.starts_with("  Name") && r.contains("Shortcut") && r.contains("Description")
+            })
+            .count();
+        assert!(headers >= 7, "a header per section: {headers}");
+        // A table row under a header keeps the column layout.
+        let at = rows
+            .iter()
+            .position(|(h, r)| *h && r.starts_with("  Name"))
             .unwrap();
-        assert!(rows[long + 1].1.starts_with("    "), "hangs under its text");
-        assert!(wrapped(MAX_COLUMNS, &keys, &scripts)
-            .iter()
-            .all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
-        let words = |text: String| {
-            text.split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        let all: Vec<_> = rows.into_iter().flat_map(|(_, r)| words(r)).collect();
-        assert_eq!(all, words(text(&keys, &scripts)), "no word lost");
-        assert_eq!(
-            wrapped(400, &keys, &scripts).len(),
-            text(&keys, &scripts).lines().count()
-        );
+        let row = &rows[at + 1].1;
+        assert!(row.starts_with("  ") && !row.starts_with("   "), "{row:?}");
+        assert!(row.contains("  "), "columns apart: {row:?}");
+    }
+
+    /// `rows` as one string with all whitespace run together, so a
+    /// phrase split over wrapped lines still matches.
+    fn compact(rows: &[(bool, String)]) -> String {
+        rows.iter()
+            .flat_map(|(_, r)| r.chars())
+            .filter(|c| !c.is_whitespace())
+            .collect()
     }
 
     #[test]
-    fn the_page_lists_every_command_key_the_menu_keys_and_the_scripts() {
+    fn shortcut_cells_resolve_to_the_active_chords() {
+        let mut keys = KeyBindings::default();
+        assert!(keys.set("help", "ctrl+h"));
+        let rows = wrapped(MAX_COLUMNS, &keys, &Scripts::default());
+        let page = compact(&rows);
+        assert!(page.contains("helpCtrl+Hthishelp"), "{page}");
+        assert!(!page.contains("helpF1"), "{page}");
+        // An action name in the document's shortcut cell resolves too.
+        let rows = wrapped(MAX_COLUMNS, &KeyBindings::default(), &Scripts::default());
+        let page = compact(&rows);
+        assert!(page.contains("ChecklistCtrl+GEverycheckbox"), "{page}");
+    }
+
+    #[test]
+    fn the_command_keys_the_menu_keys_and_the_scripts_are_listed() {
         let keys = KeyBindings::default();
         let mut scripts = Scripts::default();
         scripts.set("backup", "Ctrl+Alt+B", "./b.sh").unwrap();
-        let page = text(&keys, &scripts);
+        let rows = wrapped(MAX_COLUMNS, &keys, &scripts);
+        let page = compact(&rows);
         for command in COMMAND_KEYS {
-            assert!(page.contains(&format!("{}: {}", command.key, command.does)));
+            let does: String = command
+                .does
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            assert!(page.contains(&does), "{}", command.does);
         }
-        assert!(page.contains(MENU_KEYS));
+        let menu_keys: String = MENU_KEYS.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(page.contains(&menu_keys));
+        assert!(page.contains("Ctrl+Alt+B"), "the script's chord");
+        assert!(page.contains("./b.sh"), "the script's command");
         assert!(page.contains("keys.*"), "mentions remapping");
-        assert!(
-            page.contains("  Ctrl+Alt+B: run ./b.sh with sh"),
-            "the script shortcut: {page}"
-        );
-        assert!(page.contains("after the command keys"), "the precedence");
-        assert!(page.contains("your own permissions"), "the security note");
-        for (_, key) in crate::keymap::EDIT_KEYS.iter().take(3) {
-            let letter = key.trim_start_matches("Ctrl+");
-            assert!(page.contains(letter), "{key}");
+        assert!(page.contains("yourownpermissions"), "the security note");
+    }
+
+    #[test]
+    fn narrow_columns_still_wrap_without_losing_words() {
+        let keys = KeyBindings::default();
+        let scripts = Scripts::default();
+        for columns in [MAX_COLUMNS, 40, 30] {
+            let rows = wrapped(columns, &keys, &scripts);
+            assert!(
+                rows.iter().all(|(_, r)| r.chars().count() <= columns),
+                "{columns}: {rows:?}"
+            );
+            let words = |rows: &[(bool, String)]| {
+                rows.iter()
+                    .flat_map(|(_, r)| r.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            };
+            let wide = words(&wrapped(MAX_COLUMNS, &keys, &scripts));
+            let narrow = words(&rows);
+            // Wrapping only adds the column padding; no word is lost.
+            let stripped = |ws: Vec<String>| {
+                ws.into_iter()
+                    .filter(|w| !w.chars().all(|c| c == ' '))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(stripped(narrow.clone()), stripped(wide), "{columns}");
         }
-        // An override is what the page shows.
-        let mut keys = KeyBindings::default();
-        assert!(keys.set("help", "ctrl+h"));
-        let page = text(&keys, &Scripts::default());
-        assert!(page.contains("  Ctrl+H: this help."), "{page}");
-        assert!(!page.contains("  F1: this help."), "{page}");
-        assert!(!page.contains("run "), "no scripts, no line");
     }
 }
