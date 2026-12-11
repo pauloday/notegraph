@@ -1673,11 +1673,15 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     // Ordered lightest to darkest: the surface color at the hot core,
     // then the important and info tints down to the dark ground.
     let levels = [t.base, t.important, t.ink_imp, t.ink_info, t.dark];
-    let band = (n * (levels.len() as f32 - 1.0)).clamp(0.0, levels.len() as f32 - 1.0 - 1e-6);
+    // The lightest band runs about 10% wider.
+    let band =
+        ((n + 0.025) * (levels.len() as f32 - 1.0)).clamp(0.0, levels.len() as f32 - 1.0 - 1e-6);
     let i = band.floor() as usize;
     let f = band - i as f32;
-    // Alternate solid and dithered bands, always toward the darker tone.
-    if i.is_multiple_of(2) || bayer(x, y) < f {
+    // Alternate solid and dithered bands, always toward the darker tone;
+    // the top band is a dithered octave between the lightest color and
+    // the next.
+    if !i.is_multiple_of(2) || bayer(x, y) < f {
         levels[i]
     } else {
         levels[i + 1]
