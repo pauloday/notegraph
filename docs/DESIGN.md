@@ -292,7 +292,9 @@ prompt, verbatim). This document summarizes the design derived from it.
   without a seam or a doubled line: stacked headers, a header and the
   gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
-  in whole pixels of the theme's colors. A thumb within a corner's reach
+  in whole pixels of the theme's colors — or square, when `chrome_border`
+  is `square`. Scrollbar thumbs follow `chrome_border` too: square, with
+  corners cut back to the track, or with capped ends when `ornate`. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
@@ -696,6 +698,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
+  - `note_border`, `group_border` and `chrome_border` (one of `rounded`
+    (the default), `square` or `ornate`, side by side; click a value to
+    pick the next): the border style of the map's notes, of groups, and
+    of the chrome (panels, menus, dialogs, scrollbars). `rounded` cuts
+    corners back to arcs, `square` keeps them sharp, `ornate` doubles the
+    line and adds finials on the corners; scrollbar thumbs match (square,
+    rounded, or capped ends). See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,
     default 30 and 80): the map's notes at full size, their width and
     the most they are tall before they scroll. See *Map*.
@@ -893,7 +902,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick. The
+  `border`; frames and links are twice `border_width` thick, the frame
+  drawn in the `note_border` style (rounded, square or ornate). The
   selected note's frame stays its color, but beside the paragraph
   holding its cursor its left and right edges (the thumb's side, where
   the scrollbar's thumb juts there) are dashed in `selection`. Beside

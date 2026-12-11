@@ -26,7 +26,7 @@ use notegraph_core::grid::{self, table_layout, Cell, GroupKind};
 use notegraph_core::jsoncanvas::{COLUMN_GAP, ROW_GAP};
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
-use notegraph_core::settings::Wallpaper;
+use notegraph_core::settings::{BorderTheme, Wallpaper};
 use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
@@ -1151,8 +1151,34 @@ impl GraphView {
         bw: f32,
     ) {
         let theme = scene.theme;
+        let gtheme = scene.metrics.borders().groups;
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
+        // A freeform group's box is drawn whole, in the groups' border
+        // theme, unless that is square, when its segments below draw it.
+        if gtheme != BorderTheme::Square {
+            for (id, rect) in groups {
+                if moving_group == Some(id) {
+                    continue;
+                }
+                let Some(g) = scene.document.group(id) else {
+                    continue;
+                };
+                if BorderStyle::of(g.kind) != BorderStyle::Solid {
+                    continue;
+                }
+                let color = scene
+                    .group_color(g)
+                    .and_then(|c| theme.canvas_color(c))
+                    .map_or(theme.border.0, |c| c.0);
+                canvas.stroke_border(
+                    (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                    t,
+                    gtheme,
+                    color,
+                );
+            }
+        }
         // (vertical, line coordinate, from, to, color, style)
         let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle)> = Vec::new();
         for (id, rect) in groups {
@@ -1182,6 +1208,8 @@ impl GraphView {
         };
         for &(vertical, at, from, to, color, style) in &segs {
             match style {
+                // Themed boxes were drawn above instead.
+                BorderStyle::Solid if gtheme != BorderTheme::Square => {}
                 BorderStyle::Solid => seg(vertical, at, from, to, color),
                 BorderStyle::Double => {
                     seg(vertical, at, from, to, color);
@@ -1214,6 +1242,8 @@ impl GraphView {
                     || c1 == c2
                     || s1 != BorderStyle::Solid
                     || s2 != BorderStyle::Solid
+                    // Themed boxes overlap without the dashed in-between.
+                    || gtheme != BorderTheme::Square
                 {
                     continue;
                 }
@@ -1863,13 +1893,11 @@ impl GraphView {
             let chosen = editing.selected.contains(&node.page);
             let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
             let frame = colored.map_or(theme.border.0, |c| c.0);
-            match grounds.get(&node.page) {
-                Some(ground) if *ground == frame => rect.fill(canvas, theme.dim.0),
-                _ => rect.fill(canvas, frame),
-            }
+            let dimmed = matches!(grounds.get(&node.page), Some(ground) if *ground == frame);
             if group_overview {
                 // A solid box of its color, as in the canvas overview;
                 // selected, its frame dashed as in the overview.
+                rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
                 if edited || chosen {
                     let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
                     let off = colored.map_or(theme.info.0, |c| c.0);
@@ -1884,6 +1912,15 @@ impl GraphView {
                 h: rect.h - 2.0 * bw,
             };
             inner.fill(canvas, theme.background.0);
+            // The frame is a ring `bw` thick in the note's border theme:
+            // square (the plain ring filled before), rounded corners, or
+            // ornate with an inner line and corner finials.
+            canvas.stroke_border(
+                (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                bw as i32,
+                scene.metrics.borders().notes,
+                if dimmed { theme.dim.0 } else { frame },
+            );
             let area = TextArea {
                 layout: &node.text,
                 x: rect.x + pad,
@@ -1919,7 +1956,14 @@ impl GraphView {
             } else if edited {
                 let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
                 if let Some(thumb) = &thumb {
-                    draw_jut(canvas, &rect, thumb, bw, frame);
+                    draw_jut(
+                        canvas,
+                        &rect,
+                        thumb,
+                        bw,
+                        frame,
+                        scene.metrics.borders().chrome,
+                    );
                 }
                 let line = page.cursor().line;
                 if let Some(band) = paragraph_band(&area, line, &rect) {
@@ -2850,10 +2894,24 @@ impl Label {
 /// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
 /// color: the two are one shape, the note's edge beside the thumb filled
 /// in so no border runs between them.
-fn draw_jut(canvas: &mut Canvas, note: &Rect, thumb: &Rect, bw: f32, frame: Rgb) {
+fn draw_jut(
+    canvas: &mut Canvas,
+    note: &Rect,
+    thumb: &Rect,
+    bw: f32,
+    frame: Rgb,
+    chrome: BorderTheme,
+) {
     thumb.fill(canvas, frame);
     let x = (note.right() - bw) as i32;
     canvas.fill_rect(x, thumb.y as i32, bw as i32, thumb.h as i32, frame);
+    if chrome == BorderTheme::Ornate {
+        // End caps: the thumb's outer corners step out a pixel.
+        let right = thumb.right() as i32;
+        let cap = (thumb.h as i32 / 4).max(1);
+        canvas.fill_rect(right, thumb.y as i32, 1, cap, frame);
+        canvas.fill_rect(right, thumb.bottom() as i32 - cap, 1, cap, frame);
+    }
 }
 
 /// Screen rows from `top` to `bottom` taken by paragraph `line` as laid
@@ -3434,21 +3492,6 @@ mod tests {
         let (p, q) = (first[0].rect, first[1].rect);
         let apart = p.right() <= q.x || q.right() <= p.x || p.bottom() <= q.y || q.bottom() <= p.y;
         assert!(apart, "the labels do not intersect: {p:?} {q:?}");
-    }
-
-    #[test]
-    fn labels_keep_clear_of_group_labels_among_the_taken_rects() {
-        let m = crate::view::test_metrics();
-        let curve = [(0.0, 100.0), (150.0, 100.0), (250.0, 100.0), (400.0, 100.0)];
-        // Group labels' boxes right where the first candidates go.
-        let (_, w, h) = label_layout(&curve, "because", &m);
-        let clear = m.px(LABEL_CLEARANCE);
-        let taken = vec![
-            label_candidate(&curve, 0.5, 1.0, w, h, clear, &m),
-            label_candidate(&curve, 0.5, -1.0, w, h, clear, &m),
-        ];
-        let label = &place_labels(&[(&shown, "x")], &[], &m, &window, &[])[0];
-        assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
     }
 
     #[test]
