@@ -92,6 +92,10 @@ pub enum MenuAction {
     GroupLabel,
     /// Remove the group the menu was opened in: its box, never its notes.
     DeleteGroup,
+    /// Make one checklist note in the group the menu was opened in (or
+    /// under the cursor on the map), after confirmation: a `- [ ] `
+    /// line per note in the group, each line linked to its note.
+    GroupChecklist,
     /// Show every command there, one a row, to find by typing.
     Palette,
     /// Expand the menu's submenu `n` to its side.
@@ -1067,6 +1071,7 @@ impl Menu {
                     color_row(color.as_deref(), MenuAction::GroupColor),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
+                    item("Checklist", MenuAction::GroupChecklist),
                     item("Delete group", MenuAction::DeleteGroup),
                 ],
             ));

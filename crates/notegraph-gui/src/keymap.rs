@@ -157,6 +157,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         action: MenuAction::Settings,
         does: "settings",
     },
+    CommandKey {
+        key: "Ctrl+G",
+        action: MenuAction::GroupChecklist,
+        does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
+    },
 ];
 
 /// Keys of commands the editors handle themselves, shown in menus beside
@@ -206,6 +211,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::Map => Some("map"),
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
+            MenuAction::GroupChecklist => Some("group_checklist"),
             _ => None,
         })
 }

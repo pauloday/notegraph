@@ -53,14 +53,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   cached background tiles), `wallpaper` (its textures), `gpu` (optional
   OpenGL replay), `keymap` (winit keys → commands, and the table of
   command keys the help and menus are made from), `blink`, `dialog` (the
-  desktop's file chooser), `logfiles` (log and file notes' input files,
+  desktop's file chooser and yes/no questions), `logfiles` (log and file notes' input files,
   polled), `storage` (file location, atomic saves) and
   `app` (event loop, input routing, menus, autosave; split into
   `app/*` by area: links and menus, linked canvases, log notes, map
   keys, vim keys, the settings editor and the saved view state).
 - **Core modules**: `buffer` (text + stable per-line paragraph keys +
   cursor), `page` (title + paragraphs, wrapped cursor movement), `document`
-  (pages and undirected, labelled paragraph links), `multicanvas` (linked
+  (pages and undirected, labelled paragraph links, and a group's
+  checklist note: `group_checklist`), `multicanvas` (linked
   canvas files, the grid of canvases, inter-canvas links, moving
   notes and groups between files), `workspace`
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
@@ -132,7 +133,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     whose cells its rectangle holds: all group queries and operations go
     through `notegraph_core::grid` (`notes_in_group`, `group_at`,
     `groups_of`, `set_group_label`, `set_group_color`), and when two
-    boxes overlap the last added is the topmost.
+    boxes overlap the last added is the topmost. A group's checklist
+    note (made by the group-checklist command, below) is an ordinary
+    note seated in the box: titled after the group, its paragraphs one
+    `- [ ] <title>` line per other note in the group, each line linked
+    to its source note; re-running the command updates that note rather
+    than adding another.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
@@ -472,7 +478,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   Ctrl+E the note edited most recently besides the main one, in the main
   panel (from the map too; pressed again, back: vim's alternate file),
   Ctrl+M the map (and, on it, back to the editor), Ctrl+O open a file,
-  Ctrl+, settings. Menus show a command's key at the right of its row
+  Ctrl+, settings, Ctrl+G (on the map) a checklist note for the group
+  under the cursor. Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
   the help page's key list, so neither can drift from the keys.
   - Each command can be remapped with a `keys.<action>` setting (see
@@ -1030,7 +1037,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     name…" (types into its label in place, the old name selected so
     typing replaces it; emptied, the group has none), "Group
     background…" (the backgrounds picker, led by "same as the map",
-    the hovered or typed one shown in the group until chosen) and
+    the hovered or typed one shown in the group until chosen),
+    "Checklist" (after a confirm dialog, makes one checklist note seated
+    in the box: a `- [ ] ` line per note in the group, each line linked
+    to its note; run again, the same note is updated, not duplicated;
+    also Ctrl+G on the map, for the selected note's group or the one
+    under the pointer) and
     "Delete group", which removes the box and never its notes; and on a note
     "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
@@ -1059,7 +1071,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     in their color (else `border`) under the links and notes, at every
     zoom, 60 canvas units outside their notes across and 40 down (rows
     are 120 apart, leaving 40 between boxes one above the other, where
-    the lower one's name sits). +Group shows the
+    the lower one's name sits). Ctrl+G (or "Checklist" in the group's
+    menu) makes the group's checklist note after a confirm dialog:
+    one note seated in the box, a `- [ ] <title>` line per note in the
+    group, each line linked to its source note (`Document::group_checklist`);
+    run again, the same note is rebuilt from the notes now in the group
+    (a line keeps its tick for the note it links to), so it never
+    duplicates. +Group shows the
     snap grid (the pointer a crosshair); dragging a rectangle across it
     highlights the cells it touches (filled, and outlined just outside
     any note in them), and releasing makes the group round them. Esc,
