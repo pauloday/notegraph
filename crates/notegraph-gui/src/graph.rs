@@ -256,8 +256,8 @@ pub struct Editing<'a> {
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
     /// While a note is resized from the menu: the note and the size the
-    /// pointer previews, in canvas units, drawn as an inverted rectangle
-    /// from the note's top left corner.
+    /// pointer previews, in canvas units; the note is drawn at that size
+    /// until a click sets it.
     pub resizing: Option<(&'a NodeId, (i64, i64))>,
     /// The notes selected on the map, drawn with a highlight frame.
     pub selected: &'a [NodeId],
@@ -863,6 +863,16 @@ impl GraphView {
 
     /// The notes and the groups' boxes on screen.
     fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
+        self.layout_with(scene, None)
+    }
+
+    /// [`Self::layout`], with note `resize`'s size drawn in its place:
+    /// the live preview while a resize is dragged.
+    fn layout_with(
+        &self,
+        scene: &Scene,
+        resize: Option<(&NodeId, (i64, i64))>,
+    ) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
@@ -875,7 +885,12 @@ impl GraphView {
         let units = node_units(scene);
         // A note resized by hand is drawn at its own width and height;
         // its text wraps to the wider box.
-        let dims = |id: &NodeId| scene.document.page(id).and_then(|p| p.dimensions());
+        let dims = |id: &NodeId| {
+            if resize.is_some_and(|(page, _)| page == id) {
+                return resize.map(|(_, size)| size);
+            }
+            scene.document.page(id).and_then(|p| p.dimensions())
+        };
         let stage_scale = match stage {
             Stage::Full => self.text_scale(scene),
             _ => self.zoom,
@@ -975,8 +990,9 @@ impl GraphView {
                         (slot, ((slot - h) / 2.0).max(0.0).round(), 0.0)
                     }
                 };
-                // A note resized by hand is drawn at its own size.
-                let (w, h) = match page.dimensions() {
+                // A note resized by hand is drawn at its own size (or the
+                // preview's, while a resize is dragged).
+                let (w, h) = match dims(page.id()) {
                     Some((dw, dh)) => (
                         (dw as f32 * unit(scene.metrics) * stage_scale).round(),
                         (dh as f32 * unit(scene.metrics) * stage_scale).round(),
@@ -1898,7 +1914,7 @@ impl GraphView {
             w: scene.width,
             h: scene.height,
         };
-        let (mut nodes, groups) = self.layout(scene);
+        let (mut nodes, groups) = self.layout_with(scene, editing.resizing);
         // The notes being moved follow the pointer, over the others, the
         // dragged one last of all: every selected note with it.
         if let Some((dx, dy)) = editing.moving {
@@ -2009,21 +2025,7 @@ impl GraphView {
         if let Some(marked) = &highlight {
             self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
         }
-        // A note being resized: an inverted rectangle from its top
-        // left corner to the size the pointer previews, as drawing a
-        // group's box inverts the cells it would cover.
-        if let Some((page, (w, h))) = editing.resizing {
-            if let Some(node) = nodes.iter().find(|n| &n.page == page) {
-                let scale = unit(scene.metrics) * self.zoom;
-                let x = node.rect.x.round() as i32;
-                let y = node.rect.y.round() as i32;
-                let w = (w as f32 * scale).round() as i32;
-                let h = (h as f32 * scale).round() as i32;
-                if w > 0 && h > 0 {
-                    canvas.invert_rect(x, y, w, h);
-                }
-            }
-        }
+
         // Groups above the highlight, filled with their own backgrounds.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
         for (id, rect) in &groups {
@@ -4321,6 +4323,10 @@ mod tests {
             view.node_width(&scene),
             "the others regular"
         );
+        // The live preview: the note drawn at the pointer's size.
+        let (preview, _) = view.layout_with(&scene, Some((&ids[0], (1200, 400))));
+        assert_eq!(preview[0].rect.w, (1200.0 * scale).round());
+        assert_eq!(preview[0].rect.h, (400.0 * scale).round());
     }
 
     #[test]

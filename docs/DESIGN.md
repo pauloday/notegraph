@@ -1084,11 +1084,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     dragging a selected note — or `m` + direction keys — moves the whole
     selection together, as does `dd`, which asks before deleting them all.
   - *Resizing notes.* A note's right-click menu offers "Resize". Choosing
-    it starts a preview: an inverted rectangle grows from the note's top
-    left corner as the pointer moves, snapped to a grid of 10 canvas units
-    and never smaller than the note's regular size for the current
-    width/height settings; a click sets the size, Esc or right-click
-    cancels. Resizing changes the node's JSON Canvas `width`/`height`
+    it starts a live preview: the note itself grows and shrinks from its
+    top left corner as the pointer moves, snapped to a grid of 10 canvas
+    units and never smaller than the note's regular size for the current
+    width/height settings; a click sets the size (and only then writes the
+    file), Esc or right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
     directly (never its grid cell), marked with a `notegraphDimensions`
     flag that keeps the map's Width:/Height: percent options from
     resizing it again. Groups are unaffected: a group is still exactly
