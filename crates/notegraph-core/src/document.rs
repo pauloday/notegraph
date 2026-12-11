@@ -3,12 +3,18 @@
 //! A link joins two paragraphs of different pages and has no direction. A
 //! link to a page's title (line 0) is a link to the whole page. Links can
 //! carry a short text label.
+//!
+//! [`Document::group_checklist`] turns a grid group into one note whose
+//! checklist lines are such links, one to each note in the group.
+
+use std::collections::HashMap;
 
 use crate::buffer::ParagraphKey;
-use crate::grid::Group;
+use crate::grid::{Cell, Group};
 use crate::id::NodeId;
 use crate::page::Page;
 use crate::settings::Wallpaper;
+use crate::{Cursor, EditCommand, Motion};
 
 /// One end of a link: a paragraph, named by its key so the link follows
 /// it through edits.
@@ -361,6 +367,121 @@ impl Document {
         Some(target)
     }
 
+    /// The checklist note of group `id`, built or updated: one note
+    /// seated in the group's box, titled after the group (else
+    /// "Checklist"), with a `- [ ] <title>` line per other note in the
+    /// group, each line linked to its source note as a whole. Returns
+    /// the checklist note's id, or `None` if there is no such group.
+    ///
+    /// Called again, it updates the same note instead of adding another:
+    /// the lines are rebuilt from the notes now in the group (a line
+    /// keeps its tick while it links to the same note) and the lines'
+    /// links are re-made.
+    pub fn group_checklist(&mut self, id: &NodeId) -> Option<NodeId> {
+        let group = self.group(id)?.clone();
+        let title = group.label.as_deref().map_or_else(
+            || "Checklist".to_owned(),
+            |label| format!("{label} checklist"),
+        );
+        let members = crate::grid::notes_in_group(self, &group);
+        // The group's checklist, if one is there already: a member of
+        // the title whose paragraphs are all tasks.
+        let existing = members.iter().find(|member| {
+            self.page(member).is_some_and(|p| {
+                p.title() == title && p.paragraphs().all(|l| l.trim().is_empty() || is_task(l))
+            })
+        });
+        let checklist = match existing {
+            Some(found) => found.clone(),
+            None => {
+                // Seat the new note in the group's box: the first free
+                // cell in it, or the top left one when the box is full.
+                let taken: Vec<Cell> = crate::grid::cells(self).into_values().collect();
+                let free = (group.from.row..=group.to.row)
+                    .flat_map(|row| {
+                        (group.from.col..=group.to.col).map(move |col| Cell { col, row })
+                    })
+                    .find(|cell| !taken.contains(cell))
+                    .unwrap_or(group.from);
+                let checklist = NodeId::generate();
+                self.add_page(Page::from_parts(checklist.clone(), title, Vec::new()));
+                crate::grid::move_note(self, &checklist, free);
+                checklist
+            }
+        };
+        // A line's tick, by the note it is linked to now.
+        let mut ticked: HashMap<NodeId, bool> = HashMap::new();
+        if let Some(page) = self.page(&checklist) {
+            for line in 1..page.buffer().line_count() {
+                let checked = crate::markdown::parse(page.buffer().line(line))
+                    .check
+                    .is_some_and(|c| c.checked);
+                for link in self.links_at(&checklist, line) {
+                    if let Some(other) = link.ends.iter().find(|e| e.page != checklist) {
+                        ticked.insert(other.page.clone(), checked);
+                    }
+                }
+            }
+        }
+        let items: Vec<(NodeId, String)> = members
+            .iter()
+            .filter(|member| **member != checklist)
+            .filter_map(|member| {
+                let page = self.page(member)?;
+                let title = self.shown_title(page);
+                let title = match title.trim() {
+                    "" => "Untitled",
+                    text => text,
+                };
+                Some((member.clone(), title.to_owned()))
+            })
+            .collect();
+        // The checklist's paragraph links are its lines, managed here:
+        // drop them, rebuild the lines, then link each to its note.
+        let stale: Vec<LinkId> = self
+            .links
+            .iter()
+            .filter(|link| {
+                link.ends
+                    .iter()
+                    .any(|e| e.page == checklist && self.line_of(e).is_some_and(|line| line > 0))
+            })
+            .map(|link| link.id)
+            .collect();
+        for link in stale {
+            self.remove_link(link);
+        }
+        let lines: Vec<String> = items
+            .iter()
+            .map(|(member, title)| {
+                let mark = if ticked.get(member).copied().unwrap_or(false) {
+                    'x'
+                } else {
+                    ' '
+                };
+                format!("- [{mark}] {title}")
+            })
+            .collect();
+        let page = self.page_mut(&checklist)?;
+        if page.buffer().line_count() == 1 {
+            if !lines.is_empty() {
+                page.set_cursor(Cursor {
+                    line: 0,
+                    col: usize::MAX,
+                });
+                page.insert(&format!("\n{}", lines.join("\n")));
+            }
+        } else {
+            page.set_cursor(Cursor { line: 1, col: 0 });
+            page.apply(EditCommand::Select(Motion::End), usize::MAX);
+            page.insert(&lines.join("\n"));
+        }
+        for (i, (member, _)) in items.iter().enumerate() {
+            self.add_link((&checklist, i + 1), (member, 0), "");
+        }
+        Some(checklist)
+    }
+
     /// Every link at `line` of `page`, seen from there.
     fn connections_at(&self, page: &NodeId, line: usize) -> Vec<Connection> {
         self.links
@@ -443,6 +564,11 @@ impl Document {
         }
         copy
     }
+}
+
+/// Whether `line` is a checkbox item (`- [ ] …` or `- [x] …`).
+fn is_task(line: &str) -> bool {
+    crate::markdown::parse(line).check.is_some()
 }
 
 #[cfg(test)]
@@ -693,5 +819,140 @@ mod tests {
         assert_eq!(doc.shown_title(doc.page(&a).unwrap()), "log: one/build.log");
         assert_eq!(doc.shown_title(doc.page(&b).unwrap()), "log: two/build.log");
         assert_eq!(doc.shown_title(doc.page(&c).unwrap()), "todo.md");
+    }
+
+    fn cell(col: i64, row: i64) -> crate::grid::Cell {
+        crate::grid::Cell { col, row }
+    }
+
+    /// A document with a root note and two titled notes seated in a
+    /// group round cells (1, 0) to (1, 2): the group id and the two
+    /// member note ids, in page order.
+    fn grouped() -> (Document, NodeId, Vec<NodeId>) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let a = titled(&mut doc, "Alpha");
+        let b = titled(&mut doc, "Beta\nbody");
+        crate::grid::move_note(&mut doc, &a, cell(1, 0));
+        crate::grid::move_note(&mut doc, &b, cell(1, 1));
+        let (group, _) = crate::grid::add_group(&mut doc, cell(1, 0), cell(1, 2));
+        (doc, group, vec![a, b])
+    }
+
+    #[test]
+    fn a_group_gets_one_checklist_note_with_a_linked_line_per_note() {
+        let (mut doc, group, members) = grouped();
+        let checklist = doc.group_checklist(&group).unwrap();
+        // Seated in the group, titled after it, one task per member.
+        assert_eq!(crate::grid::group_of(&doc, &checklist), Some(group.clone()));
+        let page = doc.page(&checklist).unwrap();
+        assert_eq!(page.title(), "Checklist");
+        assert_eq!(
+            page.paragraphs().collect::<Vec<_>>(),
+            ["- [ ] Alpha", "- [ ] Beta"]
+        );
+        // Each line linked to its source note as a whole.
+        for (i, member) in members.iter().enumerate() {
+            assert!(doc.link_between((&checklist, i + 1), (member, 0)).is_some());
+        }
+        assert!(doc
+            .group_checklist(&NodeId::from("no such group"))
+            .is_none());
+    }
+
+    #[test]
+    fn a_labelled_group_titles_its_checklist_after_the_label() {
+        let (mut doc, group, _) = grouped();
+        doc.set_group_label(&group, Some("Plans".into()));
+        let checklist = doc.group_checklist(&group).unwrap();
+        assert_eq!(doc.page(&checklist).unwrap().title(), "Plans checklist");
+    }
+
+    #[test]
+    fn a_checklist_item_names_an_untitled_note_untitled() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let blank = doc.create_page();
+        crate::grid::move_note(&mut doc, &blank, cell(1, 0));
+        let (group, _) = crate::grid::add_group(&mut doc, cell(1, 0), cell(1, 0));
+        let checklist = doc.group_checklist(&group).unwrap();
+        assert_eq!(
+            doc.page(&checklist)
+                .unwrap()
+                .paragraphs()
+                .collect::<Vec<_>>(),
+            ["- [ ] Untitled"]
+        );
+    }
+
+    #[test]
+    fn an_empty_group_gets_a_title_only_checklist() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let (group, _) = crate::grid::add_group(&mut doc, cell(3, 3), cell(3, 3));
+        let checklist = doc.group_checklist(&group).unwrap();
+        let page = doc.page(&checklist).unwrap();
+        assert_eq!(page.title(), "Checklist");
+        assert!(page.paragraphs().all(|p| p.trim().is_empty()));
+        assert_eq!(crate::grid::group_of(&doc, &checklist), Some(group.clone()));
+        assert!(doc.links().is_empty());
+        // Re-run: the same note, not another.
+        assert_eq!(doc.group_checklist(&group).unwrap(), checklist);
+        assert_eq!(doc.pages().len(), 2);
+    }
+
+    #[test]
+    fn rerunning_the_checklist_updates_the_same_note() {
+        let (mut doc, group, members) = grouped();
+        let first = doc.group_checklist(&group).unwrap();
+        doc.page_mut(&first).unwrap().toggle_check(1);
+        let pages = doc.pages().len();
+        let links = doc.links().len();
+        assert_eq!(doc.group_checklist(&group).unwrap(), first, "same note");
+        assert_eq!(doc.pages().len(), pages, "no new note");
+        assert_eq!(doc.links().len(), links, "links re-made, not duplicated");
+        assert_eq!(
+            doc.page(&first).unwrap().paragraphs().collect::<Vec<_>>(),
+            ["- [x] Alpha", "- [ ] Beta"],
+            "the tick is kept for the same note"
+        );
+        for (i, member) in members.iter().enumerate() {
+            assert!(doc.link_between((&first, i + 1), (member, 0)).is_some());
+        }
+    }
+
+    #[test]
+    fn the_checklist_follows_notes_joining_and_leaving_the_group() {
+        let (mut doc, group, members) = grouped();
+        let checklist = doc.group_checklist(&group).unwrap();
+        // A note moved out of the group leaves the checklist.
+        crate::grid::move_note(&mut doc, &members[1], cell(5, 5));
+        assert_eq!(doc.group_checklist(&group).unwrap(), checklist);
+        assert_eq!(
+            doc.page(&checklist)
+                .unwrap()
+                .paragraphs()
+                .collect::<Vec<_>>(),
+            ["- [ ] Alpha"]
+        );
+        assert!(doc
+            .link_between((&checklist, 1), (&members[1], 0))
+            .is_none());
+        // A note moved back in rejoins it.
+        crate::grid::move_note(&mut doc, &members[1], cell(1, 1));
+        assert_eq!(doc.group_checklist(&group).unwrap(), checklist);
+        assert_eq!(
+            doc.page(&checklist)
+                .unwrap()
+                .paragraphs()
+                .collect::<Vec<_>>(),
+            ["- [ ] Alpha", "- [ ] Beta"]
+        );
+        assert!(doc
+            .link_between((&checklist, 2), (&members[1], 0))
+            .is_some());
     }
 }
