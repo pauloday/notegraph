@@ -7,14 +7,18 @@
 //!   scrollbar on the right. It scrolls until its text is gone, so a note
 //!   can be read from the top of the window;
 //! - the **gutter**, one column wide (three while a section is
-//!   expanded). Hovering it beside a main paragraph shows a `+` button,
-//!   which adds a link to it. Its outline is coloured beside the selected
-//!   main paragraph, the main paragraphs with links and each section's
-//!   linked text. Marked paragraphs get dashed selection lines above and below them
-//!   across their editor;
-//! - the **right panel**, with its own scrollbar against the gutter: one section per note
-//!   connected to the current paragraph or to the whole note, centred on
-//!   the paragraph at the other end, the sections centred in the panel.
+//!   expanded). A `›` in its column marks each paragraph with links, in
+//!   its link's color (`info` if it has none); hovering beside a main
+//!   paragraph also shows a `+` button, which adds a link to it. Its
+//!   outline is coloured beside the selected main paragraph, the main
+//!   paragraphs with links and each section's linked text. Marked
+//!   paragraphs get dashed selection lines above and below them across
+//!   their editor;
+//! - the **right panel**, with its own scrollbar against the gutter: a
+//!   compact backlinks line at its top (`← 3: A, B, C`), then one section
+//!   per note connected to the current paragraph or to the whole note,
+//!   centred on the paragraph at the other end, the sections centred in
+//!   the panel below the line.
 //!   Each header holds the note's title and its link's label. A section
 //!   can be expanded into an editor; the main panel is left as it is, the
 //!   label moves to a bar across the top, and each side of the gutter
@@ -22,6 +26,9 @@
 //!   on the end itself removes the link.
 //!
 //! With a single note there is no right panel.
+//!
+//! Every editor's title row ends in a swatch of the note's color, if it
+//! has one, after the title's text.
 //!
 //! In focus mode ([`Scene::focus_mode`]) none of that chrome is drawn:
 //! the main note's text column is centred in the window — directly on
@@ -109,6 +116,12 @@ const PIN_COLUMNS: usize = EDIT.len() + LINK_GAP.len() + PIN.len() + 1;
 const EDIT: &str = "edit";
 /// The space between the edit and pin links.
 const LINK_GAP: &str = "   ";
+/// The glyph drawn in the gutter beside a paragraph that has links.
+const LINK_GLYPH: char = '\u{203a}';
+/// The arrow starting the backlinks line at the top of the right panel.
+const BACKLINK_ARROW: &str = "\u{2190}";
+/// Side of the note-color swatch in a title, in logical pixels.
+const SWATCH: f32 = 8.0;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -1502,6 +1515,16 @@ struct Mark {
     button: Option<(&'static str, f32)>,
 }
 
+/// A link glyph drawn in the gutter beside a paragraph that has links:
+/// on the main side, and on the section side while one is expanded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LinkGlyph {
+    side: Option<Side>,
+    /// The top of the paragraph's first row, where the glyph is drawn.
+    row: f32,
+    color: Rgb,
+}
+
 /// A scrollbar on screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scrollbar {
@@ -1639,8 +1662,9 @@ impl Screen {
         (least, natural)
     }
 
-    /// The sections, stacked and centred in the right panel. The expanded
-    /// one goes first and fills what the others' headers, below it, leave.
+    /// The sections, stacked and centred in the right panel below the
+    /// backlinks line. The expanded one goes first and fills what the
+    /// others' headers, below it, leave.
     /// In overflow (more sections than `max_visible_sections`), the order
     /// is the expansion stack and only the first `max_visible_sections`
     /// show a body; the rest are titlebars only.
@@ -1649,6 +1673,14 @@ impl Screen {
             return Vec::new();
         };
         let m = scene.metrics;
+        // The backlinks line is fixed at the top of the panel; the
+        // sections stack below it.
+        let reserve = backlinks_h(scene, m);
+        let area = Rect {
+            y: panel.y + reserve,
+            h: (panel.h - reserve).max(0.0),
+            ..panel
+        };
         let shown = scene.shown();
         let expanded = scene.expanded_section();
         // In overflow (more sections than may show in full) the sections
@@ -1691,7 +1723,7 @@ impl Screen {
                 .map(|(pos, &header)| {
                     if pos == e {
                         let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
-                        (panel.h - others).max(least)
+                        (area.h - others).max(least)
                     } else {
                         header
                     }
@@ -1710,7 +1742,7 @@ impl Screen {
                         (headers[k] + least, headers[k] + natural.max(least))
                     })
                     .collect();
-                let filled = fill_heights(&wants, (panel.h - titlebars).max(0.0));
+                let filled = fill_heights(&wants, (area.h - titlebars).max(0.0));
                 let mut heights = headers.clone();
                 heights[..visible].copy_from_slice(&filled);
                 heights
@@ -1719,13 +1751,13 @@ impl Screen {
         let total: f32 = heights.iter().sum();
         // Centred, unless that would leave a gap above too thin to
         // outline: then from the top.
-        let free = (panel.h - total).max(0.0);
+        let free = (area.h - total).max(0.0);
         let above = if free / 2.0 < outline_reach(m) {
             0.0
         } else {
             (free / 2.0).round()
         };
-        let mut y = panel.y + above - self.right_scroll;
+        let mut y = area.y + above - self.right_scroll;
         let mut boxes: Vec<_> = order
             .iter()
             .enumerate()
@@ -2122,6 +2154,58 @@ impl Screen {
         marks
     }
 
+    /// The link glyphs for the gutter: beside each of the main note's
+    /// paragraphs with links (a link to the title glyphs the title's row),
+    /// and beside the expanded link's end in the section while one is
+    /// expanded. A marked paragraph shows its button instead. A glyph is
+    /// in its link's color, or `info` if the link has none.
+    fn link_glyphs(&self, scene: &Scene, marks: &[Mark]) -> Vec<LinkGlyph> {
+        let theme = scene.theme;
+        let marked = |side: Side, band: &Band| {
+            marks.iter().any(|k| {
+                k.side.is_none_or(|s| s == side) && k.top <= band.top && k.bottom >= band.bottom
+            })
+        };
+        let mut glyphs = Vec::new();
+        if let Some(page) = scene.primary() {
+            // With a section expanded the gutter is split: the main
+            // side's glyphs go in its left half.
+            let side = scene.expanded.map(|_| Side::Main);
+            let bands = self.bands(scene, Pane::Primary);
+            for line in scene.document.linked_lines(page.id()) {
+                let Some(band) = bands.iter().find(|b| b.line == line) else {
+                    continue;
+                };
+                if marked(Side::Main, band) {
+                    continue;
+                }
+                let color = paragraph_link_color(scene, page.id(), line).unwrap_or(theme.info.0);
+                glyphs.push(LinkGlyph {
+                    side,
+                    row: band.row,
+                    color,
+                });
+            }
+        }
+        if let Some(expanded) = scene.expanded {
+            if let Some(link) = scene.expanded_link() {
+                let bands = self.bands(scene, Pane::Section);
+                if let Some(band) = bands.iter().find(|b| b.line == expanded.line) {
+                    if !marked(Side::Section, band) {
+                        let color =
+                            link_color(scene, Some(LinkRef::Doc(link))).unwrap_or(theme.info.0);
+                        glyphs.push(LinkGlyph {
+                            side: Some(Side::Section),
+                            row: band.row,
+                            color,
+                        });
+                    }
+                }
+            }
+        }
+        glyphs
+    }
+
     /// The scrollbar of `panel`, if it is shown: only when there is
     /// something to scroll to.
     pub fn scrollbar(&self, scene: &Scene, panel: Panel) -> Option<Scrollbar> {
@@ -2167,8 +2251,8 @@ impl Screen {
         }
     }
 
-    /// The height of the right panel's contents: its sections, or the
-    /// hint and help shown without any.
+    /// The height of the right panel's contents: the backlinks line and
+    /// its sections, or the hint and help shown without any.
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
         let sections = self.sections(scene, layout);
         match (sections.is_empty(), layout.right) {
@@ -2179,7 +2263,10 @@ impl Screen {
                     empty_panel_rows(columns, scene.panel_help, &scene.keys, &scene.scripts).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
-            _ => sections.iter().map(|s| s.rect.h).sum(),
+            _ => {
+                let m = scene.metrics;
+                backlinks_h(scene, m) + sections.iter().map(|s| s.rect.h).sum::<f32>()
+            }
         }
     }
 
@@ -2583,8 +2670,8 @@ impl Screen {
         }
     }
 
-    /// The gutter: its marks with their buttons, the info line beside
-    /// each section's linked text, and dashed lines across the editors
+    /// The gutter: a link glyph beside each paragraph with links, its
+    /// marks with their buttons, and dashed lines across the editors
     /// above and below each mark.
     fn draw_gutter(
         &self,
@@ -2621,6 +2708,19 @@ impl Screen {
                 let x = (part.x + (part.w - text_w) / 2.0).round();
                 draw_chars(canvas, fonts.title(), m, text, x, row, theme.info.0);
             }
+        }
+        for glyph in self.link_glyphs(scene, marks) {
+            let part = gutter_part(gutter, glyph.side, m);
+            let x = (part.x + (part.w - m.advance) / 2.0).round();
+            draw_chars(
+                canvas,
+                fonts.title(),
+                m,
+                &LINK_GLYPH.to_string(),
+                x,
+                glyph.row,
+                glyph.color,
+            );
         }
         canvas.reset_clip();
         // Selection lines as thick as the border: solid across the gutter,
@@ -2736,6 +2836,20 @@ impl Screen {
         }
         let labels = self.labels(scene, layout);
         let full = layout.right_full().unwrap_or(panel);
+        // The backlinks line is fixed at the top of the panel (the
+        // sections start below it) and does not scroll with them.
+        panel.clip(canvas);
+        let text = backlinks_text(scene, empty_panel_columns(panel, m));
+        draw_chars(
+            canvas,
+            fonts.face(Face::Info),
+            m,
+            &text,
+            panel.x + m.px(PADDING),
+            panel.y,
+            theme.info.0,
+        );
+        canvas.reset_clip();
         for section in &sections {
             let i = section.index;
             let Some(page) = scene.page_any(&section.shown.page) else {
@@ -2908,6 +3022,31 @@ impl Screen {
     }
 }
 
+/// The note-color swatch in `page`'s title area: a [`SWATCH`] square in
+/// the note's color after the title's first row (past its hint, if it
+/// has one), if it fits in `area`'s clip. `None` for an uncolored note.
+fn swatch_rect(scene: &Scene, page: &Page, area: &TextArea, m: &Metrics) -> Option<Rect> {
+    note_color(scene, page)?;
+    let title = &area.layout.lines[0];
+    let lm = title.metrics(m);
+    let top = area.row_top(title, 0, m);
+    let mut used = title.inset.columns + title.rows[0].len();
+    if let Some(hint) = scene.document.title_hint(page) {
+        used = used.max(title.inset.columns + hint.chars().count());
+    }
+    let size = m.px(SWATCH).max(1.0);
+    let rect = Rect {
+        x: area.column_x(used + 1, &lm).round(),
+        y: (top + (lm.line_height() - size) / 2.0).round(),
+        w: size,
+        h: size,
+    };
+    let fits = rect.y >= area.clip.y
+        && rect.bottom() <= area.clip.bottom()
+        && rect.right() <= area.clip.right();
+    fits.then_some(rect)
+}
+
 /// Draws a page as editable text: title (after a dim `# `), paragraphs,
 /// selection and cursor. With `current`, every other paragraph is dim.
 pub(crate) fn draw_page(
@@ -2959,6 +3098,21 @@ pub(crate) fn draw_page(
         };
         style(line, color, theme.dim.0)
     });
+    if let Some(rect) = swatch_rect(scene, page, area, m) {
+        let color = note_color(scene, page).unwrap_or(theme.border.0);
+        area.clip.clip(canvas);
+        rect.fill(canvas, color);
+        let bw = border_width(m).max(1.0);
+        canvas.stroke_rect(
+            rect.x as i32,
+            rect.y as i32,
+            rect.w as i32,
+            rect.h as i32,
+            bw as i32,
+            theme.border.0,
+        );
+        canvas.reset_clip();
+    }
     if !cursor {
         return;
     }
@@ -3351,6 +3505,50 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
         cut.push('…');
         cut
     }
+}
+
+/// The height the backlinks line takes at the top of the right panel:
+/// one row while the current paragraph has connections, none without.
+fn backlinks_h(scene: &Scene, m: &Metrics) -> f32 {
+    if scene.shown().is_empty() {
+        0.0
+    } else {
+        m.line_height
+    }
+}
+
+/// The compact backlinks line at the top of the right panel: how many
+/// notes link to the current paragraph (or to the whole note) and their
+/// titles, cut to `columns`. Empty when there are none.
+fn backlinks_text(scene: &Scene, columns: usize) -> String {
+    let shown = scene.shown();
+    if shown.is_empty() {
+        return String::new();
+    }
+    let titles: Vec<String> = shown
+        .iter()
+        .map(|s| {
+            scene.page_any(&s.page).map_or_else(
+                || "Untitled".to_owned(),
+                |page| {
+                    if let Some(hint) = page.title_hint() {
+                        hint.to_owned()
+                    } else {
+                        let title = page.title().trim();
+                        if title.is_empty() {
+                            "Untitled".to_owned()
+                        } else {
+                            title.to_owned()
+                        }
+                    }
+                },
+            )
+        })
+        .collect();
+    truncate(
+        &format!("{} {}: {}", BACKLINK_ARROW, shown.len(), titles.join(", ")),
+        columns,
+    )
 }
 
 /// Draws a glyph with its pen position at `pen` on `baseline`.
@@ -5732,14 +5930,19 @@ mod tests {
         let layout = scene.layout();
         let panel = layout.right.unwrap();
         let section = &screen.sections(&scene, &layout)[0];
+        assert!(
+            section.rect.y >= panel.y + m.line_height,
+            "below the backlinks line"
+        );
         let (above, below) = (
-            section.rect.y - panel.y,
+            section.rect.y - panel.y - m.line_height,
             panel.bottom() - section.rect.bottom(),
         );
         assert!(above > 100.0, "a short note does not fill the panel");
         assert!((above - below).abs() <= 1.0, "it sits in the middle");
         let (x, y) = (panel.x + 20.0, section.rect.y + section.rect.h / 2.0);
         assert_eq!(screen.hit(&scene, x, y), Hit::Section(0));
+        // The backlinks line at the top is not a section.
         assert_eq!(screen.hit(&scene, x, panel.y + 5.0), Hit::Nothing);
     }
 
@@ -7803,6 +8006,241 @@ mod tests {
             side: Side::Main,
             line: 1
         }));
+    }
+
+    #[test]
+    fn linked_paragraphs_get_a_glyph_in_the_gutter_in_the_link_color() {
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        // A second link, colored, from paragraph 2.
+        let other = doc.create_linked_page(&root, 2).unwrap();
+        doc.page_mut(&other).unwrap().insert("Other");
+        doc.set_link_color(doc.links()[1].id, Some("2".to_owned()));
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let scene = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let glyphs = screen.link_glyphs(&scene, &screen.marks(&scene, &Hit::Nothing));
+        assert_eq!(glyphs.len(), 2, "one per linked paragraph");
+        let bands = screen.bands(&scene, Pane::Primary);
+        let first = bands.iter().find(|b| b.line == 1).unwrap();
+        let second = bands.iter().find(|b| b.line == 2).unwrap();
+        assert!(glyphs
+            .iter()
+            .any(|g| g.side.is_none() && g.row == first.row && g.color == theme.info.0));
+        assert!(glyphs
+            .iter()
+            .any(|g| g.side.is_none() && g.row == second.row && g.color == theme.canvas[1].0));
+        // The glyph sits in the gutter's column, and clicking there is
+        // still the paragraph's band.
+        let layout = scene.layout();
+        let part = gutter_part(layout.gutter, None, &m);
+        let gx = part.x + part.w / 2.0;
+        assert_eq!(
+            screen.hit(&scene, gx, first.row + 1.0),
+            Hit::Band {
+                side: Side::Main,
+                line: 1
+            }
+        );
+        // Hovering a linked paragraph replaces its glyph with the +.
+        let hover = Hit::Band {
+            side: Side::Main,
+            line: 1,
+        };
+        let marks = screen.marks(&scene, &hover);
+        let glyphs = screen.link_glyphs(&scene, &marks);
+        assert_eq!(glyphs.len(), 1, "the hovered one shows the button");
+        assert_eq!(glyphs[0].row, second.row);
+    }
+
+    #[test]
+    fn a_link_to_the_title_glyphs_the_title_row_and_an_expanded_link_glyphs_both_sides() {
+        let (mut doc, root, child) = linked_document(&["first"]);
+        // Re-link the title itself: the paragraph link is replaced by it.
+        doc.remove_link(doc.links()[0].id);
+        doc.add_link((&root, 0), (&child, 0), "").unwrap();
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let plain = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let glyphs = screen.link_glyphs(&plain, &screen.marks(&plain, &Hit::Nothing));
+        let title = screen.bands(&plain, Pane::Primary)[0];
+        assert_eq!(glyphs.len(), 1);
+        assert_eq!(glyphs[0].row, title.row, "the title's row is marked");
+        // Expanded: the main side's glyph goes in the gutter's left half,
+        // the section's in its right half.
+        let mut expanded_scene = scene(&doc, &ws, &m, &theme);
+        let expanded = Expanded {
+            page: child.clone(),
+            link: Some(doc.links()[0].id),
+            main_line: 0,
+            line: 0,
+            pinned: false,
+        };
+        expanded_scene.expanded = Some(&expanded);
+        let glyphs = screen.link_glyphs(
+            &expanded_scene,
+            &screen.marks(&expanded_scene, &Hit::Nothing),
+        );
+        let title = screen.bands(&expanded_scene, Pane::Primary)[0];
+        assert!(glyphs
+            .iter()
+            .any(|g| g.side == Some(Side::Main) && g.row == title.row));
+        assert!(glyphs.iter().any(|g| g.side == Some(Side::Section)));
+        let layout = expanded_scene.layout();
+        let left = gutter_part(layout.gutter, Some(Side::Main), &m);
+        let right = gutter_part(layout.gutter, Some(Side::Section), &m);
+        let main = glyphs.iter().find(|g| g.side == Some(Side::Main)).unwrap();
+        let section = glyphs
+            .iter()
+            .find(|g| g.side == Some(Side::Section))
+            .unwrap();
+        assert_eq!(
+            screen.hit(&expanded_scene, left.x + left.w / 2.0, main.row + 1.0),
+            Hit::Band {
+                side: Side::Main,
+                line: 0
+            }
+        );
+        assert_eq!(
+            screen.hit(&expanded_scene, right.x + right.w / 2.0, section.row + 1.0),
+            Hit::Band {
+                side: Side::Section,
+                line: 0
+            }
+        );
+    }
+
+    #[test]
+    fn the_link_glyph_is_drawn_in_the_gutter_in_its_color() {
+        let (mut doc, root, _) = linked_document(&["first", "second"]);
+        doc.set_link_color(doc.links()[0].id, Some("5".to_owned()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let layout = scene.layout();
+        let part = gutter_part(layout.gutter, None, &m);
+        let band = screen
+            .bands(&scene, Pane::Primary)
+            .into_iter()
+            .find(|b| b.line == 1)
+            .unwrap();
+        let cell = Rect {
+            x: part.x,
+            y: band.row,
+            w: part.w,
+            h: m.line_height,
+        };
+        assert!(
+            any_in(&pixels, scene.width, cell, theme.canvas[4].0),
+            "the glyph in the link's color"
+        );
+    }
+
+    #[test]
+    fn the_right_panel_opens_with_a_backlinks_line() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let linked = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let layout = linked.layout();
+        let panel = layout.right.unwrap();
+        assert_eq!(backlinks_text(&linked, 40), "\u{2190} 1: Child");
+        assert_eq!(backlinks_h(&linked, &m), m.line_height);
+        // The sections start below the line, which is not clickable.
+        let sections = screen.sections(&linked, &layout);
+        assert_eq!(sections.len(), 1);
+        assert!(sections[0].rect.y >= panel.y + m.line_height);
+        assert_eq!(
+            screen.hit(&linked, panel.x + 5.0, panel.y + 2.0),
+            Hit::Nothing
+        );
+        // The panel's scroll range counts the line.
+        assert!(screen.sections_height(&linked, &layout) >= m.line_height + sections[0].rect.h);
+        // Without connections there is no line.
+        let mut alone = Document::new();
+        let only = alone.pages()[0].id().clone();
+        alone.page_mut(&only).unwrap().insert("Alone");
+        let other = alone.create_page();
+        alone.page_mut(&other).unwrap().insert("Unlinked");
+        let ws = workspace(&alone, &only);
+        let empty = scene(&alone, &ws, &m, &theme);
+        assert_eq!(backlinks_text(&empty, 40), "");
+        assert_eq!(backlinks_h(&empty, &m), 0.0);
+    }
+
+    #[test]
+    fn the_backlinks_line_is_drawn_at_the_top_of_the_right_panel() {
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let pixels = render(&scene, &mut fonts, &mut Screen::default(), &Hit::Nothing);
+        let panel = scene.layout().right.unwrap();
+        let line = Rect {
+            x: panel.x,
+            y: panel.y,
+            w: panel.w,
+            h: m.line_height,
+        };
+        assert!(any_in(&pixels, scene.width, line, theme.info.0));
+    }
+
+    #[test]
+    fn the_title_area_shows_a_swatch_in_the_note_color() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        doc.page_mut(&root).unwrap().set_color(Some("3".to_owned()));
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let colored = scene(&doc, &ws, &m, &theme);
+        let screen = Screen::default();
+        let (frame, page, text) = screen.editor(&colored, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        let rect = swatch_rect(&colored, page, &area, &m).expect("a colored note");
+        // After the "# " inset and the title "Root", one column over.
+        let title = &text.lines[0];
+        let lm = title.metrics(&m);
+        assert_eq!(rect.x, (area.x + 7.0 * lm.advance()).round());
+        assert_eq!((rect.w, rect.h), (m.px(SWATCH), m.px(SWATCH)));
+        assert_eq!(note_color(&colored, page), Some(theme.canvas[2].0));
+        // An uncolored note has no swatch.
+        let (doc, root, _) = linked_document(&["first"]);
+        let ws = workspace(&doc, &root);
+        let plain = scene(&doc, &ws, &m, &theme);
+        let (frame, page, text) = screen.editor(&plain, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        assert_eq!(swatch_rect(&plain, page, &area, &m), None);
+    }
+
+    #[test]
+    fn the_swatch_is_drawn_filled_after_the_title() {
+        let (mut doc, root, _) = linked_document(&["first"]);
+        doc.page_mut(&root).unwrap().set_color(Some("1".to_owned()));
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut screen = Screen::default();
+        let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let (frame, page, text) = screen.editor(&scene, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        let rect = swatch_rect(&scene, page, &area, &m).unwrap();
+        // Inside its border outline: solid note color.
+        let inner = Rect {
+            x: rect.x + 2.0,
+            y: rect.y + 2.0,
+            w: rect.w - 4.0,
+            h: rect.h - 4.0,
+        };
+        assert!(only(&pixels, scene.width, inner, theme.canvas[0].0));
     }
 
     #[test]

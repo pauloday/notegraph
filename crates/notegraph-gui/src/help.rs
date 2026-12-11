@@ -23,6 +23,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         &[
             "Right-click: the menu for what is under the pointer; type in it to find any command.",
             "Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it.",
+            "A `›` in the gutter marks a paragraph with links, in its link's color; the right panel's top line (`← 2: A, B`) lists the notes linked here; a colored note shows a swatch after its title.",
             "Double-click a note anywhere to open it in the main panel or map.",
             "Middle-drag in the editor to pan the map from where the note is.",
         ],
@@ -262,7 +263,7 @@ mod tests {
         let keys = KeyBindings::default();
         let scripts = Scripts::default();
         let help = Help::default();
-        let big = help.frame(2000.0, 2000.0, &m);
+        let big = help.frame(3000.0, 3000.0, &m);
         let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);

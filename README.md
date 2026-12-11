@@ -112,12 +112,15 @@ not arranged yet.
   a new title (or nothing) and press Enter to create a new page linked to
   it. Esc on a still-empty page deletes it; empty pages are also
   discarded when you leave them.
-- The right panel lists the pages linked to the current paragraph (or to
-  the whole page), each centred on its linked paragraph, with its label
-  box after the title. Click a section to edit it in place: its label
-  moves to a bar at the top, and the gutter's border on each side marks
-  its end of the link. Paragraphs of the main note that have links get a
-  solid blue border beside the gutter. Click beside a paragraph on either side to move that end
+- The right panel opens with a compact backlinks line (`← 2: A, B`: how
+  many notes link to the current paragraph or the whole page, and their
+  titles), then lists those pages, each centred on its linked paragraph,
+  with its label box after the title. Click a section to edit it in
+  place: its label moves to a bar at the top, and the gutter's border on
+  each side marks its end of the link. Paragraphs of the main note that
+  have links get a `›` in the gutter, in their link's color (blue if it
+  has none), beside a colored border. A colored note also shows a small
+  swatch after its title. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Log notes (+Log in the menu) take their text from a file notegraph

@@ -330,6 +330,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     color (`info` if none) and the section note's, whether collapsed or
     expanded.
 
+  Inside the gutter's column, a `›` marks each paragraph with links, in
+  its link's color (`info` if it has none) — the same color as its dashes
+  on the outline. A link to the title marks the title's row. A hovered or
+  otherwise marked paragraph shows its `+`/`-` button in place of the
+  glyph. Clicking the glyph is the same as clicking the gutter beside the
+  paragraph.
+
   On either side, a link to a title runs beside the whole note, bridging
   blank lines in it but stopping at its last line of text.
 
@@ -358,12 +365,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph). Order: title-only pages linked to the paragraph, then those
   linked to the page, then other pages linked to the paragraph, then to
   the page. Two links that would show the same paragraph share one
-  section, the first in that order. A section is as tall as its note
+  section, the first in that order. At the top of the panel, fixed (it
+  does not scroll with them), a compact backlinks line in the info face
+  and color summarizes them: `← 3: A, B, C` — the count of sections and
+  their notes' titles, cut to the panel's width. It is not clickable; the
+  sections below it are. A section is as tall as its note
   (below the title) as the panel allows: space a short section does not
   need goes to the taller ones, so together they fill as much of the
   panel as they can. A section is never shorter than its linked
   paragraph: the panel scrolls instead. The sections are
-  stacked in the middle of the panel, so a single one sits in its centre.
+  stacked in the middle of the panel below the backlinks line, so a
+  single one sits in its centre.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
@@ -464,6 +476,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   `#rrggbb` color from another app, drawn as given). Hovering a swatch
   previews it: the note or link is drawn in it while the menu is open
   (`Scene::recolor`), and keeps its own unless the swatch is clicked.
+  A note's color also shows as a small swatch (a square outlined in
+  `border`) after its title's text on the title row, in every editor and
+  full-size map note, if it fits — so the color is visible where the
+  note's name is, and in focus mode's text-only variant too.
   The page and paragraph are the ones under the pointer (main panel or a
   section), else the primary page. The menu is drawn inside the window
   rather than as a native Qt/GTK menu: a native menu needs
