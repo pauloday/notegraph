@@ -105,8 +105,9 @@ not arranged yet.
   and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
   centred under the pointer (keep holding to pan); double-click a note to
   edit it in the main panel. Right-click the background for your recent
-  notes and to size the notes (six widths and six heights). Hovering a
-  color or size in a right-click menu previews it.
+  notes and to size the notes (six widths and six heights); +Note there
+  starts a new note in the cell under the pointer, ready to type into.
+  Hovering a color or size in a right-click menu previews it.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to

@@ -1122,7 +1122,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     menu*). A right-click while any menu is open only closes it. On
     the background: Index, then a section whose row "+Note", "+Log",
     "+File" (and "+Group" in the overview) split evenly: +Note makes a
-    note, centred, selected and ready to type into; Index is a picker
+    note in the grid cell under the pointer, selected and ready to type
+    into; Index is a picker
     whose choice is centred in the view; +Group draws a group (below).
     On a note or label, the
     color rows of the editor's menu for it; for a group (its background,
