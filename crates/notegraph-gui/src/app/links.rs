@@ -74,6 +74,7 @@ impl App {
             group: group
                 .and_then(|id| document.group(id))
                 .map(|g| g.color.clone()),
+            group_kind: group.and_then(|id| document.group(id)).map(|g| g.kind),
             note: page
                 .and_then(|id| document.page(id))
                 .map(|p| p.color().map(str::to_owned)),
@@ -306,6 +307,12 @@ impl App {
                     .map_or_else(String::new, |w| w.name());
                 let picker = super::settings_mode::group_background_picker(&current);
                 self.open_picker(picker, Purpose::GroupWallpaper(group), now);
+            }
+            MenuAction::GroupKind(kind) => {
+                if let Some(group) = self.menu_group.take() {
+                    self.file.document.set_group_kind(&group, kind);
+                    self.changed(now);
+                }
             }
             MenuAction::GroupLabel => {
                 let Some(group) = self.menu_group.take() else {

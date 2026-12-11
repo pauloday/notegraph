@@ -72,8 +72,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "/text ?text, n N: find a note by title as you type, and again.",
             "Enter: edit in normal mode; i a: insert; gd: open in the editor; o: new note beside it.",
             "m then h j k l: move the note on the grid (Enter when done); u (or Ctrl+Z) undo a move at this zoom; gp pin; dd delete; : palette.",
-            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
-            "A group's name sits on its border: click it to type a new one, Enter or Esc when done.",
+            "Right-click a note to color, pin (it stays put on screen) or delete it; a group to color, name, give a background, set its kind (freeform, row, column, stack) or delete it; the background for +Note, +Group (overview), sizes and backgrounds.",
+            "A group's name sits on its border: click it to type a new one, Enter or Esc when done. Its kind sets how its notes sit in the box (a row across the top, a column down the left, a stack piled at the top left) and its border's style.",
         ],
     ),
 ];

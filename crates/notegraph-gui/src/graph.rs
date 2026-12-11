@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use notegraph_core::grid::{self, table_layout, Cell};
+use notegraph_core::grid::{self, table_layout, Cell, GroupKind};
 use notegraph_core::jsoncanvas::{layout_with, COLUMN_GAP, ROW_GAP};
 use notegraph_core::map_keys::Dir;
 use notegraph_core::session;
@@ -139,6 +139,27 @@ pub enum Stage {
     /// and groups' names, smaller; notes, groups and whole canvases are
     /// dragged here.
     CanvasOverview,
+}
+
+/// How a group's border is drawn for its [`GroupKind`]: solid, a double
+/// line, dashed or dotted, so each kind looks distinct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BorderStyle {
+    Solid,
+    Double,
+    Dashed,
+    Dotted,
+}
+
+impl BorderStyle {
+    fn of(kind: GroupKind) -> Self {
+        match kind {
+            GroupKind::Freeform => Self::Solid,
+            GroupKind::Row => Self::Double,
+            GroupKind::Column => Self::Dashed,
+            GroupKind::Stack => Self::Dotted,
+        }
+    }
 }
 
 /// A note as the canvas view draws it.
@@ -758,7 +779,9 @@ impl GraphView {
         let (places, groups) = if stage != Stage::Full || grid::arranged(scene.document) {
             let cells = grid::cells(scene.document);
             let units = node_units(scene);
-            let places = table_layout(&cells, units, |id| slots[id]);
+            // Notes in a row/column/stack group are placed per its kind
+            // within its box; the boxes themselves keep to their cells.
+            let places = table_layout(&grid::kind_cells(scene.document), units, |id| slots[id]);
             let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
             (places, groups)
         } else {
@@ -998,12 +1021,14 @@ impl GraphView {
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
 
-    /// The groups' borders: each group's box edges as solid segments in
-    /// its own color (`bw` thick, on the edges), and where two groups'
-    /// borders lie on the same line, the overlap drawn dashed in their
-    /// two colors. The group being dragged (`moving_group`) has no
-    /// border: the highlight shows where it would land. No grid lines
-    /// are drawn.
+    /// The groups' borders: each group's box edges in its own color
+    /// (`bw` thick, on the edges), drawn in the style of its
+    /// [`GroupKind`] — freeform solid, row a double line, column
+    /// dashed, stack dotted — so each kind looks distinct. Where two
+    /// solid borders lie on the same line, the overlap is drawn dashed
+    /// in their two colors. The group being dragged (`moving_group`)
+    /// has no border: the highlight shows where it would land. No grid
+    /// lines are drawn.
     pub(crate) fn draw_group_borders(
         &self,
         canvas: &mut Canvas,
@@ -1015,8 +1040,8 @@ impl GraphView {
         let theme = scene.theme;
         let t = bw.max(1.0) as i32;
         let dash = scene.metrics.px(DASH).max(1.0) as i32;
-        // (vertical, line coordinate, from, to, color)
-        let mut segs: Vec<(bool, i32, i32, i32, u32)> = Vec::new();
+        // (vertical, line coordinate, from, to, color, style)
+        let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle)> = Vec::new();
         for (id, rect) in groups {
             if moving_group == Some(id) {
                 continue;
@@ -1028,11 +1053,12 @@ impl GraphView {
                 .group_color(g)
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
+            let style = BorderStyle::of(g.kind);
             let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-            segs.push((false, y, x, x + w + t, color));
-            segs.push((false, y + h, x, x + w + t, color));
-            segs.push((true, x, y, y + h + t, color));
-            segs.push((true, x + w, y, y + h + t, color));
+            segs.push((false, y, x, x + w + t, color, style));
+            segs.push((false, y + h, x, x + w + t, color, style));
+            segs.push((true, x, y, y + h + t, color, style));
+            segs.push((true, x + w, y, y + h + t, color, style));
         }
         let mut seg = |vertical: bool, at: i32, from: i32, to: i32, color: u32| {
             if vertical {
@@ -1041,14 +1067,41 @@ impl GraphView {
                 canvas.fill_rect(from, at, to - from, t, color);
             }
         };
-        for &(vertical, at, from, to, color) in &segs {
-            seg(vertical, at, from, to, color);
+        for &(vertical, at, from, to, color, style) in &segs {
+            match style {
+                BorderStyle::Solid => seg(vertical, at, from, to, color),
+                BorderStyle::Double => {
+                    seg(vertical, at, from, to, color);
+                    seg(vertical, at + t, from, to, color);
+                }
+                BorderStyle::Dashed => {
+                    let mut pos = from;
+                    while pos < to {
+                        let len = dash.min(to - pos);
+                        seg(vertical, at, pos, pos + len, color);
+                        pos += len + dash;
+                    }
+                }
+                BorderStyle::Dotted => {
+                    let mut pos = from;
+                    while pos < to {
+                        let len = t.min(to - pos);
+                        seg(vertical, at, pos, pos + len, color);
+                        pos += len + dash;
+                    }
+                }
+            }
         }
-        // Overlapping borders of two groups on one line: dashed in both
-        // colors over the overlap.
-        for (i, &(v1, at1, from1, to1, c1)) in segs.iter().enumerate() {
-            for &(v2, at2, from2, to2, c2) in &segs[i + 1..] {
-                if v1 != v2 || at1 != at2 || c1 == c2 {
+        // Overlapping solid borders of two groups on one line: dashed in
+        // both colors over the overlap.
+        for (i, &(v1, at1, from1, to1, c1, s1)) in segs.iter().enumerate() {
+            for &(v2, at2, from2, to2, c2, s2) in &segs[i + 1..] {
+                if v1 != v2
+                    || at1 != at2
+                    || c1 == c2
+                    || s1 != BorderStyle::Solid
+                    || s2 != BorderStyle::Solid
+                {
                     continue;
                 }
                 let (lo, hi) = (from1.max(from2), to1.min(to2));

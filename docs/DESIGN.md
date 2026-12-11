@@ -67,7 +67,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
   format and node layout), `grid` (the hand-arranged grid of cells and
-  groups; the one pure layout engine — `arrange`, `cells`,
+  groups; the one pure layout engine — `arrange`, `cells`, `kind_cells`,
   `table_layout`/`group_rects`, `cell_at`, `notes_in_group`, `bounds` —
   that the map, a board view, a CLI and note-under-cursor all call, so
   they cannot disagree), `session` (the view state kept in the file), `settings` (user
@@ -126,13 +126,21 @@ prompt, verbatim). This document summarizes the design derived from it.
     (rounded, so files saved when rows were 80 apart with 20 to spare
     read the same); their `color` and `label` (the name shown above
     the box) are theirs, and so is `notegraphBackground`, a background
-    of their own (a name `settings_bg` takes; absent: the map's); other
+    of their own (a name `settings_bg` takes; absent: the map's), and
+    `notegraphKind`, the group's layout kind (`row`, `column` or
+    `stack`; absent or unknown: freeform, so files saved before kinds
+    existed still load); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
     kept as they are and not shown. A group is exactly the set of notes
     whose cells its rectangle holds: all group queries and operations go
     through `notegraph_core::grid` (`notes_in_group`, `group_at`,
-    `groups_of`, `set_group_label`, `set_group_color`), and when two
-    boxes overlap the last added is the topmost.
+    `groups_of`, `set_group_label`, `set_group_color`, `set_group_kind`),
+    and when two boxes overlap the last added is the topmost. A group's
+    kind never changes its members, only how they are placed within the
+    box: `grid::kind_cells` seats a `row` group's notes across the box's
+    top left-to-right by their cell columns, a `column` group's down its
+    left top-to-bottom by their cell rows, a `stack` group's all at the
+    box's top left cell; freeform notes stay at their own cells.
   - top-level `notegraph.state`: what the app showed when it last
     closed, so it opens the same way (`notegraph_core::session`). Only
     what differs from a fresh start is written, e.g.
@@ -1030,7 +1038,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     name…" (types into its label in place, the old name selected so
     typing replaces it; emptied, the group has none), "Group
     background…" (the backgrounds picker, led by "same as the map",
-    the hovered or typed one shown in the group until chosen) and
+    the hovered or typed one shown in the group until chosen), a "Kind:" row
+    (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
     "Pin" ("Unpin" once pinned) and "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
@@ -1057,7 +1066,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     can be pinned, and pinned notes are drawn over every canvas.
   - *Groups.* Boxes round rectangles of the overview's cells, framed
     in their color (else `border`) under the links and notes, at every
-    zoom, 60 canvas units outside their notes across and 40 down (rows
+    zoom, in the style of their kind — freeform a solid line, row a
+    double line, column dashed, stack dotted — 60 canvas units outside
+    their notes across and 40 down (rows
     are 120 apart, leaving 40 between boxes one above the other, where
     the lower one's name sits). +Group shows the
     snap grid (the pointer a crosshair); dragging a rectangle across it
@@ -1065,7 +1076,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     any note in them), and releasing makes the group round them. Esc,
     a right-click or a click outside the overview gives up. Adding a
     group fixes every note's cell, as moving one does, so the box keeps
-    round the same notes; groups move with the grid when it shifts.
+    round the same notes; groups move with the grid when it shifts. A
+    group's kind (its menu's "Kind:" row) only re-places its notes
+    within the box on screen — row across the top left-to-right, column
+    down the left top-to-bottom, stack piled at the top left cell;
+    freeform, the default, leaves them at their own cells.
     A group with a background of its own is filled with it inside its
     frame, from tiles kept between frames like the map's (one set per
     background shown, dropped when no group shows it). A group's label
