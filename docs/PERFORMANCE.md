@@ -101,6 +101,36 @@ largest part, and they scale with the window: at 3840×2160 one is
 CPU time is not a problem: a 1920×1080 map frame of 500 notes takes
 3.7 ms at full size and 4.8 ms in the overview, layout included.
 
+## Automatic layout
+
+How the automatic arrangement of a notes file costs and what it buys,
+measured by `cargo test -p notegraph-core bench_layout -- --ignored
+--nocapture` (a debug build computing `grid::cells`,
+`table_layout` and the four `grid::metrics` numbers). The packing is
+linear-ish in notes and links, keeps a few per-note maps (O(n) memory
+beyond the document itself) and adds no dependencies. A 500-note,
+1001-link dense cluster lays out and measures in about 3 ms; the
+52-note `agent-worklog.canvas` in about 0.4 ms.
+
+Quality of the arrangement on the benchmark set (synthetic chain, star
+and dense cluster, plus the repo's own .canvas files with cells
+cleared), total link length / aspect ratio of the used area /
+compactness, before (the tree layout) and after (connected components
+packed near-square, breadth-first and snake-seated):
+
+| Benchmark | Link length | Aspect | Compactness |
+| --- | --- | --- | --- |
+| chain-16 | 9 600 → 8 340 | 100 → 3.1 | 1.00 → 1.00 |
+| star-17 | 29 411 → 24 909 | 3.3 → 3.9 | 0.53 → 0.85 |
+| dense-40 | 191 337 → 93 868 | 4.9 → 3.5 | 0.12 → 0.95 |
+| agent-reply.canvas | 19 877 → 10 644 | 15.3 → 3.1 | 0.25 → 1.00 |
+| agent-worklog.canvas | 96 481 → 62 922 | 1.2 → 1.7 | 0.18 → 0.87 |
+| multicanvas.canvas | 48 690 → 45 570 | 6.9 → 3.0 | 0.18 → 0.72 |
+| dense-500 | 32.7 M → 5.5 M | 5.0 → 3.1 | 0.02 → 0.99 |
+
+Overlaps stay 0 throughout. The thresholds are asserted by
+`grid::tests::the_automatic_layout_meets_the_benchmark_thresholds`.
+
 ## Further options, by saving
 
 1. **Done (see above): present the window directly instead of through
