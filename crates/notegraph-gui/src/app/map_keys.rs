@@ -499,6 +499,67 @@ impl App {
         self.changed(now);
     }
 
+    /// The group-checklist command: builds (or updates) one checklist
+    /// note for `group` — the selected note's group when `group` is
+    /// none, else the group under the pointer — after a confirm dialog,
+    /// then selects the note on the map.
+    pub(super) fn group_checklist(&mut self, group: Option<NodeId>, now: Instant) {
+        let group = group.or_else(|| {
+            self.map_note
+                .as_ref()
+                .and_then(|id| grid::group_of(&self.file.document, id))
+        });
+        let group = group.or_else(|| {
+            let view = self.map.clone().or_else(|| match &self.mode {
+                Mode::Graph(view) => Some(view.clone()),
+                _ => None,
+            })?;
+            let (x, y) = self.pointer_xy();
+            view.group_at(&self.scene(), x, y)
+        });
+        let Some(group) = group else {
+            self.set_status("No group under the cursor");
+            return;
+        };
+        let Some(g) = self.file.document.group(&group).cloned() else {
+            return;
+        };
+        let count = grid::notes_in_group(&self.file.document, &g).len();
+        let name = g.label.clone().unwrap_or_else(|| "the group".to_owned());
+        let question = format!(
+            "Make a checklist note for \u{201c}{name}\u{201d}? ({count} notes, one - [ ] line each, linked)"
+        );
+        // Back on the map whatever the answer, as the command left it.
+        let back_to_map = |app: &mut App| {
+            if let Some(view) = app.map.take() {
+                app.enter_mode(Mode::Graph(view));
+            }
+        };
+        match crate::dialog::confirm(&question) {
+            Ok(true) => {}
+            Ok(false) => {
+                back_to_map(self);
+                self.set_status("Cancelled");
+                return;
+            }
+            Err(err) => {
+                back_to_map(self);
+                self.dialog_failed(&err);
+                return;
+            }
+        }
+        let Some(checklist) = self.file.document.group_checklist(&group) else {
+            return;
+        };
+        self.workspace.touch(&checklist);
+        self.changed(now);
+        back_to_map(self);
+        self.map_note = Some(checklist.clone());
+        self.map_typing = false;
+        self.with_view(|view, scene| view.reveal(scene, &checklist));
+        self.set_status(format!("Checklist note for \u{201c}{name}\u{201d}"));
+    }
+
     /// `o`: a new note, in the first free cell right of `beside` in its
     /// row, typed into.
     fn new_note_beside(&mut self, beside: Option<NodeId>, now: Instant) {

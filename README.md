@@ -90,8 +90,8 @@ not arranged yet.
   canvas's middle they change places, onto its top or bottom it goes
   above or below it (the middle button pans). In the overview, right-click and choose +Group, then
   drag across the grid to box notes in a group (a JSON Canvas group);
-  right-click inside a group to color, name, give its own background or
-  delete it (its notes stay). A group's name sits across its border at
+  right-click inside a group to color, name, give its own background,
+  make its checklist or delete it (its notes stay). A group's name sits across its border at
   full size, whatever the zoom; click it to type a new one. Right-click a note and choose Pin to keep it
   where it is on screen while the map moves under it, until you choose
   Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
@@ -151,7 +151,9 @@ not arranged yet.
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+= / Ctrl+- zoom the map in and out, Ctrl+O open
   a file, Ctrl+, settings, Ctrl+D the current paragraph as its own note
-  (linked or not); menus show
+  (linked or not), Ctrl+G on the map a checklist note for the group under
+  the cursor (one `- [ ] ` line per note in it, each linked to its note;
+  run again, it updates the same note); menus show
   each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default).

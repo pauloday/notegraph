@@ -182,6 +182,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         action: MenuAction::SplitCellVertical,
         does: "split the selected note's map cell into two, one above the other",
     },
+    CommandKey {
+        key: "Ctrl+G",
+        action: MenuAction::GroupChecklist,
+        does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
+    },
 ];
 
 /// Keys of commands the editors handle themselves, shown in menus beside
@@ -236,6 +241,7 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::ExtractParagraph => Some("extract_paragraph"),
             MenuAction::SplitCellHorizontal => Some("split_cell_horizontal"),
             MenuAction::SplitCellVertical => Some("split_cell_vertical"),
+            MenuAction::GroupChecklist => Some("group_checklist"),
             _ => None,
         })
 }
