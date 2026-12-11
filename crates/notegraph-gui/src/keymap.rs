@@ -140,7 +140,7 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
     CommandKey {
         key: "Ctrl+T",
         action: MenuAction::Switcher,
-        does: "switch to another note from the index list: tap to pick by typing, hold and press again to cycle, release to open",
+        does: "the last note; held and pressed again, the index list to cycle (release to open)",
     },
     CommandKey {
         key: "Ctrl+E",

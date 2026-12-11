@@ -169,10 +169,11 @@ enum Mode {
         picker: Box<Picker>,
         purpose: Purpose,
     },
-    /// The index switcher: the list of every note, opened by its command
-    /// key. `held` is whether the key was pressed again while its chord's
-    /// modifiers stayed held, so releasing them opens the highlighted
-    /// note, alt-tab style (a plain tap leaves the list open).
+    /// The index switcher: the list of every note but the current one,
+    /// opened by holding the command key and pressing it again. `held` is
+    /// whether a press happened while the chord's modifiers stayed held,
+    /// so releasing them opens the highlighted note, alt-tab style. (A
+    /// quick tap of the key never opens this: it swaps to the last note.)
     Switcher {
         picker: Box<ListPicker<NodeId>>,
         held: bool,
@@ -372,6 +373,10 @@ pub struct App {
     /// The window's size when last drawn, to keep the map's centre where
     /// it is as the window resizes.
     drawn_size: (f32, f32),
+    /// A press of the switcher's command key whose chord's modifiers are
+    /// still held, with no second press yet: releasing them swaps to the
+    /// last note, without showing the list.
+    switcher_tap: bool,
 }
 
 /// Whether a click placing the cursor at `cursor` is on the checkbox of
@@ -494,6 +499,7 @@ impl App {
             last_click: None,
             blink: Blink::new(Instant::now()),
             modifiers: ModifiersState::empty(),
+            switcher_tap: false,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,
             status,
@@ -1540,7 +1546,7 @@ impl App {
     /// command key, pressed again while its chord's modifiers are still
     /// held (auto-repeat does not count), moves the highlight one note
     /// down, alt-tab style; anything else goes to the list: Enter opens
-    /// the highlighted note, Esc closes, typing filters.
+    /// the highlighted note, Esc closes.
     fn switcher_key(
         &mut self,
         mut picker: Box<ListPicker<NodeId>>,
@@ -1592,15 +1598,12 @@ impl App {
         crate::keymap::chord_mods(&chord)
     }
 
-    /// Releasing the switcher key's modifier after the key was pressed
-    /// again while held opens the highlighted note and closes the list,
-    /// alt-tab style. Released without a further press (a tap), the list
-    /// simply stays open.
+    /// Releasing the switcher chord's modifiers after a held press: with
+    /// the list open (the key was pressed again while held), opens the
+    /// highlighted note and closes, alt-tab style; with only a quick tap
+    /// pending, swaps to the last note without ever showing the list.
     fn switcher_commit(&mut self, before: ModifiersState, now: Instant) {
-        let hold = match &self.mode {
-            Mode::Switcher { held: true, .. } => self.switcher_chord_mods(),
-            _ => return,
-        };
+        let hold = self.switcher_chord_mods();
         let was = Mods {
             ctrl: before.control_key(),
             shift: before.shift_key(),
@@ -1619,13 +1622,23 @@ impl App {
         if !held_then || held_now {
             return;
         }
-        let id = match &self.mode {
-            Mode::Switcher { picker, .. } => picker.selected().map(|(_, id)| id.clone()),
-            _ => None,
-        };
-        match id {
-            Some(id) => self.switch_to_note(&id, now),
-            None => self.enter_mode(Mode::Normal),
+        if matches!(&self.mode, Mode::Switcher { held: true, .. }) {
+            let id = match &self.mode {
+                Mode::Switcher { picker, .. } => picker.selected().map(|(_, id)| id.clone()),
+                _ => None,
+            };
+            match id {
+                Some(id) => self.switch_to_note(&id, now),
+                None => self.enter_mode(Mode::Normal),
+            }
+            return;
+        }
+        if self.switcher_tap {
+            self.switcher_tap = false;
+            match self.workspace.last().cloned() {
+                Some(id) => self.switch_to_note(&id, now),
+                None => self.set_status("No other note to switch to"),
+            }
         }
     }
 
@@ -2191,11 +2204,30 @@ impl App {
         else {
             return false;
         };
-        if action == MenuAction::Switcher && event.repeat {
-            // Holding the switcher key does not reopen the list.
-            return true;
-        }
         match action {
+            MenuAction::Switcher if !event.repeat => {
+                if self.switcher_chord_mods() != Mods::default() && !self.switcher_tap {
+                    // First press of a held chord: a quick tap swaps to
+                    // the last note when the chord is released; pressing
+                    // again while held opens the list instead.
+                    self.switcher_tap = true;
+                } else {
+                    let held = self.switcher_tap;
+                    self.switcher_tap = false;
+                    // As from the menu: the map goes aside while open.
+                    if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                        self.map = Some(view);
+                    }
+                    let picker = self.index_switcher();
+                    self.enter_mode(Mode::Switcher {
+                        picker: Box::new(picker),
+                        held,
+                    });
+                }
+            }
+            MenuAction::Switcher => {
+                // Auto-repeat neither re-arms a tap nor reopens the list.
+            }
             MenuAction::Map if matches!(self.mode, Mode::Graph(_)) => {
                 // The map's key leaves it again.
                 self.map_note = None;
@@ -2293,6 +2325,14 @@ impl App {
     fn handle_key(&mut self, event: &KeyEvent, now: Instant) {
         let escape = event.logical_key == Key::Named(NamedKey::Escape);
         let enter = event.logical_key == Key::Named(NamedKey::Enter);
+        let switcher_press = !event.repeat
+            && crate::keymap::resolve(&event.logical_key, self.mods(), &self.settings.keys)
+                == Some(MenuAction::Switcher);
+        if !switcher_press {
+            // Only a quick press-and-release of the switcher key swaps to
+            // the last note.
+            self.switcher_tap = false;
+        }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal if self.command_key(event, now) => {}
             Mode::Normal if escape && self.label.is_some() => self.escape(now),

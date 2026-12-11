@@ -139,9 +139,9 @@ file, created if missing), by default
   Enter runs, and typing finds any command, even ones the menu does not
   show ("set" finds Settings, "red" a red swatch). Ctrl+Shift+P opens
   the command palette: every command there, one a row, to find by
-  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T switch
-  notes from the index list (tap to pick by typing; hold and press again
-  to cycle, release to open), Ctrl+E the note
+  typing. Keys: F1 help, Ctrl+N new note, Ctrl+P find a note, Ctrl+T the
+  last note (held and pressed again: the index list, release to open),
+  Ctrl+E the note
   edited last (again: back), Ctrl+M
   the map and back, Ctrl+O open a file, Ctrl+, settings; menus show
   each command's key beside it. Any of them can be remapped in Settings

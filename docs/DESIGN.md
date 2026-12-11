@@ -503,20 +503,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   item, Esc closing, and an optional per-item action key (e.g. toggling a
   checklist entry) that acts without closing. Its item list is built when
   the picker opens and dropped when it closes — no cached global index.
-- **Index switcher** (Ctrl+T): the list picker over every note in the
-  file, in the index's order (most recently edited first, then by how
-  recently opened; `workspace::index`), built when it opens. Tap the key
-  and the list stays open — type to filter, Up/Down to move the
-  highlight, Enter to open the highlighted note and close, Esc to close
-  without opening, the wheel to scroll, a click on an entry to open it.
-  Hold the key's chord and press the key again: each distinct press
-  (auto-repeat does not count) moves the highlight one note down,
-  wrapping, live; releasing the chord's modifiers then opens the
-  highlighted note and closes the list, alt-tab style. Releasing them
-  without a further press leaves the list open (the tap). Opening a note
-  goes the same path as the index picker's (`open_page`, so the
-  workspace's open/edited lists stay consistent), leaving the map if it
-  was open.
+- **Index switcher** (Ctrl+T): a quick tap swaps to the last note — the
+  most recent note besides the current one (`workspace::last`) — without
+  showing anything, alt-tab style. Hold the key's chord and press the key
+  again: the list picker then opens over every other note in the index's
+  order (most recently edited first, then by how recently opened, so its
+  top entry is the last note; `workspace::index`), the highlight on the
+  top. Each further distinct press (auto-repeat does not count) moves the
+  highlight one note down, wrapping, live, as do Up/Down; releasing the
+  chord's modifiers opens the highlighted note and closes the list, and
+  so does Enter; Esc closes without opening, the wheel scrolls, a click on
+  an entry opens it. Opening a note goes the same path as the index
+  picker's (`open_page`, so the workspace's open/edited lists stay
+  consistent), leaving the map if it was open.
 - **Open…** shows the desktop's file dialog (`kdialog`, else `zenity`) and
   switches to the chosen `.canvas` file after saving the current one. With
   neither installed, a status message says so.

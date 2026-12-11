@@ -99,6 +99,17 @@ impl Workspace {
     pub fn primary(&self) -> Option<&NodeId> {
         self.order.first()
     }
+
+    /// The note a quick switch to "the last note" goes to: the first page
+    /// besides the primary in the index's order (most recently edited,
+    /// then most recently opened).
+    pub fn last(&self) -> Option<&NodeId> {
+        let primary = self.primary()?;
+        self.edited
+            .iter()
+            .chain(&self.order)
+            .find(|id| *id != primary)
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +192,27 @@ mod tests {
             ws.index(&doc).iter().map(|(id, _)| id).collect::<Vec<_>>(),
             [&ids[1], &ids[0]]
         );
+    }
+
+    #[test]
+    fn last_is_the_most_recent_page_besides_the_primary() {
+        // Only one page: there is no last note.
+        let (doc, ids) = document_with(1);
+        let ws = Workspace::new(&doc, &[], &[]);
+        assert_eq!(ws.last(), None);
+        drop((doc, ids));
+        let (mut doc, ids) = document_with(3);
+        let mut ws = Workspace::new(&doc, &[], &[]);
+        // The primary's replacement is the last opened before it.
+        ws.open(&ids[2]);
+        assert_eq!(ws.last(), Some(&ids[0]));
+        // An edit to another page makes that the last note instead.
+        ws.touch(&ids[1]);
+        assert_eq!(ws.last(), Some(&ids[1]));
+        // A deleted page is skipped.
+        doc.delete_page(&ids[1]);
+        ws.sync(&doc);
+        assert_eq!(ws.last(), Some(&ids[0]));
     }
 
     #[test]

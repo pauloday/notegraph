@@ -499,14 +499,17 @@ impl App {
         self.request_redraw();
     }
 
-    /// The index switcher: every note in the file, in the index's order
-    /// (most recently edited first, then by how recently opened), as list
+    /// The index switcher: every note but the current one, in the index's
+    /// order (most recently edited first, then by how recently opened —
+    /// so the top entry is the last note, `Workspace::last`), as list
     /// items whose payloads are their ids.
     pub(super) fn index_switcher(&self) -> ListPicker<NodeId> {
+        let primary = self.workspace.primary();
         let items = self
             .workspace
             .index(&self.file.document)
             .into_iter()
+            .filter(|(id, _)| Some(id) != primary)
             .map(|(id, title)| {
                 let label = match title.trim() {
                     "" => "Untitled".to_owned(),

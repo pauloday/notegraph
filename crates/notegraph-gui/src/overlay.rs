@@ -44,10 +44,10 @@ pub enum MenuAction {
     },
     /// Pick a note to open, most recently edited first.
     Index,
-    /// Switch to another note: the index list over every note, opened by
-    /// its command key — tap to pick from the list, hold the key and
-    /// press it again to cycle the highlight, release to open (see
-    /// `keymap::COMMAND_KEYS`).
+    /// Switch to another note: a quick tap of the command key swaps to
+    /// the last note; held and pressed again, the index list over every
+    /// other note opens, its highlight cycled by further presses and
+    /// committed by releasing the chord (see `keymap::COMMAND_KEYS`).
     Switcher,
     /// Open the note edited most recently, besides the main one, in the
     /// main panel.
