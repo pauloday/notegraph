@@ -1,7 +1,7 @@
 //! The grid notes are arranged on by hand.
 //!
 //! Every note has a [`Cell`]: a column and a row. Until a note is moved,
-//! notes take their automatic cell (see [`auto_cells`]): connected
+//! notes take their automatic cell (see `auto_cells`): connected
 //! components of the link graph packed as near-square blocks, linked
 //! notes seated close. Moving a note gives every note its current cell,
 //! so nothing is rearranged again; a note moved onto another swaps
@@ -435,7 +435,7 @@ pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
 }
 
 /// Every note's cell: its own, else its automatic cell (see
-/// [`auto_cells`]); a note whose cell is already taken goes to the first
+/// `auto_cells`); a note whose cell is already taken goes to the first
 /// free one below it in its column. Notes with cells of their own are
 /// seated first, in page order, and never moved by this.
 pub fn cells(document: &Document) -> HashMap<NodeId, Cell> {

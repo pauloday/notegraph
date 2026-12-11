@@ -67,8 +67,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   (most-recently-opened and most-recently-edited orders), `wrap` (word wrap
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
-  format and node layout), `grid` (the hand-arranged grid of cells and
-  groups; the one pure layout engine — `layout_document`/`arrange`,
+  format and node layout), `grid` (the grid of cells and groups,
+  hand-arranged or automatic — unarranged notes get their cell from
+  connected components of the link graph packed near-square, linked
+  notes close; the one pure layout engine — `layout_document`/`arrange`,
   `cells`, `table_layout`/`group_rects`, `cell_at`, `notes_in_group`,
   `bounds` — that the map, a board view, the
   `layout` CLI subcommand and note-under-cursor all call, so they cannot
@@ -861,12 +863,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   the memory of its pixels; one of more colors keeps its pixels. The
   wallpaper, theme, display scale and seed are the cache's key: changing
   any of them draws the tiles afresh. Notes keep the arrangement
-  the file is saved with (the tree layout of `jsoncanvas::layout`,
-  through `layout_with`, each note's slot as tall as the note at full
+  the file is saved with (their grid cells, `grid::cells` placed by
+  `table_layout`, each note's slot as tall as the note at full
   size, whatever the zoom shows of it, so zooming only scales where
   notes are and never rearranges them; in the overview, as tall as an
-  overview note; once notes are arranged by
-  hand, by their grid cells instead, see *Moving notes*), one
+  overview note; see *Moving notes*), one
   canvas unit to a logical pixel at full size, each note as wide as
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
@@ -1081,15 +1082,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     is drawn first, under the groups and notes, so the
     dragged note or group sits on top of it. A dragged group
     takes its label with it. Every note has a cell
-    (`notegraph_core::grid`): until a note is first moved, its tree
-    layout cell, a note a row; the first move gives every note its
-    current cell, so nothing is rearranged automatically again, and a
-    note made later takes its tree cell, or the first free one below it
-    in its column. Once notes are arranged so, every zoom places them by
-    their cells, columns apart as before and each row as tall as its
+    (`notegraph_core::grid`): until a note is first moved, its automatic
+    cell — each connected component of the link graph packed as a
+    near-square block, breadth-first so linked notes sit close, the
+    blocks shelved into a near-square grid overall; the first move gives
+    every note its current cell, so nothing is rearranged automatically
+    again, and a note made later takes its automatic cell, or the first
+    free one below it in its column. Every zoom places notes by their
+    cells, columns apart as before and each row as tall as its
     tallest note's slot (an empty row as the shortest), and the file
-    saves them so (`notegraph.grid`, see the file format), the change
-    saved like an edit.
+    saves them so once arranged (`notegraph.grid`, see the file format),
+    the change saved like an edit.
   - *Links.* Each link is a curve from the row its paragraph is shown on
     (the title's, for a whole-note link) leaving the side of the note
     facing the other end (both on the right for notes in one column).
