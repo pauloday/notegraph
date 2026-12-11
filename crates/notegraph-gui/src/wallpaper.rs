@@ -61,8 +61,6 @@ pub(crate) struct Tones {
     pub ink_info2: u8,
     pub ink_sel: u8,
     pub ink_imp: u8,
-    /// The six canvas preset colors (`color_1` to `color_6`).
-    pub canvas: [u8; 6],
 }
 
 pub(crate) const TONES: Tones = Tones {
@@ -83,11 +81,16 @@ pub(crate) const TONES: Tones = Tones {
     ink_info2: 14,
     ink_sel: 15,
     ink_imp: 16,
-    canvas: [17, 18, 19, 20, 21, 22],
 };
 
-/// How many tones there are.
-const TONE_COUNT: usize = 23;
+/// How many tones there are: the theme's colors and blends of them, then
+/// the six canvas preset colors (`color_1` to `color_6`).
+pub(crate) const TONE_COUNT: usize = 23;
+
+/// Every tone's index, for textures that pick a color at random.
+pub(crate) const ALL_TONES: [u8; TONE_COUNT] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+];
 
 /// `a` mixed `amount` of the way toward `b`.
 fn mix(a: u32, b: u32, amount: f32) -> u32 {

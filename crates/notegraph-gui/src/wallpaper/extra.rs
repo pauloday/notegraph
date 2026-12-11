@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 
 use notegraph_core::settings::Wallpaper;
 
-use super::{bayer, hash, unit, value_noise, Shade, Tones};
+use super::{bayer, hash, unit, value_noise, Shade, Tones, ALL_TONES, TONE_COUNT};
 
 /// The texture for `wallpaper`, if it is one of these.
 pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
@@ -1224,14 +1224,15 @@ const MANDALA: i64 = 72;
 /// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
 /// inner eight petals and a heart, drawn in the border and mid tones on
 /// the surface; the heart and the ring of dots inside the scalloped
-/// circle take a random one of the six canvas colors, per tile.
+/// circle take a random color from the whole palette — every theme
+/// color and the six canvas preset colors — per tile.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
     let cx = (x + off).div_euclid(MANDALA);
     let h = hash(cx ^ 0x1a4d, cy);
-    // This tile's accent: one of the canvas preset colors, at random.
-    let accent = t.canvas[((h >> 24) % 6) as usize];
+    // This tile's accent: any tone, at random.
+    let accent = ALL_TONES[((h >> 24) as usize) % TONE_COUNT];
     let c = (
         (cx as f32 + 0.5) * MANDALA as f32 - off as f32 + (unit(h) - 0.5) * 6.0,
         (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
