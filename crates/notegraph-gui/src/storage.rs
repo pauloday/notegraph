@@ -48,16 +48,11 @@ fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Writes `text` to `path` atomically, creating its directory.
+/// Writes `text` to `path` atomically, creating its directory. The
+/// helper lives in core (`jsoncanvas::write_atomic`); this is the GUI's
+/// name for it.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = PathBuf::from(temp);
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, path)
+    notegraph_core::jsoncanvas::write_atomic(path, text)
 }
 
 #[derive(Debug)]
@@ -89,7 +84,7 @@ pub fn load(path: &Path) -> Result<Canvas, LoadError> {
 /// Writes `canvas` to `path` atomically: a crash mid-save leaves the old
 /// file intact.
 pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
-    write_atomic(path, &canvas.to_json())
+    canvas.save(path)
 }
 
 /// Creates a fresh, empty canvas at `path`; an existing file is left

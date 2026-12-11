@@ -31,11 +31,18 @@ cargo run --release
 
 ```bash
 notegraph [FILE]
+notegraph layout FILE [--check]
 ```
 
 Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
 file, created if missing), by default
 `$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
+
+From the command line, `notegraph layout FILE` arranges the notes in FILE
+on the map's grid (the same arrangement the map shows) and saves the file
+back atomically, so layouts can be regenerated from scripts, cron or CI.
+With `--check` it writes nothing and exits non-zero when FILE's notes are
+not arranged yet.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to

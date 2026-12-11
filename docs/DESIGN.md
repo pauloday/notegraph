@@ -54,7 +54,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   OpenGL replay), `keymap` (winit keys → commands, and the table of
   command keys the help and menus are made from), `blink`, `dialog` (the
   desktop's file chooser), `logfiles` (log and file notes' input files,
-  polled), `storage` (file location, atomic saves) and
+  polled), `storage` (file location, defaults, watching the open file;
+  atomic saves live in core `jsoncanvas`) and
   `app` (event loop, input routing, menus, autosave; split into
   `app/*` by area: links and menus, linked canvases, log notes, map
   keys, vim keys, the settings editor and the saved view state).
@@ -67,10 +68,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   in columns, with a hanging indent), `markdown` (a paragraph's block kind
   and styled runs), `table` (pipe tables kept aligned), `jsoncanvas` (file
   format and node layout), `grid` (the hand-arranged grid of cells and
-  groups; the one pure layout engine — `arrange`, `cells`,
-  `table_layout`/`group_rects`, `cell_at`, `notes_in_group`, `bounds` —
-  that the map, a board view, a CLI and note-under-cursor all call, so
-  they cannot disagree), `session` (the view state kept in the file), `settings` (user
+  groups; the one pure layout engine — `layout_document`/`arrange`,
+  `cells`, `table_layout`/`group_rects`, `cell_at`, `notes_in_group`,
+  `bounds` — that the map, a board view, the `layout` CLI subcommand and
+  note-under-cursor all call, so they cannot disagree), `session` (the
+  view state kept in the file), `settings` (user
   settings and their text view), `log` (log and file notes), `vim`
   (modal keys to editing actions, and the search patterns), `map_keys`
   (vim keys on the map), `fuzzy` (pick-list matching), `viewport`
@@ -117,7 +119,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     then its grid cell's column and row times these (a node plus 240
     wide; the tallest node plus 120 tall, so none overlap in other
     viewers), and are read back as cells; without it positions come
-    from the tree layout and are not read.
+    from the tree layout and are not read. The `notegraph layout FILE`
+    subcommand writes this arrangement for a file whose notes have
+    none, via `grid::layout_document`, and saves the file atomically
+    (core `jsoncanvas::write_atomic`); `notegraph layout FILE --check`
+    only reports whether the file is arranged, exiting non-zero when it
+    is not, for CI.
   - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter

@@ -12,11 +12,12 @@
 //! keeps round the same notes; it moves with the grid when that shifts.
 //!
 //! This module is the one layout engine for every consumer (the map, a
-//! board view, a CLI, note-under-cursor): [`arrange`] fixes the cells by
-//! hand, [`cells`] is every note's cell, [`table_layout`] and
-//! [`group_rects`] place them, and [`cell_at`], [`notes_in_group`] and
-//! [`bounds`] answer questions about the arrangement. All of it is pure:
-//! no windowing types, and the same document always lays out the same.
+//! board view, the `layout` CLI subcommand, note-under-cursor):
+//! [`layout_document`] fixes the cells by hand, [`cells`] is every note's
+//! cell, [`table_layout`] and [`group_rects`] place them, and
+//! [`cell_at`], [`notes_in_group`] and [`bounds`] answer questions about
+//! the arrangement. All of it is pure: no windowing types, and the same
+//! document always lays out the same.
 //!
 //! It is also the one place that answers what a group is:
 //! [`notes_in_group`], [`group_at`], [`groups_of`] and the
@@ -259,6 +260,15 @@ pub fn arrange(document: &mut Document) {
     if !arranged(document) {
         pin(document);
     }
+}
+
+/// Arranges the document's notes on the grid: the one entry point every
+/// consumer (the map, the `notegraph layout` subcommand, ...) calls, a
+/// thin pass over [`arrange`], so they cannot diverge. Notes that have no
+/// cell of their own get the one they have now, so nothing is rearranged
+/// automatically again.
+pub fn layout_document(document: &mut Document) {
+    arrange(document);
 }
 
 /// A point on the canvas, in canvas units.
@@ -693,6 +703,18 @@ mod tests {
         let before = cells(&doc);
         arrange(&mut doc);
         assert_eq!(cells(&doc), before);
+    }
+
+    #[test]
+    fn layout_document_is_the_entry_point_and_arranges_once() {
+        let (mut doc, ids) = document();
+        assert!(!arranged(&doc));
+        layout_document(&mut doc);
+        assert!(arranged(&doc), "every note has a cell now");
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[0]], cell(0, 0), "the tree cell");
+        layout_document(&mut doc);
+        assert_eq!(cells(&doc), layout, "running twice changes nothing");
     }
 
     #[test]
