@@ -61,6 +61,8 @@ pub(crate) struct Tones {
     pub ink_info2: u8,
     pub ink_sel: u8,
     pub ink_imp: u8,
+    /// The six canvas preset colors (`color_1` to `color_6`).
+    pub canvas: [u8; 6],
 }
 
 pub(crate) const TONES: Tones = Tones {
@@ -81,10 +83,11 @@ pub(crate) const TONES: Tones = Tones {
     ink_info2: 14,
     ink_sel: 15,
     ink_imp: 16,
+    canvas: [17, 18, 19, 20, 21, 22],
 };
 
 /// How many tones there are.
-const TONE_COUNT: usize = 17;
+const TONE_COUNT: usize = 23;
 
 /// `a` mixed `amount` of the way toward `b`.
 fn mix(a: u32, b: u32, amount: f32) -> u32 {
@@ -116,6 +119,12 @@ fn colors(theme: &Theme) -> [u32; TONE_COUNT] {
         mix(text, theme.info.0, 0.5),
         mix(text, theme.selection.0, 0.25),
         mix(text, theme.important.0, 0.35),
+        theme.canvas[0].0,
+        theme.canvas[1].0,
+        theme.canvas[2].0,
+        theme.canvas[3].0,
+        theme.canvas[4].0,
+        theme.canvas[5].0,
     ]
 }
 
@@ -592,12 +601,11 @@ mod tests {
         for theme in [Theme::default(), dark_theme()] {
             let (w, h) = (300, 200);
             let mut pixels = vec![0; w * h];
-            let allowed = colors(&theme);
-            // The palette is the eight base theme colors and blends of
-            // them; never the six canvas colors (the `color_n` settings).
-            for canvas in theme.canvas {
-                assert!(!allowed.contains(&canvas.0), "no canvas color");
-            }
+            // The palette is the base theme colors and blends of them,
+            // plus the six canvas colors (the `color_n` settings), which
+            // the mandala's accent dots use.
+            let mut allowed = colors(&theme).to_vec();
+            allowed.extend(theme.canvas.iter().map(|c| c.0));
             for wallpaper in Wallpaper::ALL {
                 let mut canvas = Canvas::new(&mut pixels, w, h);
                 canvas.clear(theme.surface.0);

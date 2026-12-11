@@ -1219,15 +1219,19 @@ fn briar(x: i64, y: i64, t: &Tones) -> u8 {
 /// Side of a mandala tile, in texels.
 const MANDALA: i64 = 72;
 
-/// Mandala (dark): an ornate radial medallion per tile on a hexagonal
+/// Mandala (light): an ornate radial medallion per tile on a hexagonal
 /// packing (alternate rows shifted half a tile across), each turned a
 /// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
-/// inner eight petals and a heart, in steps of the dim ramp.
+/// inner eight petals and a heart, drawn in the border and mid tones on
+/// the surface; the heart and the ring of dots inside the scalloped
+/// circle take a random one of the six canvas colors, per tile.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
     let cx = (x + off).div_euclid(MANDALA);
     let h = hash(cx ^ 0x1a4d, cy);
+    // This tile's accent: one of the canvas preset colors, at random.
+    let accent = t.canvas[((h >> 24) % 6) as usize];
     let c = (
         (cx as f32 + 0.5) * MANDALA as f32 - off as f32 + (unit(h) - 0.5) * 6.0,
         (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
@@ -1239,36 +1243,36 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let p12 = (th * 12.0 / TAU).rem_euclid(1.0);
     let outer = rr - (24.0 + 5.0 * (1.0 - (p12 * 2.0 - 1.0).abs()));
     if outer.abs() < 0.8 {
-        return t.ink2;
+        return t.dark;
     }
     if (-4.5..0.0).contains(&outer) {
-        return t.ink1;
+        return t.mid;
     }
     // The scalloped ring.
     if (rr - 17.5).abs() < 0.7 {
-        return t.ink2;
+        return t.dark;
     }
-    // A ring of dots, one per outer petal.
+    // A ring of dots, one per outer petal, in the tile's accent color.
     if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
-        return t.ink2;
+        return accent;
     }
     // The inner eight petals.
     let p8 = (th * 8.0 / TAU).rem_euclid(1.0);
     let inner = rr - (8.5 + 2.5 * (1.0 - (p8 * 2.0 - 1.0).abs()));
     if inner.abs() < 0.7 {
-        return t.ink1;
+        return t.mid;
     }
     if (-2.5..0.0).contains(&inner) {
-        return t.ink2;
+        return t.dark;
     }
-    // The heart.
+    // The heart, in the same accent color.
     if rr < 3.0 {
-        return t.ink2;
+        return accent;
     }
     if rr < 1.2 {
-        return t.ink3;
+        return t.dark;
     }
-    t.ink
+    t.base
 }
 
 // ------------------------------------------------- fractal lightning and more
