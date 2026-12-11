@@ -2027,7 +2027,14 @@ impl GraphView {
             .as_deref()
             .unwrap_or(&[])
             .iter()
+            // Only when the pair has a label: a bare "xN" on an unlabeled
+            // curve reads as erroneous.
             .filter(|pair| pair.links.len() > 1)
+            .filter(|pair| {
+                edges
+                    .iter()
+                    .any(|e| pair.links.contains(&e.link) && !e.label.is_empty())
+            })
             .map(|pair| {
                 let text = format!("\u{d7}{}", pair.links.len());
                 let badge = curve_label(&pair.points, &text, &placed, &tm);
