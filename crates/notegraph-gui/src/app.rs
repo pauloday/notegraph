@@ -96,6 +96,12 @@ pub enum UserEvent {
     LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
+    /// A script shortcut finished running: its name, and why it failed
+    /// if it did.
+    ScriptFinished {
+        name: String,
+        result: Result<(), String>,
+    },
 }
 
 /// How frames reach the window.
@@ -1673,6 +1679,31 @@ impl App {
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     }
 
+    /// Runs a script shortcut on a background thread, as
+    /// `sh -c <command> <canvas-path>`: the notes file's path is the
+    /// script's argument. The result is reported on the status line
+    /// when it finishes (see [`UserEvent::ScriptFinished`]).
+    fn run_script(&mut self, script: &notegraph_core::settings::ScriptShortcut) {
+        let name = script.name.clone();
+        let command = script.command.clone();
+        let canvas = self.full_path.clone();
+        let proxy = self.proxy.clone();
+        self.set_status(format!("Running {name}…"));
+        std::thread::spawn(move || {
+            let result = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&command)
+                .arg(&canvas)
+                .status();
+            let result = match result {
+                Ok(status) if status.success() => Ok(()),
+                Ok(status) => Err(format!("exited with {status}")),
+                Err(err) => Err(err.to_string()),
+            };
+            let _ = proxy.send_event(UserEvent::ScriptFinished { name, result });
+        });
+    }
+
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
@@ -2250,6 +2281,15 @@ impl App {
         }
         let Some(command) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
         else {
+            // After the built-in command keys, a script shortcut's chord
+            // runs its script.
+            let script =
+                crate::keymap::script_for(&event.logical_key, mods, &self.settings.scripts);
+            if let Some(script) = script {
+                let script = script.clone();
+                self.run_script(&script);
+                return true;
+            }
             return false;
         };
         match command {
@@ -2572,6 +2612,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
         keys: parts.settings.keys.clone(),
+        scripts: parts.settings.scripts.clone(),
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
@@ -2803,6 +2844,10 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
+            UserEvent::ScriptFinished { name, result } => match result {
+                Ok(()) => self.set_status(format!("{name} ran")),
+                Err(why) => self.set_status(format!("Script {name} failed: {why}")),
+            },
         }
     }
 

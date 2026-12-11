@@ -1146,6 +1146,8 @@ pub struct Scene<'a> {
     pub panel_help: bool,
     /// The active key chord overrides, for the help's key list.
     pub keys: notegraph_core::settings::KeyBindings,
+    /// The script shortcuts, for the help's key list.
+    pub scripts: notegraph_core::settings::Scripts,
     /// How many sections the right panel shows in full; more are shown
     /// as titlebars only.
     pub max_visible_sections: usize,
@@ -2173,7 +2175,8 @@ impl Screen {
             (true, Some(right)) => {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
-                let rows = empty_panel_rows(columns, scene.panel_help, &scene.keys).len();
+                let rows =
+                    empty_panel_rows(columns, scene.panel_help, &scene.keys, &scene.scripts).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2703,7 +2706,7 @@ impl Screen {
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys);
+            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys, &scene.scripts);
             for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
@@ -3323,11 +3326,12 @@ fn empty_panel_rows(
     columns: usize,
     help: bool,
     keys: &notegraph_core::settings::KeyBindings,
+    scripts: &notegraph_core::settings::Scripts,
 ) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
     let help = match help {
-        true => crate::help::wrapped(columns, keys),
+        true => crate::help::wrapped(columns, keys, scripts),
         false => vec![(
             false,
             format!(
@@ -3443,6 +3447,7 @@ mod tests {
             note_size: (56.0, 80.0),
             panel_help: true,
             keys: notegraph_core::settings::KeyBindings::default(),
+            scripts: notegraph_core::settings::Scripts::default(),
             max_visible_sections: 3,
             section_stack: &[],
             current_file: "test.canvas",
@@ -7710,7 +7715,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
-        let rows = empty_panel_rows(columns, true, &scene.keys);
+        let rows = empty_panel_rows(columns, true, &scene.keys, &scene.scripts);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -7721,11 +7726,12 @@ mod tests {
         // Hidden by the setting: the hint and the key for the help,
         // with nothing to scroll.
         let keys = scene.keys.clone();
+        let scripts = scene.scripts.clone();
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let rows = empty_panel_rows(columns, false, &keys);
+        let rows = empty_panel_rows(columns, false, &keys, &scripts);
         assert_eq!(rows.last().unwrap().1, "F1: help");
         assert_eq!(rows.len(), 4);
         let screen = Screen::default();
