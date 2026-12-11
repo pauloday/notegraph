@@ -200,6 +200,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "the current paragraph as its own note",
     },
     CommandKey {
+        key: "Ctrl+L",
+        action: Command::Menu(MenuAction::LinkParagraph),
+        does: "a link from this paragraph to a note (again or Esc cancels)",
+    },
+    CommandKey {
         key: "F11",
         action: Command::FocusMode,
         does: "focus mode: text only, then with the note's background, and back",
@@ -279,6 +284,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::Open => Some("open"),
             MenuAction::Settings => Some("settings"),
             MenuAction::ExtractParagraph => Some("extract_paragraph"),
+            MenuAction::LinkParagraph => Some("link_paragraph"),
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),
@@ -660,6 +666,10 @@ mod tests {
             Some(Command::Menu(MenuAction::ExtractParagraph))
         );
         assert_eq!(
+            command_key(&character("l"), CTRL),
+            Some(Command::Menu(MenuAction::LinkParagraph))
+        );
+        assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),
             Some(Command::Menu(MenuAction::Help))
         );
@@ -677,7 +687,8 @@ mod tests {
 
     #[test]
     fn every_command_key_is_found_from_its_name_and_none_is_an_editing_key() {
-        let editing = ["C", "X", "V", "A", "S", "Z", "Y", "H", "J", "K", "L"];
+        // Ctrl+L is a command key now, not a panel key.
+        let editing = ["C", "X", "V", "A", "S", "Z", "Y", "H", "J", "K"];
         for command in COMMAND_KEYS {
             assert_eq!(key_for_command_default(&command.action), command.key);
             let letter = command.key.rsplit('+').next().unwrap();

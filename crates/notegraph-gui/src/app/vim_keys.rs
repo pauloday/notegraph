@@ -1,4 +1,4 @@
-//! Vim keys in the editors, and Ctrl+H/J/K/L between the panels and
+//! Vim keys in the editors, and Ctrl+H/J/K between the panels and
 //! sections.
 
 use std::time::Instant;
@@ -34,10 +34,11 @@ pub(super) fn vim_key(event: &KeyEvent, ctrl: bool, other: bool) -> vim::Key {
 }
 
 impl App {
-    /// Ctrl+H to the main panel, Ctrl+L to the right one (expanding its
-    /// first section), Ctrl+J and Ctrl+K to the next and previous section,
-    /// or in the main panel to the next and previous linked paragraph.
-    /// Returns whether `event` was one of them.
+    /// Ctrl+H to the main panel, Ctrl+J and Ctrl+K to the next and
+    /// previous section, or in the main panel to the next and previous
+    /// linked paragraph. (Ctrl+L is a command key: it links the current
+    /// paragraph, see `keymap::COMMAND_KEYS`.) Returns whether `event`
+    /// was one of them.
     pub(super) fn panel_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
         if !mods.ctrl || mods.other() {
@@ -48,7 +49,6 @@ impl App {
         };
         match c.to_ascii_lowercase().as_str() {
             "h" => self.focus_main(now),
-            "l" => self.focus_right(now),
             "j" => self.step_section(true, now),
             "k" => self.step_section(false, now),
             _ => return false,
@@ -63,16 +63,6 @@ impl App {
         }
         self.focus = Focus::Pane(Pane::Primary);
         self.after_input(now);
-    }
-
-    fn focus_right(&mut self, now: Instant) {
-        self.leave_label();
-        if self.expanded.is_some() {
-            self.focus = Focus::Pane(Pane::Section);
-            self.after_input(now);
-        } else if !self.scene().shown().is_empty() {
-            self.expand(0, now);
-        }
     }
 
     fn step_section(&mut self, next: bool, now: Instant) {

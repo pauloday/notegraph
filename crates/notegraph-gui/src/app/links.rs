@@ -405,6 +405,7 @@ impl App {
             }
             MenuAction::NoteFromSelection { linked } => self.note_from_selection(linked, now),
             MenuAction::ExtractParagraph => self.prompt_extract_paragraph(now),
+            MenuAction::LinkParagraph => self.start_link_from_cursor(now),
             MenuAction::LastEdited => {
                 let primary = self.workspace.primary().cloned();
                 let last = self
@@ -515,6 +516,26 @@ impl App {
                 })
             })
             .collect()
+    }
+
+    /// Starts linking the cursor's paragraph, the command key's job: the
+    /// anchor is the cursor's [`Page::link_anchor`], and the title or an
+    /// empty paragraph refuses, with a status line. Then the gutter's
+    /// flow takes over ([`Self::start_add_link`]): the paragraph stays
+    /// highlighted while the target note is picked.
+    pub(super) fn start_link_from_cursor(&mut self, now: Instant) {
+        let Some(primary) = self.workspace.primary().cloned() else {
+            return;
+        };
+        let Some(page) = self.file.document.page(&primary) else {
+            return;
+        };
+        let Some(key) = page.link_anchor() else {
+            self.set_status("Nothing to link: the title or an empty paragraph");
+            return;
+        };
+        let line = page.line_of(key).unwrap_or_else(|| page.cursor().line);
+        self.start_add_link(line, now);
     }
 
     /// A click on the gutter beside main paragraph `line`: asks which note

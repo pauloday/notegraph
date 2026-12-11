@@ -7639,6 +7639,29 @@ mod tests {
     }
 
     #[test]
+    fn the_pending_link_anchor_stays_marked_in_the_gutter() {
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let (m, theme) = (test_metrics(), Theme::default());
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // While the note to link the cursor's paragraph to is being
+        // picked, the paragraph stays marked (see `build_scene`).
+        scene.highlight = Some(2);
+        let screen = Screen::default();
+        let marks = screen.marks(&scene, &Hit::Nothing);
+        assert_eq!(marks.len(), 1);
+        let band = screen
+            .bands(&scene, Pane::Primary)
+            .into_iter()
+            .find(|b| b.line == 2)
+            .expect("the paragraph's band");
+        assert_eq!((marks[0].top, marks[0].bottom), (band.top, band.bottom));
+        assert!(marks[0].button.is_some(), "the + button stays");
+        scene.highlight = None;
+        assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
+    }
+
+    #[test]
     fn the_main_panel_scrolls_until_its_text_is_gone() {
         let (doc, root, _) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
