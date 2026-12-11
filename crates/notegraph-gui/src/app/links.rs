@@ -383,6 +383,12 @@ impl App {
                 }
             }
             MenuAction::SelectGroup => self.select_group_at_pointer(now),
+            MenuAction::NewNote if self.map.is_some() && matches!(self.mode, Mode::Menu { .. }) => {
+                // The menu was opened on the map: the new note lands in
+                // the cell under the pointer. new_note_at_cursor re-enters
+                // this match in Mode::Normal, past this guard.
+                self.new_note_at_cursor(None, now);
+            }
             MenuAction::NewNote | MenuAction::NewLogNote | MenuAction::NewFileNote => {
                 // Taken first: opening the page goes back to the map.
                 let map = self.map.take();

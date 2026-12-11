@@ -519,11 +519,13 @@ impl App {
         self.changed(now);
     }
 
-    /// `o`: a new note, in the grid cell under the pointer, typed into.
-    /// The pointer unset (the window never saw it), in the first free
-    /// cell right of `beside` in its row instead.
-    fn new_note_at_cursor(&mut self, beside: Option<NodeId>, now: Instant) {
-        let Some(view) = self.shown_view() else {
+    /// `o`, or the map menu's +Note: a new note, in the grid cell under
+    /// the pointer, typed into. The pointer unset (the window never saw
+    /// it), in the first free cell right of `beside` in its row instead.
+    /// The view is the map's whether it is showing or kept aside under
+    /// the menu.
+    pub(super) fn new_note_at_cursor(&mut self, beside: Option<NodeId>, now: Instant) {
+        let Some(view) = self.map_view_any() else {
             return;
         };
         self.map = Some(view);
