@@ -15,9 +15,10 @@
 //! - top-level `notegraph.grid` (object, `width` and `height`): present
 //!   once notes are arranged by hand (see [`crate::grid`]); each page
 //!   node's `x` and `y` are then its cell's column and row times these.
-//!   Top-level `notegraph.spans` (object, note id to `[cols, rows]`) gives
-//!   the spans of merged cells (see [`crate::grid::merge_cells`]); single
-//!   cells are left out.
+//!   A page node may also carry `notegraphDimensions` (object, `width`
+//!   and `height` in grid cells), the note's size when it spans more than
+//!   one cell (see [`crate::grid::resize_note`]); the default 1x1 is left
+//!   out.
 //! - top-level `notegraph.state` (object): what the app showed when it
 //!   last closed (see [`crate::session`]); absent for a fresh start's.
 //! - top-level `canvases`, `link_edges` and `canvasLayout` (arrays): the
@@ -89,7 +90,7 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 11] = [
+const PAGE_FIELDS: [&str; 12] = [
     "id",
     "type",
     "x",
@@ -101,6 +102,7 @@ const PAGE_FIELDS: [&str; 11] = [
     "color",
     "inputFile",
     "sessions",
+    "notegraphDimensions",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
 const GROUP_FIELDS: [&str; 10] = [
@@ -202,25 +204,6 @@ impl Canvas {
             (size > 0.0).then_some(size)
         };
         let grid = pitch("width").zip(pitch("height"));
-        // Spans of merged cells (id to `[cols, rows]`), read before the
-        // `notegraph` object is taken off.
-        let spans: HashMap<NodeId, (i64, i64)> = top
-            .get("notegraph")
-            .and_then(|n| n.get("spans"))
-            .and_then(Value::as_object)
-            .map(|spans| {
-                spans
-                    .iter()
-                    .filter_map(|(id, value)| {
-                        let [cols, rows] = value.as_array()?.as_slice() else {
-                            return None;
-                        };
-                        let span = (cols.as_i64()?, rows.as_i64()?);
-                        (span.0 >= 1 && span.1 >= 1).then_some((NodeId::from(id.as_str()), span))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         let session = top
             .get("notegraph")
             .and_then(|n| n.get("state"))
@@ -263,6 +246,17 @@ impl Canvas {
                         });
                         page.set_cell(cell);
                     }
+                    if let Some(dims) = node.get("notegraphDimensions").and_then(Value::as_object) {
+                        let span = dims
+                            .get("width")
+                            .and_then(Value::as_i64)
+                            .zip(dims.get("height").and_then(Value::as_i64))
+                            .filter(|(w, h)| *w >= 1 && *h >= 1)
+                            .map(|(w, h)| crate::grid::Span::new(w, h));
+                        if let Some(span) = span {
+                            page.set_span(span);
+                        }
+                    }
                     canvas.extra_page_fields.insert(page.id().clone(), extra);
                     pages.push(page);
                 }
@@ -270,11 +264,6 @@ impl Canvas {
             }
         }
         canvas.document = Document::from_pages(pages);
-        for (id, (cols, rows)) in spans {
-            if let Some(page) = canvas.document.page_mut(&id) {
-                page.set_span(crate::grid::Span::new(cols, rows));
-            }
-        }
         for group in groups {
             canvas.document.add_group(group);
         }
@@ -352,20 +341,6 @@ impl Canvas {
             json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
         if let Some((width, height)) = grid {
             notegraph["grid"] = json!({ "width": width, "height": height });
-            let spans: serde_json::Map<String, Value> = document
-                .pages()
-                .iter()
-                .filter(|p| p.span() != crate::grid::Span::ONE)
-                .map(|p| {
-                    (
-                        p.id().as_str().to_owned(),
-                        json!([p.span().cols, p.span().rows]),
-                    )
-                })
-                .collect();
-            if !spans.is_empty() {
-                notegraph["spans"] = Value::Object(spans);
-            }
         }
         if !self.session.is_fresh() {
             notegraph["state"] = self.session.to_value();
@@ -457,6 +432,12 @@ impl Canvas {
         }
         if let Some(color) = page.color() {
             node.insert("color".into(), json!(color));
+        }
+        if page.span() != crate::grid::Span::ONE {
+            node.insert(
+                "notegraphDimensions".into(),
+                json!({ "width": page.span().cols, "height": page.span().rows }),
+            );
         }
         Value::Object(node)
     }
@@ -984,7 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn merged_cell_spans_round_trip_and_single_cells_are_left_out() {
+    fn notegraph_dimensions_round_trip_and_the_default_is_left_out() {
         let mut doc = Document::new();
         let root = doc.pages()[0].id().clone();
         doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
@@ -992,20 +973,28 @@ mod tests {
         doc.page_mut(&a).unwrap().insert("A");
         grid::move_note(&mut doc, &root, Cell { col: 0, row: 0 });
         grid::move_note(&mut doc, &a, Cell { col: 1, row: 0 });
-        grid::merge_cells(&mut doc, Cell { col: 0, row: 0 }, Cell { col: 1, row: 0 });
-        assert_eq!(
-            doc.page(&root).unwrap().span(),
-            grid::Span::new(2, 1),
-            "merged"
-        );
+        grid::resize_note(&mut doc, &root, grid::Span::new(2, 1));
+        assert_eq!(doc.page(&root).unwrap().span(), grid::Span::new(2, 1));
         let json = Canvas::new(doc).to_json();
         let value: Value = serde_json::from_str(&json).unwrap();
+        let node = value["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == root.as_str())
+            .unwrap();
         assert_eq!(
-            value["notegraph"]["spans"][root.as_str()],
-            json!([2, 1]),
-            "only the spanning note is listed"
+            node["notegraphDimensions"],
+            json!({ "width": 2, "height": 1 }),
+            "only the resized note carries it"
         );
-        assert!(value["notegraph"]["spans"].get(a.as_str()).is_none());
+        let other = value["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == a.as_str())
+            .unwrap();
+        assert!(other.get("notegraphDimensions").is_none());
         let loaded = Canvas::from_json(&json).unwrap();
         let page = loaded.document.page(&root).unwrap();
         assert_eq!(page.cell(), Some(Cell { col: 0, row: 0 }));
@@ -1013,12 +1002,36 @@ mod tests {
         assert_eq!(loaded.document.page(&a).unwrap().span(), grid::Span::ONE);
         // And it writes back the same.
         let again: Value = serde_json::from_str(&loaded.to_json()).unwrap();
-        assert_eq!(again["notegraph"]["spans"][root.as_str()], json!([2, 1]));
-        // A hand-written file's spans read too, and nonsense is ignored.
+        let node = again["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == root.as_str())
+            .unwrap();
+        assert_eq!(
+            node["notegraphDimensions"],
+            json!({ "width": 2, "height": 1 })
+        );
+        // Resizing back to 1x1 drops the field; a hand-written nonsense
+        // value reads as the default.
+        let mut doc = loaded.document;
+        grid::resize_note(&mut doc, &root, grid::Span::ONE);
+        let plain: Value = serde_json::from_str(&Canvas::new(doc).to_json()).unwrap();
+        let node = plain["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == root.as_str())
+            .unwrap();
+        assert!(node.get("notegraphDimensions").is_none());
         let mut value: Value = serde_json::from_str(&json).unwrap();
-        value["notegraph"]["spans"][a.as_str()] = json!([0, -3]);
+        value["nodes"][0]["notegraphDimensions"] = json!({ "width": 0, "height": -3 });
         let loaded = Canvas::from_json(&value.to_string()).unwrap();
-        assert_eq!(loaded.document.page(&a).unwrap().span(), grid::Span::ONE);
+        assert_eq!(
+            loaded.document.page(&root).unwrap().span(),
+            grid::Span::ONE,
+            "invalid dimensions are ignored"
+        );
     }
 
     #[test]

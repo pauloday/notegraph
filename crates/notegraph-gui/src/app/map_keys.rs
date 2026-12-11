@@ -446,8 +446,11 @@ impl App {
             MapAction::Palette => self.open_keyboard_menu(true),
             MapAction::Undo => self.undo_map_move(now),
             MapAction::Escape => {
-                // Esc clears the selection first, then steps out as before.
-                if !view.selected.is_empty() {
+                // Esc cancels a resize preview first, then clears the
+                // selection, then steps out as before.
+                if self.resizing.take().is_some() {
+                    self.set_status("Resize cancelled");
+                } else if !view.selected.is_empty() {
                     self.with_view(|view, _| view.selected.clear());
                 } else if selected.is_some() {
                     self.map_note = None;

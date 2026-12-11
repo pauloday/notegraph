@@ -276,88 +276,96 @@ impl App {
         self.save();
     }
 
-    /// Merges the cell of the note the map's menu was opened on with the
-    /// neighbour `delta` away, or splits its cell back in two when
-    /// `delta` is `None` (along its longer axis), as
-    /// [`grid::merge_cells`]/[`grid::split_cell`] do. The file the note
-    /// lives in is saved at once, and the change can be undone.
-    pub(super) fn merge_split_cell(
-        &mut self,
-        page: Option<NodeId>,
-        delta: Option<grid::Cell>,
-        now: Instant,
-    ) {
+    /// Starts resizing the note the map's menu was opened on: `grow`
+    /// widens or heightens it, `horizontal` picks width over height. The
+    /// pointer then previews the size and a click sets it (see
+    /// [`Self::resize_preview`] and [`Self::apply_resize`]). Only notes in
+    /// the open file are resized.
+    pub(super) fn start_resize(&mut self, page: Option<NodeId>, grow: bool, horizontal: bool) {
         let Some(page) = page else {
             return;
         };
-        // The canvas the note lives in: the file opened or a linked one.
-        let canvas = if self.file.document.page(&page).is_some() {
-            NodeId::from(ROOT)
-        } else if self
-            .others
-            .iter()
-            .any(|o| o.canvas.document.page(&page).is_some())
-        {
-            // A linked file may have changed since it was read: start
-            // from what is on disk, so saving it loses nothing.
-            self.load_others();
-            match self
-                .others
-                .iter()
-                .find(|o| o.canvas.document.page(&page).is_some())
-            {
-                Some(other) => other.id.clone(),
-                None => return,
-            }
-        } else {
-            return;
-        };
-        let path = self.canvas_path(&canvas);
-        let document = match self.others.iter_mut().find(|c| c.id == canvas) {
-            Some(other) => &mut other.canvas.document,
-            None => &mut self.file.document,
-        };
-        let Some(cell) = grid::cells(document).get(&page).copied() else {
-            return;
-        };
-        let before = grid::places(document);
-        let merged = match delta {
-            Some(d) => grid::merge_cells(
-                document,
-                cell,
-                grid::Cell {
-                    col: cell.col + d.col,
-                    row: cell.row + d.row,
-                },
-            )
-            .map(|_| ()),
-            None => {
-                let span = grid::spans(document)
-                    .get(&page)
-                    .copied()
-                    .unwrap_or(grid::Span::ONE);
-                let axis = if span.cols >= span.rows {
-                    grid::Axis::Horizontal
-                } else {
-                    grid::Axis::Vertical
-                };
-                grid::split_cell(document, cell, axis).map(|_| ())
-            }
-        };
-        if merged.is_none() {
-            self.set_status(match delta {
-                Some(_) => "Those cells can't be merged",
-                None => "That cell can't be split",
-            });
+        if self.file.document.page(&page).is_none() {
+            self.set_status("Only notes in the open file can be resized");
             return;
         }
-        self.record_undo(MapUndo::Places(vec![(path, before)]));
-        if canvas.as_str() == ROOT {
-            self.changed(now);
-        } else {
-            self.save_linked(&[&canvas]);
-            self.request_redraw();
+        self.resizing = Some(super::Resizing {
+            page,
+            grow,
+            horizontal,
+        });
+        if let Some(view) = self.map.take() {
+            self.enter_mode(Mode::Graph(view));
         }
+        self.set_status("Move the pointer to preview the size; click sets it, Esc cancels");
+        self.set_cursor_icon(winit::window::CursorIcon::Crosshair);
+        self.request_redraw();
+    }
+
+    /// The span the pointer previews for the resize `r`: the cells from the
+    /// note's anchor to the cell under the pointer, grown or shrunk to at
+    /// least the note's current size in that dimension.
+    pub(super) fn resize_preview(&self, r: &super::Resizing) -> Option<grid::Span> {
+        let view = match &self.mode {
+            Mode::Graph(view) => view,
+            _ => self.map.as_ref()?,
+        };
+        let scene = self.scene();
+        let (x, y) = self.pointer_xy();
+        let target = view.cell_under(&scene, x, y);
+        let cells = grid::cells(scene.document);
+        let anchor = *cells.get(&r.page)?;
+        let current = grid::spans(scene.document)
+            .get(&r.page)
+            .copied()
+            .unwrap_or(grid::Span::ONE);
+        let span = if r.horizontal {
+            let cols = (target.col - anchor.col + 1).max(1);
+            let cols = if r.grow {
+                cols.max(current.cols)
+            } else {
+                cols.min(current.cols)
+            };
+            grid::Span::new(cols, current.rows)
+        } else {
+            let rows = (target.row - anchor.row + 1).max(1);
+            let rows = if r.grow {
+                rows.max(current.rows)
+            } else {
+                rows.min(current.rows)
+            };
+            grid::Span::new(current.cols, rows)
+        };
+        Some(span)
+    }
+
+    /// Sets the note being resized to the pointer's preview size, saving
+    /// the file at once; the change can be undone like a move.
+    pub(super) fn apply_resize(&mut self, now: Instant) {
+        let Some(r) = self.resizing.take() else {
+            return;
+        };
+        let Some(span) = self.resize_preview(&r) else {
+            return self.request_redraw();
+        };
+        let before = grid::places(&self.file.document);
+        let Some(shift) = grid::resize_note(&mut self.file.document, &r.page, span) else {
+            return self.request_redraw();
+        };
+        self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
+        if let Mode::Graph(view) = &self.mode {
+            let mut view = view.clone();
+            view.follow_shift(&self.scene(), shift);
+            self.enter_mode(Mode::Graph(view));
+        }
+        let size = match (span.cols > 1, span.rows > 1) {
+            (true, true) => format!("{}x{} cells", span.cols, span.rows),
+            (true, false) => format!("{} cells wide", span.cols),
+            (false, true) => format!("{} cells tall", span.rows),
+            (false, false) => "one cell".to_owned(),
+        };
+        self.set_status(format!("Note is now {size}"));
+        self.changed(now);
     }
 
     /// Moves a note or a group from canvas `from` into cell `cell` of

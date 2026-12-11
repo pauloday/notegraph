@@ -255,6 +255,14 @@ enum Target {
     Band(f32, f32),
 }
 
+/// A note resize started from the map's menu: the pointer previews the
+/// size and a click sets it.
+pub(super) struct Resizing {
+    pub page: NodeId,
+    pub grow: bool,
+    pub horizontal: bool,
+}
+
 pub struct App {
     /// The canvas view under a menu or picker opened on it, to go back to
     /// once that closes.
@@ -274,6 +282,9 @@ pub struct App {
     /// While a group is drawn in the overview: where the pointer was
     /// pressed, once it has been.
     grouping: Option<Option<(f32, f32)>>,
+    /// While a note is resized from the map's menu: the note, whether it
+    /// grows or shrinks, and whether width or height.
+    resizing: Option<Resizing>,
     /// While a rubber-band drag selects notes on the map: where the
     /// pointer was pressed, once it has been.
     banding: Option<(f32, f32)>,
@@ -489,6 +500,7 @@ impl App {
             map_hub: None,
             group_label: None,
             grouping: None,
+            resizing: None,
             banding: None,
             menu_group: None,
             pins: Vec::new(),
@@ -701,6 +713,10 @@ impl App {
         let grouping = self
             .grouping
             .map(|start| start.map(|start| rect_between(start, pointer)));
+        let resizing = self
+            .resizing
+            .as_ref()
+            .and_then(|r| self.resize_preview(r).map(|span| (&r.page, span)));
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,
@@ -769,6 +785,7 @@ impl App {
                 moving,
                 moving_group,
                 grouping,
+                resizing,
                 selected: &selected,
                 band,
                 canvas: self.map_canvas.as_ref(),
@@ -1916,6 +1933,11 @@ impl App {
         // The questions about linked files changed on disk are over all.
         if self.stale_prompt_click(x, y) {
             return self.after_input(now);
+        }
+        // A resize preview is showing: the click sets the note's size.
+        if self.resizing.is_some() {
+            self.apply_resize(now);
+            return;
         }
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
@@ -3068,6 +3090,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.update_hover();
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
+                    self.resizing = None;
                     self.open_map_menu(false);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Normal) => {

@@ -87,12 +87,14 @@ pub enum MenuAction {
     Pin,
     /// Let it move with the map again.
     Unpin,
-    /// Merge the note's cell with the one to its right.
-    MergeCellRight,
-    /// Merge the note's cell with the one below it.
-    MergeCellBelow,
-    /// Split the note's cell back in two.
-    SplitCell,
+    /// Shrink the note's width by a cell, previewed as the pointer moves.
+    ShrinkWidth,
+    /// Shrink the note's height by a cell, previewed as the pointer moves.
+    ShrinkHeight,
+    /// Grow the note's width by a cell, previewed as the pointer moves.
+    GrowWidth,
+    /// Grow the note's height by a cell, previewed as the pointer moves.
+    GrowHeight,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -175,6 +177,19 @@ fn draw_thumb(
 }
 
 fn canvas_row() -> Entry {
+    choice_row(
+        "Canvas:",
+        &[
+            ("New", MenuAction::NewCanvas),
+            ("Link", MenuAction::LinkCanvas),
+        ],
+    )
+}
+
+/// A row of choices under a dim title ("Shrink:", "Grow:", "Canvas:"):
+/// the title, then each choice centred in the space after it, with a
+/// bar between them (see [`headed_choices`]).
+fn choice_row(title: &str, choices: &[(&str, MenuAction)]) -> Entry {
     let item = |label: &str, action, enabled| Item {
         label: label.to_owned(),
         hint: String::new(),
@@ -182,11 +197,13 @@ fn canvas_row() -> Entry {
         enabled,
         swatch: None,
     };
-    Entry::Items(vec![
-        item("Canvas:", MenuAction::NewCanvas, false),
-        item("New", MenuAction::NewCanvas, true),
-        item("Link", MenuAction::LinkCanvas, true),
-    ])
+    let mut items = vec![item(title, choices[0].1.clone(), false)];
+    items.extend(
+        choices
+            .iter()
+            .map(|(label, action)| item(label, action.clone(), true)),
+    );
+    Entry::Items(items)
 }
 
 fn size_row(label: &str, current: f32, choices: &[u8], action: fn(u8) -> MenuAction) -> Entry {
@@ -349,7 +366,7 @@ fn command(label: &str, action: MenuAction, enabled: bool) -> Item {
 /// Whether a row's commands are separate commands sharing it (split one
 /// a row in the palette), not the choices of one color or size row.
 fn splits(items: &[Item]) -> bool {
-    row_bar(items) == ROW_BAR
+    !headed_choices(items) && row_bar(items) == ROW_BAR
 }
 
 /// What typing finds `item` of row `items` by: its words, after the
@@ -372,6 +389,9 @@ fn row_finds<'a>(items: &'a [Item], query: &str) -> Option<&'a Item> {
 /// What is drawn between the commands sharing `items`' row: a bar, or a
 /// space between the choices of a color or size row.
 fn row_bar(items: &[Item]) -> &'static str {
+    if headed_choices(items) {
+        return ROW_BAR;
+    }
     let heading = items
         .first()
         .is_some_and(|i| !i.enabled && i.label.trim_end().ends_with(':'));
@@ -379,6 +399,32 @@ fn row_bar(items: &[Item]) -> &'static str {
         " "
     } else {
         ROW_BAR
+    }
+}
+
+/// Whether `items` is a choice row under a dim title ("Canvas:",
+/// "Shrink:", "Grow:"): a disabled heading, then the choices, which
+/// are centred in the space after the title, with a bar between them.
+fn headed_choices(items: &[Item]) -> bool {
+    match items {
+        [head, rest @ ..] if rest.len() >= 2 => {
+            head.label.trim_end().ends_with(':')
+                && !head.enabled
+                && head.swatch.is_none()
+                && rest.iter().all(|i| i.enabled && i.swatch.is_none())
+                && rest.iter().all(|i| {
+                    matches!(
+                        i.action,
+                        MenuAction::NewCanvas
+                            | MenuAction::LinkCanvas
+                            | MenuAction::ShrinkWidth
+                            | MenuAction::ShrinkHeight
+                            | MenuAction::GrowWidth
+                            | MenuAction::GrowHeight
+                    )
+                })
+        }
+        _ => false,
     }
 }
 
@@ -1141,9 +1187,20 @@ impl Menu {
             };
             first.extend([
                 pin,
-                item("Merge cell with right", MenuAction::MergeCellRight),
-                item("Merge cell with below", MenuAction::MergeCellBelow),
-                item("Split cell", MenuAction::SplitCell),
+                choice_row(
+                    "Shrink:",
+                    &[
+                        ("Width", MenuAction::ShrinkWidth),
+                        ("Height", MenuAction::ShrinkHeight),
+                    ],
+                ),
+                choice_row(
+                    "Grow:",
+                    &[
+                        ("Width", MenuAction::GrowWidth),
+                        ("Height", MenuAction::GrowHeight),
+                    ],
+                ),
                 delete_item(Some(note.title)),
             ]);
         }
@@ -1184,30 +1241,49 @@ impl Menu {
     /// The commands in menu order, each with the row it is in and where
     /// it sits in the row, in columns from the text's left edge.
     fn commands(&self) -> impl Iterator<Item = (usize, &Item, std::ops::Range<usize>)> {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter_map(|(row, e)| match e {
-                Entry::Items(items) => Some((row, items)),
-                Entry::Separator => None,
-            })
-            .flat_map(move |(row, items)| {
-                let mut start = 0;
-                let bar = row_bar(items).len();
-                let share = spread(items).then(|| self.share(items));
-                items.iter().enumerate().map(move |(k, item)| {
+        let mut out = Vec::new();
+        for (row, e) in self.entries.iter().enumerate() {
+            let Entry::Items(items) = e else {
+                continue;
+            };
+            let bar = row_bar(items).len();
+            if let Some(share) = spread(items).then(|| self.share(items)) {
+                for (k, item) in items.iter().enumerate() {
                     let len = item.label.chars().count();
-                    if let Some(share) = share {
-                        let start = (k as f32 * share + (share - len as f32) / 2.0).round();
-                        let start = start.max(0.0) as usize;
-                        return (row, item, start..start + len);
-                    }
-                    let end = start + len;
-                    let cols = start..end;
-                    start = end + bar;
-                    (row, item, cols)
-                })
-            })
+                    let start = (k as f32 * share + (share - len as f32) / 2.0).round();
+                    let start = start.max(0.0) as usize;
+                    out.push((row, item, start..start + len));
+                }
+                continue;
+            }
+            if headed_choices(items) {
+                // The title, then the choices centred in the space
+                // after it, bars between them.
+                let title = items[0].label.chars().count();
+                let n = items.len() - 1;
+                let opts: usize = items[1..]
+                    .iter()
+                    .map(|i| i.label.chars().count())
+                    .sum::<usize>()
+                    + ROW_BAR.len() * (n - 1);
+                let after = self.columns.saturating_sub(title + 1);
+                let mut start = title + 1 + after.saturating_sub(opts) / 2;
+                out.push((row, &items[0], 0..title));
+                for item in &items[1..] {
+                    let len = item.label.chars().count();
+                    out.push((row, item, start..start + len));
+                    start += len + ROW_BAR.len();
+                }
+                continue;
+            }
+            let mut start = 0;
+            for item in items {
+                let len = item.label.chars().count();
+                out.push((row, item, start..start + len));
+                start += len + bar;
+            }
+        }
+        out.into_iter()
     }
 
     /// Columns each command of spread row `items` is given: an equal
@@ -1407,6 +1483,12 @@ impl Menu {
                     theme.dim.0,
                 );
             } else if !last {
+                // A choice row's title is followed by a space, its choices
+                // by bars.
+                let bar = match &self.entries[row] {
+                    Entry::Items(items) if headed_choices(items) && first => " ",
+                    _ => bar,
+                };
                 let bar_x = r.x + pad_x + cols.end as f32 * m.advance();
                 draw_chars(
                     canvas,
@@ -2840,9 +2922,10 @@ mod tests {
             actions(&on_note),
             [
                 MenuAction::Pin,
-                MenuAction::MergeCellRight,
-                MenuAction::MergeCellBelow,
-                MenuAction::SplitCell,
+                MenuAction::ShrinkWidth,
+                MenuAction::ShrinkHeight,
+                MenuAction::GrowWidth,
+                MenuAction::GrowHeight,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
@@ -3057,9 +3140,10 @@ mod tests {
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::Pin,
-                MenuAction::MergeCellRight,
-                MenuAction::MergeCellBelow,
-                MenuAction::SplitCell,
+                MenuAction::ShrinkWidth,
+                MenuAction::ShrinkHeight,
+                MenuAction::GrowWidth,
+                MenuAction::GrowHeight,
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
@@ -3178,6 +3262,48 @@ mod tests {
             &m,
         );
         assert!(background.subs.is_empty());
+    }
+
+    #[test]
+    fn a_choice_row_centres_its_choices_after_the_title_with_bars_between() {
+        let m = metrics();
+        let menu = Menu::map(
+            &ColorChoices::default(),
+            Some(MapNote {
+                title: "A",
+                pinned: false,
+            }),
+            None,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        let shrink = menu
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Items(items) if headed_choices(items) && items[0].label.starts_with("Shrink:")))
+            .expect("the note menu has a Shrink: row");
+        let cmds: Vec<_> = menu
+            .commands()
+            .filter(|(row, _, _)| *row == shrink)
+            .collect();
+        assert_eq!(cmds.len(), 3, "the title and the two choices");
+        assert_eq!(cmds[0].2, 0..7, "the dim title first");
+        let opts = 5 + ROW_BAR.len() + 6; // "Width | Height"
+        let after = menu.columns.saturating_sub(7 + 1);
+        assert_eq!(
+            cmds[1].2.start,
+            7 + 1 + after.saturating_sub(opts) / 2,
+            "the choices centred in the space after the title"
+        );
+        assert_eq!(
+            cmds[2].2.start - cmds[1].2.end,
+            ROW_BAR.len(),
+            "a bar between the choices"
+        );
     }
 
     #[test]

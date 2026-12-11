@@ -255,6 +255,9 @@ pub struct Editing<'a> {
     /// shown, the cells the rectangle dragged so far (on screen) touches
     /// highlighted.
     pub grouping: Option<Option<Rect>>,
+    /// While a note is resized from the menu: the note and the span the
+    /// pointer previews, its box drawn stretched over the cells.
+    pub resizing: Option<(&'a NodeId, grid::Span)>,
     /// The notes selected on the map, drawn with a highlight frame.
     pub selected: &'a [NodeId],
     /// While a rubber-band drag selects notes: the rectangle dragged so
@@ -859,6 +862,16 @@ impl GraphView {
 
     /// The notes and the groups' boxes on screen.
     fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
+        self.layout_resized(scene, None)
+    }
+
+    /// [`Self::layout`], with note `resize`'s span replaced, for the
+    /// resize preview.
+    fn layout_resized(
+        &self,
+        scene: &Scene,
+        resize: Option<(&NodeId, grid::Span)>,
+    ) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
         let pad = m.px(NODE_PAD);
@@ -900,12 +913,13 @@ impl GraphView {
         let units = node_units(scene);
         // Notes in a row/column/stack group are placed per its kind
         // within its box; the boxes themselves keep to their cells.
-        let places = table_layout(
-            &grid::kind_cells(scene.document),
-            &grid::spans(scene.document),
-            units,
-            |id| slots[id],
-        );
+        let mut spans = grid::spans(scene.document);
+        if let Some((page, span)) = resize {
+            spans.insert(page.clone(), span);
+        }
+        let places = table_layout(&grid::kind_cells(scene.document), &spans, units, |id| {
+            slots[id]
+        });
         let groups = grid::group_rects(scene.document.groups(), &cells, units, |id| slots[id]);
         let (places, groups) = (places, groups);
         let groups = groups
@@ -1949,6 +1963,32 @@ impl GraphView {
         // included: the dragged note or group sits on top of it.
         if let Some(marked) = &highlight {
             self.draw_grid_highlight(canvas, scene, &nodes, marked.as_ref(), &window);
+        }
+        // A note being resized: its box drawn stretched to the span the
+        // pointer previews, dashed in the selection color.
+        if let Some((page, span)) = editing.resizing {
+            if let Some(node) = self
+                .layout_resized(scene, Some((page, span)))
+                .0
+                .into_iter()
+                .find(|n| &n.page == page)
+            {
+                let shown = node.rect.intersect(&window);
+                if shown.w > 0.0 && shown.h > 0.0 {
+                    canvas.dashed_rect(
+                        (
+                            shown.x.round() as i32,
+                            shown.y.round() as i32,
+                            shown.w.round() as i32,
+                            shown.h.round() as i32,
+                        ),
+                        bw.round() as i32,
+                        m.px(DASH).max(1.0) as i32,
+                        theme.selection.0,
+                        theme.background.0,
+                    );
+                }
+            }
         }
         // Groups above the highlight, filled with their own backgrounds.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);

@@ -1185,8 +1185,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets) and
     "Delete group", which removes the box and never its notes; and on a note
-    "Pin" ("Unpin" once pinned), "Merge cell with right", "Merge cell with
-    below", "Split cell" (see *Merging and splitting cells*) and "Delete "title"…" (confirmed in a
+    "Pin" ("Unpin" once pinned), "Shrink:" and "Grow:" rows with "Width"
+    and "Height" choices (see *Resizing notes*) and "Delete "title"…" (confirmed in a
     dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
@@ -1196,7 +1196,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     and "Settings". "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's
-    `settings_bg`) or the list closes. Closing any
+    `settings_bg`) or the list closes. The "Canvas:", "Shrink:" and
+    "Grow:" choice rows are drawn alike: the dim title, then the choices
+    centred in the space after it with a bar between them. Closing any
     returns to the canvas. A colored note is framed in its color, and a
     colored link's curve and label box are drawn in it.
   - *Pins.* A pinned note stays where it was on screen, its top left

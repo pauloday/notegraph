@@ -338,17 +338,10 @@ impl App {
                 self.pins.retain(|p| Some(&p.note) != page.as_ref());
                 self.request_redraw();
             }
-            MenuAction::MergeCellRight => self.merge_split_cell(
-                page,
-                Some(notegraph_core::grid::Cell { col: 1, row: 0 }),
-                now,
-            ),
-            MenuAction::MergeCellBelow => self.merge_split_cell(
-                page,
-                Some(notegraph_core::grid::Cell { col: 0, row: 1 }),
-                now,
-            ),
-            MenuAction::SplitCell => self.merge_split_cell(page, None, now),
+            MenuAction::ShrinkWidth => self.start_resize(page, false, true),
+            MenuAction::ShrinkHeight => self.start_resize(page, false, false),
+            MenuAction::GrowWidth => self.start_resize(page, true, true),
+            MenuAction::GrowHeight => self.start_resize(page, true, false),
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.remove_group(&group);
