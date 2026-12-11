@@ -2562,8 +2562,8 @@ impl Screen {
     }
 
     /// Focus mode: a page centred in the window, with no gutter, panels
-    /// or scrollbars. The page is the note's own color (the editor
-    /// panel's), with a border-colored border. Outside the page,
+    /// or scrollbars. The page is the background color, like the editor
+    /// panels, with a border-colored border. Outside the page,
     /// [`Scene::focus_bg`] says what is drawn: the surface, or the map's
     /// wallpaper.
     fn draw_focus(
@@ -2590,9 +2590,9 @@ impl Screen {
                 ((0.0, 0.0), (0, 0)),
             );
         }
-        // The page: the note's own color, stroked in the border color.
-        let color = note_color(scene, page);
-        frame.clip.fill(canvas, color.unwrap_or(theme.surface.0));
+        // The page: the background color like the editor panels,
+        // stroked in the border color.
+        frame.clip.fill(canvas, theme.background.0);
         let bw = border_width(scene.metrics) as i32;
         canvas.stroke_border(
             (
@@ -5719,12 +5719,11 @@ mod tests {
             w: frame.x - 4.0,
             h: base.height,
         };
-        let note = theme.canvas[1].0;
         let mut screen = Screen::default();
         let pixels = render(&framed, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(
-            only(&pixels, framed.width, inner, note),
-            "the page filled in the note's color"
+            only(&pixels, framed.width, inner, theme.background.0),
+            "the page filled in the background color"
         );
         assert!(
             any_in(
@@ -5756,8 +5755,8 @@ mod tests {
         let mut screen = Screen::default();
         let pixels = render(&textured, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(
-            only(&pixels, textured.width, inner, note),
-            "the page still in the note's color"
+            only(&pixels, textured.width, inner, theme.background.0),
+            "the page still in the background color"
         );
         assert!(
             only(&pixels, textured.width, outside, theme.surface.0),
@@ -5774,8 +5773,8 @@ mod tests {
         let mut screen = Screen::default();
         let pixels = render(&all_wallpaper, &mut fonts, &mut screen, &Hit::Nothing);
         assert!(
-            only(&pixels, all_wallpaper.width, inner, note),
-            "the page still in the note's color"
+            only(&pixels, all_wallpaper.width, inner, theme.background.0),
+            "the page still in the background color"
         );
         assert!(
             !only(&pixels, all_wallpaper.width, outside, theme.surface.0),

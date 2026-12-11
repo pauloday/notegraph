@@ -51,6 +51,8 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
+        Wallpaper::Rivers => rivers,
+        Wallpaper::Lichen => lichen,
         _ => return None,
     })
 }
@@ -1584,6 +1586,62 @@ fn fireball(x: i64, y: i64, t: &Tones) -> u8 {
     t.ink
 }
 
+/// Rivers (dark): a flow field bends the sampling, so contour bands of
+/// one noise field become meandering streams: the info tint as the main
+/// channels, the canvas cyan as wider shallows, dithered into the dark
+/// blue ground.
+fn rivers(x: i64, y: i64, t: &Tones) -> u8 {
+    let (fx, fy) = (x as f32, y as f32);
+    let ang = value_noise(fx / 140.0, fy / 140.0, 301) * TAU;
+    let (ax, ay) = (fx + 26.0 * ang.cos(), fy + 26.0 * ang.sin());
+    let h = value_noise(ax / 48.0, ay / 48.0, 302);
+    let cyan = ALL_TONES[TONE_COUNT - 6 + 4];
+    let band = (h * 7.0).rem_euclid(1.0);
+    if band < 0.14 {
+        t.info
+    } else if band < 0.3 {
+        if bayer(x, y) < 0.6 {
+            cyan
+        } else {
+            t.info
+        }
+    } else if band < 0.4 && bayer(x, y) < (band - 0.3) * 10.0 {
+        t.ink_info
+    } else {
+        t.ink
+    }
+}
+
+/// Side of a lichen colony's Voronoi cell, in texels.
+const LICHEN_CELL: f32 = 46.0;
+
+/// Lichen (light): Voronoi cells as colonies: the rim in the deep tone,
+/// inside a radial canvas-green fill fading from the cell's centre,
+/// broken by blotches so patches look organic, on a pale ground.
+fn lichen(x: i64, y: i64, t: &Tones) -> u8 {
+    let p = (x as f32 + 0.5, y as f32 + 0.5);
+    let (d1, d2, (i, j)) = voronoi(p, LICHEN_CELL, 0x1c4e);
+    if d2 - d1 < 1.2 {
+        return t.deep;
+    }
+    let h = hash(i ^ 0x1c4e, j);
+    let c = (
+        (i as f32 + 0.1 + 0.8 * unit(h)) * LICHEN_CELL,
+        (j as f32 + 0.1 + 0.8 * unit(h >> 16)) * LICHEN_CELL,
+    );
+    let r = ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+    let blotch = value_noise(p.0 / 9.0, p.1 / 9.0, 401) * 0.25;
+    let g = (1.0 - r / 30.0).clamp(0.0, 1.0) - blotch;
+    let green = ALL_TONES[TONE_COUNT - 6 + 3];
+    if g > 0.4 {
+        green
+    } else if g > 0.15 && bayer(x, y) < (g - 0.15) * 4.0 {
+        t.mid
+    } else {
+        t.light
+    }
+}
+
 /// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
 /// arithmetic on the binary digits of the coordinates, which tiles the
 /// plane with blocks of hatching, nested triangles and staircases that
@@ -1639,7 +1697,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 34);
+        assert_eq!(count, 36);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
