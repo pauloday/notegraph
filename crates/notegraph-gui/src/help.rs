@@ -36,8 +36,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Editor keys:",
         &[
-            "Ctrl+H: the main panel.",
-            "Ctrl+J / Ctrl+K: next / previous section, or linked paragraph.",
+            "Ctrl+H/J/K/L: move the cursor left, down, up, right, like the arrows.",
             "Ctrl+C X V A S: copy, cut, paste, select all, save.",
             "Ctrl+Z / Ctrl+Y: undo / redo; Esc closes a section or leaves.",
             "Ctrl+Enter: tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task.",
@@ -61,7 +60,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Settings:",
         &[
-            "note_border, group_border, chrome_border: the border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded, square or ornate.",
+            "note_border, group_border, chrome_border: the border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded or square.",
         ],
     ),
     (

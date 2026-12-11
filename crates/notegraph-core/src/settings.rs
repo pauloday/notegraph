@@ -11,7 +11,7 @@
 //!
 //! Among the fixed settings, `note_border`, `group_border` and
 //! `chrome_border` each pick a [`BorderTheme`] (rounded, square or
-//! ornate) for one surface: the map's notes, groups, or the chrome
+//! square) for one surface: the map's notes, groups, or the chrome
 //! (panels, menus, dialogs, scrollbars).
 //!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
@@ -736,7 +736,7 @@ fn groups() -> Vec<Group> {
         (
             "The border style of the map's notes, of groups, and of the chrome\n\
              (panels, menus, dialogs, scrollbars), each one of rounded (the\n\
-             default), square or ornate: click a value to pick the next.\n",
+             default) or square: click a value to pick the next.\n",
             vec![vec![
                 Some(NOTE_BORDER),
                 Some(GROUP_BORDER),
@@ -1270,9 +1270,6 @@ pub enum Wallpaper {
     Starfield,
     /// Dense speckled grains with a few flecks of the selection color.
     Granite,
-    /// Television snow with faint scanlines and a few streaks of the info
-    /// color.
-    Static,
     /// Contour lines of an endless relief map.
     Topo,
     /// Printed-circuit traces, vias and chips.
@@ -1283,8 +1280,6 @@ pub enum Wallpaper {
     Arcade,
     /// Interfering ripples from scattered drops.
     Ripples,
-    /// Fivefold waves that never repeat.
-    Quasicrystal,
     /// Reaction-diffusion labyrinths and spots.
     Turing,
     /// Streams of rising bubbles.
@@ -1344,20 +1339,18 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 41] = [
+    pub const ALL: [Wallpaper; 39] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
         Wallpaper::Arcs,
         Wallpaper::Starfield,
         Wallpaper::Granite,
-        Wallpaper::Static,
         Wallpaper::Topo,
         Wallpaper::Circuit,
         Wallpaper::Metropolis,
         Wallpaper::Arcade,
         Wallpaper::Ripples,
-        Wallpaper::Quasicrystal,
         Wallpaper::Turing,
         Wallpaper::Fizz,
         Wallpaper::Truchet,
@@ -1388,20 +1381,18 @@ impl Wallpaper {
         Wallpaper::Bitfield,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 41] = [
+    const TEXTURES: [&'static str; 39] = [
         "stipple",
         "weave",
         "bubbles",
         "arcs",
         "starfield",
         "granite",
-        "static",
         "topo",
         "circuit",
         "metropolis",
         "arcade",
         "ripples",
-        "quasicrystal",
         "turing",
         "fizz",
         "truchet",
@@ -1432,19 +1423,17 @@ impl Wallpaper {
         "bitfield",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 41] = [
+    const CATEGORIES: [&'static str; 39] = [
         "Abstract",
         "Artificial",
         "Abstract",
         "Abstract",
         "Natural",
         "Abstract",
-        "Abstract",
         "Natural",
         "Artificial",
         "Artificial",
         "Artificial",
-        "Abstract",
         "Abstract",
         "Abstract",
         "Natural",
@@ -1490,7 +1479,6 @@ impl Wallpaper {
         "arcs",
         "starfield",
         "granite",
-        "static",
         "woodgrain",
         "topo",
         "circuit",
@@ -1498,7 +1486,6 @@ impl Wallpaper {
         "blueprint",
         "arcade",
         "ripples",
-        "quasicrystal",
         "turing",
         "fizz",
         "truchet",
@@ -1634,17 +1621,15 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
-    /// A doubled line with finials on the corners.
-    Ornate,
 }
 
 impl BorderTheme {
     /// Every theme, in [`BorderTheme::NAMES`] order.
-    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Ornate];
+    pub const ALL: [BorderTheme; 2] = [Self::Rounded, Self::Square];
 
     /// The themes' names, as stored in a setting and offered in the
     /// settings view's list.
-    pub const NAMES: &'static [&'static str] = &["rounded", "square", "ornate"];
+    pub const NAMES: &'static [&'static str] = &["rounded", "square"];
 
     /// The theme's name, as stored in a setting.
     pub fn name(self) -> &'static str {
@@ -2429,7 +2414,7 @@ mod tests {
         let kind = kind_of(SETTINGS_BG).unwrap();
         assert_eq!(kind.next("stipple").as_deref(), Some("weave"));
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
-        assert_eq!(kind.next("static").as_deref(), Some("woodgrain"));
+        assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
@@ -2677,9 +2662,9 @@ mod tests {
         );
 
         // Parsing each surface's setting, and keeping the old on junk.
-        let set = Settings::parse("note_border: square\ngroup_border: ornate", &base);
+        let set = Settings::parse("note_border: square\ngroup_border: square", &base);
         assert_eq!(set.borders.notes, BorderTheme::Square);
-        assert_eq!(set.borders.groups, BorderTheme::Ornate);
+        assert_eq!(set.borders.groups, BorderTheme::Square);
         assert_eq!(set.borders.chrome, BorderTheme::Rounded, "untouched");
         let junk = Settings::parse("chrome_border: curly", &base);
         assert_eq!(junk.borders.chrome, BorderTheme::Rounded, "kept");
@@ -2688,17 +2673,17 @@ mod tests {
         // default it is left out, as with every setting.
         let mut values = Values::new();
         let edited = text
-            .replace("note_border: rounded", "note_border: ornate")
+            .replace("note_border: rounded", "note_border: square")
             .replace("chrome_border: rounded", "chrome_border: square");
         store(&edited, &mut values, &Values::new());
-        assert_eq!(values.get(NOTE_BORDER), Some(&Value::from("ornate")));
+        assert_eq!(values.get(NOTE_BORDER), Some(&Value::from("square")));
         assert_eq!(values.get(CHROME_BORDER), Some(&Value::from("square")));
         assert!(
             !values.contains_key(GROUP_BORDER),
             "still the default: left out"
         );
         let parsed = Settings::from_values(&values, &Values::new());
-        assert_eq!(parsed.borders.notes, BorderTheme::Ornate);
+        assert_eq!(parsed.borders.notes, BorderTheme::Square);
         assert_eq!(parsed.borders.chrome, BorderTheme::Square);
         store(&text, &mut values, &Values::new());
         assert!(values.is_empty(), "back to the defaults: {values:?}");
