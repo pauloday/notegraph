@@ -2027,13 +2027,19 @@ impl GraphView {
             .as_deref()
             .unwrap_or(&[])
             .iter()
-            // Only when the pair has a label: a bare "xN" on an unlabeled
-            // curve reads as erroneous.
+            // Only when the pair's links have more than one distinct
+            // label: identical labels already draw as one "label xN", and
+            // a bare "xN" on an unlabeled curve reads as erroneous.
             .filter(|pair| pair.links.len() > 1)
             .filter(|pair| {
-                edges
+                let mut labels: Vec<&str> = edges
                     .iter()
-                    .any(|e| pair.links.contains(&e.link) && !e.label.is_empty())
+                    .filter(|e| pair.links.contains(&e.link) && !e.label.is_empty())
+                    .map(|e| e.label.as_str())
+                    .collect();
+                labels.sort_unstable();
+                labels.dedup();
+                labels.len() > 1
             })
             .map(|pair| {
                 let text = format!("\u{d7}{}", pair.links.len());
