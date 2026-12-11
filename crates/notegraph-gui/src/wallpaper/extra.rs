@@ -1076,10 +1076,10 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
 const CARPET: i64 = 64;
 
 /// Carpet (light): a Turkish-carpet tile, mirrored each way: a dark frame
-/// with an important-colored inner line, a big lozenge medallion in the
-/// info color (the cool dominant) with a dark rim and ink-info core,
-/// quarter-medallions in the corners and a hexagonal dot lattice in the
-/// important tint across the field - a mix of hot and cool, slightly
+/// with an important-colored inner line, a big six-pointed star medallion
+/// in the info color (the cool dominant) with a dark rim and ink-info
+/// core, quarter-medallions in the corners and a hexagonal line grid in
+/// the important tint across the field - a mix of hot and cool, slightly
 /// more cool.
 fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     let (cx, cy) = (x.div_euclid(CARPET), y.div_euclid(CARPET));
@@ -1096,16 +1096,19 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
     if edge > 26.5 {
         return t.important;
     }
-    // The central lozenge medallion.
-    let d = u + v;
-    if (d - (20.0 + wobble)).abs() < 0.9 {
+    // The central six-pointed star medallion: the star's radius swells
+    // at six corners round the centre.
+    let th = v.atan2(u);
+    let rr = (u * u + v * v).sqrt();
+    let star = 14.0 + wobble * 0.5 + 3.5 * (th * 6.0 / TAU).cos();
+    if (rr - star).abs() < 0.9 {
         return t.dark;
     }
-    if d < 20.0 + wobble {
-        if (d - 12.0).abs() < 0.8 {
+    if rr < star {
+        if (rr - star * 0.62).abs() < 0.8 {
             return t.ink_info;
         }
-        if d < 12.0 {
+        if rr < star * 0.62 {
             return t.info;
         }
         return t.ink_sel;
@@ -1120,12 +1123,19 @@ fn carpet(x: i64, y: i64, t: &Tones) -> u8 {
             return t.ink_info;
         }
     }
-    // A hexagonal dot lattice across the field.
-    if u < 24.0 && v < 24.0 {
-        let row = (v / 8.0).floor() as i64;
-        let off = if row % 2 == 1 { 4.0 } else { 0.0 };
-        if (u + off).rem_euclid(8.0) < 1.4 && v.rem_euclid(8.0) < 1.4 {
-            return t.ink_imp;
+    // A hexagonal line grid across the field, in the important tint:
+    // three families of parallel lines at 60 degrees to each other.
+    if edge < 26.0 {
+        let spacing = 12.0f32;
+        let line = |a: f32| {
+            let m = (u * a.cos() + v * a.sin()).rem_euclid(spacing);
+            m.min(spacing - m)
+        };
+        if [0.0, PI / 3.0, 2.0 * PI / 3.0]
+            .iter()
+            .any(|&a| line(a) < 0.35)
+        {
+            return t.important;
         }
     }
     t.base
