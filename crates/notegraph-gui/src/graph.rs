@@ -1230,6 +1230,20 @@ impl GraphView {
         Some(self.cell_at(scene, node.rect.x + offset.0, node.rect.y + offset.1))
     }
 
+    /// If dropping `page` moved by `offset` would merge cells instead of
+    /// moving the note: the cell it would drop into shares an edge with
+    /// its own. The two cells to merge, the note's own first.
+    pub fn drop_merge(
+        &self,
+        scene: &Scene,
+        page: &NodeId,
+        offset: (f32, f32),
+    ) -> Option<(Cell, Cell)> {
+        let to = self.drop_cell(scene, page, offset)?;
+        let from = grid::cells(scene.document).get(page).copied()?;
+        grid::adjacent(from, to).then_some((from, to))
+    }
+
     /// The grid cell whose top left is nearest to screen (`x`, `y`).
     fn cell_at(&self, scene: &Scene, x: f32, y: f32) -> Cell {
         let scale = unit(scene.metrics) * self.zoom;

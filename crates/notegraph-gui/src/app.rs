@@ -1221,7 +1221,13 @@ impl App {
         }
         let cell = target.map(|(_, cell)| cell);
         let before = grid::places(&self.file.document);
-        let shift = cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell));
+        // Dropped on a cell sharing an edge with the note's own: the two
+        // cells merge instead of the note swapping.
+        let shift = match view.drop_merge(&self.scene(), &id, offset) {
+            Some((a, b)) => grid::merge_cells(&mut self.file.document, a, b)
+                .map(|_| grid::Cell { col: 0, row: 0 }),
+            None => cell.and_then(|cell| grid::move_note(&mut self.file.document, &id, cell)),
+        };
         if shift.is_some() {
             let path = self.full_path.clone();
             self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
@@ -2073,6 +2079,8 @@ impl App {
                 // On the map the zoom keys zoom it, staying on it.
                 self.zoom_key(matches!(&action, MenuAction::ZoomIn));
             }
+            action
+                if matches!(self.mode, Mode::Graph(_)) && self.map_cell_command(&action, now) => {}
             action => {
                 // Run as from the menu, which keeps the map aside.
                 if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {

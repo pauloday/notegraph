@@ -332,6 +332,9 @@ impl App {
                     self.changed(now);
                 }
             }
+            action @ (MenuAction::SplitCellHorizontal | MenuAction::SplitCellVertical) => {
+                self.map_cell_command(&action, now);
+            }
             MenuAction::NoteWidth(percent) => self.set_note_size(NOTE_WIDTH, percent),
             MenuAction::NoteHeight(percent) => self.set_note_size(NOTE_HEIGHT, percent),
             MenuAction::Cut => self.copy_selection(true, now),

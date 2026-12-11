@@ -25,6 +25,17 @@
 //! feature (select-all-in-group, group labels, group kinds) agrees. A
 //! group is exactly the notes whose cells its box holds; when two boxes
 //! overlap, the last added is the topmost (see [`group_at`]).
+//!
+//! Two edge-adjacent cells merge into one with [`merge_cells`] and split
+//! back with [`split_cell`]. A merged cell is the union rectangle's top
+//! left corner; the notes of the two cells stack in its column, in page
+//! order, in the first free cells at and below it, and splitting a cell
+//! moves the note stacked directly below it into the new half, so split
+//! reverses a merge. Groups stay consistent: merging grows a single-cell
+//! group on one of the two cells to the union rectangle; splitting
+//! never splits a group in two — a group whose box is exactly the split
+//! cell, or exactly the two cells it becomes, is dropped (its notes
+//! stay), and larger boxes are kept.
 
 use std::collections::{HashMap, HashSet};
 
@@ -412,6 +423,157 @@ pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> Option<Cel
         }
     }
     Some(normalize(document))
+}
+
+/// A way to split a cell in two: across, into the cell and the one right
+/// of it, or down, into the cell and the one below it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// Side by side.
+    Horizontal,
+    /// One above the other.
+    Vertical,
+}
+
+impl Axis {
+    /// One step along this axis, as (across, down).
+    fn step(self) -> (i64, i64) {
+        match self {
+            Axis::Horizontal => (1, 0),
+            Axis::Vertical => (0, 1),
+        }
+    }
+}
+
+/// Whether `a` and `b` share an edge: the same row with columns one
+/// apart, or the same column with rows one apart.
+pub fn adjacent(a: Cell, b: Cell) -> bool {
+    (a.row == b.row && (a.col - b.col).abs() == 1) || (a.col == b.col && (a.row - b.row).abs() == 1)
+}
+
+/// Merges the adjacent cells `a` and `b` into one and returns the merged
+/// cell, the union rectangle's top left corner, after any grid shift (as
+/// [`move_note`]'s). `None` when the cells do not share an edge.
+///
+/// Every note keeps its cell from then on. The notes seated in `a` or
+/// `b` stack in the merged cell's column, in page order, in the first
+/// free cells at and below the merged cell, so the merged cell holds its
+/// notes beneath it (see [`split_cell`], which reverses this). A group
+/// whose box is exactly one of the two cells grows to the union
+/// rectangle, keeping its name and colors; groups already spanning the
+/// union are unchanged.
+pub fn merge_cells(document: &mut Document, a: Cell, b: Cell) -> Option<Cell> {
+    if !adjacent(a, b) {
+        return None;
+    }
+    pin(document);
+    let merged = Cell {
+        col: a.col.min(b.col),
+        row: a.row.min(b.row),
+    };
+    let other = Cell {
+        col: a.col.max(b.col),
+        row: a.row.max(b.row),
+    };
+    let layout = cells(document);
+    let mut taken: HashSet<Cell> = layout
+        .values()
+        .copied()
+        .filter(|c| *c != a && *c != b)
+        .collect();
+    let mut next = merged;
+    let ids: Vec<NodeId> = document
+        .pages()
+        .iter()
+        .filter(|p| matches!(layout.get(p.id()), Some(c) if *c == a || *c == b))
+        .map(|p| p.id().clone())
+        .collect();
+    for id in ids {
+        while taken.contains(&next) {
+            next.row += 1;
+        }
+        taken.insert(next);
+        if let Some(p) = document.page_mut(&id) {
+            p.set_cell(Some(next));
+        }
+        next.row += 1;
+    }
+    for group in document.groups_mut() {
+        if (group.from == a && group.to == a) || (group.from == b && group.to == b) {
+            group.from = merged;
+            group.to = other;
+        }
+    }
+    let shift = normalize(document);
+    Some(Cell {
+        col: merged.col + shift.col,
+        row: merged.row + shift.row,
+    })
+}
+
+/// Splits `cell` in two along `axis` at its midpoint: the cell itself
+/// and the next one along the axis, returned after any grid shift (as
+/// [`move_note`]'s).
+///
+/// The note seated in `cell` stays in the first half; the note stacked
+/// directly below it (the second half of a [`merge_cells`] stack) moves
+/// to the second half, swapping with the note there if any, so splitting
+/// reverses a merge. Groups are never split in two: a group whose box is
+/// exactly the split cell, or exactly the two cells it becomes, is
+/// dropped (its notes stay); larger boxes are kept.
+pub fn split_cell(document: &mut Document, cell: Cell, axis: Axis) -> Option<(Cell, Cell)> {
+    let (dx, dy) = axis.step();
+    let first = cell;
+    let second = Cell {
+        col: cell.col + dx,
+        row: cell.row + dy,
+    };
+    pin(document);
+    let below = Cell {
+        col: cell.col,
+        row: cell.row + 1,
+    };
+    if second != below {
+        let layout = cells(document);
+        let lower = layout
+            .iter()
+            .find(|(_, c)| **c == below)
+            .map(|(id, _)| id.clone());
+        let at_second = layout
+            .iter()
+            .find(|(_, c)| **c == second)
+            .map(|(id, _)| id.clone());
+        if let Some(lower) = lower {
+            if let Some(p) = document.page_mut(&lower) {
+                p.set_cell(Some(second));
+            }
+            if let Some(other) = at_second {
+                if let Some(p) = document.page_mut(&other) {
+                    p.set_cell(Some(below));
+                }
+            }
+        }
+    }
+    let dropped: Vec<NodeId> = document
+        .groups()
+        .iter()
+        .filter(|g| (g.from == cell && g.to == cell) || (g.from == first && g.to == second))
+        .map(|g| g.id.clone())
+        .collect();
+    for id in dropped {
+        document.remove_group(&id);
+    }
+    let shift = normalize(document);
+    Some((
+        Cell {
+            col: first.col + shift.col,
+            row: first.row + shift.row,
+        },
+        Cell {
+            col: second.col + shift.col,
+            row: second.row + shift.row,
+        },
+    ))
 }
 
 /// Notes `width` wide placed at `cells`, columns [`COLUMN_GAP`] apart and
@@ -976,6 +1138,155 @@ mod tests {
                 seated.iter().all(|id| group.contains(cells[id])),
                 "each seated note is in the box"
             );
+        }
+    }
+
+    #[test]
+    fn merging_needs_an_edge_the_cells_share() {
+        let (mut doc, ids) = document();
+        assert!(!adjacent(cell(0, 0), cell(0, 0)), "the same cell");
+        assert!(!adjacent(cell(0, 0), cell(1, 1)), "diagonal");
+        assert!(!adjacent(cell(0, 0), cell(2, 0)), "a gap between");
+        assert!(adjacent(cell(0, 0), cell(1, 0)));
+        assert!(adjacent(cell(0, 0), cell(0, 1)));
+        assert_eq!(merge_cells(&mut doc, cell(0, 0), cell(1, 1)), None);
+        assert_eq!(merge_cells(&mut doc, cell(0, 0), cell(0, 0)), None);
+        assert_eq!(merge_cells(&mut doc, cell(0, 0), cell(0, 2)), None);
+        assert!(!arranged(&doc), "nothing pinned by a failed merge");
+        assert!(merge_cells(&mut doc, cell(1, 0), cell(1, 1)).is_some());
+        assert!(arranged(&doc), "a merge pins every cell");
+        let _ = ids;
+    }
+
+    #[test]
+    fn merging_side_by_side_cells_folds_the_notes_into_the_merged_column() {
+        let (mut doc, ids) = document();
+        // ids[1] at (1, 0), ids[2] at (1, 1): merge (0, 0) and (1, 0).
+        let merged = merge_cells(&mut doc, cell(0, 0), cell(1, 0)).unwrap();
+        assert_eq!(merged, cell(0, 0));
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[0]], cell(0, 0), "page order: the root first");
+        assert_eq!(layout[&ids[1]], cell(0, 1), "the right note folds below");
+        assert_eq!(layout[&ids[2]], cell(1, 1), "outside the union, untouched");
+        assert_eq!(layout[&ids[3]], cell(0, 2), "and the fourth");
+        let all: HashSet<_> = layout.values().collect();
+        assert_eq!(all.len(), layout.len(), "still one note per cell");
+        // Merging again changes nothing.
+        assert_eq!(
+            merge_cells(&mut doc, cell(0, 0), cell(1, 0)),
+            Some(cell(0, 0))
+        );
+        assert_eq!(cells(&doc), layout);
+    }
+
+    #[test]
+    fn merging_vertically_keeps_the_notes_and_grows_a_single_cell_group() {
+        let (mut doc, ids) = document();
+        let (group, _) = add_group(&mut doc, cell(1, 1), cell(1, 1));
+        doc.set_group_label(&group, Some("Pair".into()));
+        // ids[2] at (1, 1): merge (1, 0) and (1, 1).
+        let merged = merge_cells(&mut doc, cell(1, 0), cell(1, 1)).unwrap();
+        assert_eq!(merged, cell(1, 0));
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[1]], cell(1, 0));
+        assert_eq!(layout[&ids[2]], cell(1, 1), "already stacked: unchanged");
+        let group = doc.group(&group).unwrap();
+        assert_eq!((group.from, group.to), (cell(1, 0), cell(1, 1)));
+        assert_eq!(group.label.as_deref(), Some("Pair"), "kept");
+    }
+
+    #[test]
+    fn splitting_a_cell_reverses_a_merge_and_redistributes_by_position() {
+        let (mut doc, ids) = document();
+        merge_cells(&mut doc, cell(0, 0), cell(1, 0)).unwrap();
+        assert_eq!(cells(&doc)[&ids[1]], cell(0, 1), "folded below");
+        let pair = split_cell(&mut doc, cell(0, 0), Axis::Horizontal).unwrap();
+        assert_eq!(pair, (cell(0, 0), cell(1, 0)));
+        let layout = cells(&doc);
+        assert_eq!(layout[&ids[0]], cell(0, 0));
+        assert_eq!(layout[&ids[1]], cell(1, 0), "back beside it");
+        // Splitting again changes nothing.
+        assert_eq!(
+            split_cell(&mut doc, cell(0, 0), Axis::Horizontal),
+            Some((cell(0, 0), cell(1, 0)))
+        );
+        assert_eq!(cells(&doc), layout);
+        // A vertical split of the same cell leaves the stack alone.
+        let pair = split_cell(&mut doc, cell(1, 1), Axis::Vertical).unwrap();
+        assert_eq!(pair, (cell(1, 1), cell(1, 2)));
+        assert_eq!(
+            cells(&doc)[&ids[2]],
+            cell(1, 1),
+            "the note in the cell stays"
+        );
+    }
+
+    #[test]
+    fn splitting_drops_exactly_matching_groups_and_keeps_the_notes() {
+        let (mut doc, ids) = document();
+        let (solo, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+        let (wide, _) = add_group(&mut doc, cell(0, 0), cell(1, 0));
+        let (big, _) = add_group(&mut doc, cell(0, 0), cell(2, 2));
+        let pair = split_cell(&mut doc, cell(0, 0), Axis::Horizontal).unwrap();
+        assert_eq!(pair, (cell(0, 0), cell(1, 0)));
+        let groups: Vec<&NodeId> = doc.groups().iter().map(|g| &g.id).collect();
+        assert!(
+            !groups.contains(&&solo),
+            "a single-cell group on the split cell"
+        );
+        assert!(
+            !groups.contains(&&wide),
+            "a group of exactly the two halves"
+        );
+        assert!(groups.contains(&&big), "a larger box is kept");
+        assert_eq!(doc.pages().len(), 4, "the notes stay");
+        assert_eq!(
+            cells(&doc)[&ids[0]],
+            cell(0, 0),
+            "the note in the cell stays"
+        );
+        // A group the split cell sits inside, but larger, is kept.
+        let pair = split_cell(&mut doc, cell(1, 0), Axis::Vertical).unwrap();
+        assert_eq!(pair, (cell(1, 0), cell(1, 1)));
+        assert!(doc.groups().iter().any(|g| g.id == big));
+    }
+
+    #[test]
+    fn merge_and_split_keep_the_layout_api_s_guarantees_on_arbitrary_grids() {
+        let mut rng = Rng(0x1234_5678_9abc_def0);
+        for _ in 0..200 {
+            let mut doc = random_document(&mut rng);
+            let layout = cells(&doc);
+            let corners: Vec<Cell> = layout.values().copied().collect();
+            let a = corners[rng.below(corners.len() as i64) as usize];
+            let axis = if rng.below(2) == 0 {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
+            let (dx, dy) = match axis {
+                Axis::Horizontal => (1, 0),
+                Axis::Vertical => (0, 1),
+            };
+            let b = Cell {
+                col: a.col + dx,
+                row: a.row + dy,
+            };
+            if let Some(merged) = merge_cells(&mut doc, a, b) {
+                // Still one note per cell, bounds cover everything.
+                let layout = cells(&doc);
+                let all: HashSet<_> = layout.values().collect();
+                assert_eq!(all.len(), doc.pages().len());
+                let (first, last) = bounds(&doc).expect("notes exist");
+                assert!(first.col <= merged.col && merged.col <= last.col);
+                // Splitting the merged cell back keeps the guarantees.
+                if let Some((x, _)) = split_cell(&mut doc, merged, axis) {
+                    let layout = cells(&doc);
+                    let all: HashSet<_> = layout.values().collect();
+                    assert_eq!(all.len(), doc.pages().len());
+                    assert_eq!(x, merged, "the split keeps the merged cell first");
+                }
+            }
         }
     }
 

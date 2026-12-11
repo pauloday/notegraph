@@ -72,6 +72,8 @@ Groups go **before** the notes in `nodes`. To add the first group to a file with
 
 A group's members are exactly the notes in its cells: a note whose cell is inside the box is in the group, one outside is not, and a note moved out of the box leaves the group (the app reads membership from the cells, never from a list on the group). If two groups' boxes overlap, a note in both belongs to each, and the one added later is the topmost.
 
+The user can merge two edge-adjacent cells into one and split a cell back in two. A merge stacks the two cells' notes in the merged cell's column (its top left corner first, then the free cells below, in note order), and a group boxed round exactly one of the two cells grows to the union rectangle. A split moves the note directly below the split cell into the new half, and drops a group boxed round exactly the split cell or exactly the two halves (the notes stay); larger boxes are kept. So after merges and splits you may see several notes stacked down one column, and fewer small groups — that is expected, and every note still has its own cell.
+
 ### Log notes and file notes: use sparingly
 
 Two other note types show text that lives **in a file outside the notes file**, which the app reads and writes while it runs. They are for:
