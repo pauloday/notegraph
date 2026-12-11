@@ -993,7 +993,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        let labels = place_labels(&items, &nodes, &tm, &window);
+        let labels = place_labels(&items, &nodes, &tm, &window, &[]);
         let bw = frame_width(m);
         let grid = tm.info_grid();
         let pad = tm.px(MAP_LABEL_PAD);
@@ -1040,7 +1040,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        place_labels(&items, &nodes, &tm, &scene.window())
+        place_labels(&items, &nodes, &tm, &scene.window(), &[])
             .into_iter()
             .zip(labelled)
             .map(|(label, link)| (link.id.clone(), label.rect))
@@ -1067,7 +1067,7 @@ impl GraphView {
             .iter()
             .map(|l| (&l.points, l.label.as_str()))
             .collect();
-        let labels = place_labels(&items, &nodes, &tm, &scene.window());
+        let labels = place_labels(&items, &nodes, &tm, &scene.window(), &[]);
         for (link, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, &tm);

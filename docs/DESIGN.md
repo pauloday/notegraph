@@ -1109,6 +1109,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     curve, out from the middle, to the first place wholly in the window
     clear of notes and other labels, so a link in sight shows its label
     when it can (`graph::place_labels`).
+    At full size all the links between the same two notes share one
+    curve, drawn between the pair's closest paragraph anchors in the
+    first of those links' color (`graph::pair_curves`); a pair of more
+    than one link carries a small `×N` badge over the middle of the
+    curve, and the labels keep clear of it. Every link's label is still
+    drawn and placed on its own curve as above. A click on a shared
+    curve steps to the next of its links' labels, cycling round
+    (`graph::cycle_link`), so each link stays reachable without its
+    label; a click on a label edits that link directly. In the overviews
+    every link keeps its own curve, as before.
   - *Menu.* Right-click shows the menu for the innermost thing under
     the pointer: a note or label, else a group's background, else the
     map's background. What else is there gets a row at the menu's end,

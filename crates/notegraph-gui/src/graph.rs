@@ -213,6 +213,19 @@ impl Edge {
     }
 }
 
+/// The one curve drawn between a pair of notes at full size, shared by
+/// every link joining them: the curve between the pair's closest
+/// paragraph anchors, and the links it stands for, in document order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairCurve {
+    /// The notes at its two ends, in sorted order.
+    pub pages: [NodeId; 2],
+    /// The curve's control points, from one end to the other.
+    pub points: [(f32, f32); 4],
+    /// The links sharing it, in the order the document lists them.
+    pub links: Vec<LinkId>,
+}
+
 /// What is being edited in the canvas view, to draw with a cursor.
 #[derive(Debug, Clone, Default)]
 pub struct Editing<'a> {
@@ -283,6 +296,10 @@ pub struct MapBackdrop {
 pub enum MapHit {
     /// A link's label box, at this column of its text.
     Label(LinkRef, usize),
+    /// A curve shared by the links between two notes, with the links it
+    /// stands for in document order: a click cycles through them (see
+    /// [`cycle_link`]).
+    Curve(Vec<LinkId>),
     /// A note, at this place in its text.
     Note(NodeId, Cursor),
     Nothing,
@@ -1325,7 +1342,8 @@ impl GraphView {
     }
 
     /// What is at (`x`, `y`) to edit: a label (`editing`'s too, while it
-    /// is empty) or a note. Nothing once notes have reflowed, when their
+    /// is empty), a note, or a curve shared by several links (which
+    /// carries them all). Nothing once notes have reflowed, when their
     /// text is not all shown.
     /// `selected` is the note selected, whose scrollbar thumb moves
     /// its links' ends.
@@ -1347,7 +1365,7 @@ impl GraphView {
             .iter()
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == editing)
             .collect();
-        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window());
+        let labels = place_labels(&curves(&labelled), &nodes, m, &scene.window(), &[]);
         for (edge, label) in labelled.into_iter().zip(labels) {
             if label.rect.contains(x, y) {
                 let col = label.column_at(x, y, m);
@@ -1364,6 +1382,13 @@ impl GraphView {
                     clip: node.rect,
                 };
                 return MapHit::Note(node.page.clone(), area.cursor_at(x, y, m));
+            }
+        }
+        // A curve shared by a pair of notes, as drawn at full size.
+        let reach = frame_width(m);
+        for pair in pair_curves(&edges) {
+            if curve_distance(&pair.points, x, y) <= reach {
+                return MapHit::Curve(pair.links);
             }
         }
         MapHit::Nothing
@@ -1805,8 +1830,22 @@ impl GraphView {
             color: edge_color(e),
             dashes: selected(e).then_some((theme.selection.0, dash)),
         };
-        for edge in &edges {
-            draw_curve(canvas, &edge.points, frame_width(m), stroke(edge), &window);
+        // At full size the links between the same two notes share one
+        // curve, between the pair's closest paragraph anchors; zoomed
+        // out every link keeps its own curve, as before.
+        let pairs = (self.stage() == Stage::Full).then(|| pair_curves(&edges));
+        let drawn: Vec<(&[(f32, f32); 4], &Edge)> = match &pairs {
+            Some(pairs) => pairs
+                .iter()
+                .map(|pair| {
+                    let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
+                    (&pair.points, edge)
+                })
+                .collect(),
+            None => edges.iter().map(|e| (&e.points, e)).collect(),
+        };
+        for (points, edge) in &drawn {
+            draw_curve(canvas, points, frame_width(m), stroke(edge), &window);
         }
         for node in &nodes {
             let rect = node.rect;
@@ -1922,33 +1961,61 @@ impl GraphView {
             .filter(|_| !group_overview)
             .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
             .collect();
-        let labels = place_labels(&curves(&labelled), &placed, &tm, &window);
+        // A shared curve of more than one link carries a count badge over
+        // its middle; the labels keep clear of the badges.
+        let badges: Vec<(&PairCurve, Label, String)> = pairs
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|pair| pair.links.len() > 1)
+            .map(|pair| {
+                let text = format!("×{}", pair.links.len());
+                let badge = curve_label(&pair.points, &text, &placed, &tm);
+                (pair, badge, text)
+            })
+            .collect();
+        let taken: Vec<Rect> = badges.iter().map(|(_, badge, _)| badge.rect).collect();
+        let labels = place_labels(&curves(&labelled), &placed, &tm, &window, &taken);
+        for (pair, badge, text) in &badges {
+            let r = badge.rect;
+            if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
+                continue;
+            }
+            let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
+            let Stroke { color, dashes } = stroke(edge);
+            draw_label_box(
+                canvas,
+                fonts,
+                &tm,
+                theme,
+                &r,
+                &badge.rows,
+                text,
+                color,
+                dashes,
+                bw,
+            );
+        }
         for (edge, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
             }
             let Stroke { color, dashes } = stroke(edge);
-            r.fill(canvas, color);
-            if let Some((on, dash)) = dashes {
-                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-                canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
-            }
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
-            inner.fill(canvas, theme.background.0);
+            draw_label_box(
+                canvas,
+                fonts,
+                &tm,
+                theme,
+                &r,
+                &label.rows,
+                &edge.label,
+                color,
+                dashes,
+                bw,
+            );
             let grid = tm.info_grid();
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
-            for (i, row) in label.rows.iter().enumerate() {
-                let text: String = edge.label.chars().skip(row.start).take(row.len()).collect();
-                let top = y + i as f32 * grid.line_height();
-                let face = fonts.face(Face::Info);
-                draw_chars(canvas, face, &grid, &text, x, top, theme.text.0);
-            }
             if let Some((_, buffer)) = editing
                 .label
                 .as_ref()
@@ -2352,18 +2419,111 @@ fn curves<'e>(edges: &[&'e Edge]) -> Vec<(&'e [(f32, f32); 4], &'e str)> {
         .collect()
 }
 
+/// `edges` grouped by the unordered pair of notes they join: one
+/// [`PairCurve`] per pair, in the order the pairs first appear, its
+/// curve the one whose ends (the pair's paragraph anchors) lie closest
+/// to each other, its links in the order `edges` lists them.
+fn pair_curves(edges: &[Edge]) -> Vec<PairCurve> {
+    let anchor_gap =
+        |points: &[(f32, f32); 4]| (points[3].0 - points[0].0).hypot(points[3].1 - points[0].1);
+    let mut pairs: Vec<PairCurve> = Vec::new();
+    for edge in edges {
+        let mut pages = edge.pages.clone();
+        pages.sort();
+        match pairs.iter_mut().find(|p| p.pages == pages) {
+            Some(pair) => {
+                pair.links.push(edge.link);
+                if anchor_gap(&edge.points) < anchor_gap(&pair.points) {
+                    pair.points = edge.points;
+                }
+            }
+            None => pairs.push(PairCurve {
+                pages,
+                points: edge.points,
+                links: vec![edge.link],
+            }),
+        }
+    }
+    pairs
+}
+
+/// How many points along a curve a click is tested against.
+const CURVE_STEPS: usize = 128;
+
+/// The least distance from (`x`, `y`) to the curve with control points
+/// `points`: whether a click lands on the curve.
+fn curve_distance(points: &[(f32, f32); 4], x: f32, y: f32) -> f32 {
+    (0..=CURVE_STEPS)
+        .map(|i| {
+            let (px, py) = bezier_at(points, i as f32 / CURVE_STEPS as f32);
+            (px - x).hypot(py - y)
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// The link a click on a shared curve steps to: the one after `current`
+/// among `links`, wrapping round, or the first when `current` is none of
+/// them or none is being edited.
+pub fn cycle_link(links: &[LinkId], current: Option<&LinkRef>) -> LinkId {
+    let at = links
+        .iter()
+        .position(|l| current == Some(&LinkRef::Doc(*l)))
+        .map_or(0, |i| (i + 1) % links.len());
+    links[at]
+}
+
+/// A label box at `rect` with its text `rows` (char ranges of `text`):
+/// filled in `color`, its frame dashed in `on` beside it when `dashes`,
+/// over the background, the text in the info face and `text` color.
+#[allow(clippy::too_many_arguments)]
+fn draw_label_box(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    tm: &Metrics,
+    theme: &Theme,
+    rect: &Rect,
+    rows: &[Range<usize>],
+    text: &str,
+    color: Rgb,
+    dashes: Option<(Rgb, f32)>,
+    bw: f32,
+) {
+    let r = *rect;
+    r.fill(canvas, color);
+    if let Some((on, dash)) = dashes {
+        let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
+    }
+    let inner = Rect {
+        x: r.x + bw,
+        y: r.y + bw,
+        w: r.w - 2.0 * bw,
+        h: r.h - 2.0 * bw,
+    };
+    inner.fill(canvas, theme.background.0);
+    let grid = tm.info_grid();
+    let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
+    for (i, row) in rows.iter().enumerate() {
+        let row_text: String = text.chars().skip(row.start).take(row.len()).collect();
+        let top = y + i as f32 * grid.line_height();
+        let face = fonts.face(Face::Info);
+        draw_chars(canvas, face, &grid, &row_text, x, top, theme.text.0);
+    }
+}
+
 /// Where the labels of `items` (each a curve's control points and its
 /// label's text) go, in order, so they show if they can: each where
 /// [`curve_label`] puts it when that is wholly in `window` and clear of
-/// the labels placed before it; else at the first point along its curve,
-/// out from the middle either way, where it is wholly in the window,
-/// clear of `nodes` and of the labels before it; else where
-/// `curve_label` put it.
+/// the labels placed before it and of `taken` (the count badges); else
+/// at the first point along its curve, out from the middle either way,
+/// where it is wholly in the window, clear of `nodes`, of `taken` and of
+/// the labels before it; else where `curve_label` put it.
 fn place_labels(
     items: &[(&[(f32, f32); 4], &str)],
     nodes: &[Node],
     m: &Metrics,
     window: &Rect,
+    taken: &[Rect],
 ) -> Vec<Label> {
     let clear = m.px(LABEL_CLEARANCE);
     let meets = |a: &Rect, b: &Rect, by: f32| {
@@ -2381,7 +2541,10 @@ fn place_labels(
     let mut placed: Vec<Label> = Vec::with_capacity(items.len());
     for (points, text) in items {
         let first = curve_label(points, text, nodes, m);
-        let free = |r: &Rect, placed: &[Label]| !placed.iter().any(|p| meets(r, &p.rect, 0.0));
+        let free = |r: &Rect, placed: &[Label]| {
+            !placed.iter().any(|p| meets(r, &p.rect, 0.0))
+                && !taken.iter().any(|t| meets(r, t, 0.0))
+        };
         if inside(&first.rect) && free(&first.rect, &placed) {
             placed.push(first);
             continue;
@@ -3026,7 +3189,7 @@ mod tests {
         };
         let line = |y: f32| [(-800.0, y), (-400.0, y), (300.0, y), (380.0, y)];
         let (a, b) = (line(100.0), line(100.0));
-        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window);
+        let labels = place_labels(&[(&a, "because"), (&b, "then")], &[], &m, &window, &[]);
         for label in &labels {
             let r = label.rect;
             assert!(r.x >= 0.0 && r.right() <= 400.0, "in the window: {r:?}");
@@ -3041,7 +3204,7 @@ mod tests {
             (250.0, 100.0),
             (350.0, 100.0),
         ];
-        let label = &place_labels(&[(&shown, "x")], &[], &m, &window)[0];
+        let label = &place_labels(&[(&shown, "x")], &[], &m, &window, &[])[0];
         assert_eq!(label.rect, curve_label(&shown, "x", &[], &m).rect);
     }
 
@@ -3550,5 +3713,130 @@ mod tests {
         let before = view.selected.clone();
         view.select_group(&scene, &ids[3]);
         assert_eq!(view.selected, before);
+    }
+
+    /// A document of two notes with `n` links between them (one per
+    /// paragraph pair, each labelled), plus a third note linked to the
+    /// first one's title: the document, the pair's link ids in document
+    /// order, the side link, and the two pages.
+    fn paired_document(n: usize) -> (Document, Vec<LinkId>, LinkId, NodeId, NodeId) {
+        let mut doc = Document::new();
+        let a = doc.pages()[0].id().clone();
+        let body = |prefix: &str| {
+            std::iter::once("Title".to_owned())
+                .chain((1..=n).map(|i| format!("{prefix}{i}")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        doc.page_mut(&a).unwrap().insert(&body("a"));
+        let b = doc.create_page();
+        doc.page_mut(&b).unwrap().insert(&body("b"));
+        let c = doc.create_page();
+        doc.page_mut(&c).unwrap().insert("C");
+        let mut links = Vec::new();
+        for i in 1..=n {
+            links.push(doc.add_link((&a, i), (&b, i), &format!("link{i}")).unwrap());
+        }
+        let side = doc.add_link((&c, 0), (&a, 0), "side").unwrap();
+        (doc, links, side, a, b)
+    }
+
+    #[test]
+    fn n_links_between_one_pair_share_one_curve_and_keep_n_labels() {
+        let (doc, links, side, a, b) = paired_document(3);
+        let ws = Workspace::new(&doc, std::slice::from_ref(&a), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        assert_eq!(view.stage(), Stage::Full);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes, None);
+        assert_eq!(edges.len(), 4, "every link keeps its own edge");
+        let pairs = pair_curves(&edges);
+        assert_eq!(pairs.len(), 2, "one curve per unordered pair of notes");
+        let mut want = [a.clone(), b.clone()];
+        want.sort();
+        let shared = pairs.iter().find(|p| p.pages == want).unwrap();
+        assert_eq!(shared.links, links, "the shared curve's links, in order");
+        let gap = |p: &[(f32, f32); 4]| (p[3].0 - p[0].0).hypot(p[3].1 - p[0].1);
+        let closest = edges
+            .iter()
+            .filter(|e| links.contains(&e.link))
+            .min_by(|x, y| gap(&x.points).total_cmp(&gap(&y.points)))
+            .unwrap();
+        assert_eq!(
+            shared.points, closest.points,
+            "the curve between the pair's closest paragraph anchors"
+        );
+        // A distinct pair still gets a distinct curve of its own.
+        let lone = pairs.iter().find(|p| p.links == [side]).unwrap();
+        assert_eq!(lone.links.len(), 1);
+        assert_ne!(
+            lone.points, shared.points,
+            "distinct pairs, distinct curves"
+        );
+        // Every link's label is still placed, on its own curve.
+        let labelled: Vec<&Edge> = edges.iter().filter(|e| !e.label.is_empty()).collect();
+        let labels = place_labels(&curves(&labelled), &nodes, &m, &scene.window(), &[]);
+        assert_eq!(labels.len(), labelled.len());
+        let pair_labels = labelled
+            .iter()
+            .zip(&labels)
+            .filter(|(e, _)| links.contains(&e.link))
+            .count();
+        assert_eq!(pair_labels, 3, "N links on one pair still get N labels");
+    }
+
+    #[test]
+    fn a_click_on_a_shared_curve_lands_on_all_its_links() {
+        let (doc, links, _side, a, _b) = paired_document(3);
+        let ws = Workspace::new(&doc, std::slice::from_ref(&a), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let view = GraphView::new(&scene);
+        let nodes = view.nodes(&scene);
+        let edges = view.edges(&scene, &nodes, None);
+        let shared = pair_curves(&edges)
+            .into_iter()
+            .find(|p| p.links == links)
+            .unwrap();
+        let mut found = None;
+        for i in 1..CURVE_STEPS {
+            let t = i as f32 / CURVE_STEPS as f32;
+            let (x, y) = bezier_at(&shared.points, t);
+            if let MapHit::Curve(got) = view.hit(&scene, x, y, None, None) {
+                found = Some(got);
+                break;
+            }
+        }
+        assert_eq!(found, Some(links), "the shared curve carries its links");
+        // Far from every curve, a click lands on nothing.
+        let (x, y) = bezier_at(&shared.points, 0.5);
+        assert_eq!(view.hit(&scene, x + 5000.0, y, None, None), MapHit::Nothing);
+    }
+
+    #[test]
+    fn a_click_on_a_shared_curve_cycles_through_its_links() {
+        let (_doc, links, side, _a, _b) = paired_document(3);
+        assert_eq!(cycle_link(&links, None), links[0], "none edited: the first");
+        assert_eq!(cycle_link(&links, Some(&LinkRef::Doc(links[0]))), links[1]);
+        assert_eq!(cycle_link(&links, Some(&LinkRef::Doc(links[1]))), links[2]);
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Doc(links[2]))),
+            links[0],
+            "wraps round"
+        );
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Doc(side))),
+            links[0],
+            "a link outside the pair restarts"
+        );
+        assert_eq!(
+            cycle_link(&links, Some(&LinkRef::Edge("edge".into()))),
+            links[0],
+            "an inter-canvas link restarts"
+        );
     }
 }
