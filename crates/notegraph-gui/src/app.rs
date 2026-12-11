@@ -1243,7 +1243,9 @@ impl App {
         }
         if let Mode::Graph(view) = &self.mode {
             let mut view = view.clone();
-            view.pan(&self.scene(), x - x0, y - y0);
+            // While the drag holds, the pan is free: empty space between
+            // canvases does not stop it. On release the view snaps back.
+            view.pan_free(x - x0, y - y0);
             self.enter_mode(Mode::Graph(view));
             self.drag = Some(Target::Pan(x, y));
         }
@@ -3029,6 +3031,14 @@ impl ApplicationHandler<UserEvent> for App {
                     self.finish_band((x0, y0));
                 }
                 self.catch_up_pan();
+                if matches!(self.drag, Some(Target::Pan(..))) {
+                    // Let go of a pan: jump back so a note stays in frame.
+                    if let Mode::Graph(view) = &self.mode {
+                        let mut view = view.clone();
+                        view.keep_in_frame(&self.scene());
+                        self.enter_mode(Mode::Graph(view));
+                    }
+                }
                 self.drag = None;
                 self.update_hover();
             }

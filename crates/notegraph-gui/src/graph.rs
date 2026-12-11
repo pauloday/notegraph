@@ -432,6 +432,14 @@ impl GraphView {
         self.keep_in_frame(scene);
     }
 
+    /// Moves the canvas by (`dx`, `dy`) physical pixels with no clamping:
+    /// while a drag pans, the view follows the pointer through empty
+    /// space between canvases, and [`Self::keep_in_frame`] snaps it back
+    /// when the drag is let go.
+    pub fn pan_free(&mut self, dx: f32, dy: f32) {
+        self.origin = (self.origin.0 + dx, self.origin.1 + dy);
+    }
+
     /// Moves the canvas the least needed to keep a note in frame, of
     /// this file or a linked canvas beside it: at
     /// least [`MIN_VISIBLE`] of some note's width and of its height, and
