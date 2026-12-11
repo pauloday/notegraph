@@ -105,11 +105,23 @@ pub fn shortcut_for(key: &Key, ctrl: bool) -> Option<Shortcut> {
 }
 
 /// A command with a key of its own, which works wherever the editor or
+/// the map has the keyboard: one a menu can also run, or an editor-local
+/// one that no menu shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// A menu action, which the menus and the palette list.
+    Menu(MenuAction),
+    /// Cycle the editor's focus mode: off, text only, text with the
+    /// note's background.
+    FocusMode,
+}
+
+/// A command with a key of its own, which works wherever the editor or
 /// the map has the keyboard, and which menus show beside it.
 pub struct CommandKey {
     /// The key as [`chord_name`] names it.
     pub key: &'static str,
-    pub action: MenuAction,
+    pub action: Command,
     /// What it does, for the help page.
     pub does: &'static str,
 }
@@ -119,78 +131,83 @@ pub struct CommandKey {
 pub const COMMAND_KEYS: &[CommandKey] = &[
     CommandKey {
         key: "F1",
-        action: MenuAction::Help,
+        action: Command::Menu(MenuAction::Help),
         does: "this help",
     },
     CommandKey {
         key: "Ctrl+Shift+P",
-        action: MenuAction::Palette,
+        action: Command::Menu(MenuAction::Palette),
         does: "every command, found by typing",
     },
     CommandKey {
         key: "Ctrl+N",
-        action: MenuAction::NewNote,
+        action: Command::Menu(MenuAction::NewNote),
         does: "a new note",
     },
     CommandKey {
         key: "Ctrl+P",
-        action: MenuAction::Index,
+        action: Command::Menu(MenuAction::Index),
         does: "find a note by its title (the index)",
     },
     CommandKey {
         key: "Ctrl+T",
-        action: MenuAction::Switcher,
+        action: Command::Menu(MenuAction::Switcher),
         does: "the last note; held and pressed again, the index list to cycle (release to open)",
     },
     CommandKey {
         key: "Ctrl+E",
-        action: MenuAction::LastEdited,
+        action: Command::Menu(MenuAction::LastEdited),
         does: "the note edited last, besides this one (again: back)",
     },
     CommandKey {
         key: "Ctrl+M",
-        action: MenuAction::Map,
+        action: Command::Menu(MenuAction::Map),
         does: "the map, and back",
     },
     CommandKey {
         key: "Ctrl+=",
-        action: MenuAction::ZoomIn,
+        action: Command::Menu(MenuAction::ZoomIn),
         does: "the map closer",
     },
     CommandKey {
         key: "Ctrl+-",
-        action: MenuAction::ZoomOut,
+        action: Command::Menu(MenuAction::ZoomOut),
         does: "the map further away",
     },
     CommandKey {
         key: "Ctrl+O",
-        action: MenuAction::Open,
+        action: Command::Menu(MenuAction::Open),
         does: "open another file",
     },
     CommandKey {
         key: "Ctrl+,",
-        action: MenuAction::Settings,
+        action: Command::Menu(MenuAction::Settings),
         does: "settings",
     },
     CommandKey {
         key: "Ctrl+D",
-        action: MenuAction::ExtractParagraph,
+        action: Command::Menu(MenuAction::ExtractParagraph),
         does: "the current paragraph as its own note",
     },
     CommandKey {
         key: "Ctrl+Alt+W",
-        action: MenuAction::SplitCellHorizontal,
+        action: Command::Menu(MenuAction::SplitCellHorizontal),
         does: "split the selected note's map cell into two, side by side",
     },
     CommandKey {
         key: "Ctrl+Alt+T",
-        action: MenuAction::SplitCellVertical,
+        action: Command::Menu(MenuAction::SplitCellVertical),
         does: "split the selected note's map cell into two, one above the other",
     },
     CommandKey {
         key: "Ctrl+G",
-        action: MenuAction::GroupChecklist,
+        action: Command::Menu(MenuAction::GroupChecklist),
         does: "a checklist note for the group under the cursor: one - [ ] line per note in it, each linked to its note",
+    },
+    CommandKey {
+        key: "F11",
+        action: Command::FocusMode,
+        does: "focus mode: text only, then with the note's background, and back",
     },
 ];
 
@@ -212,7 +229,7 @@ pub const MENU_KEYS: &str = "Shift+F10, Menu";
 pub fn key_for(action: &MenuAction) -> &'static str {
     COMMAND_KEYS
         .iter()
-        .find(|c| c.action == *action)
+        .find(|c| c.action == Command::Menu(action.clone()))
         .map(|c| c.key)
         .or_else(|| EDIT_KEYS.iter().find(|(a, _)| a == action).map(|(_, k)| *k))
         .unwrap_or("")
@@ -221,18 +238,38 @@ pub fn key_for(action: &MenuAction) -> &'static str {
 /// The key for `action` with the overrides in `keys` applied: its
 /// `keys.<action>` chord if it has one, else [`key_for`].
 pub fn key_for_keys(action: &MenuAction, keys: &KeyBindings) -> String {
-    action_name(action)
+    action_name(&Command::Menu(action.clone()))
         .and_then(|name| keys.get(name))
         .map(str::to_owned)
         .unwrap_or_else(|| key_for(action).to_owned())
 }
 
-/// The name of a command's `keys.<action>` setting, if it has one.
-pub fn action_name(action: &MenuAction) -> Option<&'static str> {
+/// The key for `command` with the overrides in `keys` applied: its
+/// `keys.<action>` chord if it has one, else its default in
+/// [`COMMAND_KEYS`].
+pub fn key_for_command(command: &Command, keys: &KeyBindings) -> String {
+    match command {
+        Command::Menu(action) => key_for_keys(action, keys),
+        Command::FocusMode => action_name(command)
+            .and_then(|name| keys.get(name))
+            .map(str::to_owned)
+            .unwrap_or_else(|| key_for_command_default(command).to_owned()),
+    }
+}
+
+/// The default key for `command`, from [`COMMAND_KEYS`].
+fn key_for_command_default(command: &Command) -> &'static str {
     COMMAND_KEYS
         .iter()
-        .find(|c| c.action == *action)
-        .and_then(|c| match c.action {
+        .find(|c| c.action == *command)
+        .map(|c| c.key)
+        .unwrap_or("")
+}
+
+/// The name of a command's `keys.<action>` setting, if it has one.
+pub fn action_name(action: &Command) -> Option<&'static str> {
+    match action {
+        Command::Menu(action) => match action {
             MenuAction::Help => Some("help"),
             MenuAction::Palette => Some("palette"),
             MenuAction::NewNote => Some("new_note"),
@@ -249,7 +286,9 @@ pub fn action_name(action: &MenuAction) -> Option<&'static str> {
             MenuAction::SplitCellVertical => Some("split_cell_vertical"),
             MenuAction::GroupChecklist => Some("group_checklist"),
             _ => None,
-        })
+        },
+        Command::FocusMode => Some("focus_mode"),
+    }
 }
 
 /// The `keys.<action>` setting's name for `action`.
@@ -340,11 +379,11 @@ pub fn chord_name(key: &Key, mods: Mods) -> Option<String> {
     Some(name)
 }
 
-/// The command `key` with `mods` runs, if any: the first action in
+/// The command `key` with `mods` runs, if any: the first command in
 /// [`COMMAND_KEYS`] order whose override in `keys` (else its default)
 /// is the chord the key makes, so a user override always wins and a
 /// conflict between two has a deterministic winner.
-pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> {
+pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<Command> {
     let chord = chord_name(key, mods)?;
     for command in COMMAND_KEYS {
         if let Some(action) = action_name(&command.action) {
@@ -353,7 +392,7 @@ pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> 
             }
         }
     }
-    // An action with an override no longer has its default chord.
+    // A command with an override no longer has its default chord.
     COMMAND_KEYS
         .iter()
         .find(|c| c.key == chord && action_name(&c.action).is_none_or(|a| keys.get(a).is_none()))
@@ -362,7 +401,7 @@ pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<MenuAction> 
 
 /// The command `key` with `mods` runs with no overrides, if any.
 #[cfg(test)]
-pub fn command_key(key: &Key, mods: Mods) -> Option<MenuAction> {
+pub fn command_key(key: &Key, mods: Mods) -> Option<Command> {
     resolve(key, mods, &KeyBindings::default())
 }
 
@@ -583,37 +622,44 @@ mod tests {
         assert_eq!(chord_name(&character("n"), NONE), None);
         assert_eq!(
             command_key(&character("n"), CTRL),
-            Some(MenuAction::NewNote)
+            Some(Command::Menu(MenuAction::NewNote))
         );
-        assert_eq!(command_key(&character("p"), CTRL), Some(MenuAction::Index));
+        assert_eq!(
+            command_key(&character("p"), CTRL),
+            Some(Command::Menu(MenuAction::Index))
+        );
         assert_eq!(
             command_key(&character("t"), CTRL),
-            Some(MenuAction::Switcher)
+            Some(Command::Menu(MenuAction::Switcher))
         );
         assert_eq!(
             command_key(&character("e"), CTRL),
-            Some(MenuAction::LastEdited)
+            Some(Command::Menu(MenuAction::LastEdited))
         );
         assert_eq!(
             command_key(&character("p"), ctrl_shift),
-            Some(MenuAction::Palette)
+            Some(Command::Menu(MenuAction::Palette))
         );
         assert_eq!(
             command_key(&character(","), CTRL),
-            Some(MenuAction::Settings)
+            Some(Command::Menu(MenuAction::Settings))
         );
-        assert_eq!(command_key(&character("="), CTRL), Some(MenuAction::ZoomIn));
+        assert_eq!(command_key(&character("="), CTRL), Some(Command::Menu(MenuAction::ZoomIn)));
         assert_eq!(
             command_key(&character("-"), CTRL),
-            Some(MenuAction::ZoomOut)
+            Some(Command::Menu(MenuAction::ZoomOut))
         );
         assert_eq!(
             command_key(&character("d"), CTRL),
-            Some(MenuAction::ExtractParagraph)
+            Some(Command::Menu(MenuAction::ExtractParagraph))
         );
         assert_eq!(
             command_key(&Key::Named(NamedKey::F1), NONE),
-            Some(MenuAction::Help)
+            Some(Command::Menu(MenuAction::Help))
+        );
+        assert_eq!(
+            command_key(&Key::Named(NamedKey::F11), NONE),
+            Some(Command::FocusMode)
         );
         // Editing keys are not commands.
         assert_eq!(command_key(&character("c"), CTRL), None);
@@ -627,7 +673,7 @@ mod tests {
     fn every_command_key_is_found_from_its_name_and_none_is_an_editing_key() {
         let editing = ["C", "X", "V", "A", "S", "Z", "Y", "H", "J", "K", "L"];
         for command in COMMAND_KEYS {
-            assert_eq!(key_for(&command.action), command.key);
+            assert_eq!(key_for_command_default(&command.action), command.key);
             let letter = command.key.rsplit('+').next().unwrap();
             assert!(
                 !(command.key.starts_with("Ctrl+") && editing.contains(&letter)),
@@ -692,7 +738,7 @@ mod tests {
             assert_eq!(key_setting_name(name), format!("keys.{name}"));
             assert_eq!(action_of_key_setting(&key_setting_name(name)), Some(name));
         }
-        assert_eq!(action_name(&MenuAction::Pin), None);
+        assert_eq!(action_name(&Command::Menu(MenuAction::Pin)), None);
         assert_eq!(action_of_key_setting("keys.pin"), None, "not a command");
         assert_eq!(action_of_key_setting("font_size"), None);
     }
@@ -703,17 +749,17 @@ mod tests {
         // No overrides: the defaults resolve.
         assert_eq!(
             resolve(&character("n"), CTRL, &keys),
-            Some(MenuAction::NewNote)
+            Some(Command::Menu(MenuAction::NewNote))
         );
         assert_eq!(
             resolve(&Key::Named(NamedKey::F1), NONE, &keys),
-            Some(MenuAction::Help)
+            Some(Command::Menu(MenuAction::Help))
         );
         // An override moves the command to its new chord, old and new.
         assert!(keys.set("new_note", "ctrl+alt+n"));
         assert_eq!(
             resolve(&character("n"), CTRL_ALT, &keys),
-            Some(MenuAction::NewNote)
+            Some(Command::Menu(MenuAction::NewNote))
         );
         assert_eq!(resolve(&character("n"), CTRL, &keys), None, "moved away");
         // A chord no action has resolves to nothing.
@@ -722,7 +768,7 @@ mod tests {
         assert!(keys.set("help", "ctrl+n"));
         assert_eq!(
             resolve(&character("n"), CTRL, &keys),
-            Some(MenuAction::Help)
+            Some(Command::Menu(MenuAction::Help))
         );
         // Hints follow the overrides.
         assert_eq!(key_for_keys(&MenuAction::NewNote, &keys), "Ctrl+Alt+N");
@@ -741,15 +787,15 @@ mod tests {
         let ctrl_alt = CTRL_ALT;
         assert_eq!(
             resolve(&character("w"), ctrl_alt, &keys),
-            Some(MenuAction::SplitCellHorizontal)
+            Some(Command::Menu(MenuAction::SplitCellHorizontal))
         );
         assert_eq!(
             resolve(&character("t"), ctrl_alt, &keys),
-            Some(MenuAction::SplitCellVertical)
+            Some(Command::Menu(MenuAction::SplitCellVertical))
         );
-        assert_eq!(key_for(&MenuAction::SplitCellHorizontal), "Ctrl+Alt+W");
+        assert_eq!(key_for_keys(&MenuAction::SplitCellHorizontal, &keys), "Ctrl+Alt+W");
         assert_eq!(
-            action_name(&MenuAction::SplitCellVertical),
+            action_name(&Command::Menu(MenuAction::SplitCellVertical)),
             Some("split_cell_vertical")
         );
         // An override moves the command like any other.
@@ -757,7 +803,7 @@ mod tests {
         assert!(keys.set("split_cell_horizontal", "ctrl+alt+b"));
         assert_eq!(
             resolve(&character("b"), CTRL_ALT, &keys),
-            Some(MenuAction::SplitCellHorizontal)
+            Some(Command::Menu(MenuAction::SplitCellHorizontal))
         );
         assert_eq!(
             resolve(&character("w"), CTRL_ALT, &keys),
@@ -775,6 +821,30 @@ mod tests {
         assert!(ctrl_alt.ctrl && ctrl_alt.alt && !ctrl_alt.shift && !ctrl_alt.meta);
         assert!(chord_mods("Ctrl+Shift+P").shift);
         assert_eq!(chord_mods("Meta+Z"), Mods { meta: true, ..NONE });
+    }
+
+    #[test]
+    fn the_focus_mode_key_resolves_and_can_be_remapped() {
+        let f11 = Key::Named(NamedKey::F11);
+        let keys = KeyBindings::default();
+        assert_eq!(resolve(&f11, NONE, &keys), Some(Command::FocusMode));
+        assert_eq!(key_for_command(&Command::FocusMode, &keys), "F11");
+        assert_eq!(action_name(&Command::FocusMode), Some("focus_mode"));
+        // A keys.focus_mode override moves the command off F11.
+        let mut keys = KeyBindings::default();
+        assert!(keys.set("focus_mode", "ctrl+alt+f"));
+        let ctrl_alt_f = Mods {
+            ctrl: true,
+            alt: true,
+            ..NONE
+        };
+        assert_eq!(
+            resolve(&character("f"), ctrl_alt_f, &keys),
+            Some(Command::FocusMode)
+        );
+        assert_eq!(resolve(&f11, NONE, &keys), None);
+        assert_eq!(key_for_command(&Command::FocusMode, &keys), "Ctrl+Alt+F");
+        assert!(key_settings().contains(&("focus_mode", "F11")));
     }
 
     #[test]

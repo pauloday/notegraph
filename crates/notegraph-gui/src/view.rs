@@ -22,12 +22,18 @@
 //!   on the end itself removes the link.
 //!
 //! With a single note there is no right panel.
+//!
+//! In focus mode ([`Scene::focus_mode`]) none of that chrome is drawn:
+//! the main note's text column is centred in the window — directly on
+//! the backdrop, or framed in the note's background — and only it is
+//! hit.
 
 use std::collections::HashMap;
 
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
+use notegraph_core::session::FocusMode;
 use notegraph_core::table;
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 use notegraph_core::{
@@ -89,6 +95,9 @@ pub const LABEL_MAX_COLUMNS: usize = 40;
 const MIN_EXPANDED_ROWS: f32 = 6.0;
 /// Narrowest wrap width, for very small windows.
 const MIN_COLUMNS: usize = 8;
+/// Wrap width of the text column in focus mode: a comfortable measure,
+/// narrower if the window is too small.
+const FOCUS_COLUMNS: usize = 70;
 /// What the top bar says when the expanded note's link was removed.
 const NOT_LINKED: &str = "not linked";
 /// The links that pin a section open, and close a pinned one.
@@ -1120,6 +1129,9 @@ pub struct Scene<'a> {
     /// The expanded section, if any.
     pub expanded: Option<&'a Expanded>,
     pub focus: Focus,
+    /// The editor's focus mode: with it on, the chrome (gutter, panels,
+    /// scrollbars) is hidden and the text column is centred.
+    pub focus_mode: FocusMode,
     /// A main paragraph to mark in the gutter: the one a link is being
     /// added to.
     pub highlight: Option<usize>,
@@ -1755,6 +1767,13 @@ impl Screen {
 
     fn frame(&self, scene: &Scene, pane: Pane) -> Option<Frame> {
         let m = scene.metrics;
+        // In focus mode only the centred text column exists.
+        if scene.focus_mode != FocusMode::Off {
+            return match pane {
+                Pane::Primary => self.focus_frame(scene),
+                Pane::Section => None,
+            };
+        }
         let layout = scene.layout();
         let (clip, pad) = match pane {
             Pane::Primary => (layout.main, m.px(PADDING)),
@@ -1772,6 +1791,32 @@ impl Screen {
             x: clip.x + pad,
             top: clip.y + pad,
             columns: columns(clip, pad, m),
+            view: (clip.h - 2.0 * pad).max(m.line_height),
+        })
+    }
+
+    /// The editor's frame in focus mode: the text column centred in the
+    /// window at a comfortable measure, full height, with the usual
+    /// padding.
+    fn focus_frame(&self, scene: &Scene) -> Option<Frame> {
+        let m = scene.metrics;
+        scene.primary()?;
+        let pad = m.px(PADDING);
+        let fit = ((scene.width - 2.0 * pad) / m.advance).floor().max(0.0) as usize;
+        let columns = fit.clamp(MIN_COLUMNS, FOCUS_COLUMNS);
+        let w = (columns as f32 * m.advance + 2.0 * pad).min(scene.width);
+        let clip = Rect {
+            x: ((scene.width - w) / 2.0).round(),
+            y: 0.0,
+            w,
+            h: scene.height,
+        };
+        Some(Frame {
+            pane: Pane::Primary,
+            clip,
+            x: clip.x + pad,
+            top: clip.y + pad,
+            columns,
             view: (clip.h - 2.0 * pad).max(m.line_height),
         })
     }
@@ -2190,6 +2235,17 @@ impl Screen {
 
     /// What is under (`x`, `y`).
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
+        // In focus mode only the centred text column can be hit.
+        if scene.focus_mode != FocusMode::Off {
+            return self
+                .frame(scene, Pane::Primary)
+                .filter(|f| f.clip.contains(x, y))
+                .and_then(|_| self.text_at(scene, Pane::Primary, x, y))
+                .map_or(Hit::Nothing, |cursor| Hit::Text {
+                    pane: Pane::Primary,
+                    cursor,
+                });
+        }
         let layout = scene.layout();
         let m = scene.metrics;
         // The section's bar sits over the list's, so it is found first.
@@ -2285,6 +2341,23 @@ impl Screen {
 
     /// Scrolls whatever is under (`x`, `y`) by `dy` physical pixels.
     pub fn scroll_by(&mut self, scene: &Scene, x: f32, y: f32, dy: f32) {
+        if scene.focus_mode != FocusMode::Off {
+            // The wheel scrolls the centred column.
+            let Some(frame) = self.frame(scene, Pane::Primary) else {
+                return;
+            };
+            if !frame.clip.contains(x, y) {
+                return;
+            }
+            if let Some(page) = scene.primary() {
+                let scroll = self
+                    .scrolls(Pane::Primary)
+                    .entry(page.id().clone())
+                    .or_default();
+                *scroll = (*scroll + dy).max(0.0);
+            }
+            return;
+        }
         let layout = scene.layout();
         let section = self
             .frame(scene, Pane::Section)
@@ -2324,6 +2397,13 @@ impl Screen {
     ) {
         let theme = scene.theme;
         canvas.clear(theme.background.0);
+        if scene.focus_mode != FocusMode::Off {
+            self.update_scroll(scene, Pane::Primary);
+            self.draw_focus(canvas, fonts, scene, cursor_visible);
+            self.pins = Vec::new();
+            self.follow_cursor = false;
+            return;
+        }
         let layout = scene.layout();
         self.update_scroll(scene, Pane::Primary);
         self.update_scroll(scene, Pane::Section);
@@ -2446,6 +2526,40 @@ impl Screen {
             theme.background.0,
             color,
         );
+    }
+
+    /// Focus mode: the text column centred, with no gutter, panels or
+    /// scrollbars. `TextWithBackground` frames the column in the note's
+    /// own background; `TextOnly` draws the text on the backdrop.
+    fn draw_focus(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        scene: &Scene,
+        cursor_visible: bool,
+    ) {
+        let Some((frame, page, text)) = self.editor(scene, Pane::Primary) else {
+            return;
+        };
+        if scene.focus_mode == FocusMode::TextWithBackground {
+            let theme = scene.theme;
+            let fill = note_color(scene, page).unwrap_or(theme.surface.0);
+            frame.clip.fill(canvas, fill);
+            let bw = border_width(scene.metrics) as i32;
+            canvas.stroke_rect(
+                frame.clip.x as i32,
+                frame.clip.y as i32,
+                frame.clip.w as i32,
+                frame.clip.h as i32,
+                bw,
+                theme.border.0,
+            );
+        }
+        let area = self.area(&frame, page, &text);
+        let focused = scene.focus == Focus::Pane(Pane::Primary);
+        let cursor = focused && cursor_visible;
+        let current = (scene.dim_others && focused).then(|| page.cursor().line);
+        draw_page(canvas, fonts, scene, page, &area, cursor, current);
     }
 
     /// The main panel's page.
@@ -3320,6 +3434,7 @@ mod tests {
             height: 600.0,
             expanded: None,
             focus: Focus::Pane(Pane::Primary),
+            focus_mode: FocusMode::Off,
             highlight: None,
             label_edit: None,
             dim_others: false,
@@ -5394,6 +5509,111 @@ mod tests {
         for column in [top.main, top.main_bar, top.gutter, top.right.unwrap()] {
             assert_eq!((column.y, column.bottom()), (30.0, 500.0), "below the bar");
         }
+    }
+
+    #[test]
+    fn focus_mode_centres_the_text_column_and_hides_the_chrome() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        // The column is centred at a comfortable measure, full height:
+        // 70 columns of 10 plus the 16 padding on each side.
+        let frame = screen.frame(&focused, Pane::Primary).unwrap();
+        assert_eq!(frame.columns, FOCUS_COLUMNS);
+        assert_eq!(
+            frame.clip,
+            Rect {
+                x: 134.0,
+                y: 0.0,
+                w: 732.0,
+                h: 600.0
+            }
+        );
+        assert_eq!(frame.x, 134.0 + 16.0);
+        // No expanded section, and the wrap width follows the column.
+        assert!(screen.frame(&focused, Pane::Section).is_none());
+        assert_eq!(screen.columns(&focused, Pane::Primary), FOCUS_COLUMNS);
+        // Off: the usual panels, starting at the window's left edge.
+        let normal = screen.frame(&base, Pane::Primary).unwrap();
+        assert_eq!(normal.clip.x, 0.0);
+        assert_ne!(normal.clip, frame.clip);
+        // A narrow window narrows the column rather than overflowing:
+        // 26 columns fit, centred with 4 pixels to spare each side.
+        let narrow = Scene {
+            width: 300.0,
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let frame = screen.frame(&narrow, Pane::Primary).unwrap();
+        assert_eq!(frame.columns, 26);
+        assert_eq!(frame.clip.right(), 296.0);
+        assert!(frame.columns < FOCUS_COLUMNS);
+    }
+
+    #[test]
+    fn focus_mode_hit_testing_follows_the_centred_column() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextWithBackground,
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        // Inside the column: a text hit in the primary pane, the same one
+        // a drag would get.
+        let hit = screen.hit(&focused, 500.0, 30.0);
+        let Hit::Text { pane, cursor } = &hit else {
+            panic!("expected a text hit, got {hit:?}");
+        };
+        assert_eq!(*pane, Pane::Primary);
+        assert_eq!(
+            *cursor,
+            screen
+                .text_at(&focused, Pane::Primary, 500.0, 30.0)
+                .unwrap()
+        );
+        // Just inside the column's left edge, still text; outside it
+        // (where the normal layout's gutter and panels would be), nothing.
+        assert!(matches!(
+            screen.hit(&focused, 134.0, 300.0),
+            Hit::Text { .. }
+        ));
+        assert_eq!(screen.hit(&focused, 133.0, 300.0), Hit::Nothing);
+        assert_eq!(screen.hit(&focused, 10.0, 300.0), Hit::Nothing);
+        // Off: the same point in the left margin is the main panel's text.
+        assert!(matches!(screen.hit(&base, 10.0, 300.0), Hit::Text { .. }));
+    }
+
+    #[test]
+    fn focus_mode_scrolls_only_the_centred_column_with_the_wheel() {
+        let m = test_metrics();
+        let (doc, root, _) = linked_document(&["first", "second"]);
+        let ws = workspace(&doc, &root);
+        let theme = Theme::default();
+        let base = scene(&doc, &ws, &m, &theme);
+        let focused = Scene {
+            focus_mode: FocusMode::TextOnly,
+            ..base.clone()
+        };
+        let mut screen = Screen::default();
+        screen.scroll_by(&focused, 500.0, 300.0, 10.0);
+        assert_eq!(screen.scroll(&focused, Panel::Main), 10.0);
+        // Outside the column the wheel does nothing.
+        screen.scroll_by(&focused, 10.0, 300.0, 10.0);
+        assert_eq!(screen.scroll(&focused, Panel::Main), 10.0);
+        // Off: the wheel over the main panel scrolls it, as usual.
+        screen.scroll_by(&base, 10.0, 300.0, 10.0);
+        assert!(screen.scroll(&base, Panel::Main) > 0.0);
     }
 
     #[test]

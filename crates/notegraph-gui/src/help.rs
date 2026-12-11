@@ -7,7 +7,7 @@ use notegraph_core::settings::KeyBindings;
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
-use crate::keymap::{key_for_keys, COMMAND_KEYS, MENU_KEYS};
+use crate::keymap::{key_for_command, COMMAND_KEYS, MENU_KEYS};
 use crate::view::{border_width, draw_chars, truncate, Fonts, Metrics, Rect};
 
 /// Space around the text, in pixels before scaling.
@@ -90,7 +90,7 @@ pub fn text(keys: &KeyBindings) -> String {
     for command in COMMAND_KEYS {
         lines.push(format!(
             "  {}: {}.",
-            key_for_keys(&command.action, keys),
+            key_for_command(&command.action, keys),
             command.does
         ));
     }

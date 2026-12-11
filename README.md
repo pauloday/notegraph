@@ -156,6 +156,7 @@ not arranged yet.
   (linked or not), Ctrl+G on the map a checklist note for the group under
   the cursor (one `- [ ] ` line per note in it, each linked to its note;
   run again, it updates the same note); menus show
+  the map and back, Ctrl+O open a file, Ctrl+, settings, F11 focus mode (text only, then with the note's background, and back); menus show
   each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default).
