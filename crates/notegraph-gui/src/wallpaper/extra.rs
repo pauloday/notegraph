@@ -35,9 +35,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Agate => agate,
         Wallpaper::Cobbles => cobbles,
         Wallpaper::Tartan => tartan,
-        Wallpaper::Gears => gears,
         Wallpaper::Brick => brick,
-        Wallpaper::Basket => basket,
         Wallpaper::Moire => moire,
         Wallpaper::Damask => damask,
         Wallpaper::Mandala => mandala,
@@ -776,10 +774,10 @@ fn agate(x: i64, y: i64, t: &Tones) -> u8 {
     } else {
         [green, t.mid]
     };
-    if seam < 0.1 {
+    if seam < 0.06 {
         return t.deep;
     }
-    if seam < 0.2 {
+    if seam < 0.1 {
         return t.light;
     }
     if unit(hash(x ^ 0xa6b6, y)) < 0.012 {
@@ -858,90 +856,6 @@ fn tartan(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Side of a gear's cell, in texels.
-const GEAR_CELL: i64 = 64;
-
-/// Gears (machine, light): one gear per cell on a hexagonal packing
-/// (alternate rows shifted half a cell across), its tooth count and turn
-/// its own, meshed with its neighbours: toothed rim, lit on the upper
-/// left, a hub and an axle hole, on the bare plate between.
-fn gears(x: i64, y: i64, t: &Tones) -> u8 {
-    let (fx, fy) = (x as f32, y as f32);
-    let (gx, gy) = (x.div_euclid(GEAR_CELL), y.div_euclid(GEAR_CELL));
-    // The nearest gear centre, among the cells around.
-    let mut best = f32::MAX;
-    let mut c = (0.0f32, 0.0f32);
-    let mut h = 0u64;
-    for j in gy - 1..=gy + 1 {
-        // A hexagonal grid: odd rows sit half a cell across.
-        let off = (j.rem_euclid(2) == 1) as i64 * GEAR_CELL / 2;
-        for i in gx - 1..=gx + 1 {
-            let hh = hash(i ^ 0x6ea, j);
-            let cc = (
-                (i as f32 + 0.5 + (unit(hh) - 0.5) * 0.3) * GEAR_CELL as f32 + off as f32,
-                (j as f32 + 0.5 + (unit(hh >> 16) - 0.5) * 0.3) * GEAR_CELL as f32,
-            );
-            let d = ((fx - cc.0).powi(2) + (fy - cc.1).powi(2)).sqrt();
-            if d < best {
-                best = d;
-                c = cc;
-                h = hh;
-            }
-        }
-    }
-    let (dx, dy) = (fx - c.0, fy - c.1);
-    let r = (dx * dx + dy * dy).sqrt();
-    let teeth = 9 + (h >> 32) as i64 % 5;
-    let turn = unit(h >> 40) * TAU;
-    // The rim's radius: a flat-topped tooth every tooth-countth of a turn.
-    let phase = ((dy.atan2(dx) - turn) * teeth as f32 / TAU).rem_euclid(1.0);
-    let rise = (phase / 0.08).min(1.0);
-    let fall = ((0.5 - phase) / 0.08).clamp(0.0, 1.0);
-    let tooth = rise * fall;
-    let rim = 22.4 + 7.2 * tooth;
-    if r > rim + 0.8 {
-        // The plate between gears, with the odd scuff.
-        return if unit(hash(x ^ 0x6eb, y)) < 0.01 {
-            t.mid
-        } else {
-            t.base
-        };
-    }
-    if (r - rim).abs() < 1.4 {
-        return t.dark;
-    }
-    if r > rim - 2.9 && tooth < 0.5 {
-        // The side of a tooth, in shade.
-        return t.mid;
-    }
-    if r < 12.0 {
-        // The hub, around the axle hole.
-        return if r < 7.2 {
-            if r < 1.9 {
-                t.light
-            } else {
-                t.dark
-            }
-        } else {
-            t.mid
-        };
-    }
-    // The valley between two teeth is shaded.
-    if tooth < 0.3 {
-        return t.mid;
-    }
-    // Brushed metal: lit toward the upper left, shaded lower right.
-    let lit = (-(dx + dy) / (r.max(1e-3) * std::f32::consts::SQRT_2)).clamp(-1.0, 1.0);
-    let brush = 0.5 + 0.25 * value_noise(fx / 3.0, fy / 3.0, 141);
-    pick(
-        x,
-        y,
-        ((lit + 1.0) * 0.5 * 0.8 + brush * 0.2).clamp(0.0, 1.0),
-        &[t.mid, t.base, t.light],
-    )
-}
-
-/// Moire (crazy-subtle, dark): two fine line gratings a breath apart in
 /// angle, beating into broad rosettes of interference that never repeat.
 fn moire(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
@@ -1646,38 +1560,6 @@ fn brick(x: i64, y: i64, t: &Tones) -> u8 {
     }
 }
 
-/// Side of a basketweave cell, in texels.
-const WOVEN: i64 = 12;
-
-/// Basket (artificial, light): woven basketwork, strips running across
-/// and down, each cell's strip over its neighbour's in a checkerboard,
-/// every strip its own pale shade with a lit edge.
-fn basket(x: i64, y: i64, t: &Tones) -> u8 {
-    let (cx, cy) = (x.div_euclid(WOVEN), y.div_euclid(WOVEN));
-    let (lx, ly) = (x.rem_euclid(WOVEN), y.rem_euclid(WOVEN));
-    let across = (cx + cy).rem_euclid(2) == 0;
-    // The gap beside the strip on top in this cell.
-    let edge = if across { ly } else { lx };
-    if edge == 0 {
-        return t.deep;
-    }
-    // Each strip's own pale shade, by the cell it runs through.
-    let strip = if across { cy } else { cx };
-    let v = unit(hash(strip ^ 0xba5, if across { cx } else { cy }));
-    if edge == 1 {
-        return t.light;
-    }
-    if v < 0.55 {
-        t.base
-    } else if v < 0.85 {
-        t.light
-    } else {
-        t.mid
-    }
-}
-
-/// Bitfield (light): the bits of (x xor y) times (x and y), shifted down:
-/// arithmetic on the binary digits of the coordinates, which tiles the
 /// plane with blocks of hatching, nested triangles and staircases that
 /// change at every power of two; zoomed in two texels and drawn in the
 /// darkest and lightest tones over the surface.
@@ -1731,7 +1613,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 37);
+        assert_eq!(count, 35);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

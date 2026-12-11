@@ -501,20 +501,24 @@ impl App {
             }
         }
         let (dx, dy) = dir.step();
-        let mut shift = None;
-        for note in &moving {
-            let Some(from) = grid::cells(&self.file.document).get(note).copied() else {
-                continue;
-            };
-            let to = Cell {
-                col: from.col + dx,
-                row: from.row + dy,
-            };
-            if let Some(found) = grid::move_note(&mut self.file.document, note, to) {
-                shift.get_or_insert(found);
-            }
-        }
-        let Some(shift) = shift else {
+        // Every selected note's target from its cell before any move:
+        // the grid is normalized once, after all of them.
+        let cells = grid::cells(&self.file.document);
+        let moves: Vec<(NodeId, Cell)> = moving
+            .iter()
+            .filter_map(|note| {
+                cells.get(note).map(|from| {
+                    (
+                        note.clone(),
+                        Cell {
+                            col: from.col + dx,
+                            row: from.row + dy,
+                        },
+                    )
+                })
+            })
+            .collect();
+        let Some(shift) = grid::move_notes(&mut self.file.document, &moves) else {
             return;
         };
         let id = id.clone();

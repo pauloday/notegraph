@@ -593,6 +593,43 @@ pub fn move_note(document: &mut Document, page: &NodeId, to: Cell) -> Option<Cel
     Some(normalize(document))
 }
 
+/// Moves each `(page, to)` pair in `moves`, swapping with the note
+/// seated at each target, if any, then shifts the whole grid once as
+/// [`move_note`] does. Moving several notes in one call keeps them
+/// together: `move_note` per note would re-normalize between moves and
+/// shift the already-moved ones. Pairs naming no note are skipped.
+/// Returns the shift, or `None` if nothing moved.
+pub fn move_notes(document: &mut Document, moves: &[(NodeId, Cell)]) -> Option<Cell> {
+    let mut cells = cells(document);
+    let mut moved = false;
+    for (page, to) in moves {
+        let Some(&from) = cells.get(page) else {
+            continue;
+        };
+        if from == *to {
+            continue;
+        }
+        if let Some(other) = cells
+            .iter()
+            .find(|(id, &c)| c == *to && **id != *page)
+            .map(|(id, _)| id.clone())
+        {
+            cells.insert(other, from);
+        }
+        cells.insert(page.clone(), *to);
+        moved = true;
+    }
+    if !moved {
+        return None;
+    }
+    for (id, cell) in cells {
+        if let Some(p) = document.page_mut(&id) {
+            p.set_cell(Some(cell));
+        }
+    }
+    Some(normalize(document))
+}
+
 /// Every note's cell for layout: [`cells`], with the notes of
 /// non-freeform groups re-seated within their group's box per its
 /// [`GroupKind`]: `Row` across the box's top left-to-right in order of

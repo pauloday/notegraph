@@ -1314,8 +1314,6 @@ pub enum Wallpaper {
     Cobbles,
     /// Tartan plaid: crossing bands of the border color.
     Tartan,
-    /// Meshing gears with teeth, hubs and axle holes.
-    Gears,
     /// Two fine gratings a breath apart, beating into moire rosettes.
     Moire,
     /// A classic damask motif, mirrored each way.
@@ -1350,12 +1348,10 @@ pub enum Wallpaper {
     Rivers,
     /// A running-bond brick wall, each brick its own pale shade.
     Brick,
-    /// Woven basketwork: strips over and under in a checkerboard.
-    Basket,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 43] = [
+    pub const ALL: [Wallpaper; 41] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1380,7 +1376,6 @@ impl Wallpaper {
         Wallpaper::Agate,
         Wallpaper::Cobbles,
         Wallpaper::Tartan,
-        Wallpaper::Gears,
         Wallpaper::Moire,
         Wallpaper::Damask,
         Wallpaper::Mandala,
@@ -1398,10 +1393,9 @@ impl Wallpaper {
         Wallpaper::Shell,
         Wallpaper::Rivers,
         Wallpaper::Brick,
-        Wallpaper::Basket,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 43] = [
+    const TEXTURES: [&'static str; 41] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1426,7 +1420,6 @@ impl Wallpaper {
         "agate",
         "cobbles",
         "tartan",
-        "gears",
         "moire",
         "damask",
         "mandala",
@@ -1444,10 +1437,9 @@ impl Wallpaper {
         "shell",
         "rivers",
         "brick",
-        "basket",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 43] = [
+    const CATEGORIES: [&'static str; 41] = [
         "Abstract",
         "Artificial",
         "Natural",
@@ -1472,7 +1464,6 @@ impl Wallpaper {
         "Natural",
         "Artificial",
         "Artificial",
-        "Artificial",
         "Abstract",
         "Natural",
         "Natural",
@@ -1489,7 +1480,6 @@ impl Wallpaper {
         "Natural",
         "Natural",
         "Natural",
-        "Artificial",
         "Artificial",
     ];
     /// The background picker's columns, in order: the textures'
@@ -1525,7 +1515,6 @@ impl Wallpaper {
         "agate",
         "cobbles",
         "tartan",
-        "gears",
         "moire",
         "damask",
         "mandala",
@@ -1543,7 +1532,6 @@ impl Wallpaper {
         "shell",
         "rivers",
         "brick",
-        "basket",
         "background",
         "surface",
         "text",
@@ -2395,8 +2383,6 @@ mod tests {
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
         assert_eq!(kind.next("shell").as_deref(), Some("rivers"));
         assert_eq!(kind.next("rivers").as_deref(), Some("brick"));
-        assert_eq!(kind.next("brick").as_deref(), Some("basket"));
-        assert_eq!(kind.next("basket").as_deref(), Some("background"));
         assert_eq!(kind.next("text").as_deref(), Some("stipple"), "round again");
         assert_eq!(kind.next("junk").as_deref(), Some("stipple"));
         assert_eq!(Kind::Bool.next("true").as_deref(), Some("false"));

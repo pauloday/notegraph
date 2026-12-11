@@ -1544,6 +1544,44 @@ impl GraphView {
         self.selected.set(all);
     }
 
+    /// Moves `page` to `cell` on the grid, and when it is in a selection of
+    /// several, every selected note by the same delta. Returns the
+    /// grid's shift (from [`grid::move_note`]) if anything moved.
+    pub fn move_with_selection(
+        &self,
+        document: &mut notegraph_core::Document,
+        page: &NodeId,
+        cell: Cell,
+    ) -> Option<Cell> {
+        let moving: Vec<NodeId> = if self.selected.len() > 1 && self.selected.contains(page) {
+            self.selected.iter().cloned().collect()
+        } else {
+            vec![page.clone()]
+        };
+        let cells = grid::cells(document);
+        let delta = cells.get(page).copied().map(|from| Cell {
+            col: cell.col - from.col,
+            row: cell.row - from.row,
+        })?;
+        // Every selected note's target from its cell before any move:
+        // the grid is normalized once, after all of them.
+        let moves: Vec<(NodeId, Cell)> = moving
+            .iter()
+            .filter_map(|note| {
+                cells.get(note).map(|from| {
+                    (
+                        note.clone(),
+                        Cell {
+                            col: from.col + delta.col,
+                            row: from.row + delta.row,
+                        },
+                    )
+                })
+            })
+            .collect();
+        grid::move_notes(document, &moves)
+    }
+
     /// Pans so paragraph `line` of `page` is centred on `at`: the note's
     /// middle across, the paragraph's middle down.
     pub fn align(&mut self, scene: &Scene, page: &NodeId, line: usize, at: (f32, f32)) {
@@ -4125,6 +4163,38 @@ mod tests {
         let before = view.selected.clone();
         view.select_group(&scene, &ids[3]);
         assert_eq!(view.selected, before);
+    }
+
+    #[test]
+    fn moving_a_selected_note_moves_the_whole_selection_by_the_same_delta() {
+        let (mut doc, ids, _) = gridded_document();
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        // Root (0,0), Alpha (0,1) and Beta (1,1) selected; Gamma (5,5) not.
+        view.selected
+            .set([ids[0].clone(), ids[1].clone(), ids[2].clone()]);
+        // Drag Root to (2, 0): every selected note moves by delta (2, 0)
+        // relative to Gamma, then the grid is re-zeroed once.
+        let shift = view.move_with_selection(&mut doc, &ids[0], Cell { col: 2, row: 0 });
+        assert_eq!(shift, Some(Cell { col: -2, row: 0 }));
+        let cells = grid::cells(&doc);
+        assert_eq!(cells[&ids[0]], Cell { col: 0, row: 0 });
+        assert_eq!(cells[&ids[1]], Cell { col: 0, row: 1 });
+        assert_eq!(cells[&ids[2]], Cell { col: 1, row: 1 });
+        assert_eq!(
+            cells[&ids[3]],
+            Cell { col: 3, row: 5 },
+            "not selected: only the re-zeroing shifts it"
+        );
+        // A note not in the selection moves alone, swapping with the one there.
+        view.selected.collapse(ids[3].clone());
+        view.move_with_selection(&mut doc, &ids[3], Cell { col: 0, row: 0 });
+        let cells = grid::cells(&doc);
+        assert_eq!(cells[&ids[3]], Cell { col: 0, row: 0 });
+        assert_eq!(cells[&ids[0]], Cell { col: 3, row: 5 }, "swapped out");
     }
 
     /// A document of two notes with `n` links between them (one per

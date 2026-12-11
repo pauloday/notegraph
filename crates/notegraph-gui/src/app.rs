@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use notegraph_core::grid::{self, Cell};
+use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{FocusMode, Pin, Session};
@@ -1312,35 +1312,8 @@ impl App {
         let cell = target.map(|(_, cell)| cell);
         let before = grid::places(&self.file.document);
         // A drag moves the whole selection when the dragged note is in it.
-        let moving: Vec<NodeId> = if view.selected.len() > 1 && view.selected.contains(&id) {
-            view.selected.iter().cloned().collect()
-        } else {
-            vec![id.clone()]
-        };
-        let mut shift = None;
-        if let Some(cell) = cell {
-            let delta = grid::cells(&self.file.document)
-                .get(&id)
-                .copied()
-                .map(|from| Cell {
-                    col: cell.col - from.col,
-                    row: cell.row - from.row,
-                });
-            if let Some(delta) = delta {
-                for note in &moving {
-                    let Some(from) = grid::cells(&self.file.document).get(note).copied() else {
-                        continue;
-                    };
-                    let to = Cell {
-                        col: from.col + delta.col,
-                        row: from.row + delta.row,
-                    };
-                    if let Some(found) = grid::move_note(&mut self.file.document, note, to) {
-                        shift.get_or_insert(found);
-                    }
-                }
-            }
-        }
+        let shift =
+            cell.and_then(|cell| view.move_with_selection(&mut self.file.document, &id, cell));
         if shift.is_some() {
             let path = self.full_path.clone();
             self.record_undo(map_undo::MapUndo::Places(vec![(path, before)]));
