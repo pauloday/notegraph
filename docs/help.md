@@ -33,6 +33,7 @@ above; scripts run with your own permissions.
 | Clipboard and save | Ctrl+C X V A S | Copy, cut, paste, select all, save. |
 | Undo / redo | Ctrl+Z / Ctrl+Y | Undo / redo; Esc closes a section or leaves. |
 | Checkbox | Ctrl+Enter | Tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task. |
+| Sort checkboxes | Ctrl+Shift+Enter | Sort the list of checkboxes around the cursor, completed (- [x]) last; again, completed first. |
 | Paragraph to note | Ctrl+D / Ctrl+Shift+D | The paragraph as its own note (linked / unlinked). |
 | New linked note | `new_linked_note` | A new blank note linked to the current paragraph, open in the side panel to type into. |
 | Checklist | `checklist` | Every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes. |
