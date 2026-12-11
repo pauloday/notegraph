@@ -1914,7 +1914,6 @@ impl GraphView {
             inner.fill(canvas, theme.background.0);
             // The frame is a ring `bw` thick in the note's border theme:
             // square (the plain ring filled before), rounded corners, or
-            // ornate with an inner line and corner finials.
             canvas.stroke_border(
                 (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
                 bw as i32,
@@ -1956,14 +1955,7 @@ impl GraphView {
             } else if edited {
                 let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
                 if let Some(thumb) = &thumb {
-                    draw_jut(
-                        canvas,
-                        &rect,
-                        thumb,
-                        bw,
-                        frame,
-                        scene.metrics.borders().chrome,
-                    );
+                    draw_jut(canvas, &rect, thumb, bw, frame);
                 }
                 let line = page.cursor().line;
                 if let Some(band) = paragraph_band(&area, line, &rect) {
@@ -2043,7 +2035,37 @@ impl GraphView {
             })
             .collect();
         taken.extend(badges.iter().map(|(_, badge, _)| badge.rect));
-        let labels = place_labels(&curves(&labelled), &placed, &tm, &window, &taken);
+        // Identical labels on the links of one pair of notes draw as one:
+        // "text xN" (the " xN" dim and italic when drawn).
+        let mut counts: HashMap<(Vec<NodeId>, String), usize> = HashMap::new();
+        for e in &labelled {
+            if e.label.is_empty() {
+                continue;
+            }
+            let mut pages = e.pages.to_vec();
+            pages.sort();
+            *counts.entry((pages, e.label.clone())).or_insert(0) += 1;
+        }
+        let mut drawn: Vec<(Vec<NodeId>, String)> = Vec::new();
+        let mut items: Vec<(&[(f32, f32); 4], String)> = Vec::new();
+        let mut shown: Vec<&Edge> = Vec::new();
+        for e in &labelled {
+            let mut pages = e.pages.to_vec();
+            pages.sort();
+            let key = (pages, e.label.clone());
+            if e.label.is_empty() || counts[&key] == 1 {
+                items.push((&e.points, e.label.clone()));
+                shown.push(e);
+            } else if !drawn.contains(&key) {
+                drawn.push(key.clone());
+                let n = counts[&key];
+                items.push((&e.points, format!("{} x{n}", e.label)));
+                shown.push(e);
+            }
+        }
+        let refs: Vec<(&[(f32, f32); 4], &str)> =
+            items.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let labels = place_labels(&refs, &placed, &tm, &window, &taken);
         for (pair, badge, text) in &badges {
             let r = badge.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
@@ -2062,9 +2084,10 @@ impl GraphView {
                 color,
                 dashes,
                 bw,
+                None,
             );
         }
-        for (edge, label) in labelled.into_iter().zip(labels) {
+        for ((edge, label), text) in shown.into_iter().zip(labels).zip(&items) {
             let r = label.rect;
             if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
                 continue;
@@ -2072,6 +2095,8 @@ impl GraphView {
             let Stroke { color, dashes } = stroke(edge);
             // A label no place was clear for is drawn dimmed.
             let color = if label.dimmed { theme.dim.0 } else { color };
+            // Where the " xN" suffix starts, when the label is shared.
+            let dim_from = (text.1.len() > edge.label.len()).then_some(edge.label.len());
             draw_label_box(
                 canvas,
                 fonts,
@@ -2079,10 +2104,11 @@ impl GraphView {
                 theme,
                 &r,
                 &label.rows,
-                &edge.label,
+                &text.1,
                 color,
                 dashes,
                 bw,
+                dim_from,
             );
             let grid = tm.info_grid();
             let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
@@ -2587,7 +2613,8 @@ pub fn cycle_link(links: &[LinkId], current: Option<&LinkRef>) -> LinkId {
 
 /// A label box at `rect` with its text `rows` (char ranges of `text`):
 /// filled in `color`, its frame dashed in `on` beside it when `dashes`,
-/// over the background, the text in the info face and `text` color.
+/// over the background, the text in the info face and `text` color, from
+/// char `dim_from` on dim and italic.
 #[allow(clippy::too_many_arguments)]
 fn draw_label_box(
     canvas: &mut Canvas,
@@ -2600,6 +2627,7 @@ fn draw_label_box(
     color: Rgb,
     dashes: Option<(Rgb, f32)>,
     bw: f32,
+    dim_from: Option<usize>,
 ) {
     let r = *rect;
     r.fill(canvas, color);
@@ -2619,8 +2647,24 @@ fn draw_label_box(
     for (i, row) in rows.iter().enumerate() {
         let row_text: String = text.chars().skip(row.start).take(row.len()).collect();
         let top = y + i as f32 * grid.line_height();
-        let face = fonts.face(Face::Info);
-        draw_chars(canvas, face, &grid, &row_text, x, top, theme.text.0);
+        // From `dim_from` on, the text (a shared label's " xN") is dim italic.
+        let split = dim_from.filter(|at| *at > row.start && *at < row.start + row.len());
+        match split {
+            Some(at) => {
+                let at = at - row.start;
+                let head: String = row_text.chars().take(at).collect();
+                let tail: String = row_text.chars().skip(at).collect();
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &head, x, top, theme.text.0);
+                let w = head.chars().count() as f32 * grid.advance();
+                let face = fonts.face(Face::Italic);
+                draw_chars(canvas, face, &grid, &tail, x + w, top, theme.dim.0);
+            }
+            None => {
+                let face = fonts.face(Face::Info);
+                draw_chars(canvas, face, &grid, &row_text, x, top, theme.text.0);
+            }
+        }
     }
 }
 
@@ -2894,24 +2938,10 @@ impl Label {
 /// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
 /// color: the two are one shape, the note's edge beside the thumb filled
 /// in so no border runs between them.
-fn draw_jut(
-    canvas: &mut Canvas,
-    note: &Rect,
-    thumb: &Rect,
-    bw: f32,
-    frame: Rgb,
-    chrome: BorderTheme,
-) {
+fn draw_jut(canvas: &mut Canvas, note: &Rect, thumb: &Rect, bw: f32, frame: Rgb) {
     thumb.fill(canvas, frame);
     let x = (note.right() - bw) as i32;
     canvas.fill_rect(x, thumb.y as i32, bw as i32, thumb.h as i32, frame);
-    if chrome == BorderTheme::Ornate {
-        // End caps: the thumb's outer corners step out a pixel.
-        let right = thumb.right() as i32;
-        let cap = (thumb.h as i32 / 4).max(1);
-        canvas.fill_rect(right, thumb.y as i32, 1, cap, frame);
-        canvas.fill_rect(right, thumb.bottom() as i32 - cap, 1, cap, frame);
-    }
 }
 
 /// Screen rows from `top` to `bottom` taken by paragraph `line` as laid

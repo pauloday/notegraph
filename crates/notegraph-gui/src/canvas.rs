@@ -331,8 +331,7 @@ impl<'a> Canvas<'a> {
 
     /// Draws a border `t` pixels thick just inside the rectangle
     /// `(x, y, w, h)`, in the style of `theme`: corners cut to arcs
-    /// (rounded), plain (square), or doubled with corner finials (ornate).
-    /// See [`border_geometry`].
+    /// (rounded) or plain (square). See [`border_geometry`].
     pub fn stroke_border(
         &mut self,
         (x, y, w, h): (i32, i32, i32, i32),
@@ -351,8 +350,7 @@ impl<'a> Canvas<'a> {
 
     /// Fills the rectangle `(x, y, w, h)` in `color`, shaped by `theme`:
     /// square, or with its corners cut back to arcs of `radius` (the cut
-    /// pixels painted in `around`) for rounded. Ornate fills square; its
-    /// ornament is border, not fill, so [`Canvas::stroke_border`] draws it.
+    /// pixels painted in `around`) for rounded.
     pub fn fill_shaped_rect(
         &mut self,
         (x, y, w, h): (i32, i32, i32, i32),
@@ -404,7 +402,7 @@ fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them, ornate adds an inner line and a finial on each corner.
+/// round them.
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -443,35 +441,6 @@ pub fn border_geometry(
                         if d > rf {
                             geometry.cut.push((px, py));
                         } else if d > rf - t as f32 {
-                            geometry.pixels.push((px, py));
-                        }
-                    }
-                }
-            }
-        }
-        BorderTheme::Ornate => {
-            edges(&mut geometry);
-            // A second, single-pixel line just inside the border.
-            let i = 2 * t;
-            if w > 2 * i + 1 && h > 2 * i + 1 {
-                geometry.rects.push((x + i, y + i, w - 2 * i, 1));
-                geometry.rects.push((x + i, y + h - i - 1, w - 2 * i, 1));
-                geometry.rects.push((x + i, y + i + 1, 1, h - 2 * i - 2));
-                geometry
-                    .rects
-                    .push((x + w - i - 1, y + i + 1, 1, h - 2 * i - 2));
-            }
-            // A small filled diamond on each corner.
-            for &(cx, cy) in &[
-                (x, y),
-                (x + w - 1, y),
-                (x, y + h - 1),
-                (x + w - 1, y + h - 1),
-            ] {
-                for du in -t..=t {
-                    for dv in -(t - du.abs())..=(t - du.abs()) {
-                        let (px, py) = (cx + du, cy + dv);
-                        if px >= x && px < x + w && py >= y && py < y + h {
                             geometry.pixels.push((px, py));
                         }
                     }
@@ -822,14 +791,7 @@ mod tests {
         let r = corner_radius(20, 12, 2);
         assert!(rounded.pixels.contains(&(r - 1, 0)) || rounded.pixels.contains(&(0, r - 1)));
 
-        let ornate = border_geometry(BorderTheme::Ornate, 0, 0, 20, 12, 2);
-        assert!(ornate.rects.len() > square.rects.len(), "the doubled line");
-        assert!(!ornate.pixels.is_empty(), "the corner finials");
-        assert!(ornate.cut.is_empty(), "ornate keeps square corners");
-
         assert_ne!(square, rounded);
-        assert_ne!(square, ornate);
-        assert_ne!(rounded, ornate);
     }
 
     #[test]
@@ -861,15 +823,11 @@ mod tests {
         };
         let square = at(BorderTheme::Square);
         let rounded = at(BorderTheme::Rounded);
-        let ornate = at(BorderTheme::Ornate);
         // Square corners are drawn; rounded cuts the corner pixel away.
         assert_eq!(square[14 + 1], BLACK);
         assert_eq!(rounded[14 + 1], WHITE, "the corner is cut");
-        // Ornate draws its inner line where square has surface.
-        assert_eq!(ornate[5 * 14 + 5], BLACK, "the inner line");
-        assert_eq!(square[5 * 14 + 5], WHITE);
-        // All three stay inside the rectangle: row 0 untouched.
-        for pixels in [&square, &rounded, &ornate] {
+        // Both stay inside the rectangle: row 0 untouched.
+        for pixels in [&square, &rounded] {
             assert!(pixels[..14].iter().all(|&p| p == WHITE));
         }
     }

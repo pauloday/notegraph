@@ -2495,7 +2495,6 @@ impl Screen {
             h: scene.height,
         };
         // The chrome's corners are square in the square theme, rounded
-        // otherwise (ornate shows in the dialogs and scrollbars).
         let radius = match m.borders().chrome {
             BorderTheme::Square => 0.0,
             _ => m.px(CORNER_RADIUS).round(),
@@ -3358,7 +3357,7 @@ fn draw_top_bar(
 /// a border that thick on its left, top and bottom (its right side is the
 /// window's edge); without, the caller outlines it. The thumb's shape
 /// follows the chrome's border `theme`: square, with rounded corners cut
-/// back to the track, or ornate with a notch across its middle.
+/// back to the track.
 pub(crate) fn draw_scrollbar(
     canvas: &mut Canvas,
     theme: &Theme,
@@ -3389,11 +3388,6 @@ pub(crate) fn draw_scrollbar(
             for (px, py) in corner_cut(t.x as i32, t.y as i32, t.w as i32, t.h as i32, radius) {
                 canvas.fill_rect(px, py, 1, 1, theme.background.0);
             }
-        }
-        BorderTheme::Ornate => {
-            let mid = (t.y + t.h / 2.0).round() as i32;
-            let h = (border / 2.0).round().max(1.0) as i32;
-            canvas.fill_rect(t.x as i32, mid, t.w as i32, h, theme.border.0);
         }
         BorderTheme::Square => {}
     }
@@ -6905,12 +6899,6 @@ mod tests {
         let mid_x = (rect.x + rect.w / 2.0).round() as usize;
         assert_eq!(at(&pixels, x, y), 0, "the corner is cut");
         assert_eq!(at(&pixels, mid_x, y), color, "the top edge is drawn");
-        // Ornate: a second line inside the box's top edge.
-        let (pixels, rect) = draw(BorderTheme::Ornate);
-        let y = rect.y.round() as usize;
-        let mid_x = (rect.x + rect.w / 2.0).round() as usize;
-        assert_eq!(at(&pixels, mid_x, y), color, "the outer line");
-        assert_eq!(at(&pixels, mid_x, y + 2 * bw), color, "the inner line");
         // Square: no inner line, corner drawn.
         let (pixels, rect) = draw(BorderTheme::Square);
         let (x, y) = (rect.x.round() as usize, rect.y.round() as usize);

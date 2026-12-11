@@ -22,7 +22,6 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Metropolis => metropolis,
         Wallpaper::Arcade => arcade_zoomed,
         Wallpaper::Ripples => ripples,
-        Wallpaper::Quasicrystal => quasicrystal,
         Wallpaper::Turing => turing,
         Wallpaper::Fizz => fizz,
         Wallpaper::Truchet => truchet,
@@ -705,36 +704,6 @@ fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
         t.ink2
     } else if sum > 0.12 {
         t.ink1
-    } else {
-        t.ink
-    }
-}
-
-/// Five directions at a fifth of a turn apart, for [`quasicrystal`].
-const FIVEFOLD: [(f32, f32); 5] = [
-    (1.0, 0.0),
-    (0.309_017, 0.951_056_5),
-    (-0.809_017, 0.587_785_3),
-    (-0.809_017, -0.587_785_3),
-    (0.309_017, -0.951_056_5),
-];
-
-/// Quasicrystal (dark): five plane waves at fifths of a turn summed into
-/// an order of tenfold rosettes that never repeats, in bands of shade.
-fn quasicrystal(x: i64, y: i64, t: &Tones) -> u8 {
-    let k = TAU / 15.0;
-    let (fx, fy) = (x as f32, y as f32);
-    let sum: f32 = FIVEFOLD
-        .iter()
-        .map(|(c, s)| (k * (fx * c + fy * s)).cos())
-        .sum();
-    // -5 to 5, folded into stripes of level.
-    let level = (sum + 5.0) / 10.0;
-    let band = (level * 4.0).fract();
-    if band < 0.12 {
-        t.ink2
-    } else if band < 0.45 {
-        pick(x, y, (0.45 - band) * 1.2, &[t.ink, t.ink1])
     } else {
         t.ink
     }
@@ -2349,7 +2318,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 50);
+        assert_eq!(count, 49);
     }
 
     /// The mosaic really does use every one of the theme's base colors.

@@ -4,12 +4,12 @@
 use std::time::Instant;
 
 use notegraph_core::vim::{self, Action, Pattern};
-use notegraph_core::{Cursor, EditCommand, Motion};
+use notegraph_core::{EditCommand, Motion};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::App;
-use crate::view::{Focus, Pane};
+use crate::view::Pane;
 
 /// `event` as vim sees it, with Ctrl held (`ctrl`) or Alt or Super
 /// (`other`).
@@ -37,7 +37,8 @@ impl App {
     /// Ctrl+H to the main panel, Ctrl+J and Ctrl+K to the next and
     /// previous section, or in the main panel to the next and previous
     /// linked paragraph. (Ctrl+L is a command key: it links the current
-    /// paragraph, see `keymap::COMMAND_KEYS`.) Returns whether `event`
+    /// paragraph, see `keymap::COMMAND_KEYS`.) Ctrl+H/J/K/L move the
+    /// cursor geometrically, like the arrows. Returns whether `event`
     /// was one of them.
     pub(super) fn panel_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let mods = self.mods();
@@ -47,59 +48,15 @@ impl App {
         let Key::Character(c) = &event.logical_key else {
             return false;
         };
-        match c.to_ascii_lowercase().as_str() {
-            "h" => self.focus_main(now),
-            "j" => self.step_section(true, now),
-            "k" => self.step_section(false, now),
+        let motion = match c.to_ascii_lowercase().as_str() {
+            "h" => Motion::Left,
+            "j" => Motion::Down,
+            "k" => Motion::Up,
+            "l" => Motion::Right,
             _ => return false,
-        }
+        };
+        self.edit(EditCommand::Move(motion), now);
         true
-    }
-
-    fn focus_main(&mut self, now: Instant) {
-        self.leave_label();
-        if self.expanded.is_some() && !self.pinned() {
-            self.collapse();
-        }
-        self.focus = Focus::Pane(Pane::Primary);
-        self.after_input(now);
-    }
-
-    fn step_section(&mut self, next: bool, now: Instant) {
-        self.leave_label();
-        let scene = self.scene();
-        let expanded = scene.expanded_section();
-        let count = scene.shown().len();
-        let primary = scene.primary().map(|p| p.id().clone());
-        let line = scene.current_line();
-        match (&self.focus, expanded) {
-            (Focus::Pane(Pane::Section), Some(index)) => {
-                let index = if next {
-                    (index + 1).min(count.saturating_sub(1))
-                } else {
-                    index.saturating_sub(1)
-                };
-                self.expand(index, now);
-            }
-            _ => {
-                let Some(primary) = primary else { return };
-                let lines = self.file.document.linked_lines(&primary);
-                let target = if next {
-                    lines.into_iter().find(|&l| l > line)
-                } else {
-                    lines.into_iter().rev().find(|&l| l < line)
-                };
-                if let (Some(target), Some(page)) = (target, self.file.document.page_mut(&primary))
-                {
-                    page.set_cursor(Cursor {
-                        line: target,
-                        col: 0,
-                    });
-                }
-                self.focus = Focus::Pane(Pane::Primary);
-                self.after_input(now);
-            }
-        }
     }
 
     /// Handles `event` with vim keys in a focused editor. Returns whether

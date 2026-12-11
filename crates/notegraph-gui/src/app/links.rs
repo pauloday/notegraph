@@ -127,21 +127,6 @@ impl App {
     /// group under it; or, from the `keyboard`, for the selected note
     /// (the background, with none).
     pub(super) fn open_map_menu(&mut self, keyboard: bool) {
-        // Over a linked canvas (on a note of it, or anywhere in it but in
-        // the canvas overview), its file becomes the active one: its menus
-        // are the open file's.
-        if let (false, Mode::Graph(view)) = (keyboard, &self.mode) {
-            let (x, y) = self.pointer_xy();
-            let scene = self.scene();
-            let on_note = view.hit_any(&scene, (x, y), None, None).0;
-            let on_note = on_note.or_else(|| view.neighbour_note_at(&scene, x, y).map(|(c, _)| c));
-            let area = (view.stage() != crate::graph::Stage::CanvasOverview)
-                .then(|| view.canvas_at(&scene, x, y))
-                .filter(|c| !c.as_str().is_empty());
-            if let Some(canvas) = on_note.or(area) {
-                self.switch_to(&canvas, Instant::now());
-            }
-        }
         let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };

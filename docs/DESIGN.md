@@ -294,7 +294,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   outer corners are cut back to an arc and inner corners filled to one,
   in whole pixels of the theme's colors — or square, when `chrome_border`
   is `square`. Scrollbar thumbs follow `chrome_border` too: square, with
-  corners cut back to the track, or with capped ends when `ornate`. A thumb within a corner's reach
+  corners cut back to the track. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
@@ -422,7 +422,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
   recently edited first, in a picker; choosing one opens it.
-- **Add link** (the gutter `+`, or the Ctrl+L command key for the
+- **Add link** (the gutter `+`, or "Link paragraph…" in the menu for the
   paragraph under the cursor, anchored at its `ParagraphKey`) keeps the
   paragraph marked, then asks
   for a page in a picker (most recently edited first). The title and
@@ -533,7 +533,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   asks whether to link it back to the source note; the paragraph moves
   into the new note's title, and a linked extraction keeps a link on the
   old key, which follows the removal to the neighbouring line),
-  Ctrl+L a link from the current paragraph to a note (see *Add link*;
+  a link from the current paragraph to a note via the menu (see *Add link*;
   Esc or the chord again cancels, the source paragraph stays marked
   while picking), Ctrl+Alt+G select every note in the group under the pointer
   (on the map), F11 focus mode (text only, then with the note's
@@ -699,10 +699,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
   - `note_border`, `group_border` and `chrome_border` (one of `rounded`
-    (the default), `square` or `ornate`, side by side; click a value to
+    (the default) or `square`, side by side; click a value to
     pick the next): the border style of the map's notes, of groups, and
     of the chrome (panels, menus, dialogs, scrollbars). `rounded` cuts
-    corners back to arcs, `square` keeps them sharp, `ornate` doubles the
+    corners back to arcs, `square` keeps them sharp;
     line and adds finials on the corners; scrollbar thumbs match (square,
     rounded, or capped ends). See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,
@@ -903,7 +903,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
   `border`; frames and links are twice `border_width` thick, the frame
-  drawn in the `note_border` style (rounded, square or ornate). The
+  drawn in the `note_border` style (rounded or square). The
   selected note's frame stays its color, but beside the paragraph
   holding its cursor its left and right edges (the thumb's side, where
   the scrollbar's thumb juts there) are dashed in `selection`. Beside
@@ -1349,11 +1349,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     small regex with no library: `.` any character, `*` repeats the one
     before, `^` and `$` anchor to the paragraph, `\` escapes; it ignores
     case unless it has a capital.
-  - Ctrl+H, Ctrl+J and Ctrl+K work with vim on or off: to the main
-    panel; to the next
-    and previous section while one is expanded, else to the main note's
-    next and previous linked paragraph. (Ctrl+L is the link command key:
-    it links the current paragraph, vim or not.)
+  - Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the cursor geometrically in
+    the editor, like the arrows: left, down, up, right (vim on or off).
+    "Link paragraph" in the menu links the current paragraph, vim or not.
 - **Help** (F1, or above Settings in the editor's and map background's
   menus) shows the mouse and key
   bindings in a centred box; the wheel, `j`/`k` or the arrows scroll it,

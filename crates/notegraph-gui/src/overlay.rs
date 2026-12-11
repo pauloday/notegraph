@@ -155,7 +155,7 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 /// `Link`, sharing the same shape as a size row.
 /// A scrollbar thumb in `color` on a `background` track, shaped by the
 /// chrome's border theme: square, with rounded corners cut back to the
-/// track, or ornate with a notch across its middle.
+/// track.
 fn draw_thumb(
     canvas: &mut Canvas,
     (x, y, w, h): (i32, i32, i32, i32),
@@ -166,10 +166,6 @@ fn draw_thumb(
 ) {
     let radius = (m.px(2.0) * 2.0).max(2.0).round() as i32;
     canvas.fill_shaped_rect((x, y, w, h), radius, color, background, chrome);
-    if chrome == BorderTheme::Ornate {
-        let mid = (y as f32 + h as f32 / 2.0).round() as i32;
-        canvas.fill_rect(x, mid, w, 1, background);
-    }
 }
 
 fn canvas_row() -> Entry {
