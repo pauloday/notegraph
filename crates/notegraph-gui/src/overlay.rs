@@ -80,6 +80,9 @@ pub enum MenuAction {
     /// Remove this linked canvas from the current file, then open it in
     /// another window.
     UnlinkCanvas,
+    /// Open this linked canvas's file in another window, leaving it
+    /// linked here.
+    OpenCanvasWindow,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -507,8 +510,8 @@ pub struct ColorChoices {
     /// The border theme of the group the menu was opened on, if any:
     /// `Some(None)` for one with none of its own.
     pub group_border: Option<Option<BorderTheme>>,
-    /// Add an "Unlink canvas" item to the map's commands, for a linked
-    /// canvas.
+    /// Add "Open in new window" and "Unlink canvas" items to the map's
+    /// commands, for a linked canvas.
     pub unlink: bool,
 }
 
@@ -1194,7 +1197,10 @@ impl Menu {
         }
         background.extend([item("Background…", MenuAction::Background), canvas_row()]);
         if colors.unlink {
-            background.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
+            background.extend([
+                item("Open in new window", MenuAction::OpenCanvasWindow),
+                item("Unlink canvas", MenuAction::UnlinkCanvas),
+            ]);
         }
         background.extend([
             item("Open…", MenuAction::Open),
@@ -3162,7 +3168,7 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_canvas_has_the_maps_menu_and_unlink_canvas() {
+    fn a_linked_canvas_has_the_maps_menu_open_in_window_and_unlink() {
         let m = metrics();
         let actions = |menu: &Menu| -> Vec<_> {
             (0..menu.commands().count())
@@ -3187,13 +3193,15 @@ mod tests {
                 &m,
             );
             let menu = Menu::map(&linked, None, sizes, grouping, 0.0, 0.0, 800.0, 600.0, &m);
-            // The root's commands, "Unlink canvas" after the canvas row.
+            // The root's commands, "Open in new window" and "Unlink
+            // canvas" after the canvas row.
             let mut want = actions(&root);
             let at = want
                 .iter()
                 .position(|a| *a == MenuAction::LinkCanvas)
                 .unwrap();
-            want.insert(at + 1, MenuAction::UnlinkCanvas);
+            want.insert(at + 1, MenuAction::OpenCanvasWindow);
+            want.insert(at + 2, MenuAction::UnlinkCanvas);
             assert_eq!(actions(&menu), want, "the map's own menu, no submenu");
             assert!(menu.subs.is_empty());
         }
@@ -3216,8 +3224,10 @@ mod tests {
             &m,
         );
         assert!(!actions(&menu).contains(&MenuAction::UnlinkCanvas));
+        assert!(!actions(&menu).contains(&MenuAction::OpenCanvasWindow));
         let map = &menu.subs[0];
         assert!(actions(map).contains(&MenuAction::UnlinkCanvas));
+        assert!(actions(map).contains(&MenuAction::OpenCanvasWindow));
     }
 
     #[test]

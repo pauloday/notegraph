@@ -152,7 +152,8 @@ impl App {
     /// The canvas view's menu, from a right click: over a linked canvas,
     /// at any zoom, that canvas becomes the active file first, so the
     /// menu is the one the file opened has there and every command in it
-    /// works on that canvas (its "Map ›" adds "Unlink canvas").
+    /// works on that canvas (its "Map ›" adds "Open in new window" and
+    /// "Unlink canvas").
     pub(super) fn open_map_menu_at_pointer(&mut self, now: Instant) {
         let (x, y) = self.pointer_xy();
         let at = match &self.mode {
@@ -202,7 +203,8 @@ impl App {
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link.clone(), self.menu_group.as_ref());
-        // On a linked canvas, now the active one, the menu can unlink it.
+        // On a linked canvas, now the active one, the menu can open it in
+        // a window of its own or unlink it.
         self.menu_canvas = (!self.active.as_str().is_empty()).then(|| self.active.clone());
         colors.unlink = self.menu_canvas.is_some();
         let (width, height) = self.window_size();
@@ -505,6 +507,7 @@ impl App {
             MenuAction::NewCanvas => self.choose_add_canvas(),
             MenuAction::LinkCanvas => self.choose_link_canvas(),
             MenuAction::UnlinkCanvas => self.unlink_canvas(now),
+            MenuAction::OpenCanvasWindow => self.open_canvas_in_window(),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),

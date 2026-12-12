@@ -1122,7 +1122,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     makes a new canvas file, links it, and zooms out to here.
     Right-clicking a linked canvas, at any zoom, shows the menu the file
     opened shows there, working on that canvas, its map commands adding
-    "Unlink canvas" (after the "Canvas:" row), which unlinks it and
+    "Open in new window" and "Unlink canvas" (after the "Canvas:" row).
+    "Open in new window" saves, then opens that canvas's file in a
+    window of its own, leaving it linked; "Unlink canvas" unlinks it and
     opens it in a window of its own.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses

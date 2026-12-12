@@ -118,7 +118,9 @@ not arranged yet.
     all these files at once: click a linked canvas's note and its file
     becomes the active one, with the same editor, menus and undo, saved to
     itself; the Index lists their notes too, and a paragraph links to a
-    note of another file from the same list as any note.
+    note of another file from the same list as any note. Right-click a
+    linked canvas for "Open in new window", which opens its file in a
+    window of its own, or "Unlink canvas".
 - Hover the gutter beside a paragraph and click `+` to link it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
