@@ -376,6 +376,9 @@ pub struct App {
     menu_canvas: Option<NodeId>,
     /// Watches the open notes file for changes made outside the app.
     watch: storage::Watch,
+    /// When the notes files were last looked at for outside changes:
+    /// once per [`WATCH_INTERVAL`], not on every key and pointer move.
+    watched_at: Option<Instant>,
     /// The input files of log notes, created and watched.
     log_files: LogFiles,
     /// When the input files were last looked at.
@@ -537,6 +540,7 @@ impl App {
             status,
             dialog_open: false,
             watch: storage::Watch::new(&path),
+            watched_at: None,
             log_files: LogFiles::default(),
             log_polled: None,
             unsaved_since: None,
@@ -2808,8 +2812,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         note_size: previewed_note_size(parts.mode, parts.settings)
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
-        keys: parts.settings.keys.clone(),
-        scripts: parts.settings.scripts.clone(),
+        keys: &parts.settings.keys,
+        scripts: &parts.settings.scripts,
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
@@ -3171,8 +3175,14 @@ impl ApplicationHandler<UserEvent> for App {
             self.request_redraw();
         }
         self.tick_log_files(now);
-        self.poll_file_change();
-        self.poll_linked_changes();
+        if self
+            .watched_at
+            .is_none_or(|at| now.duration_since(at) >= WATCH_INTERVAL)
+        {
+            self.watched_at = Some(now);
+            self.poll_file_change();
+            self.poll_linked_changes();
+        }
         // Not while the file has a change on disk to answer: that would
         // overwrite it.
         if autosave_at(self.unsaved_since, self.file_conflict).is_some_and(|at| at <= now) {
@@ -3198,7 +3208,7 @@ impl ApplicationHandler<UserEvent> for App {
             autosave_at(self.unsaved_since, self.file_conflict),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
             self.next_log_poll(now),
-            Some(now + WATCH_INTERVAL),
+            Some(self.watched_at.unwrap_or(now) + WATCH_INTERVAL),
         ];
         let wakeup = wakeups.into_iter().flatten().min();
         event_loop.set_control_flow(wakeup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));

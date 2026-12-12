@@ -1161,9 +1161,9 @@ pub struct Scene<'a> {
     /// sections; else it is left blank.
     pub panel_help: bool,
     /// The active key chord overrides, for the help's key list.
-    pub keys: notegraph_core::settings::KeyBindings,
+    pub keys: &'a notegraph_core::settings::KeyBindings,
     /// The script shortcuts, for the help's key list.
-    pub scripts: notegraph_core::settings::Scripts,
+    pub scripts: &'a notegraph_core::settings::Scripts,
     /// How many sections the right panel shows in full; more are shown
     /// as titlebars only.
     pub max_visible_sections: usize,
@@ -2234,7 +2234,7 @@ impl Screen {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
                 let rows =
-                    empty_panel_rows(columns, scene.panel_help, &scene.keys, &scene.scripts).len();
+                    empty_panel_rows(columns, scene.panel_help, scene.keys, scene.scripts).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2757,7 +2757,7 @@ impl Screen {
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            let rows = empty_panel_rows(max, scene.panel_help, &scene.keys, &scene.scripts);
+            let rows = empty_panel_rows(max, scene.panel_help, scene.keys, scene.scripts);
             for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
@@ -3513,8 +3513,9 @@ mod tests {
             // were written for.
             note_size: (56.0, 80.0),
             panel_help: true,
-            keys: notegraph_core::settings::KeyBindings::default(),
-            scripts: notegraph_core::settings::Scripts::default(),
+            // Tests' scenes keep these for the whole run.
+            keys: Box::leak(Box::default()),
+            scripts: Box::leak(Box::default()),
             max_visible_sections: 3,
             section_stack: &[],
             current_file: "test.canvas",
@@ -8170,7 +8171,7 @@ mod tests {
         let scene = scene(&doc, &ws, &m, &theme);
         let mut screen = Screen::default();
         let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
-        let rows = empty_panel_rows(columns, true, &scene.keys, &scene.scripts);
+        let rows = empty_panel_rows(columns, true, scene.keys, scene.scripts);
         assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
         assert!(rows.len() as f32 * m.line_height > scene.height);
         let bar = screen
@@ -8180,13 +8181,12 @@ mod tests {
         assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
         // Hidden by the setting: the hint and the key for the help,
         // with nothing to scroll.
-        let keys = scene.keys.clone();
-        let scripts = scene.scripts.clone();
+        let (keys, scripts) = (scene.keys, scene.scripts);
         let hidden = Scene {
             panel_help: false,
             ..scene
         };
-        let rows = empty_panel_rows(columns, false, &keys, &scripts);
+        let rows = empty_panel_rows(columns, false, keys, scripts);
         assert_eq!(rows.last().unwrap().1, "F1: help");
         assert_eq!(rows.len(), 4);
         let screen = Screen::default();
