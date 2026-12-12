@@ -9,7 +9,7 @@ use std::time::{Instant, SystemTime};
 use notegraph_core::multicanvas::LinkEnd;
 use notegraph_core::scratch as core;
 use notegraph_core::vim::Mode as VimMode;
-use notegraph_core::{Cursor, Document, NodeId, Settings};
+use notegraph_core::{Canvas as CanvasFile, Cursor, Document, NodeId, Settings};
 
 use super::canvases::{full_path, ROOT};
 use super::{App, Mode};
@@ -262,7 +262,8 @@ impl App {
     }
 
     /// Unloads the scratch file shown on the map or loaded for a note,
-    /// once saved.
+    /// once saved. Where it was arranged in the canvas overview is kept
+    /// for when it is shown again.
     fn put_scratch_away(&mut self) {
         let id = NodeId::from(SCRATCH);
         if let Some(other) = self.others.iter_mut().find(|o| o.id == id) {
@@ -327,6 +328,24 @@ impl App {
     }
 }
 
+/// Saves `canvas` to `path` as [`storage::save`] does, but without the
+/// slot the scratch pad shown on the map was dragged to: the open file
+/// keeps it while the app runs (so the scratch pad can be arranged in
+/// the canvas overview), and it is never written, so showing the scratch
+/// pad does not change the file.
+pub(super) fn save_canvas(path: &Path, canvas: &mut CanvasFile) -> std::io::Result<()> {
+    let at = canvas
+        .canvas_layout
+        .iter()
+        .position(|s| s.canvas == SCRATCH);
+    let slot = at.map(|at| canvas.canvas_layout.remove(at));
+    let saved = storage::save(path, canvas);
+    if let (Some(at), Some(slot)) = (at, slot) {
+        canvas.canvas_layout.insert(at, slot);
+    }
+    saved
+}
+
 /// The scratch file at `path` as a loaded canvas; a missing file is an
 /// empty one, made when first saved.
 fn load_scratch(path: &str, defaults: &notegraph_core::settings::Values) -> LoadedCanvas {
@@ -339,5 +358,32 @@ fn load_scratch(path: &str, defaults: &notegraph_core::settings::Values) -> Load
         path: path.to_owned(),
         wallpaper: Settings::from_values(&canvas.settings, defaults).wallpaper,
         canvas,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notegraph_core::multicanvas::CanvasSlot;
+
+    #[test]
+    fn the_scratch_pads_slot_is_kept_but_never_saved() {
+        let dir = std::env::temp_dir().join(format!("notegraph-test-slot-{}", std::process::id()));
+        let path = dir.join("work.canvas");
+        let slot = |canvas: &str, col| CanvasSlot {
+            canvas: canvas.into(),
+            cell: notegraph_core::grid::Cell { col, row: 0 },
+        };
+        let mut canvas = CanvasFile::default();
+        canvas.canvas_layout = vec![slot("", 0), slot(SCRATCH, 1), slot("a", 2)];
+        save_canvas(&path, &mut canvas).unwrap();
+        assert_eq!(
+            canvas.canvas_layout[1],
+            slot(SCRATCH, 1),
+            "kept, in its place"
+        );
+        let saved = storage::load(&path).unwrap();
+        assert_eq!(saved.canvas_layout, [slot("", 0), slot("a", 2)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

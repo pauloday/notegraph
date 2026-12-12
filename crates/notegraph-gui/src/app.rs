@@ -972,7 +972,7 @@ impl App {
             self.file_conflict = true;
             self.save_beside();
         } else {
-            match storage::save(&self.path, &self.file) {
+            match scratch::save_canvas(&self.path, &mut self.file) {
                 Ok(()) => {
                     self.unsaved_since = None;
                     self.watch.note_current();
@@ -989,7 +989,7 @@ impl App {
     /// to it, leaving the file as the other program wrote it.
     fn save_beside(&mut self) {
         let beside = storage::conflict_path(&self.path);
-        let message = match storage::save(&beside, &self.file) {
+        let message = match scratch::save_canvas(&beside, &mut self.file) {
             Ok(()) => {
                 self.unsaved_since = None;
                 format!(
