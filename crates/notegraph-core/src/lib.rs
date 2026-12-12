@@ -19,6 +19,7 @@
 //! - [`settings`]: the user settings, their text view and its editor rules.
 //! - [`table`]: markdown pipe tables, kept aligned as they are edited.
 //! - [`fuzzy`]: fuzzy matching for pick lists.
+//! - [`completion`]: other notes' titles offered while a title is typed.
 //! - [`vim`]: vim-style modal editing and search.
 //! - [`map_keys`]: vim-style keys for getting about the map.
 //! - [`session`]: what the app showed when it closed, kept in the file.
@@ -28,6 +29,7 @@
 //!   modules behind the types above.
 
 pub mod buffer;
+pub mod completion;
 pub mod document;
 pub mod fuzzy;
 pub mod grid;

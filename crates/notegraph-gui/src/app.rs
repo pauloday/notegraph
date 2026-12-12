@@ -16,6 +16,7 @@ mod map_undo;
 mod scratch;
 mod session;
 mod settings_mode;
+mod title_complete;
 mod vim_keys;
 
 use std::cell::RefCell;
@@ -418,6 +419,8 @@ pub struct App {
     scratch_shown: bool,
     /// Open a new note once the window shows (`notegraph scratch`).
     new_note_at_start: bool,
+    /// Other notes' titles offered while the main note's title is typed.
+    completion: Option<notegraph_core::completion::TitleCompletion>,
 }
 
 /// Whether a click placing the cursor at `cursor` is on the checkbox of
@@ -546,6 +549,7 @@ impl App {
             scratch: None,
             scratch_shown: false,
             new_note_at_start: false,
+            completion: None,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,
             status,
@@ -659,6 +663,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             banner: self.jotting().then_some(scratch::BANNER),
+            completion: self.completion.as_ref(),
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -764,6 +769,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             banner,
+            completion: self.completion.as_ref(),
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -895,6 +901,7 @@ impl App {
     /// Restarts the blink and keeps the cursor in view after input.
     fn after_input(&mut self, now: Instant) {
         self.settle_log_input(now);
+        self.refresh_completion();
         self.blink.restart(now);
         self.screen.follow_cursor = true;
         self.follow_map_cursor();
@@ -1582,6 +1589,7 @@ impl App {
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
+            Hit::Completion(index) => self.complete_title(Some(index), now),
             Hit::Nothing => self.after_input(now),
         }
     }
@@ -2653,6 +2661,7 @@ impl App {
             Mode::Normal if self.command_key(event, now) => {}
             Mode::Normal if escape && self.label.is_some() => self.escape(now),
             Mode::Normal if self.label.is_some() => self.label_key(event, now),
+            Mode::Normal if self.completion_key(event, now) => {}
             Mode::Normal if self.panel_key(event, now) => {}
             Mode::Normal if self.log_enter(event, now) => {}
             Mode::Normal if self.vim_edit_key(event, now) => {}
@@ -2743,6 +2752,7 @@ impl App {
                 }
             }
         }
+        self.refresh_completion();
         self.blink.restart(now);
         self.update_hover();
     }
@@ -2778,6 +2788,7 @@ struct SceneParts<'a> {
     link_edges: &'a [multicanvas::LinkEdge],
     /// The bar's title over the main panel, if any (see `Scene::banner`).
     banner: Option<&'a str>,
+    completion: Option<&'a notegraph_core::completion::TitleCompletion>,
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2857,6 +2868,10 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         current_file: parts.current_file,
         canvases: parts.canvases,
         canvas_slots: parts.canvas_slots,
+        // Shown over the editors only, never over a menu or picker.
+        completion: parts
+            .completion
+            .filter(|c| c.is_shown() && matches!(parts.mode, Mode::Normal)),
         current_path: parts.current_path,
         link_edges: parts.link_edges,
         banner: parts.banner,

@@ -36,6 +36,7 @@ above; scripts run with your own permissions.
 | Sort checkboxes | Ctrl+Shift+Enter | Sort the list of checkboxes around the cursor, completed (- [x]) last; again, completed first. |
 | Paragraph to note | Ctrl+D / Ctrl+Shift+D | The paragraph as its own note (linked / unlinked). |
 | Scratch note | `scratch` | A new note in the scratch pad, stamped with the time and linked to this note (in insert mode, this paragraph); Esc goes back, dropping it if nothing was typed. "Show scratch pad" in the menu shows the scratch pad on the map, to drag its notes into place. |
+| Title completion | Tab / Up, Down / Enter | While typing a title, other notes' titles holding what is typed show below it: Tab fills in the first (or chosen), Up/Down or a click choose, Enter fills in a chosen one. Enter on a title another note has opens that note (a title-only note's links move to it); titles are unique within a file. |
 | New linked note | `new_linked_note` | A new blank note linked to the current paragraph, open in the side panel to type into. |
 | Checklist | `checklist` | Every checkbox in every note; Space ticks or clears the highlighted one, Enter opens its note at that paragraph, Esc closes. |
 | Log note input | +Log, click input file: | Log notes (+Log): click input file: (or Enter on it) to pick the file it reads, (n) session: to pick a session. |

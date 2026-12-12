@@ -3654,6 +3654,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             banner: None,
             link_edges: &[],
@@ -3936,6 +3937,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             banner: None,
             link_edges: &[],
@@ -4149,6 +4151,7 @@ mod tests {
             banner: None,
             link_edges: &[],
             canvas_slots: &[],
+            completion: None,
         }
     }
 
@@ -4197,6 +4200,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             banner: None,
             link_edges: &[],
