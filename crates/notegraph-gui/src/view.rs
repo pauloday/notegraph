@@ -3371,9 +3371,14 @@ pub(crate) fn draw_scrollbar(
                 canvas.fill_rect(px, py, 1, 1, theme.background.0);
             }
         }
-        // Fancy is not offered for the chrome; if a file asks for it,
-        // the fill is square like the border.
-        BorderTheme::Square | BorderTheme::Fancy => {}
+        // The ornate themes are not offered for the chrome; if a file
+        // asks for one, the fill is square like the border.
+        BorderTheme::Square
+        | BorderTheme::Fancy
+        | BorderTheme::Greek
+        | BorderTheme::Bracket
+        | BorderTheme::Steps
+        | BorderTheme::Sweep => {}
     }
 }
 

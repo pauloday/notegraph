@@ -101,7 +101,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `{from}-p{line}-{to}-p{line}` (line 0 is the title);
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
-  - a node's `notegraphBorder` (`rounded`, `square` or `fancy`): the
+  - a node's `notegraphBorder` (`rounded`, `square`, `fancy`, `greek`,
+    `bracket`, `steps` or `sweep`): the
     note's or group's own border theme, over the default (rounded);
     absent or unknown: unset;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
@@ -713,7 +714,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     value to pick the next): the border style of the chrome (panels,
     menus, dialogs, scrollbars). The map's notes and groups take theirs
     from their own `notegraphBorder` node field, rounded by default
-    (`fancy`, an ornate frame, is theirs alone). `rounded` cuts
+    (the ornate frames — `fancy`, `greek`, `bracket`, `steps`, `sweep` —
+    are theirs alone). `rounded` cuts
     corners back to arcs, `square` keeps them sharp;
     line and adds finials on the corners; scrollbar thumbs match (square,
     rounded, or capped ends). See *Canvas view* and *Editor*.
@@ -1225,17 +1227,28 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen),
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets), a "Border:" row
-    (rounded, square, fancy; the current one in brackets), and
+    (rounded, square, fancy) and a "Frame:" row (greek, bracket, steps,
+    sweep), the current one in brackets, and
     "Delete group", which removes the box and never its notes; and on a note
-    a "Border:" row the same, then
+    the "Border:" and "Frame:" rows the same, then
     "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
-    dialog over the map). The "Border:" row sets the note's or group's own
-    `notegraphBorder` field; `fancy` draws an ornate picture frame —
-    square corners, each with a spike and a small round dot touching it,
-    and a tooth on each edge whose two asymptotic (exponential) sides meet
-    in a dot-capped spike at the middle, about as tall as the dots — whose
-    ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    dialog over the map). The "Border:" and "Frame:" rows set the note's or
+    group's own `notegraphBorder` field. The frames are square borders
+    with ornaments that lie outside the border, never inside it, about as
+    far out as fancy's, the same on every corner and mirrored about each
+    edge's middle: `fancy` draws an ornate picture frame — square
+    corners, each with a spike and a small round dot touching it, and a
+    tooth on each edge whose two asymptotic (exponential) sides meet in a
+    dot-capped spike at the middle, about as tall as the dots; `greek` a
+    Greek key band whose keys turn toward each edge's middle, with a
+    hollow square block there and at each corner; `bracket` a solid
+    bracket hugging each corner whose arms ease back into the border
+    along a smooth curve, and a round tab at each edge's middle; `steps`
+    a stepped pyramid on each corner and a stepped ziggurat at each
+    edge's middle; `sweep` a thin curve beside each edge that touches it
+    at the middle and sweeps out past each corner, ending in the middle
+    of a round ball there. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
