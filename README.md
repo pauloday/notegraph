@@ -32,6 +32,7 @@ cargo run --release
 ```bash
 notegraph [FILE]
 notegraph layout FILE [--check]
+notegraph --version
 ```
 
 Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
