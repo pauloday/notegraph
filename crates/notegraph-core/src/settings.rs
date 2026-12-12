@@ -48,6 +48,7 @@ pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
 pub const MAX_VISIBLE_SECTIONS: &str = "max_visible_sections";
+pub const SCRATCH_FILE: &str = "scratch_file";
 
 /// The prefix of the keybinding settings: `keys.<action>` holds the
 /// chord that runs `action`, overriding the default the app's command
@@ -266,6 +267,8 @@ pub enum Kind {
     Keybinding,
     /// A script shortcut's `<chord> | <command>` value, typed as text.
     Script,
+    /// Free text, such as a file path, typed as it is.
+    Text,
 }
 
 impl Kind {
@@ -682,6 +685,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (NOTE_HEIGHT, Kind::Number),
         (MAX_VISIBLE_SECTIONS, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
+        (SCRATCH_FILE, Kind::Text),
     ];
     let colors = COLORS.iter().map(|key| key.name);
     let colors = colors.chain(CANVAS_COLORS).map(|name| (name, Kind::Color));
@@ -749,6 +753,12 @@ fn groups() -> Vec<Group> {
              Switching it restarts the app; click the value to switch it.\n",
             one(GPU_RENDERING),
         ),
+        (
+            "The scratch pad's canvas file, for quick notes from any notes file\n\
+             (the scratch key): a path, ~/ for your home; empty for\n\
+             scratch.canvas beside the default notes file.\n",
+            one(SCRATCH_FILE),
+        ),
         (COLORS_COMMENT, colors),
     ]
 }
@@ -796,6 +806,7 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         NOTE_HEIGHT => format!("{}", defaults.note_height),
         MAX_VISIBLE_SECTIONS => defaults.max_visible_sections.to_string(),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
+        SCRATCH_FILE => defaults.scratch_file,
         _ => {
             let mut theme = defaults.theme;
             let canvas = canvas_index(name);
@@ -1741,6 +1752,9 @@ pub struct Settings {
     /// Draw with the GPU instead of the CPU. The frontend reads this once
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
+    /// The scratch pad's canvas file; empty for the frontend's default
+    /// (`scratch.canvas` beside the default notes file).
+    pub scratch_file: String,
     /// Key chord overrides (`keys.<action>` settings): the chord that
     /// runs each command instead of its default.
     pub keys: KeyBindings,
@@ -1771,6 +1785,7 @@ impl Default for Settings {
             note_height: 80.0,
             max_visible_sections: 2,
             gpu_rendering: false,
+            scratch_file: String::new(),
             keys: KeyBindings::default(),
             scripts: Scripts::default(),
             theme: Theme::default(),
@@ -1834,6 +1849,7 @@ impl Settings {
                         settings.gpu_rendering = on;
                     }
                 }
+                SCRATCH_FILE => settings.scratch_file = value.to_owned(),
                 VIM => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.vim = on;
@@ -2241,6 +2257,10 @@ mod tests {
         assert_eq!(parse("font: JetBrains Mono  ").font, "JetBrains Mono");
         assert_eq!(parse("font: ").font, "");
         assert_eq!(parse("info_font: Hack").info_font, "Hack");
+        assert_eq!(
+            parse("scratch_file: ~/notes/scratch.canvas").scratch_file,
+            "~/notes/scratch.canvas"
+        );
     }
 
     #[test]

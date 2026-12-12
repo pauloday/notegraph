@@ -22,6 +22,7 @@
 //! - [`vim`]: vim-style modal editing and search.
 //! - [`map_keys`]: vim-style keys for getting about the map.
 //! - [`session`]: what the app showed when it closed, kept in the file.
+//! - [`scratch`]: the scratch pad, one canvas file for quick notes.
 //! - [`viewport`]: scrolling and hit-testing math.
 //! - [`buffer`], [`page`], [`document`], [`workspace`] and [`id`]: the
 //!   modules behind the types above.
@@ -37,6 +38,7 @@ pub mod map_keys;
 pub mod markdown;
 pub mod multicanvas;
 pub mod page;
+pub mod scratch;
 pub mod session;
 pub mod settings;
 pub mod table;
