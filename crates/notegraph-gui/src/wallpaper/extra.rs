@@ -933,16 +933,16 @@ const MANDALA: i64 = 72;
 /// packing (alternate rows shifted half a tile across), each turned a
 /// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
 /// inner eight petals and a heart, drawn in the border and mid tones on
-/// the surface. Each mandala has one accent, a random one of the six
-/// canvas preset colors (`"red"` to `"purple"`): its second-biggest
-/// ring (the smooth circle), its ring of dots and its heart are all in
-/// it.
+/// the surface; the second-biggest ring, the smooth circle, is in the
+/// border color like the outermost outline. Each mandala has one accent,
+/// a random one of the six canvas preset colors (`"red"` to
+/// `"purple"`), for its ring of dots and its heart.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
     let cx = (x + off).div_euclid(MANDALA);
     let h = hash(cx ^ 0x1a4d, cy);
-    // This mandala's accent for its circle, dots and heart: one of the
+    // This mandala's accent for its dots and heart: one of the
     // six canvas preset colors (the last six tones), at random.
     let accent = ALL_TONES[TONE_COUNT - 6 + ((h >> 24) as usize) % 6];
     let c = (
@@ -961,9 +961,9 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     if (-4.5..0.0).contains(&outer) {
         return t.mid;
     }
-    // The smooth ring, in the accent.
+    // The smooth ring, in the outermost outline's color.
     if (rr - 17.5).abs() < 0.7 {
-        return accent;
+        return t.dark;
     }
     // A ring of dots, one per outer petal, in the tile's accent color.
     if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
@@ -1753,8 +1753,8 @@ mod tests {
         }
     }
 
-    /// Each mandala keeps to one accent: its circle, dots and heart
-    /// share a color.
+    /// Each mandala keeps to one accent: its dots and heart share a
+    /// color.
     #[test]
     fn each_mandala_is_in_one_accent_color() {
         let accents = &ALL_TONES[TONE_COUNT - 6..];
