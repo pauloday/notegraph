@@ -112,9 +112,11 @@ not arranged yet.
     space past its notes (the edge moves as they do); canvases with the
     same background are parted by an inverted border. In the overviews,
     drag a note across a border to move it into that canvas's file: links
-    it had to notes left behind are kept as inter-canvas links in both
-    files (other apps don't see them, but the map draws them), and become
-    ordinary links again if the notes meet in one file. notegraph edits
+    it had to notes left behind are kept as inter-canvas links in the
+    moved note's file (other apps don't see them, but the map draws them),
+    and become ordinary links again if the notes meet in one file. An
+    inter-canvas link is kept only in the file that made it: open the
+    other file alone and it isn't shown, until that file links this one. notegraph edits
     all these files at once: click a linked canvas's note and its file
     becomes the active one, with the same editor, menus and undo, saved to
     itself; the Index lists their notes too, and a paragraph links to a

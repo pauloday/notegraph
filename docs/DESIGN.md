@@ -120,9 +120,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     `file` being the full path of the canvas file the note is in (older
     files named it by the canvas link's id in `canvas`, read the same)
     and `line` the paragraph counted from 1 after the title (0: the
-    whole note). Both files keep the link, in their own array so other
-    programs never see it as an ordinary edge: to them a bridged link
-    simply disappeared with the moved note.
+    whole note). Only the file that made the link keeps it (the one its
+    `from` end is in; older files kept a copy in both, read the same), in
+    its own array so other programs never see it as an ordinary edge: to
+    them a bridged link simply disappeared with the moved note. A file
+    opened alone shows the links it keeps to canvases it links; links
+    other files made to it show once those files are loaded too.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
@@ -428,8 +431,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `pin` to pin the open section or `unpin` to close a pinned one.
     Expanding another section keeps the pin; opening another page still
     closes it.
-  - **Edit.** Before each `pin` (or `unpin`), three spaces apart, sits an
-    `edit` link that opens that section's note in the main panel.
+  - **Opening a section's note.** Double-clicking a section opens its
+    note in the main panel (there is no separate `edit` link).
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
@@ -1023,11 +1026,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     and a note dropped with its top left corner over another canvas
     moves to that file at the cell it was dropped on
     (`multicanvas::move_between`): it keeps its id and fields, and
-    every link of it is removed and recorded in both files'
-    `link_edges`. A note dropped on a taken cell there goes to the first
-    free one below it. An inter-canvas link whose two notes end up in
-    one canvas is an ordinary link again, and a third canvas linked to
-    a moved note has its copy of the link pointed at the new file.
+    every link of it to a note left behind is removed and recorded, from
+    the moved note, in the new file's `link_edges` only. A note dropped
+    on a taken cell there goes to the first free one below it. An
+    inter-canvas link whose two notes end up in one canvas is an
+    ordinary link again, one made from a moved note goes with it to its
+    new file, and a third loaded canvas that made a link to a moved note
+    has its link pointed at the new file.
     Inter-canvas links also appear as sections in the right panel of a
     note they touch, and clicking one makes its canvas the active file
     and opens the note in the editor; their labels are edited like any
@@ -1069,7 +1074,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 
     *Linking across files.* Linking a paragraph to a note (the gutter's
     +) also offers the linked canvases' notes, named with their files;
-    choosing one makes an inter-canvas link, kept in both files.
+    choosing one makes an inter-canvas link, kept only in the file that
+    made it (the active one): the other file, opened alone, does not
+    show it, and shows it again once it links this one.
 
     *Changed elsewhere.* A linked file changed on disk after its notes
     were edited here is not saved over: a box over its canvas on the map

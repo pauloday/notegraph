@@ -725,13 +725,14 @@ impl App {
 
     /// Links paragraph `from` (a note and its line) of the active file to
     /// the whole of a linked canvas's note, named as the pick-lists name
-    /// it: an inter-canvas link, kept in both files' `link_edges`.
+    /// it: an inter-canvas link, kept only in the active file's
+    /// `link_edges`, the file that made it.
     pub(super) fn link_across(&mut self, (page, line): (NodeId, usize), value: &str, now: Instant) {
         let Some((canvas, note)) = value.split_once(LINKED) else {
             return;
         };
         let (canvas, note) = (NodeId::from(canvas), NodeId::from(note));
-        let Some(other) = self.others.iter_mut().find(|o| o.id == canvas) else {
+        let Some(other) = self.others.iter().find(|o| o.id == canvas) else {
             return;
         };
         let edge = multicanvas::LinkEdge {
@@ -748,11 +749,7 @@ impl App {
             },
             label: String::new(),
         };
-        other.canvas.link_edges.push(edge.clone());
         self.file.link_edges.push(edge);
-        if !self.linked_dirty.contains(&canvas) {
-            self.linked_dirty.push(canvas);
-        }
         self.set_status("Linked to a note of another file: the map shows it");
         self.changed(now);
     }
