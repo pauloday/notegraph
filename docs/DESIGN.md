@@ -111,7 +111,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     each, so the volatile recency lists diff as one line.
   - top-level `canvases`: `{"id", "file"}` entries linking other canvas
     files (paths relative to this file's), shown round it on the map
-    (see *Linked canvases*).
+    (see *Linked canvases*); `"scratch": true` marks one the scratch pad
+    linked for a note's link, unlinked again once none points into it
+    (see *Scratch pad*).
   - top-level `canvasLayout`: `{"canvas", "col", "row"}` entries, each
     canvas's slot in the grid of canvases (`canvas` a linked canvas's
     id, `""` for this file), bottom first, so the last is on top;
@@ -1188,9 +1190,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     exactly where the key was pressed (active file, mode, map view and
     selection, focus, expanded section, vim mode). A note with nothing
     but the stamp is dropped with its link; the scratch file is saved,
-    unless nothing is left and it did not exist. Every save of the
-    scratch file unlinks the canvases none of its links point into any
-    more (`scratch::prune_canvases`). "Show scratch pad" (in the editor's
+    unless nothing is left and it did not exist. The canvases the scratch
+    file links for its notes' links are marked `"scratch": true` in its
+    `canvases`; when the scratch file is opened, put away or a scratch
+    note is dropped, those none of its links point into any more are
+    unlinked (`scratch::prune_canvases`). Never on an ordinary save, so a
+    canvas stays on the map while a note is moved in from it; canvases
+    linked by hand are never unlinked. "Show scratch pad" (in the editor's
     menu and the map's) loads the scratch file beside the file opened's
     canvases as a linked canvas, without adding it to `canvases` or
     `canvasLayout` (it takes the next slot of the row; a canvas drag

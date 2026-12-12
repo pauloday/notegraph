@@ -155,6 +155,7 @@ pub fn link_source(
         canvas.canvases.push(CanvasLink {
             id: NodeId::generate(),
             file: source_file.to_owned(),
+            scratch: true,
         });
     }
 }
@@ -181,17 +182,18 @@ pub fn discard_note(canvas: &mut Canvas, note: &NodeId) -> bool {
     had
 }
 
-/// Unlinks from the scratch file every canvas no inter-canvas link of
-/// it points into any more, so its `canvases` do not grow for ever.
-/// `full` gives a `canvases` entry's file in full, as links name files.
-/// Returns whether any was unlinked.
+/// Unlinks from the scratch file every canvas it linked for its notes'
+/// links ([`CanvasLink::scratch`]) that no inter-canvas link of it points
+/// into any more, so its `canvases` do not grow for ever; canvases linked
+/// by hand stay. `full` gives a `canvases` entry's file in full, as links
+/// name files. Returns whether any was unlinked.
 pub fn prune_canvases(canvas: &mut Canvas, full: impl Fn(&str) -> String) -> bool {
     let before = canvas.canvases.len();
     let edges = &canvas.link_edges;
     let mut unlinked = Vec::new();
     canvas.canvases.retain(|link| {
         let file = full(&link.file);
-        let used = edges.iter().any(|e| e.touches_file(&file));
+        let used = !link.scratch || edges.iter().any(|e| e.touches_file(&file));
         if !used {
             unlinked.push(link.id.clone());
         }
@@ -288,6 +290,7 @@ mod tests {
         assert_eq!(edge.to, end(A, &source, 2), "to the paragraph");
         assert_eq!(canvas.canvases.len(), 1, "the source canvas linked once");
         assert_eq!(canvas.canvases[0].file, "a.canvas");
+        assert!(canvas.canvases[0].scratch, "marked as the scratch pad's");
         // A note of the scratch file itself gets no link.
         link_source(&mut canvas, SCRATCH, &two, end(SCRATCH, &one, 0), "x");
         assert_eq!(canvas.link_edges.len(), 2);
@@ -341,14 +344,17 @@ mod tests {
             end(A, &"s".into(), 0),
             "a.canvas",
         );
-        canvas.canvases.push(CanvasLink {
-            id: NodeId::from("b"),
-            file: "b.canvas".into(),
-        });
+        for (file, scratch) in [("b.canvas", true), ("c.canvas", false)] {
+            canvas.canvases.push(CanvasLink {
+                id: NodeId::from(file),
+                file: file.into(),
+                scratch,
+            });
+        }
         let full = |file: &str| format!("/notes/{file}");
         assert!(prune_canvases(&mut canvas, full));
         let files: Vec<&str> = canvas.canvases.iter().map(|c| c.file.as_str()).collect();
-        assert_eq!(files, ["a.canvas"]);
+        assert_eq!(files, ["a.canvas", "c.canvas"], "one linked by hand stays");
         assert!(!prune_canvases(&mut canvas, full), "nothing more to unlink");
     }
 }
