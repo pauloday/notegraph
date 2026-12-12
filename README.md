@@ -62,62 +62,66 @@ not arranged yet.
   (Tab past the end adds a row), Enter adds a row and Enter on an empty
   last row leaves the table. Right-click a cell to add or delete rows and
   columns.
-- Experimental: "Map" in the right-click menu shows every note on a 2D
-  canvas, where the file places them, with their links and labels. Drag
-  to pan; the wheel zooms out (Ctrl+= / Ctrl+- from the keyboard, about
-  the window's centre), notes shrinking whole, and past 42.5% to an
-  overview (each note's title alone, as large as fits; the selected note
-  framed in dashes) where dragging a note moves it on a grid, shown while
-  you drag (onto another, they swap; the
-  file keeps the arrangement). Shift-click adds or removes a note from a
-  multi-selection, Shift-drag from empty space selects a rubber-band area,
-  Ctrl+G selects every note in the group under the pointer, and Esc clears
-  it; dragging, moving or deleting acts on all selected notes. Zoomed out
-  past 15%, a group overview:
-  each group is a block, filled in its color with its name on its upper
-  left edge, every note a solid box of its color (as in the canvas
-  overview) that can be moved, and links without their labels. Linked canvases sit round this file at every zoom, in a
-  grid of canvases, each with its own background, one grid space past
-  its notes (the edge moves as they do); canvases with the same
-  background are parted by an inverted border. In the overviews, drag a
-  note across a border to move it into that canvas's file: links it had
-  to notes left behind are kept as inter-canvas links in both files
-  (other apps don't see them, but the map draws them), and become
-  ordinary links again if the notes meet in one file. notegraph edits all
-  these files at once: click a linked canvas's note and its file becomes
-  the active one, with the same editor, menus and undo, saved to itself;
-  the map's Index lists their notes too. Link a paragraph to a note of
-  another file from the same list as any note. On the map, `u` or
-  Ctrl+Z undoes the last move made at that zoom, between files too. Zoomed out past 10%, a canvas overview shows
-  every note and group as a solid box, with the groups' names and each
-  canvas's name against its borders. Drag a
-  group (or any note in it) to move it with its notes, into any canvas;
-  drag anywhere else in a canvas to move the whole canvas: onto another
-  canvas's middle they change places, onto its left or right it goes
-  beside it, onto its top or bottom it goes above or below it (the
-  middle button pans). In the overview, right-click and choose +Group, then
-  drag across the grid to box notes in a group (a JSON Canvas group);
-  right-click inside a group to color, name, give its own background or
-  delete it (its notes stay). A group's name sits across its border at
-  full size, whatever the zoom; click it to type a new one. Right-click a note and choose Pin to keep it
-  where it is on screen while the map moves under it, until you choose
-  Unpin (its place in the file is unchanged). Notes are 30% of the window wide and at most 80% tall
-  (settings `note_width` and `note_height`);
-  longer ones scroll (the wheel over the note you're typing in scrolls it,
-  and its scrollbar shows while it's selected); click into a note to type; Esc returns. Middle-press a paragraph in the editor to jump there,
-  centred under the pointer (keep holding to pan); double-click a note to
-  edit it in the main panel. Right-click the background for your recent
-  notes and to size the notes (six widths and six heights); +Note there
-  starts a new note in the cell under the pointer, ready to type into.
-  Hovering a color or size in a right-click menu previews it.
+- **The map.** "Map" in the right-click menu (or Ctrl+M) shows every note
+  on a 2D canvas, where the file places them, with their links and labels.
+  - *Moving about.* Drag to pan (the middle button pans too); the wheel
+    zooms (Ctrl+= / Ctrl+- from the keyboard, about the window's centre),
+    notes shrinking whole. Middle-press a paragraph in the editor to jump
+    there, centred under the pointer (keep holding to pan).
+  - *Editing notes.* Click into a note to type; Esc returns. Double-click
+    a note to edit it in the main panel. Notes are 30% of the window wide
+    and at most 80% tall (settings `note_width` and `note_height`); longer
+    ones scroll (the wheel over the note you're typing in scrolls it, and
+    its scrollbar shows while it's selected).
+  - *Zoom levels.* Past 42.5% the map becomes an overview: each note's
+    title alone, as large as fits, the selected note framed in dashes.
+    Past 15%, a group overview: each group a block filled in its color
+    with its name on its upper left edge, every note a solid box of its
+    color, and links without their labels. Past 10%, a canvas overview:
+    every note and group a solid box, with the groups' and canvases'
+    names against their borders.
+  - *Arranging.* In the overviews, dragging a note moves it on a grid,
+    shown while you drag (onto another, they swap; the file keeps the
+    arrangement). Drag a group (or any note in it) to move it with its
+    notes. In the canvas overview, drag anywhere else in a canvas to move
+    the whole canvas: onto another canvas's middle they change places,
+    onto its left or right it goes beside it, onto its top or bottom
+    above or below it. On the map, `u` or Ctrl+Z undoes the last move
+    made at that zoom, between files too.
+  - *Selecting.* Shift-click adds or removes a note from a selection,
+    Shift-drag from empty space selects a rubber-band area, Ctrl+Alt+G
+    selects every note in the group under the pointer, and Esc clears it;
+    dragging, moving or deleting acts on all selected notes.
+  - *Groups.* In the overview, right-click and choose +Group, then drag
+    across the grid to box notes in a group (a JSON Canvas group).
+    Right-click inside a group to color, name, lay out, give a border
+    style or its own background, or delete it (its notes stay). A group's
+    name sits across its border at full size, whatever the zoom; click it
+    to type a new one.
+  - *Notes' own menu.* Right-click a note to color it, give it a border
+    style (rounded, square or fancy), resize it, or Pin it: a pinned note
+    keeps where it is on screen while the map moves under it, until you
+    choose Unpin (its place in the file is unchanged).
+  - *The background's menu.* Right-click the background for your recent
+    notes and to size the notes (six widths and six heights); +Note there
+    starts a new note in the cell under the pointer, ready to type into.
+    Hovering a color or size in a right-click menu previews it.
+  - *Linked canvases.* Other canvas files sit round this one at every
+    zoom, in a grid of canvases, each with its own background, one grid
+    space past its notes (the edge moves as they do); canvases with the
+    same background are parted by an inverted border. In the overviews,
+    drag a note across a border to move it into that canvas's file: links
+    it had to notes left behind are kept as inter-canvas links in both
+    files (other apps don't see them, but the map draws them), and become
+    ordinary links again if the notes meet in one file. notegraph edits
+    all these files at once: click a linked canvas's note and its file
+    becomes the active one, with the same editor, menus and undo, saved to
+    itself; the Index lists their notes too, and a paragraph links to a
+    note of another file from the same list as any note.
 - Hover the gutter beside a paragraph and click `+` to link it: pick
-  notes and to size the notes (six widths and six heights). Hovering a
-  color or size in a right-click menu previews it.
-- Hover the gutter beside a paragraph and click `+` to link it (or press
-  the gutter +, to link the paragraph beside it: pick
   a page (Tab completes) and it opens expanded, linked as a whole; or type
   a new title (or nothing) and press Enter to create a new page linked to
-  it. While the picker is open the source paragraph stays highlighted in
+  it. While the picker is open the source paragraph stays highlighted;
   Esc cancels. The title and empty
   paragraphs cannot be linked. Esc on a still-empty page deletes it;
   empty pages are also discarded when you leave them.
@@ -172,10 +176,9 @@ not arranged yet.
   opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
   paragraph as its own note linked to this one, Ctrl+Shift+D the same
-  unlinked,
-  paragraph as its own note (linked or not), a link from the current
-  paragraph to a note (again or Esc cancels),
-  Ctrl+Alt+G selects every note in the group under the pointer,
+  unlinked, Ctrl+Shift+L a new blank note linked to the current
+  paragraph, Ctrl+Alt+G selects every note in the group under the
+  pointer,
   Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
@@ -213,13 +216,11 @@ not arranged yet.
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
   one, or use "Background…" in the map's right-click menu), `border_width`,
-  `note_width` and `note_height` (the map's notes, in percent of the window),
-  one, or use "Background…" in the map's right-click menu), `border_width`,
-  `note_border`, `group_border` and `chrome_border` (the border style of
-  the map's notes, of groups, and of the chrome — panels, menus, dialogs,
-  scrollbars: `rounded` (the default) or `square`; click a value
-  to switch it), `note_width` and `note_height` (the map's notes, in
-  percent of the window),
+  `chrome_border` (the border style of panels, menus, dialogs and
+  scrollbars: `rounded`, the default, or `square`; click a value to
+  switch it; notes and groups take theirs from their right-click menu),
+  `note_width` and `note_height` (the map's notes, in percent of the
+  window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was), eight
   theme colors and six canvas colors (`red` to `purple`), related

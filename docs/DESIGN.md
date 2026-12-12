@@ -536,17 +536,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   back to the source note, Ctrl+Shift+D the same but unlinked (the
   paragraph moves into the new note's title, and a linked extraction
   keeps a link on the old key, which follows the removal to the
-  neighbouring line),
-  Ctrl+Alt+G select every note in the group under the pointer
-  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
-  asks whether to link it back to the source note; the paragraph moves
-  into the new note's title, and a linked extraction keeps a link on the
-  old key, which follows the removal to the neighbouring line),
-  a link from the current paragraph to a note via the menu (see *Add link*;
-  Esc or the chord again cancels, the source paragraph stays marked
-  while picking), Ctrl+Alt+G select every note in the group under the pointer
-  (on the map), F11 focus mode (on, and back).
-  Ctrl+Alt+G select every note in the group under the pointer
+  neighbouring line), Ctrl+Shift+L a new blank note linked to the
+  current paragraph, Ctrl+Alt+G select every note in the group under the pointer
   (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
@@ -1106,7 +1097,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the
-    notes a rubber-band rectangle touches on release, and Ctrl+G selects
+    notes a rubber-band rectangle touches on release, and Ctrl+Alt+G selects
     every note seated in the group under the pointer (`grid::notes_in_group`).
     Selected notes are framed in dashes in the selection color, at every
     zoom. Esc clears the selection (before stepping out as usual), and
