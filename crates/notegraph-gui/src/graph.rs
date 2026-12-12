@@ -32,7 +32,7 @@ use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::backdrop::Backdrop;
-use crate::canvas::{Canvas, Rgb};
+use crate::canvas::{corner_cut, corner_radius, Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
@@ -2176,7 +2176,8 @@ impl GraphView {
             } else if edited {
                 let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
                 if let Some(thumb) = &thumb {
-                    draw_jut(canvas, &rect, thumb, bw, frame);
+                    let theme = page.border().unwrap_or_default();
+                    draw_jut(canvas, &rect, thumb, (bw, theme), frame);
                 }
                 let line = page.cursor().line;
                 if let Some(band) = paragraph_band(&area, line, &rect) {
@@ -3213,11 +3214,77 @@ impl Label {
 /// needed should it still touch a note.
 /// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
 /// color: the two are one shape, the note's edge beside the thumb filled
-/// in so no border runs between them.
-fn draw_jut(canvas: &mut Canvas, note: &Rect, thumb: &Rect, bw: f32, frame: Rgb) {
-    thumb.fill(canvas, frame);
+/// in so no border runs between them. The thumb's outer corners follow
+/// the note's border `theme`: rounded as the note's are when it is
+/// rounded. Where the thumb reaches a rounded corner of the note, the
+/// note's corner is filled in beside it, so the outline carries on to the
+/// thumb's own corner instead of notching in; where it meets the note's
+/// side, the inner corner is filled to an arc.
+fn draw_jut(
+    canvas: &mut Canvas,
+    note: &Rect,
+    thumb: &Rect,
+    (bw, theme): (f32, BorderTheme),
+    frame: Rgb,
+) {
+    let (tx, ty, tw, th) = (
+        thumb.x as i32,
+        thumb.y as i32,
+        thumb.w as i32,
+        thumb.h as i32,
+    );
     let x = (note.right() - bw) as i32;
-    canvas.fill_rect(x, thumb.y as i32, bw as i32, thumb.h as i32, frame);
+    canvas.fill_rect(x, ty, bw as i32, th, frame);
+    if theme != BorderTheme::Rounded {
+        thumb.fill(canvas, frame);
+        return;
+    }
+    let (nx, ny, nw, nh) = (note.x as i32, note.y as i32, note.w as i32, note.h as i32);
+    let radius = corner_radius(nw, nh, bw as i32);
+    // The thumb, its two outer (right) corners cut to the note's radius.
+    let cut: std::collections::HashSet<(i32, i32)> = corner_cut(tx, ty, tw, th, radius)
+        .into_iter()
+        .filter(|&(px, _)| px >= tx + tw / 2)
+        .collect();
+    for py in ty..ty + th {
+        for px in tx..tx + tw {
+            if !cut.contains(&(px, py)) {
+                canvas.fill_rect(px, py, 1, 1, frame);
+            }
+        }
+    }
+    // Where the thumb meets the note's side, the inner corner is filled
+    // to an arc of the same radius, as the chrome's inner corners are —
+    // unless the thumb is that near the note's own corner.
+    let (side, span) = (nx + nw, 2 * radius);
+    if ty - radius >= ny {
+        // Above the thumb: the bottom-left corner of the square there.
+        for (px, py) in corner_cut(side, ty - span, span, span, radius) {
+            if px < side + radius && py >= ty - radius {
+                canvas.fill_rect(px, py, 1, 1, frame);
+            }
+        }
+    }
+    if ty + th + radius <= ny + nh {
+        // Below it: the top-left corner of the square there.
+        for (px, py) in corner_cut(side, ty + th, span, span, radius) {
+            if px < side + radius && py < ty + th + radius {
+                canvas.fill_rect(px, py, 1, 1, frame);
+            }
+        }
+    }
+    // The note's right-hand corners beside the thumb, filled in.
+    for (px, py) in corner_cut(nx, ny, nw, nh, radius) {
+        let right = px >= nx + nw / 2;
+        let beside = if py < ny + nh / 2 {
+            py >= ty
+        } else {
+            py < ty + th
+        };
+        if right && beside {
+            canvas.fill_rect(px, py, 1, 1, frame);
+        }
+    }
 }
 
 /// Screen rows from `top` to `bottom` taken by paragraph `line` as laid
@@ -3611,6 +3678,58 @@ mod tests {
     use super::*;
     use crate::view::{Focus, Pane};
     use notegraph_core::{Document, Workspace};
+
+    #[test]
+    fn a_rounded_note_s_scrollbar_thumb_carries_its_corner() {
+        const BG: Rgb = 0xffffff;
+        const FRAME: Rgb = 0x000000;
+        let note = Rect {
+            x: 2.0,
+            y: 2.0,
+            w: 40.0,
+            h: 40.0,
+        };
+        let (bw, w) = (2.0, 60);
+        let draw = |theme, top: f32| {
+            let mut pixels = vec![BG; w * w];
+            let mut canvas = Canvas::new(&mut pixels, w, w);
+            let thumb = Rect {
+                x: note.right(),
+                y: top,
+                w: 10.0,
+                h: 16.0,
+            };
+            draw_jut(&mut canvas, &note, &thumb, (bw, theme), FRAME);
+            pixels
+        };
+        let at = |pixels: &[Rgb], x: f32, y: f32| pixels[y as usize * w + x as usize];
+        let right = note.right() + 10.0 - 1.0;
+        // At the top: the thumb's outer corner is cut round, the note's
+        // corner beside it filled in, so the outline carries on.
+        let top = draw(BorderTheme::Rounded, note.y);
+        assert_eq!(at(&top, right, note.y), BG, "the thumb's corner is round");
+        assert_eq!(at(&top, right - 6.0, note.y), FRAME, "its top edge");
+        assert_eq!(at(&top, right, note.y + 8.0), FRAME, "its side");
+        assert_eq!(
+            at(&top, note.right() - 1.0, note.y),
+            FRAME,
+            "the note's corner beside it is filled in"
+        );
+        // Lower down, its bottom corner is round too, and the note's
+        // corners are left alone.
+        let mid = draw(BorderTheme::Rounded, 14.0);
+        assert_eq!(at(&mid, right, 14.0), BG);
+        assert_eq!(at(&mid, right, 14.0 + 15.0), BG);
+        assert_eq!(at(&mid, note.right() - 1.0, note.y), BG);
+        // Where it meets the note's side, the inner corners are filled
+        // to an arc: just beside the note, not out at the arc's middle.
+        assert_eq!(at(&mid, note.right(), 13.0), FRAME, "above");
+        assert_eq!(at(&mid, note.right(), 14.0 + 16.0), FRAME, "below");
+        assert_eq!(at(&mid, note.right() + 4.0, 14.0 + 20.0), BG);
+        // A square note's thumb stays square.
+        let square = draw(BorderTheme::Square, note.y);
+        assert_eq!(at(&square, right, note.y), FRAME);
+    }
 
     /// A document whose root links a child, with a short-labelled group
     /// round both cells; the group's id and the root's.

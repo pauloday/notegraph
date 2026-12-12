@@ -395,7 +395,7 @@ pub struct BorderGeometry {
 /// The radius of a rounded border's corner arcs for a border `t` pixels
 /// thick in a `w`×`h` rectangle: three times the thickness, at least 4,
 /// and never more than half the rectangle.
-fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
+pub fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
     (3 * t).max(4).min(w / 2).min(h / 2).max(1)
 }
 
