@@ -87,6 +87,17 @@ pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
     canvas.save(path)
 }
 
+/// Where the open version of notes file `path` is saved when the file
+/// changed on disk and cannot be overwritten: beside it, as
+/// `<name>.mine.canvas` (`notes.canvas` gives `notes.mine.canvas`).
+pub fn conflict_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "notes".to_owned());
+    path.with_file_name(format!("{stem}.mine.canvas"))
+}
+
 /// Creates a fresh, empty canvas at `path`; an existing file is left
 /// alone. `Ok(true)` when the file was created.
 pub fn create(path: &Path) -> io::Result<bool> {
@@ -161,6 +172,18 @@ mod tests {
             std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_conflicting_save_goes_beside_the_file_as_a_canvas() {
+        assert_eq!(
+            conflict_path(Path::new("/a/notes.canvas")),
+            PathBuf::from("/a/notes.mine.canvas")
+        );
+        assert_eq!(
+            conflict_path(Path::new("work.json")),
+            PathBuf::from("work.mine.canvas")
+        );
     }
 
     #[test]

@@ -156,7 +156,10 @@ not arranged yet.
   closes it.
 - If the open notes file changes on disk (another editor, a sync tool, git),
   a dialog offers Reload (discard local edits), Keep mine (the next save
-  overwrites the file) or ignore until the next change.
+  overwrites the file) or Cancel (decide later). Until you answer, or
+  save with Ctrl+S, nothing autosaves over the other program's change;
+  closing the window meanwhile keeps your version beside the file as
+  `<name>.mine.canvas`.
 - Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
   it at the cursor or on the map's selected note, the arrows choose,
   Enter runs, and typing finds any command, even ones the menu does not
