@@ -183,9 +183,9 @@ mod tests {
 
     #[test]
     fn display_path_uses_the_filename_and_then_parents_until_unique() {
-        let paths = ["a/notes.canvas", "b/notes.canvas", "c/todo.md"];
-        assert_eq!(display_path("a/notes.canvas", &paths), "a/notes.canvas");
-        assert_eq!(display_path("b/notes.canvas", &paths), "b/notes.canvas");
+        let paths = ["a/work.canvas", "b/work.canvas", "c/todo.md"];
+        assert_eq!(display_path("a/work.canvas", &paths), "a/work.canvas");
+        assert_eq!(display_path("b/work.canvas", &paths), "b/work.canvas");
         assert_eq!(display_path("c/todo.md", &paths), "todo.md");
         assert_eq!(display_path("", &paths), "");
     }

@@ -133,7 +133,7 @@ It needs `sway`, `grim` and `wtype`.
 
 ```bash
 cargo build --release
-scripts/headless.sh /tmp/t/notes.canvas /tmp/t/shots "sleep 1" "wtype -s 150 i -s 150 hello -k Escape"
+scripts/headless.sh /tmp/t/work.canvas /tmp/t/shots "sleep 1" "wtype -s 150 i -s 150 hello -k Escape"
 ```
 
 Things that will trip you up:

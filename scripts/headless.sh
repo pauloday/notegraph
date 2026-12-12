@@ -4,7 +4,7 @@
 # each one: OUTDIR/s1.png, s2.png, ...
 #
 #   cargo build --release
-#   scripts/headless.sh notes.canvas /tmp/shots "sleep 1" "wtype -k Down" \
+#   scripts/headless.sh work.canvas /tmp/shots "sleep 1" "wtype -k Down" \
 #       "wtype -s 150 'hello' -s 200"
 #
 # Needs sway, grim and wtype. A step may use $SWAYSOCK (swaymsg) and the

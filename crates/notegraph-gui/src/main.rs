@@ -6,8 +6,8 @@
 //! `notegraph layout FILE [--check]` to
 //! arrange a file's notes on the grid from the command line, or
 //! `notegraph scratch [TEXT]` for the scratch pad. Notes are
-//! kept in FILE (a JSON Canvas file), by default
-//! `$XDG_DATA_HOME/notegraph/notes.canvas`.
+//! kept in FILE (a JSON Canvas file), by default the scratch pad,
+//! `$XDG_DATA_HOME/notegraph/scratch.canvas`.
 
 mod app;
 mod backdrop;
@@ -47,15 +47,14 @@ const USAGE: &str = "usage: notegraph [FILE]
        notegraph --version
 
 Opens FILE (a JSON Canvas file, created if missing). Without FILE, notes are
-kept in $XDG_DATA_HOME/notegraph/notes.canvas.
+kept in the scratch pad, $XDG_DATA_HOME/notegraph/scratch.canvas.
 
 The `layout` subcommand arranges the notes in FILE on the map's grid and
 saves the file back atomically; with --check it writes nothing and exits
 non-zero when FILE's notes are not arranged, for scripts and CI.
 
 The `scratch` subcommand opens the scratch pad (the scratch_file setting of
-your default settings, else scratch.canvas beside the default notes file) on
-a new note. With TEXT, it adds TEXT to the scratch pad as a new note (its
+your default settings, else the default file above) on a new note. With TEXT, it adds TEXT to the scratch pad as a new note (its
 first line the title, stamped with the time) without opening a window.";
 
 fn main() -> ExitCode {
@@ -187,8 +186,8 @@ fn layout(path: &Path, check: bool) -> Result<(String, ExitCode), Box<dyn std::e
 }
 
 /// The scratch pad's file for the command line: the `scratch_file` of
-/// the user's default settings, read from the default notes file's
-/// folder, else the default.
+/// the user's default settings, read from the default file's folder,
+/// else the default file.
 fn scratch_file() -> PathBuf {
     let defaults = storage::load_defaults(&storage::defaults_path());
     let settings = notegraph_core::Settings::from_values(&Default::default(), &defaults);
@@ -296,7 +295,7 @@ mod tests {
     fn options_are_not_taken_for_files() {
         assert!(is_option(&"--version".into()));
         assert!(is_option(&"-v".into()));
-        assert!(!is_option(&"notes.canvas".into()));
+        assert!(!is_option(&"work.canvas".into()));
         assert!(!is_option(&"./-odd.canvas".into()));
         let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(parse_layout_args(args(&["--chek", "a.canvas"]).into_iter()).is_err());
@@ -306,7 +305,7 @@ mod tests {
     #[test]
     fn layout_arranges_the_file_and_saves_it() {
         let dir = temp_dir("layout");
-        let path = dir.join("notes.canvas");
+        let path = dir.join("work.canvas");
         write_unarranged(&path);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("\"grid\""));
 
@@ -330,7 +329,7 @@ mod tests {
     #[test]
     fn check_reports_arrangement_without_writing() {
         let dir = temp_dir("check");
-        let path = dir.join("notes.canvas");
+        let path = dir.join("work.canvas");
         write_unarranged(&path);
         let before = std::fs::read_to_string(&path).unwrap();
 
@@ -367,9 +366,8 @@ mod tests {
 
     #[test]
     fn layout_args_take_one_file_and_an_optional_check_flag() {
-        let args =
-            parse_layout_args(["notes.canvas".into(), "--check".into()].into_iter()).unwrap();
-        assert_eq!(args.path, PathBuf::from("notes.canvas"));
+        let args = parse_layout_args(["work.canvas".into(), "--check".into()].into_iter()).unwrap();
+        assert_eq!(args.path, PathBuf::from("work.canvas"));
         assert!(args.check);
         let args = parse_layout_args(["--check".into(), "n.canvas".into()].into_iter()).unwrap();
         assert_eq!(args.path, PathBuf::from("n.canvas"));

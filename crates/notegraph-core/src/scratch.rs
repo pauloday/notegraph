@@ -23,8 +23,9 @@ use crate::jsoncanvas::Canvas;
 use crate::multicanvas::{CanvasLink, LinkEdge, LinkEnd};
 use crate::page::Page;
 
-/// The scratch file's name when no `scratch_file` setting names one: it
-/// sits beside the default notes file.
+/// The scratch file's name when no `scratch_file` setting names one, in
+/// the app's data folder. It is also the file notegraph opens when given
+/// none.
 pub const DEFAULT_FILE_NAME: &str = "scratch.canvas";
 
 /// Columns a scratch pad fills before starting a new row, at least.

@@ -8,22 +8,23 @@ use notegraph_core::jsoncanvas::CanvasError;
 use notegraph_core::settings::{values_from_json, values_to_json, Values};
 use notegraph_core::Canvas;
 
-/// `$XDG_DATA_HOME/notegraph/notes.canvas`, falling back to
-/// `~/.local/share/notegraph/notes.canvas`.
+/// The file notegraph opens when given none, which is also the scratch
+/// pad's unless a `scratch_file` setting names another:
+/// `$XDG_DATA_HOME/notegraph/scratch.canvas`, falling back to
+/// `~/.local/share/notegraph/scratch.canvas`.
 pub fn default_path() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share")
         .join("notegraph")
-        .join("notes.canvas")
+        .join(notegraph_core::scratch::DEFAULT_FILE_NAME)
 }
 
 /// The scratch pad's file: `setting` (the `scratch_file` setting) with
 /// `~/` read as the home folder and a relative path read from `dir`
-/// (the notes file's folder); empty, `scratch.canvas` beside the default
-/// notes file.
+/// (the notes file's folder); empty, the default file ([`default_path`]).
 pub fn scratch_path(setting: &str, dir: &Path) -> PathBuf {
     let setting = setting.trim();
     if setting.is_empty() {
-        return default_path().with_file_name(notegraph_core::scratch::DEFAULT_FILE_NAME);
+        return default_path();
     }
     if let Some(rest) = setting.strip_prefix("~/") {
         if let Some(home) = std::env::var_os("HOME") {
@@ -120,7 +121,7 @@ pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
 
 /// Where the open version of notes file `path` is saved when the file
 /// changed on disk and cannot be overwritten: beside it, as
-/// `<name>.mine.canvas` (`notes.canvas` gives `notes.mine.canvas`).
+/// `<name>.mine.canvas` (`work.canvas` gives `work.mine.canvas`).
 pub fn conflict_path(path: &Path) -> PathBuf {
     let stem = path
         .file_stem()
@@ -216,9 +217,12 @@ mod tests {
             scratch_path("/x/pad.canvas", dir),
             PathBuf::from("/x/pad.canvas")
         );
-        let default = scratch_path("  ", dir);
-        assert_eq!(default.parent(), default_path().parent());
-        assert!(default.ends_with("scratch.canvas"));
+        assert_eq!(
+            scratch_path("  ", dir),
+            default_path(),
+            "the file opened by default"
+        );
+        assert!(default_path().ends_with("notegraph/scratch.canvas"));
         if let Some(home) = std::env::var_os("HOME") {
             assert_eq!(
                 scratch_path("~/s.canvas", dir),
@@ -230,8 +234,8 @@ mod tests {
     #[test]
     fn a_conflicting_save_goes_beside_the_file_as_a_canvas() {
         assert_eq!(
-            conflict_path(Path::new("/a/notes.canvas")),
-            PathBuf::from("/a/notes.mine.canvas")
+            conflict_path(Path::new("/a/work.canvas")),
+            PathBuf::from("/a/work.mine.canvas")
         );
         assert_eq!(
             conflict_path(Path::new("work.json")),
@@ -249,7 +253,7 @@ mod tests {
     #[test]
     fn save_creates_directories_and_round_trips() {
         let dir = temp_dir("roundtrip");
-        let path = dir.join("nested/notes.canvas");
+        let path = dir.join("nested/work.canvas");
         let mut document = Document::new();
         let id = document.pages()[0].id().clone();
         document.page_mut(&id).unwrap().insert("Saved title");
@@ -265,7 +269,7 @@ mod tests {
     #[test]
     fn script_shortcut_settings_are_saved_into_the_canvas_file() {
         let dir = temp_dir("scripts");
-        let path = dir.join("notes.canvas");
+        let path = dir.join("work.canvas");
         let mut document = Document::new();
         let id = document.pages()[0].id().clone();
         document.page_mut(&id).unwrap().insert("Saved title");
@@ -303,7 +307,7 @@ mod tests {
     fn watch_reports_an_external_change_once() {
         let dir = temp_dir("watch");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("notes.canvas");
+        let path = dir.join("work.canvas");
         std::fs::write(&path, "one").unwrap();
         let mut watch = Watch::new(&path);
         assert!(!watch.poll(), "just loaded");

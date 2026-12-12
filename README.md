@@ -38,7 +38,8 @@ notegraph --version
 
 Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
 file, created if missing), by default
-`$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
+the scratch pad, `$XDG_DATA_HOME/notegraph/scratch.canvas`. They
+autosave as you type.
 
 From the command line, `notegraph layout FILE` arranges the notes in FILE
 on the map's grid (the same arrangement the map shows) and saves the file
@@ -52,8 +53,8 @@ window, so a desktop shortcut can jot an idea even while notegraph isn't
 focused.
 
 - **The scratch pad.** One canvas file for quick notes, the same whichever
-  notes file is open (setting `scratch_file`; by default `scratch.canvas`
-  beside the default notes file). Ctrl+Shift+N, in the editor or on the
+  notes file is open (setting `scratch_file`; by default `scratch.canvas`,
+  the file notegraph opens when given none). Ctrl+Shift+N, in the editor or on the
   map, opens a new scratch note in the main panel under a "Scratch pad"
   bar: the time (`mm-dd-yyyy HH:MM`) is on its second line and the cursor
   on its title, and it is linked to the note you were on (in insert mode,
