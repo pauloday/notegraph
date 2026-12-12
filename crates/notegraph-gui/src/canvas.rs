@@ -432,7 +432,9 @@ pub fn border_geometry(
             // nothing is drawn inside the border.
             edges(&mut geometry);
             let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
-            let f = (2 * t).max(3);
+            let r = (t / 2).max(1);
+            // The teeth's spike is about as tall as the corner dots.
+            let f = 2 * r + 1;
             let corners = [
                 (x, y, -1, -1),
                 (x + w - 1, y, 1, -1),
@@ -454,7 +456,6 @@ pub fn border_geometry(
             }
             // A small round dot at each corner, just touching it from
             // outside.
-            let r = (t / 2).max(1);
             for &(cx, cy, dx, dy) in &corners {
                 let (ccx, ccy) = (cx + dx * r, cy + dy * r);
                 for ddx in -r..=r {
@@ -468,12 +469,14 @@ pub fn border_geometry(
                     }
                 }
             }
-            // Edge teeth: base the whole edge, and two parabolas meeting
-            // in a spike at its middle — each half's depth grows as the
-            // square of its approach to the middle, so the sides curve
-            // and meet in a point there (not a dome).
+            // Edge teeth: base the whole edge, and two asymptotic
+            // (exponential) sides meeting in a spike at its middle — each
+            // half's depth rises as (e^(k(1-u)) - 1) / (e^k - 1) of its
+            // approach to the middle: flat along the corner, shooting up
+            // only near the middle, where the halves meet in a point.
             let mid_x = x + w / 2;
             let mid_y = y + h / 2;
+            let k = 4.0_f32;
             let tooth = |p: i32, lo: i32, mid: i32, hi: i32| {
                 let (u, half) = if p <= mid {
                     (mid - p, mid - lo)
@@ -481,7 +484,9 @@ pub fn border_geometry(
                     (p - mid, hi - mid)
                 };
                 let u = u as f32 / half.max(1) as f32;
-                (f as f32 * (1.0 - u) * (1.0 - u)).ceil().max(0.0) as i32
+                (f as f32 * (k * (1.0 - u)).exp_m1() / k.exp_m1())
+                    .ceil()
+                    .max(0.0) as i32
             };
             for px in x..x + w {
                 for d in 0..tooth(px, x, mid_x, x + w - 1) {
@@ -911,7 +916,8 @@ mod tests {
             fancy.pixels.iter().all(|p| !inside(p)),
             "every ornament pixel is strictly outside: nothing inside the border"
         );
-        let f = (2 * t).max(3);
+        let r = (t / 2).max(1);
+        let f = 2 * r + 1;
         let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
         // A single-point spike at each corner, apex f out along the diagonal.
         assert!(at(x - f, y - f), "the top left spike's apex");
@@ -928,10 +934,11 @@ mod tests {
             at(x + w - 1 + f, y + h / 2),
             "the right edge triangle's apex"
         );
-        // The tooth is two parabolas meeting in a spike at the middle:
-        // the apex is a single pixel at full depth — the next column over
-        // is shallower, which a dome (flat-topped) would not be — and
-        // nothing lies beyond the tip.
+        // The tooth's sides are asymptotic (exponential), meeting in a
+        // spike at the middle: the apex is a single pixel at full depth —
+        // the next column over is shallower, which a dome would not be —
+        // nothing lies beyond the tip, and away from the middle the curve
+        // hugs the edge (a quarter along, only one pixel deep).
         assert!(at(x + w / 2, y - f), "the spike at the top edge's middle");
         assert!(
             !at(x + w / 2 - 1, y - f),
@@ -939,6 +946,11 @@ mod tests {
         );
         assert!(at(x + w / 2 - 1, y - f + 1), "the spike tapers");
         assert!(!at(x + w / 2, y - f - 1), "nothing beyond the spike's tip");
+        assert!(at(x + w / 4, y - 1), "the base still spans to the corner");
+        assert!(
+            !at(x + w / 4, y - 2),
+            "asymptotic: shallow away from the middle"
+        );
         // A small round dot touches each corner from outside (r = 1 here,
         // centred at (x-1, y-1); (x-2, y-1) is dot-only — the spike never
         // reaches it — and the dot ends there).
