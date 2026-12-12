@@ -2392,8 +2392,18 @@ impl App {
                 // The dialog is modal: other clicks do nothing.
                 None => self.enter_mode(Mode::ConfirmFileChanged { dialog }),
             },
-            Mode::PickNote { picker, purpose } => {
+            Mode::PickNote {
+                mut picker,
+                purpose,
+            } => {
                 let m = &self.metrics;
+                if let Some(side) = picker.switch_at(x, y, width, height, m) {
+                    picker.set_switch(side);
+                    self.enter_mode(Mode::PickNote { picker, purpose });
+                    // The field, list and previewed background all change.
+                    self.request_redraw();
+                    return;
+                }
                 match picker.item_at(x, y, width, height, m) {
                     Some(index) => {
                         if let Some(id) = picker.value_at(index) {
@@ -3298,6 +3308,20 @@ mod tests {
     use crate::view::FONT_SIZE;
 
     #[test]
+    fn the_background_pickers_switch_previews_the_version_it_picks() {
+        let mut picker = settings_mode::background_picker("arcs_light");
+        let preview = |picker: &Picker| {
+            previewed_wallpaper(&Mode::PickNote {
+                picker: Box::new(picker.clone()),
+                purpose: Purpose::Wallpaper,
+            })
+        };
+        assert_eq!(preview(&picker), Wallpaper::parse("arcs_light"));
+        picker.set_switch(1);
+        assert_eq!(preview(&picker), Wallpaper::parse("arcs_dark"));
+    }
+
+    #[test]
     fn a_groups_background_picker_previews_its_choice_in_the_group() {
         use settings_mode::group_background_picker;
         let group = NodeId::from("g");
@@ -3306,8 +3330,8 @@ mod tests {
             purpose: Purpose::GroupWallpaper(group.clone()),
         };
         assert_eq!(
-            previewed_group_wallpaper(&mode("marble")),
-            Some((&group, Some(Wallpaper::Marble)))
+            previewed_group_wallpaper(&mode("marble_dark")),
+            Some((&group, Wallpaper::parse("marble_dark")))
         );
         // The first entry is the map's own background.
         let same = mode("");

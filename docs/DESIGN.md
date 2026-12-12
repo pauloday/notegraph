@@ -699,9 +699,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`) or a plain
     color: a color setting's name (`background`, `text`, `color_3`, …) or
-    a `#rrggbb` / `#rgb` code (`rrggbb` alone too). A click on its value
-    opens a list of the textures and the three plainest colors,
-    `background`, `surface` and `text`, as the map's "Background…" does;
+    a `#rrggbb` / `#rgb` code (`rrggbb` alone too); a texture's name
+    can end in `_light` or `_dark` for one of its versions. A click on
+    its value opens a list of the textures and the colors, with a
+    "Light | Dark" switch, as the map's "Background…" does;
     its hint says another color can be typed by name or code, and Enter
     uses it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
@@ -882,6 +883,28 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `static`: television snow, each texel random, the rows faintly
     lighter or darker by turns like scanlines, and rare short streaks of
     `info` along a row.
+  - Every texture also has a light and a dark version, named with
+    `_light` or `_dark` after it (`arcs_dark`, `starfield_light`): the
+    light one laid on the lighter of `surface` and `text`, the dark one
+    on the darker, whatever the theme. A texture is laid on `surface` or
+    on `text` (whichever more of a sample of it is drawn in); a version
+    that wants the other ground trades each surface-side tone for the
+    text-side one that plays its part (`surface` for `text`, `background`
+    for the text a little toward `dim`, the surface-to-border blend and
+    `border` for the text further toward `dim`, the deep border for
+    `dim`), and its tints of `text` toward `info`, `selection` and
+    `important` become the same tints of `surface`. The plain name draws
+    the texture as it always was. Stipple ignores the suffix, and
+    `fireball`, all flame in the canvas colors, looks the same both ways.
+    The background pickers (the map's "Background…", a group's and the
+    `settings_bg` list) list the patterns alphabetically in three
+    columns under "Patterns", then the colors under "Colors", with a
+    "Light | Dark" switch under the field, left aligned: the patterns are listed by
+    name alone, and flipping it previews the selected pattern's version
+    at once; choosing a pattern sets its `_light` or `_dark` name, by
+    the side that is on. The switch itself is
+    never saved; it opens on the side of the current value's suffix, or
+    Light.
   - `stipple`: the earlier texture, dots of `important`, `info`, `border`,
   `selection` and `background`, a layer
   per color on a grid fixed to the canvas, drawn

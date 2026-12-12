@@ -1622,6 +1622,19 @@ pub struct Picker {
     /// Whether the list is laid out in columns by the items' groups,
     /// under their names, all scrolled together.
     columns: bool,
+    /// A row of two choices between the field and the list, if any.
+    switch: Option<Switch>,
+}
+
+/// A row of two choices under a [`Picker`]'s field ("Light | Dark"), one
+/// always on, which adds its suffix to the value of every item in the
+/// groups it applies to.
+#[derive(Debug, Clone)]
+struct Switch {
+    labels: [&'static str; 2],
+    suffixes: [&'static str; 2],
+    groups: &'static [&'static str],
+    on: usize,
 }
 
 /// What Enter or a click chose in a [`Picker`].
@@ -1647,6 +1660,19 @@ impl Picker {
     /// it. The whole list stays shown, with `value`'s entry selected, until
     /// the text is edited.
     pub fn with_value(mut self, value: &str) -> Self {
+        // A value with a suffix of the switch turns that side on.
+        let mut value = value;
+        if let Some(switch) = &mut self.switch {
+            for (side, suffix) in switch.suffixes.iter().enumerate() {
+                if let Some(base) = value.strip_suffix(suffix) {
+                    if self.items.iter().any(|i| i.value == base) {
+                        switch.on = side;
+                        value = base;
+                        break;
+                    }
+                }
+            }
+        }
         let Some(item) = self.items.iter().position(|i| i.value == value) else {
             return self;
         };
@@ -1679,6 +1705,7 @@ impl Picker {
             no_match,
             new_text: "Enter adds",
             columns: false,
+            switch: None,
         };
         picker.refilter();
         picker
@@ -1688,6 +1715,51 @@ impl Picker {
     pub fn with_new_text(mut self, text: &'static str) -> Self {
         self.new_text = text;
         self
+    }
+
+    /// This picker with a row of two choices, `labels`, under its field,
+    /// the first on: choosing an item in one of `groups` gives its value
+    /// with the suffix of the side that is on, from `suffixes`. Set it
+    /// before [`Picker::with_value`], which turns on the side of the
+    /// value's suffix.
+    pub fn with_switch(
+        mut self,
+        labels: [&'static str; 2],
+        suffixes: [&'static str; 2],
+        groups: &'static [&'static str],
+    ) -> Self {
+        self.switch = Some(Switch {
+            labels,
+            suffixes,
+            groups,
+            on: 0,
+        });
+        self
+    }
+
+    /// Which side of the switch is on, if the picker has one.
+    #[cfg(test)]
+    pub fn switch_on(&self) -> Option<usize> {
+        self.switch.as_ref().map(|s| s.on)
+    }
+
+    /// Turns side `side` of the switch on.
+    pub fn set_switch(&mut self, side: usize) {
+        if let Some(switch) = &mut self.switch {
+            switch.on = side.min(1);
+        }
+    }
+
+    /// The value choosing `item` gives: its own, with the switch's suffix
+    /// if it is in one of the switch's groups.
+    fn value_of(&self, item: usize) -> String {
+        let item = &self.items[item];
+        match &self.switch {
+            Some(switch) if switch.groups.contains(&item.group) => {
+                format!("{}{}", item.value, switch.suffixes[switch.on])
+            }
+            _ => item.value.clone(),
+        }
     }
 
     /// This picker with its list in columns, one per group of items in
@@ -1871,7 +1943,7 @@ impl Picker {
     /// free text is a choice too.
     pub fn pick(&self) -> Option<Choice> {
         if let Some(&item) = self.selected.and_then(|i| self.matches.get(i)) {
-            return Some(Choice::Item(self.items[item].value.clone()));
+            return Some(Choice::Item(self.value_of(item)));
         }
         if !self.free_text {
             return None;
@@ -1880,9 +1952,9 @@ impl Picker {
         let known = self
             .items
             .iter()
-            .find(|item| !typed.is_empty() && item.label.eq_ignore_ascii_case(typed));
+            .position(|item| !typed.is_empty() && item.label.eq_ignore_ascii_case(typed));
         Some(match known {
-            Some(item) => Choice::Item(item.value.clone()),
+            Some(item) => Choice::Item(self.value_of(item)),
             None => Choice::New(typed.to_owned()),
         })
     }
@@ -1896,9 +1968,7 @@ impl Picker {
 
     /// The value of the list entry at `index` (a position in the list).
     pub fn value_at(&self, index: usize) -> Option<String> {
-        self.matches
-            .get(index)
-            .map(|&item| self.items[item].value.clone())
+        self.matches.get(index).map(|&item| self.value_of(item))
     }
 
     /// Scrolls the list by `rows`, every column together.
@@ -1918,7 +1988,41 @@ impl Picker {
         m.line_height() + 2.0 * m.px(MENU_PAD_Y)
     }
 
-    /// The input field and the list below it.
+    /// The height of the switch row under the field: none without one.
+    fn switch_height(&self, m: &Metrics) -> f32 {
+        if self.switch.is_some() {
+            Self::row_height(m) + 2.0 * m.px(MENU_PAD_Y) - 1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// The switch row, if any, and where its text starts.
+    fn switch_rect(&self, width: f32, height: f32, m: &Metrics) -> Option<(Rect, f32)> {
+        self.switch.as_ref()?;
+        let (field, _) = self.rects(width, height, m);
+        let row = Rect {
+            y: field.y + field.h - 1.0,
+            h: self.switch_height(m) + 1.0,
+            ..field
+        };
+        // Left aligned with the field's text.
+        Some((row, row.x + m.px(PICKER_PAD)))
+    }
+
+    /// The side of the switch at (`x`, `y`): the half of its row on that
+    /// side of the bar.
+    pub fn switch_at(&self, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> Option<usize> {
+        let (row, start) = self.switch_rect(width, height, m)?;
+        if !row.contains(x, y) {
+            return None;
+        }
+        let switch = self.switch.as_ref()?;
+        let bar = start + (switch.labels[0].chars().count() as f32 + 1.5) * m.advance();
+        Some(usize::from(x >= bar))
+    }
+
+    /// The input field and the list below it (below the switch, if any).
     fn rects(&self, width: f32, height: f32, m: &Metrics) -> (Rect, Rect) {
         let margin = m.px(PADDING);
         let columns = self.column_lists().len() as f32;
@@ -1935,7 +2039,7 @@ impl Picker {
             h: m.line_height() + 2.0 * m.px(PICKER_PAD),
         };
         let rows = self.row_count().clamp(1, PICKER_ROWS) + self.header_rows();
-        let list_top = field.y + field.h - 1.0;
+        let list_top = field.y + field.h - 1.0 + self.switch_height(m);
         let list_h = (rows as f32 * Self::row_height(m) + 2.0 * m.px(MENU_PAD_Y))
             .min(height - list_top - margin)
             .max(0.0);
@@ -1949,7 +2053,8 @@ impl Picker {
 
     pub fn contains(&self, x: f32, y: f32, width: f32, height: f32, m: &Metrics) -> bool {
         let (field, list) = self.rects(width, height, m);
-        field.contains(x, y) || list.contains(x, y)
+        let switch = self.switch_rect(width, height, m);
+        field.contains(x, y) || list.contains(x, y) || switch.is_some_and(|(r, _)| r.contains(x, y))
     }
 
     /// The list position at (`x`, `y`), if it is over an entry.
@@ -1972,6 +2077,54 @@ impl Picker {
         let columns = self.column_lists();
         let (_, list) = columns.get(column)?;
         list.get(self.scroll + row).copied()
+    }
+
+    /// Draws the switch row, if any: its two labels from the left, a bar
+    /// between, the one on highlighted.
+    fn draw_switch(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        m: &Metrics,
+        theme: &Theme,
+        (width, height): (f32, f32),
+    ) {
+        let (Some(switch), Some((row, start))) = (&self.switch, self.switch_rect(width, height, m))
+        else {
+            return;
+        };
+        let (x, y, w, h) = (row.x as i32, row.y as i32, row.w as i32, row.h as i32);
+        canvas.fill_rect(x, y, w, h, theme.background.0);
+        canvas.stroke_border(
+            (x, y, w, h),
+            border_width(m) as i32,
+            m.borders().chrome,
+            theme.border.0,
+        );
+        let top = row.y + (row.h - m.line_height()) / 2.0;
+        let pad = m.px(MENU_PAD_Y * 2.0);
+        let mut left = start;
+        for (side, label) in switch.labels.iter().enumerate() {
+            let label_w = label.chars().count() as f32 * m.advance();
+            let color = if side == switch.on {
+                canvas.fill_rect(
+                    (left - pad) as i32,
+                    (top - m.px(MENU_PAD_Y)) as i32,
+                    (label_w + 2.0 * pad) as i32,
+                    (m.line_height() + 2.0 * m.px(MENU_PAD_Y)) as i32,
+                    theme.selection.0,
+                );
+                theme.text.0
+            } else {
+                theme.dim.0
+            };
+            draw_chars(canvas, &mut fonts.regular, m, label, left, top, color);
+            left += label_w;
+            if side == 0 {
+                draw_chars(canvas, &mut fonts.regular, m, " | ", left, top, theme.dim.0);
+                left += 3.0 * m.advance();
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2084,6 +2237,7 @@ impl Picker {
             );
         }
         canvas.reset_clip();
+        self.draw_switch(canvas, fonts, m, theme, (width, height));
 
         let (x, y, w, h) = (
             field.x as i32,
@@ -3767,6 +3921,41 @@ mod tests {
         assert_eq!(columns[0].1.len(), 3);
         assert_eq!(picker.row_count(), PICKER_ROWS + 4, "the longest column");
         assert_eq!(picker.row_of(4), 1, "b1 is on the second row");
+    }
+
+    #[test]
+    fn a_pickers_switch_sits_under_the_field_and_suffixes_its_groups() {
+        let m = metrics();
+        let (w, h) = (1000.0, 800.0);
+        let plain = columns_picker();
+        let mut picker = columns_picker().with_switch(["Light", "Dark"], ["_l", "_d"], &["b"]);
+        let ((field, list), (_, plain_list)) = (picker.rects(w, h, &m), plain.rects(w, h, &m));
+        assert!(list.y > plain_list.y, "the list moves down for the switch");
+        let (row, start) = picker.switch_rect(w, h, &m).unwrap();
+        assert!(row.y >= field.y + field.h - 1.0 && row.y + row.h <= list.y + 1.0);
+        let middle = row.y + row.h / 2.0;
+        let text_w = "Light | Dark".len() as f32 * m.advance();
+        assert_eq!(
+            start,
+            field.x + m.px(PICKER_PAD),
+            "left aligned with the field's text"
+        );
+        assert_eq!(
+            picker.switch_at(start + m.advance(), middle, w, h, &m),
+            Some(0)
+        );
+        let dark = start + text_w - m.advance();
+        assert_eq!(picker.switch_at(dark, middle, w, h, &m), Some(1));
+        assert!(picker.contains(dark, middle, w, h, &m));
+        assert_eq!(picker.switch_at(dark, field.y + 2.0, w, h, &m), None);
+        assert_eq!(picker.value_at(0).as_deref(), Some("a0"), "not its group");
+        assert_eq!(picker.value_at(3).as_deref(), Some("b0_l"));
+        picker.set_switch(1);
+        assert_eq!(picker.value_at(3).as_deref(), Some("b0_d"));
+        let picker = columns_picker()
+            .with_switch(["Light", "Dark"], ["_l", "_d"], &["b"])
+            .with_value("b2_d");
+        assert_eq!((picker.switch_on(), picker.text()), (Some(1), "b2"));
     }
 
     #[test]

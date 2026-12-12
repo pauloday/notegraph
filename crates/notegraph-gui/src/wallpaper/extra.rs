@@ -48,6 +48,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Chladni => chladni,
         Wallpaper::Bitfield => bitfield,
         Wallpaper::Carbon => carbon,
+        Wallpaper::Mesh => mesh,
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
@@ -209,7 +210,8 @@ fn craquelure(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Marble (light): soft clouds in the surface, crossed by long veins of
-/// the border color that fork and fade.
+/// the border color that fork and fade, edged in gold where they run
+/// through a warm patch.
 fn marble(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     let n = fbm(fx / 80.0, fy / 80.0, 61, 4);
@@ -224,6 +226,10 @@ fn marble(x: i64, y: i64, t: &Tones) -> u8 {
     let fine = fbm(fx / 50.0, fy / 50.0, 62, 3);
     if sin_turns((fx * 0.004 - fy * 0.017 + 7.0 * fine) / 2.0).abs() < 0.02 {
         return t.dark;
+    }
+    if vein < 0.11 && n > 0.5 {
+        // Where it runs through a warm patch the vein is edged in gold.
+        return ALL_TONES[TONE_COUNT - 6 + 2];
     }
     if vein < 0.16 {
         return pick(x, y, 0.5, &[t.base, t.mid]);
@@ -633,7 +639,8 @@ fn fizz(x: i64, y: i64, t: &Tones) -> u8 {
 
 /// Ripples (dark): rings spreading from drops scattered over a pond,
 /// each fading with distance, their crests and troughs adding up where
-/// they cross into moire beats.
+/// they cross into moire beats; the highest crests catch the light, the
+/// rest of each crest is tinted toward the info color like water.
 fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
     const CELL: f32 = 90.0;
     const PITCH: f32 = 5.0;
@@ -659,12 +666,16 @@ fn ripples(x: i64, y: i64, t: &Tones) -> u8 {
             sum += fade * fade * cos_turns(d / PITCH + unit(h >> 32));
         }
     }
-    if sum > 0.45 {
-        t.ink2
-    } else if sum > 0.12 {
-        t.ink1
-    } else {
+    if sum > 0.7 {
+        t.ink3
+    } else if sum > 0.4 {
+        t.ink_info2
+    } else if sum > 0.15 {
+        pick(x, y, (sum - 0.15) / 0.25, &[t.ink1, t.ink_info])
+    } else if sum < -0.5 {
         t.ink
+    } else {
+        pick(x, y, (sum + 0.5) / 0.65 * 0.5, &[t.ink, t.ink1])
     }
 }
 
@@ -687,7 +698,8 @@ const TURING_WAVES: [(f32, f32, f32); 12] = [
 
 /// Turing (dark): the labyrinths and spots of a reaction-diffusion,
 /// as one wavelength of many waves thresholded; where the threshold
-/// drifts the maze breaks up into spots.
+/// drifts the maze breaks up into spots. Each stripe is rimmed in the
+/// info color, like a pigment bleeding at its edge.
 fn turing(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
     // Bend the space so the waves do not line up across the screen.
@@ -700,10 +712,12 @@ fn turing(x: i64, y: i64, t: &Tones) -> u8 {
         .sum();
     let bias = (value_noise(fx / 220.0, fy / 220.0, 123) - 0.5) * 5.0;
     let v = sum - bias;
-    if v > 0.6 {
-        t.ink1
+    if v > 1.2 {
+        t.ink3
+    } else if v > 0.5 {
+        pick(x, y, (v - 0.5) / 0.7, &[t.ink2, t.ink3])
     } else if v > 0.0 {
-        pick(x, y, v / 0.6, &[t.ink, t.ink1])
+        t.ink_info
     } else {
         t.ink
     }
@@ -814,50 +828,48 @@ fn cobbles(x: i64, y: i64, t: &Tones) -> u8 {
 }
 
 /// Period of the tartan's bands, in texels.
-const PLAID: i64 = 28;
+const PLAID: i64 = 40;
 
-/// Tartan (textile, light): a plaid of crossing bands in the border color
-/// with a pale hairline at each band's edge, on the surface ground.
+/// Tartan (textile, light): a sett of a broad band of the border color,
+/// pinstripes of the important and info colors and a pale hairline, the
+/// same across and down, woven as a two-by-two twill: each texel
+/// shows the thread running down or the one running across by turns
+/// along the diagonals, so where bands cross their colors mix in fine
+/// slanting steps, as in real cloth.
 fn tartan(x: i64, y: i64, t: &Tones) -> u8 {
-    let band = |v: i64| {
-        let r = v.rem_euclid(PLAID);
-        if r < 3 || (14..17).contains(&r) {
-            1
-        } else if r == 3 || r == 17 {
-            2
-        } else {
-            0
-        }
+    let sett = |v: i64| match v.rem_euclid(PLAID) {
+        0..=9 => Some(t.mid),
+        13 => Some(t.important),
+        18 | 19 => Some(t.info),
+        27 => Some(t.light),
+        31..=33 => Some(t.dark),
+        _ => None,
     };
-    let (bx, by) = (band(x), band(y));
-    if bx == 2 || by == 2 {
-        return t.light;
-    }
-    if bx == 1 && by == 1 {
-        return t.dark;
-    }
-    if bx == 1 || by == 1 {
-        return pick(x, y, 0.55, &[t.mid, t.dark]);
-    }
-    if unit(hash(x ^ 0x7a7, y ^ 0x7b7)) < 0.05 {
-        t.mid
-    } else {
-        t.base
+    let down = (x + y).rem_euclid(4) < 2;
+    let thread = if down { sett(x) } else { sett(y) };
+    match thread {
+        Some(tone) => tone,
+        None if unit(hash(x ^ 0x7a7, y ^ 0x7b7)) < 0.04 => t.mid,
+        None => t.base,
     }
 }
 
-/// angle, beating into broad rosettes of interference that never repeat.
+/// Moire (dark): two gratings of fine lines, a few degrees apart and
+/// slowly turning against each other, laid over each other: where their
+/// lines fall together they show as single bright lines, where they
+/// interleave as a dense mesh, so the plane beats into broad sweeping
+/// fringes that bend as the angle between them drifts. Where lines cross
+/// they are tinted toward the info color.
 fn moire(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32, y as f32);
-    let a = cos_turns((fx + fy * 0.055) / 8.0);
-    let b = cos_turns((fx * 0.055 + fy) / 8.0 + 0.7);
-    let v = a + b;
-    if v > 1.8 {
-        t.ink2
-    } else if v > 1.15 {
-        pick(x, y, (v - 1.15) / 0.65, &[t.ink, t.ink1])
-    } else {
-        t.ink
+    // The second grating's slant drifts from about 3 to 9 degrees.
+    let slant = 0.05 + 0.1 * value_noise(fx / 400.0, fy / 400.0, 171);
+    let a = cos_turns((fx + fy * 0.3) / 5.0) > 0.6;
+    let b = cos_turns((fx + fy * (0.3 + slant)) / 5.0) > 0.6;
+    match (a, b) {
+        (true, true) => t.ink_info2,
+        (true, false) | (false, true) => t.ink1,
+        (false, false) => t.ink,
     }
 }
 
@@ -919,23 +931,19 @@ const MANDALA: i64 = 72;
 
 /// Mandala (light): an ornate radial medallion per tile on a hexagonal
 /// packing (alternate rows shifted half a tile across), each turned a
-/// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
-/// inner eight petals and a heart, drawn in the border and mid tones on
-/// the surface; the second-biggest ring, the smooth circle, is one of
-/// the border, background or selection colors, chosen at random per
-/// tile, and the heart and the ring of dots inside it take a random one
-/// of the six canvas preset colors (`"red"` to `"purple"`), per tile.
+/// little: a twelve-petal outer ring, a ring of small dots, one
+/// centred on each outer petal, inner eight petals and a heart, drawn in
+/// the border and mid tones on the surface. Each mandala has one accent,
+/// a random one of the six canvas preset colors (`"red"` to
+/// `"purple"`), for its ring of dots and its heart.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
     let cx = (x + off).div_euclid(MANDALA);
     let h = hash(cx ^ 0x1a4d, cy);
-    // This tile's accent for the dots and heart: one of the six canvas
-    // preset colors (the last six tones), at random.
+    // This mandala's accent for its dots and heart: one of the
+    // six canvas preset colors (the last six tones), at random.
     let accent = ALL_TONES[TONE_COUNT - 6 + ((h >> 24) as usize) % 6];
-    // The smooth circle (the second-biggest ring): border, background
-    // or selection, chosen at random.
-    let circle = [t.dark, t.light, t.selection][((h >> 32) as usize) % 3];
     let c = (
         (cx as f32 + 0.5) * MANDALA as f32 - off as f32 + (unit(h) - 0.5) * 6.0,
         (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
@@ -952,12 +960,17 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     if (-4.5..0.0).contains(&outer) {
         return t.mid;
     }
-    // The scalloped (smooth) ring.
-    if (rr - 17.5).abs() < 0.7 {
-        return circle;
-    }
-    // A ring of dots, one per outer petal, in the tile's accent color.
-    if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
+    // A ring of round dots, one centred on each outer petal, in the
+    // tile's accent color.
+    let petal = ((th * 12.0 / TAU).floor() + 0.5) * TAU / 12.0 - unit(h >> 16) * TAU;
+    // Each dot's centre snapped to a texel, so every dot has the same
+    // small plus shape.
+    let snap = |v: f32| v.floor() + 0.5;
+    let (px, py) = (
+        snap(c.0 + 17.0 * petal.cos()),
+        snap(c.1 + 17.0 * petal.sin()),
+    );
+    if (x as f32 + 0.5 - px).powi(2) + (y as f32 + 0.5 - py).powi(2) < 1.3 * 1.3 {
         return accent;
     }
     // The inner eight petals.
@@ -1008,21 +1021,59 @@ fn mosaic(x: i64, y: i64, t: &Tones) -> u8 {
 // ------------------------- more textures: boards, signs and night skies
 
 /// Side of a carbon-fiber tow, in texels.
-const TOW: i64 = 4;
+const TOW: i64 = 6;
 
 /// Carbon (artificial, dark): carbon fiber cloth, a two-by-two twill of
-/// tows, each bundle crossing over and under its neighbours, a sheen
-/// running along one diagonal of each.
+/// tows running down and across, each lit along its middle. A broad
+/// sheen sweeps over the cloth, and where it lights the tows running
+/// down it leaves those running across in shadow, and the other way
+/// round, so the weave flickers from checks to diagonals as it goes.
 fn carbon(x: i64, y: i64, t: &Tones) -> u8 {
     let (tx, ty) = (x.div_euclid(TOW), y.div_euclid(TOW));
     let (lx, ly) = (x.rem_euclid(TOW), y.rem_euclid(TOW));
+    let m = (tx - ty).rem_euclid(4);
+    let down = m < 2;
+    let (across, along) = if down { (lx, ly) } else { (ly, lx) };
+    if across == 0 {
+        return t.ink;
+    }
+    // How far along its float over two tiles the tow is: it dips into
+    // shadow at each end, where it passes under.
+    let float = if down { 1 - m } else { m - 2 } * TOW + along;
+    let dip = if float == 0 || float == 2 * TOW - 1 {
+        0.4
+    } else {
+        1.0
+    };
+    // 0 along the middle of the tow, 1 at its edges.
+    let half = TOW as f32 / 2.0;
+    let edge = (across as f32 - half).abs() / half;
+    let sheen = value_noise(x as f32 / 90.0, y as f32 / 90.0, 101);
+    let lit = if down { sheen } else { 1.0 - sheen };
+    let level = dip * (0.15 + 0.85 * lit) * (1.0 - edge * edge) + 0.05 * rnd(tx, ty, 0xcab);
+    pick(x, y, level, &[t.ink, t.ink1, t.ink2, t.ink3])
+}
+
+/// Side of a mesh square, in texels.
+const MESH: i64 = 4;
+
+/// Mesh (artificial, light): a fine square mesh of threads in the border
+/// color over the surface, each two-by-two block of squares its own
+/// shade, a sheen running along one diagonal of each.
+fn mesh(x: i64, y: i64, t: &Tones) -> u8 {
+    let (tx, ty) = (x.div_euclid(MESH), y.div_euclid(MESH));
+    let (lx, ly) = (x.rem_euclid(MESH), y.rem_euclid(MESH));
     if lx == 0 || ly == 0 {
         return t.dark;
     }
     let bundle = (tx.div_euclid(2) + ty.div_euclid(2)) & 1 == 0;
-    let diag = if bundle { lx + ly } else { lx + (TOW - 1 - ly) };
-    let sheen = diag as f32 / (2 * TOW - 2) as f32;
-    // Each bundle's own brightness, so the cloth never repeats visibly.
+    let diag = if bundle {
+        lx + ly
+    } else {
+        lx + (MESH - 1 - ly)
+    };
+    let sheen = diag as f32 / (2 * MESH - 2) as f32;
+    // Each block's own brightness, so the mesh never repeats visibly.
     let mottle = unit(hash(tx.div_euclid(2) ^ 0xcab, ty.div_euclid(2))) * 0.35;
     pick(x, y, 0.2 + sheen * 0.55 + mottle, &[t.dark, t.mid, t.light])
 }
@@ -1139,8 +1190,9 @@ fn shell(x: i64, y: i64, t: &Tones) -> u8 {
 /// Newton (dark): Newton's method run from every texel towards the
 /// roots scattered about it, one to a cell, each weighed down the further
 /// it lies, so the plane splits into the basins of the roots it is drawn
-/// to, shaded by root, and where basins meet their borders break into
-/// the fractal lace of points that cannot decide.
+/// to, most roots' basins plain and about one in four tinted toward the
+/// info, selection or important color, and where basins meet their borders
+/// break into the fractal lace of points that cannot decide.
 fn newton(x: i64, y: i64, t: &Tones) -> u8 {
     const CELL: f32 = 64.0;
     let p = (x as f32 + 0.5, y as f32 + 0.5);
@@ -1176,10 +1228,14 @@ fn newton(x: i64, y: i64, t: &Tones) -> u8 {
             if d2 < 1.5 {
                 // Shade by root, and step by step, so the slow points
                 // along the basins' borders show their lace.
-                let tone = [t.ink, t.ink1][(h >> 40) as usize % 2];
+                let tone = if (h >> 40) % 4 == 0 {
+                    [t.ink_info, t.ink_sel, t.ink_imp][(h >> 44) as usize % 3]
+                } else {
+                    t.ink
+                };
                 return match step {
                     0..=3 => tone,
-                    s if s % 2 == 0 => t.ink2,
+                    s if s % 2 == 0 => t.ink3,
                     _ => tone,
                 };
             }
@@ -1342,7 +1398,8 @@ fn maze(x: i64, y: i64, t: &Tones) -> u8 {
 /// Warp (dark): smooth noise looked up not where the texel is but where a
 /// second noise sends it, which is itself looked up where a third sends
 /// it, drawn as contours: marbling no fluid made, folding over itself
-/// with no scale or direction to it.
+/// with no scale or direction to it, its swirls pooled in the info color
+/// and its seams threaded with the important color.
 fn warp(x: i64, y: i64, t: &Tones) -> u8 {
     let (fx, fy) = (x as f32 / 110.0, y as f32 / 110.0);
     let f = |x: f32, y: f32, seed: i64| fbm(x, y, seed, 3);
@@ -1354,8 +1411,12 @@ fn warp(x: i64, y: i64, t: &Tones) -> u8 {
     let v = f(fx + 4.0 * r.0, fy + 4.0 * r.1, 147);
     let band = (v * 14.0).fract();
     if band < 0.12 {
-        t.ink2
-    } else if (r.0 - r.1).abs() < 0.04 || q.0 > 0.62 {
+        t.ink3
+    } else if (r.0 - r.1).abs() < 0.03 {
+        t.ink_imp
+    } else if q.0 > 0.62 {
+        pick(x, y, ((q.0 - 0.62) * 8.0).min(1.0), &[t.ink1, t.ink_info])
+    } else if band < 0.2 {
         t.ink1
     } else {
         t.ink
@@ -1378,7 +1439,8 @@ fn lyapunov_rates(x: i64, y: i64) -> (f32, f32) {
 /// r swaps between two values by turns, the texel's position
 /// choosing the two; shaded by whether the orbit settles (and how fast)
 /// or goes chaotic, which carves out sharp spurs and shells in no shape
-/// anyone would draw.
+/// anyone would draw: the calm shaded deeper the harder it settles, its
+/// seams in the info color and the edge of chaos picked out in yellow.
 fn lyapunov(x: i64, y: i64, t: &Tones) -> u8 {
     const PATTERN: [bool; 2] = [true, false];
     let (a, b) = lyapunov_rates(x, y);
@@ -1405,12 +1467,15 @@ fn lyapunov(x: i64, y: i64, t: &Tones) -> u8 {
         t.base
     } else if exponent < -1.1 {
         // The superstable seams, where the orbit locks on hardest.
-        t.dark
-    } else if exponent > -0.12 || (exponent * 3.0).fract() < -0.88 {
-        // The edge of chaos, and contours through the calm.
+        pick(x, y, 0.5, &[t.dark, t.info])
+    } else if exponent > -0.04 {
+        // The edge of chaos, a seam of yellow.
+        pick(x, y, 0.5, &[t.base, ALL_TONES[TONE_COUNT - 6 + 2]])
+    } else if (exponent * 3.0).fract() < -0.88 {
+        // Contours through the calm.
         t.mid
     } else {
-        t.base
+        pick(x, y, -exponent / 1.1, &[t.base, t.mid])
     }
 }
 
@@ -1603,7 +1668,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 35);
+        assert_eq!(count, 36);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
@@ -1656,6 +1721,63 @@ mod tests {
             let share = count as f32 / (size * size) as f32;
             assert!(share > 0.004, "{name}: accent share {share}, invisible");
             assert!(share < 0.12, "{name}: accent share {share}, distracting");
+        }
+    }
+
+    /// The textures given a touch of color keep it: each uses its accent,
+    /// but only as an accent.
+    #[test]
+    fn accented_textures_show_their_colors() {
+        let gold = ALL_TONES[TONE_COUNT - 6 + 2];
+        let cases = [
+            ("tartan", vec![TONES.info, TONES.important]),
+            ("marble", vec![gold]),
+            ("lyapunov", vec![gold, TONES.info]),
+            ("warp", vec![TONES.ink_info, TONES.ink_imp]),
+            ("ripples", vec![TONES.ink_info, TONES.ink_info2]),
+            ("turing", vec![TONES.ink_info]),
+            ("moire", vec![TONES.ink_info2]),
+        ];
+        for (name, accents) in cases {
+            let shade = shade(Wallpaper::parse(name).unwrap()).unwrap();
+            let mut counts = [0usize; TONE_COUNT];
+            let size = 300;
+            for y in -size..size {
+                for x in -size..size {
+                    counts[shade(x, y, &TONES) as usize] += 1;
+                }
+            }
+            let total: usize = counts.iter().sum();
+            for tone in &accents {
+                assert!(counts[*tone as usize] > 0, "{name}: tone {tone} unused");
+            }
+            let share =
+                accents.iter().map(|t| counts[*t as usize]).sum::<usize>() as f32 / total as f32;
+            assert!(share < 0.45, "{name}: accents cover {share}");
+        }
+    }
+
+    /// Each mandala keeps to one accent: its dots and heart share a
+    /// color.
+    #[test]
+    fn each_mandala_is_in_one_accent_color() {
+        let accents = &ALL_TONES[TONE_COUNT - 6..];
+        for cy in 0..4 {
+            for cx in 0..4 {
+                let (x0, y0) = (cx * MANDALA, cy * MANDALA);
+                let off = (cy % 2) * MANDALA / 2;
+                let mut seen = std::collections::BTreeSet::new();
+                // The tile's middle, well inside one mandala.
+                for y in y0 + 20..y0 + 52 {
+                    for x in x0 + 20 - off..x0 + 52 - off {
+                        let tone = mandala(x, y, &TONES);
+                        if accents.contains(&tone) {
+                            seen.insert(tone);
+                        }
+                    }
+                }
+                assert_eq!(seen.len(), 1, "mandala {cx},{cy}: {seen:?}");
+            }
         }
     }
 

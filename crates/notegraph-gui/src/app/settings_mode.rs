@@ -321,18 +321,24 @@ impl App {
     ) {
         let (width, height) = self.window_size();
         let m = &self.metrics;
-        if let Some((name, picker)) = editor.picker.take() {
-            match picker.item_at(x, y, width, height, m) {
-                Some(index) => {
-                    if let Some(font) = picker.value_at(index) {
-                        self.set_setting(&mut editor, name, &font);
+        if let Some((name, mut picker)) = editor.picker.take() {
+            if let Some(side) = picker.switch_at(x, y, width, height, m) {
+                picker.set_switch(side);
+                editor.picker = Some((name, picker));
+                self.request_redraw();
+            } else {
+                match picker.item_at(x, y, width, height, m) {
+                    Some(index) => {
+                        if let Some(font) = picker.value_at(index) {
+                            self.set_setting(&mut editor, name, &font);
+                        }
                     }
+                    None if picker.contains(x, y, width, height, m) => {
+                        editor.picker = Some((name, picker));
+                    }
+                    // A click outside closes the picker.
+                    None => {}
                 }
-                None if picker.contains(x, y, width, height, m) => {
-                    editor.picker = Some((name, picker));
-                }
-                // A click outside closes the picker.
-                None => {}
             }
         } else if let Some(dialog) = editor.confirm.take() {
             match dialog.button_at(x, y) {
@@ -490,23 +496,37 @@ impl App {
     }
 }
 
-/// The background picker's entries, in columns by kind: the textures of
-/// each category, then every color by name; `first` heads the color
-/// column.
+/// The background picker's pattern columns: "Patterns" heads the first,
+/// and the others, headed by blanks (distinct, since a picker tells its
+/// columns apart by heading), carry on from it.
+const PATTERN_COLUMNS: [&str; 3] = ["Patterns", " ", "  "];
+
+/// The background pickers' switch between each pattern's light and dark
+/// version: which is on is never saved, only the pattern's name with the
+/// version's suffix.
+const LIGHT_DARK: [&str; 2] = ["Light", "Dark"];
+
+/// The suffixes of [`LIGHT_DARK`]'s versions, as names give them.
+const LIGHT_DARK_SUFFIXES: [&str; 2] = ["_light", "_dark"];
+
+/// The background picker's color column heading.
+const COLOR_COLUMN: &str = "Colors";
+
+/// The background picker's entries, in columns: every texture in
+/// alphabetical order, down one column and on into the next, then every
+/// color by name; `first` heads the color column.
 fn background_items(first: Option<PickItem>) -> Vec<PickItem> {
-    let mut items = Vec::new();
-    for category in Wallpaper::CATEGORY_ORDER {
-        if category == Wallpaper::COLOR_CATEGORY {
-            items.extend(first.clone().map(|item| item.in_group(category)));
-            let colors = Wallpaper::color_names();
-            items.extend(colors.map(|name| PickItem::plain(name).in_group(category)));
-            continue;
-        }
-        let textures = Wallpaper::ALL
-            .into_iter()
-            .filter(|w| w.category() == category);
-        items.extend(textures.map(|w| PickItem::plain(w.name()).in_group(category)));
-    }
+    let mut names: Vec<String> = Wallpaper::ALL.into_iter().map(|w| w.name()).collect();
+    names.sort();
+    let per_column = names.len().div_ceil(PATTERN_COLUMNS.len());
+    let mut items: Vec<PickItem> = names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| PickItem::plain(name).in_group(PATTERN_COLUMNS[i / per_column]))
+        .collect();
+    items.extend(first.map(|item| item.in_group(COLOR_COLUMN)));
+    let colors = Wallpaper::color_names();
+    items.extend(colors.map(|name| PickItem::plain(name).in_group(COLOR_COLUMN)));
     items
 }
 
@@ -521,6 +541,7 @@ pub(super) fn group_background_picker(current: &str) -> Picker {
     let hint = "choose the group's background, or type a color's name or #rrggbb";
     Picker::new(hint, background_items(Some(same)), true, "")
         .in_columns()
+        .with_switch(LIGHT_DARK, LIGHT_DARK_SUFFIXES, &PATTERN_COLUMNS)
         .with_new_text("Enter uses")
         .with_value(current)
 }
@@ -528,13 +549,14 @@ pub(super) fn group_background_picker(current: &str) -> Picker {
 /// The group background picker's entry for the map's own background.
 pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
 
-/// The list of map backgrounds, `current` selected, in columns by kind:
-/// the textures, and every color by name; any color can also be typed by
-/// name or code.
+/// The list of map backgrounds, `current` selected, in columns: the
+/// textures alphabetically, and every color by name; any color can also
+/// be typed by name or code.
 pub(super) fn background_picker(current: &str) -> Picker {
     let hint = "choose a background, or type a color's name or #rrggbb";
     Picker::new(hint, background_items(None), true, "")
         .in_columns()
+        .with_switch(LIGHT_DARK, LIGHT_DARK_SUFFIXES, &PATTERN_COLUMNS)
         .with_new_text("Enter uses")
         .with_value(current)
 }
@@ -698,16 +720,62 @@ mod tests {
     }
 
     #[test]
-    fn the_background_picker_has_a_column_per_kind_and_every_color() {
+    fn the_background_picker_lists_patterns_alphabetically_then_colors() {
         let picker = background_picker("granite");
-        assert_eq!(picker.choice(), Some("granite".to_string()));
+        assert_eq!(picker.choice(), Some("granite_light".to_string()));
         let names: Vec<_> = picker.column_names();
-        assert_eq!(names, Wallpaper::CATEGORY_ORDER);
-        let colors = picker.column(Wallpaper::COLOR_CATEGORY);
+        assert_eq!(names, ["Patterns", " ", "  ", "Colors"]);
+        let patterns: Vec<String> = PATTERN_COLUMNS
+            .iter()
+            .flat_map(|name| picker.column(name))
+            .collect();
+        let mut sorted = patterns.clone();
+        sorted.sort();
+        assert_eq!(patterns, sorted, "alphabetical, down each column");
+        assert_eq!(patterns.len(), Wallpaper::ALL.len());
+        let lengths: Vec<_> = PATTERN_COLUMNS
+            .iter()
+            .map(|n| picker.column(n).len())
+            .collect();
+        assert!(
+            lengths.iter().max().unwrap() - lengths.iter().min().unwrap() <= 2,
+            "{lengths:?}"
+        );
+        let colors = picker.column(COLOR_COLUMN);
         let all: Vec<_> = Wallpaper::color_names().collect();
         assert_eq!(colors, all, "every color, by name");
         let group = group_background_picker("");
-        let colors = group.column(Wallpaper::COLOR_CATEGORY);
+        let colors = group.column(COLOR_COLUMN);
         assert_eq!(colors[0], GROUP_SAME_AS_MAP, "heads the color column");
+    }
+
+    #[test]
+    fn the_background_pickers_choose_a_patterns_light_or_dark_version() {
+        let mut picker = background_picker("arcs");
+        assert_eq!(picker.switch_on(), Some(0), "light unless told otherwise");
+        assert_eq!(picker.choice().as_deref(), Some("arcs_light"));
+        picker.set_switch(1);
+        assert_eq!(picker.choice().as_deref(), Some("arcs_dark"));
+        assert_eq!(picker.text(), "arcs", "names never change");
+        let picker = background_picker("granite_dark");
+        assert_eq!(picker.switch_on(), Some(1));
+        assert_eq!(picker.choice().as_deref(), Some("granite_dark"));
+        assert_eq!(picker.text(), "granite", "listed without the suffix");
+        let picker = background_picker("red");
+        assert_eq!(
+            picker.choice().as_deref(),
+            Some("red"),
+            "colors have no versions"
+        );
+        let mut group = group_background_picker("weave_light");
+        assert_eq!(group.choice().as_deref(), Some("weave_light"));
+        group.set_switch(1);
+        assert_eq!(group.choice().as_deref(), Some("weave_dark"));
+        for name in PATTERN_COLUMNS.iter().flat_map(|c| group.column(c)) {
+            for suffix in LIGHT_DARK_SUFFIXES {
+                let name = format!("{name}{suffix}");
+                assert!(Wallpaper::parse(&name).is_some(), "{name}");
+            }
+        }
     }
 }

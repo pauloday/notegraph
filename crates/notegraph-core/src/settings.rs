@@ -1252,7 +1252,7 @@ pub enum Wallpaper {
     /// Scattered bubbles with a highlight.
     Bubbles,
     /// Quarter-circle tiles, each turned at random, joining into
-    /// meandering lines.
+    /// meandering ribbons, every other one shaded.
     Arcs,
     /// Stars of the background color, of many sizes, on a sky of the
     /// text color.
@@ -1294,9 +1294,10 @@ pub enum Wallpaper {
     Agate,
     /// Cobblestones: rounded stones in dark mortar.
     Cobbles,
-    /// Tartan plaid: crossing bands of the border color.
+    /// Tartan plaid: twill-woven bands of the border color with info and
+    /// important pinstripes.
     Tartan,
-    /// Two fine gratings a breath apart, beating into moire rosettes.
+    /// Two fine gratings a few degrees apart, beating into moire fringes.
     Moire,
     /// A classic damask motif, mirrored each way.
     Damask,
@@ -1320,6 +1321,8 @@ pub enum Wallpaper {
     Bitfield,
     /// Carbon fiber cloth: a two-by-two twill of glossy dark tows.
     Carbon,
+    /// A fine square mesh of pale threads, mottled in patches.
+    Mesh,
     /// A workshop pegboard: a pale board pierced by a grid of holes.
     Pegboard,
     /// A flame-y explosion: tongues of fire around a hot core.
@@ -1330,10 +1333,31 @@ pub enum Wallpaper {
     Rivers,
     /// A running-bond brick wall, each brick its own pale shade.
     Brick,
+    /// A texture (by its place in [`Wallpaper::ALL`]) drawn in its light or
+    /// dark version, named `<texture>_light` or `<texture>_dark`.
+    Toned(u8, Lightness),
+}
+
+/// Which version of a texture to draw: on the lighter or the darker of
+/// the theme's surface and text colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lightness {
+    Light,
+    Dark,
+}
+
+impl Lightness {
+    /// The suffix a texture's name takes for this version.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Lightness::Light => "_light",
+            Lightness::Dark => "_dark",
+        }
+    }
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 41] = [
+    pub const ALL: [Wallpaper; 42] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1370,6 +1394,7 @@ impl Wallpaper {
         Wallpaper::Chladni,
         Wallpaper::Bitfield,
         Wallpaper::Carbon,
+        Wallpaper::Mesh,
         Wallpaper::Pegboard,
         Wallpaper::Fireball,
         Wallpaper::Shell,
@@ -1377,7 +1402,7 @@ impl Wallpaper {
         Wallpaper::Brick,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 41] = [
+    const TEXTURES: [&'static str; 42] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1414,61 +1439,13 @@ impl Wallpaper {
         "chladni",
         "bitfield",
         "carbon",
+        "mesh",
         "pegboard",
         "fireball",
         "shell",
         "rivers",
         "brick",
     ];
-    /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 41] = [
-        "Abstract",
-        "Artificial",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Natural",
-        "Natural",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Natural",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Artificial",
-        "Artificial",
-        "Natural",
-        "Natural",
-        "Natural",
-        "Artificial",
-    ];
-    /// The background picker's columns, in order: the textures'
-    /// categories, then [`Wallpaper::COLOR_CATEGORY`].
-    pub const CATEGORY_ORDER: [&'static str; 4] = ["Artificial", "Natural", "Abstract", "Color"];
-    /// The category of the plain colors.
-    pub const COLOR_CATEGORY: &'static str = "Color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
@@ -1509,6 +1486,7 @@ impl Wallpaper {
         "chladni",
         "bitfield",
         "carbon",
+        "mesh",
         "pegboard",
         "fireball",
         "shell",
@@ -1518,15 +1496,6 @@ impl Wallpaper {
         "surface",
         "text",
     ];
-
-    /// What kind of background this is, for the picker's columns: a
-    /// texture's category, or [`Wallpaper::COLOR_CATEGORY`].
-    pub fn category(self) -> &'static str {
-        match Self::ALL.iter().position(|w| *w == self) {
-            Some(i) => Self::CATEGORIES[i],
-            None => Self::COLOR_CATEGORY,
-        }
-    }
 
     /// Every color a plain background can be named by: the color
     /// settings, then the canvas colors.
@@ -1538,6 +1507,9 @@ impl Wallpaper {
         match self {
             Wallpaper::Solid(Fill::Named(name)) => name.to_owned(),
             Wallpaper::Solid(Fill::Hex(color)) => color.hex(),
+            Wallpaper::Toned(i, lightness) => {
+                format!("{}{}", Self::TEXTURES[i as usize], lightness.suffix())
+            }
             texture => {
                 let i = Self::ALL.iter().position(|w| *w == texture).unwrap_or(0);
                 Self::TEXTURES[i].to_owned()
@@ -1545,12 +1517,45 @@ impl Wallpaper {
         }
     }
 
-    /// A texture's name, a color setting's name or a `#rrggbb` (or
-    /// `#rgb`) code; `None` for anything else.
+    /// The texture drawn, without its light or dark version; a plain
+    /// color is itself.
+    pub fn base(self) -> Self {
+        match self {
+            Wallpaper::Toned(i, _) => Self::ALL[i as usize],
+            other => other,
+        }
+    }
+
+    /// Which version of its texture this is, if it names one.
+    pub fn lightness(self) -> Option<Lightness> {
+        match self {
+            Wallpaper::Toned(_, lightness) => Some(lightness),
+            _ => None,
+        }
+    }
+
+    /// This texture's `lightness` version; a plain color is itself.
+    pub fn toned(self, lightness: Lightness) -> Self {
+        let base = self.base();
+        match Self::ALL.iter().position(|w| *w == base) {
+            Some(i) => Wallpaper::Toned(i as u8, lightness),
+            None => self,
+        }
+    }
+
+    /// A texture's name (with `_light` or `_dark` for one of its
+    /// versions), a color setting's name or a `#rrggbb` (or `#rgb`) code;
+    /// `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         if let Some(i) = Self::TEXTURES.iter().position(|n| *n == text) {
             return Some(Self::ALL[i]);
+        }
+        for lightness in [Lightness::Light, Lightness::Dark] {
+            let texture = text.strip_suffix(lightness.suffix());
+            if let Some(i) = texture.and_then(|t| Self::TEXTURES.iter().position(|n| *n == t)) {
+                return Some(Wallpaper::Toned(i as u8, lightness));
+            }
         }
         let named = COLORS
             .iter()
@@ -2331,19 +2336,30 @@ mod tests {
     }
 
     #[test]
-    fn every_texture_has_a_picker_category_and_solids_are_colors() {
-        for (wallpaper, category) in Wallpaper::ALL.into_iter().zip(Wallpaper::CATEGORIES) {
-            assert_eq!(wallpaper.category(), category);
-            assert!(Wallpaper::CATEGORY_ORDER.contains(&category), "{category}");
+    fn every_texture_has_a_light_and_a_dark_version_by_name() {
+        for texture in Wallpaper::ALL {
+            for (lightness, suffix) in [(Lightness::Light, "_light"), (Lightness::Dark, "_dark")] {
+                let toned = texture.toned(lightness);
+                let name = format!("{}{suffix}", texture.name());
+                assert_eq!(toned.name(), name);
+                assert_eq!(Wallpaper::parse(&name), Some(toned));
+                assert_eq!(toned.base(), texture);
+                assert_eq!(toned.lightness(), Some(lightness));
+            }
+            assert_eq!(texture.lightness(), None);
         }
+        let red = Wallpaper::parse("red").unwrap();
         assert_eq!(
-            Wallpaper::Solid(Fill::Named("text")).category(),
-            Wallpaper::COLOR_CATEGORY
+            red.toned(Lightness::Dark),
+            red,
+            "a plain color has no versions"
         );
-        assert_eq!(
-            Wallpaper::CATEGORY_ORDER.last(),
-            Some(&Wallpaper::COLOR_CATEGORY)
-        );
+        assert_eq!(Wallpaper::parse("red_dark"), None);
+        assert_eq!(Wallpaper::parse("arcs_dim"), None);
+    }
+
+    #[test]
+    fn the_color_names_include_the_theme_and_canvas_colors() {
         let colors: Vec<_> = Wallpaper::color_names().collect();
         assert!(colors.contains(&"info"));
         assert!(colors.contains(&"red"));
@@ -2356,6 +2372,7 @@ mod tests {
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
+        assert_eq!(kind.next("carbon").as_deref(), Some("mesh"));
         assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
         assert_eq!(kind.next("shell").as_deref(), Some("rivers"));
