@@ -265,12 +265,13 @@ impl GraphView {
         let sizes: Vec<(i64, i64)> = entries
             .iter()
             .map(|((_, file, _), document, wallpaper)| {
+                let sub = canvas_scene(scene, document, *wallpaper, file);
                 // Alone, a canvas's height matters to nothing: no layout.
                 let rows = match slots.len() {
                     1 => 1,
-                    _ => self.content_rows(&canvas_scene(scene, document, *wallpaper, file), rp),
+                    _ => self.content_rows(&sub, rp),
                 };
-                let cols = multicanvas::columns(document);
+                let cols = self.content_columns(&sub, cp);
                 ((cols + 2 * margin) * cp, (rows + 2 * margin) * rp)
             })
             .collect();
@@ -333,7 +334,10 @@ impl GraphView {
     /// at full size, as many as their height fills.
     pub(super) fn content_rows(&self, scene: &Scene, pitch: i64) -> i64 {
         if self.reflowed() {
-            return multicanvas::rows(scene.document);
+            // Rows holding notes resized by hand are taller than the rest.
+            let last = multicanvas::rows(scene.document) - 1;
+            let end = self.grid(scene).rows.end(last) + ROW_GAP;
+            return ((end + pitch - 1) / pitch).max(1);
         }
         let view = GraphView {
             origin: (0.0, 0.0),
@@ -348,6 +352,15 @@ impl GraphView {
         let groups = groups.iter().map(|(_, r)| r.bottom() / scale - margin);
         let bottom = bottoms.chain(groups).fold(0.0f32, f32::max);
         (((bottom + ROW_GAP as f32) / pitch as f32).ceil() as i64).max(1)
+    }
+
+    /// How many snap grid columns, `pitch` canvas units apart, `scene`'s
+    /// notes and groups take: their columns, those holding notes resized
+    /// wider than the rest counting for as many as they fill.
+    pub(super) fn content_columns(&self, scene: &Scene, pitch: i64) -> i64 {
+        let last = multicanvas::columns(scene.document) - 1;
+        let end = self.grid(scene).columns.end(last) + COLUMN_GAP;
+        ((end + pitch - 1) / pitch).max(1)
     }
 
     /// The view and scene that show `shown`'s canvas the way the open
