@@ -1240,11 +1240,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     the note has been resized; see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
-    `notegraphBorder` field; `fancy` draws an ornate picture frame —
-    square corners, each with a spike and a small round dot touching it,
-    and a tooth on each edge whose two asymptotic (exponential) sides meet
-    in a dot-capped spike at the middle, about as tall as the dots — whose
-    ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    `notegraphBorder` field; `fancy` draws an ornate frame — square
+    corners, each hugged by a solid bracket whose arms (a fifth of the
+    edge) ease back into the border along a smooth curve, and a round tab
+    at each edge's middle, mirrored about it — whose ornaments lie outside
+    the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
