@@ -741,8 +741,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     dialog frames.
   - There is no border style setting: the map's notes and groups take
     theirs from their own `notegraphBorder` node field, rounded by
-    default, and the chrome (panels, menus, dialogs, scrollbars) takes
-    the primary note's — rounded, square or chamfered.
+    default, and the editor (its panels and scrollbars) takes the
+    primary note's — rounded, square or chamfered. Menus, pickers,
+    dialogs, help and the settings view are always square.
     `rounded` cuts corners back to arcs, `square` keeps them sharp;
     scrollbar thumbs match. See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,

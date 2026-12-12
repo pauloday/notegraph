@@ -11,8 +11,8 @@
 //!
 //! A [`BorderTheme`] (rounded, square or chamfer) is not a setting: the
 //! map's notes and groups take theirs from their node's `notegraphBorder`
-//! field, rounded by default, and the chrome (panels, menus, dialogs,
-//! scrollbars) takes the primary note's.
+//! field, rounded by default, and the editor (its panels and scrollbars)
+//! takes the primary note's. Menus, pickers and dialogs are always square.
 //!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
@@ -1601,8 +1601,9 @@ impl Fill {
 
 /// How a surface's border is drawn: the shape of its corners and any
 /// ornament on them. The map's notes and groups take theirs from their
-/// node's `notegraphBorder` field, rounded by default; the chrome (panels,
-/// menus, dialogs, scrollbars) takes the primary note's.
+/// node's `notegraphBorder` field, rounded by default; the editor (its
+/// panels and scrollbars) takes the primary note's. Menus, pickers and
+/// dialogs are always square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BorderTheme {
     /// Corners cut back to arcs (the default).
@@ -1648,8 +1649,9 @@ impl std::fmt::Display for BorderTheme {
     }
 }
 
-/// The chrome's border theme (panels, menus, dialogs, scrollbars): the
-/// primary note's own, rounded by default.
+/// The editor's border theme (its panels and scrollbars): the primary
+/// note's own, rounded by default. Menus, pickers and dialogs do not take
+/// it: they are always square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BorderThemes {
     pub chrome: BorderTheme,

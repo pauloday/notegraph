@@ -303,7 +303,7 @@ impl Help {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            notegraph_core::settings::BorderTheme::Square,
             theme.border.0,
         );
         let pad = m.px(PAD);
