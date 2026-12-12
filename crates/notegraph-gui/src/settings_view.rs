@@ -341,7 +341,7 @@ impl SettingsEditor {
                 theme,
                 bar,
                 Some(border_width(m)),
-                m.borders().chrome,
+                notegraph_core::settings::BorderTheme::Square,
             );
         }
         self.drawn.x = x;
@@ -635,7 +635,7 @@ impl StyleDialog {
         canvas.stroke_border(
             (r.x as i32, r.y as i32, r.w as i32, r.h as i32),
             border_width(m) as i32,
-            m.borders().chrome,
+            notegraph_core::settings::BorderTheme::Square,
             theme.border.0,
         );
         let (x, mut top) = (r.x + pad, r.y + pad);
