@@ -561,9 +561,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     first in `COMMAND_KEYS` order wins (deterministically) and the app
     says so in the status line. After all of them, a **script
     shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
-    its command: `sh -c <command> <canvas-path>` on a background thread,
-    the notes file's path as the script's argument, the result on the
-    status line. Scripts run with the user's own permissions.
+    its command through `sh -c` on a background thread, after saving
+    any unsaved edits, with the notes file's path appended as the
+    command's last argument (`sh -c '<command> "$@"' sh <path>`; the
+    path is `$1` for a bare script path), the result on the status
+    line. Scripts run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and

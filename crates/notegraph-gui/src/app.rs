@@ -1770,23 +1770,21 @@ impl App {
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     }
 
-    /// Runs a script shortcut on a background thread, as
-    /// `sh -c <command> <canvas-path>`: the notes file's path is the
-    /// script's argument. The result is reported on the status line
-    /// when it finishes (see [`UserEvent::ScriptFinished`]).
+    /// Runs a script shortcut on a background thread (see
+    /// [`script_command`]), the notes file's path its last argument.
+    /// Unsaved edits are saved first, so the script reads what is shown.
+    /// The result is reported on the status line when it finishes (see
+    /// [`UserEvent::ScriptFinished`]).
     fn run_script(&mut self, script: &notegraph_core::settings::ScriptShortcut) {
+        if self.unsaved_since.is_some() {
+            self.save();
+        }
         let name = script.name.clone();
-        let command = script.command.clone();
-        let canvas = self.full_path.clone();
+        let mut command = script_command(&script.command, &self.full_path);
         let proxy = self.proxy.clone();
         self.set_status(format!("Running {name}…"));
         std::thread::spawn(move || {
-            let result = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(&command)
-                .arg(&canvas)
-                .status();
-            let result = match result {
+            let result = match command.status() {
                 Ok(status) if status.success() => Ok(()),
                 Ok(status) => Err(format!("exited with {status}")),
                 Err(err) => Err(err.to_string()),
@@ -2718,6 +2716,20 @@ fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
 }
 
 /// What the panels show, from the app's state.
+/// The process a script shortcut runs: its command line through
+/// `sh -c`, with the notes file's path `canvas` appended as the last
+/// argument. (`sh -c <command> <path>` alone would hand the path to the
+/// shell as `$0`, and the command would get no arguments.)
+fn script_command(command: &str, canvas: &str) -> std::process::Command {
+    let mut process = std::process::Command::new("sh");
+    process
+        .arg("-c")
+        .arg(format!("{command} \"$@\""))
+        .arg("sh")
+        .arg(canvas);
+    process
+}
+
 fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
     let primary = parts.workspace.primary();
     let highlight = match parts.mode {
@@ -3156,6 +3168,48 @@ impl ApplicationHandler<UserEvent> for App {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_script_gets_the_notes_path_as_its_last_argument() {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-script-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("args.sh");
+        let out = dir.join("out");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '{}'\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let canvas = "/notes dir/my notes.canvas";
+        // A bare path, as the settings view adds it.
+        let status = super::script_command(&script.display().to_string(), canvas)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!("1|{canvas}|"),
+            "one argument: the path, spaces and all"
+        );
+        // A command line with arguments of its own: the path comes last.
+        let line = format!("{} --flag", script.display());
+        assert!(super::script_command(&line, canvas)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!("2|--flag|{canvas}|")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_click_on_a_tasks_box_or_just_after_it_is_on_the_checkbox() {

@@ -178,9 +178,10 @@ not arranged yet.
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). Settings' "+ Script shortcut" link
   adds a chord that runs a script: press the chord, then type the
-  script's path; the chord (after the command keys above) runs
-  `sh -c <script> <notes-file-path>` in the background and reports on
-  the status line. Scripts run with your own permissions.
+  script's path; the chord (after the command keys above) saves any
+  unsaved edits, then runs the script through `sh -c` in the
+  background with the notes file's path as its last argument (`$1`
+  for a bare script path), and reports on the status line. Scripts run with your own permissions.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
