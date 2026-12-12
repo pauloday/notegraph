@@ -249,7 +249,10 @@ impl App {
     }
 
     /// Unlinks from the active file, when it is the scratch file, every
-    /// canvas no scratch note links into any more.
+    /// canvas it linked for a scratch note that no scratch note links into
+    /// any more. Done when the scratch file is opened or a note is dropped,
+    /// never as it is saved: a canvas on the map stays while it is worked
+    /// on (a note moved in from it no longer links into it).
     pub(super) fn prune_scratch(&mut self) {
         if self.full_path != self.scratch_path() {
             return;

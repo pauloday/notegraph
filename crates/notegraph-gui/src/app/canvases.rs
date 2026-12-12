@@ -107,6 +107,7 @@ impl App {
             .push(notegraph_core::multicanvas::CanvasLink {
                 id: NodeId::generate(),
                 file,
+                scratch: false,
             });
         self.changed(now);
         self.load_others();
@@ -139,6 +140,7 @@ impl App {
             .push(notegraph_core::multicanvas::CanvasLink {
                 id: NodeId::generate(),
                 file,
+                scratch: false,
             });
         self.changed(now);
         self.load_others();
