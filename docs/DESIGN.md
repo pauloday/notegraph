@@ -1110,7 +1110,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     units, within 20 of the note's regular size for the current
     width/height settings snapped to that size exactly, and never below
     half it; a click sets the size (and only then writes the file), Esc or
-    right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
+    right-click cancels. Once a note has been resized, "Reset" beside
+    "Resize" gives it its regular size again, dropping its own
+    `width`/`height` (saved at once, undone like a move). Resizing changes the node's JSON Canvas `width`/`height`
     directly (never its grid cell), marked with a `notegraphDimensions`
     flag that keeps the map's Width:/Height: percent options from
     resizing it again. A resized note keeps its own size at every zoom,
@@ -1225,7 +1227,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     (rounded, square, fancy; the current one in brackets), and
     "Delete group", which removes the box and never its notes; and on a note
     a "Border:" row the same, then
-    "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
+    "Pin" ("Unpin" once pinned), "Resize" (with "Reset" beside it once
+    the note has been resized; see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
     `notegraphBorder` field; `fancy` draws an ornate picture frame —

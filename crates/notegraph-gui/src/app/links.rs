@@ -218,10 +218,16 @@ impl App {
             .as_ref()
             .and_then(|id| self.page_in_any_file(id))
             .and_then(|p| p.border());
+        // Only notes in the open file are resized, so only they reset.
+        let resized = page
+            .as_ref()
+            .and_then(|id| self.file.document.page(id))
+            .is_some_and(|p| p.dimensions().is_some());
         let note = title.as_deref().map(|title| MapNote {
             title,
             pinned,
             border,
+            resized,
         });
         // The notes' sizes; the overview has no use for their height.
         let note_height = (!view.reflowed()).then_some(self.settings.note_height);
@@ -391,6 +397,7 @@ impl App {
                 self.request_redraw();
             }
             MenuAction::ResizeNote => self.start_resize(page),
+            MenuAction::ResetSize => self.reset_size(page, Instant::now()),
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.remove_group(&group);
