@@ -1606,11 +1606,10 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
-    /// An ornate picture frame: square corners, each with a spike and a
-    /// small round dot touching it, and a tooth on each edge whose two
-    /// asymptotic (exponential) sides meet in a spike at the middle, capped
-    /// by a dot and about as tall as the corner dots — all drawn outside
-    /// the border, never inside it. Notes and groups only.
+    /// An ornate frame: square corners, each hugged by a solid bracket
+    /// whose arms ease back into the border along a smooth curve, and a
+    /// round tab at each edge's middle — all drawn outside the border,
+    /// never inside it. Notes and groups only.
     Fancy,
 }
 

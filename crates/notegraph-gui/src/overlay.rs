@@ -89,6 +89,8 @@ pub enum MenuAction {
     Unpin,
     /// Resize the note: the pointer previews a rectangle, a click sets it.
     ResizeNote,
+    /// Give a note resized by hand its regular size again.
+    ResetSize,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -150,6 +152,8 @@ pub struct MapNote<'a> {
     pub pinned: bool,
     /// Its own border theme, if the file gives it one.
     pub border: Option<BorderTheme>,
+    /// Whether it was resized by hand, so its size can be reset.
+    pub resized: bool,
 }
 
 /// The note widths the map's menu offers, in percent of the window.
@@ -1213,11 +1217,12 @@ impl Menu {
                 true => item("Unpin", MenuAction::Unpin),
             };
             first.push(border_row(note.border, MenuAction::NoteBorder));
-            first.extend([
-                pin,
-                item("Resize", MenuAction::ResizeNote),
-                delete_item(Some(note.title)),
-            ]);
+            // "Reset" beside "Resize", once there is a size to reset.
+            let mut resize = vec![command("Resize", MenuAction::ResizeNote)];
+            if note.resized {
+                resize.push(command("Reset", MenuAction::ResetSize));
+            }
+            first.extend([pin, Entry::Items(resize), delete_item(Some(note.title))]);
         }
         if !first.is_empty() {
             first.push(Entry::Separator);
@@ -2922,6 +2927,7 @@ mod tests {
                 title: "A",
                 pinned: false,
                 border: None,
+                resized: false,
             }),
             None,
             false,
@@ -2954,6 +2960,7 @@ mod tests {
                 title: "A",
                 pinned: true,
                 border: None,
+                resized: false,
             }),
             None,
             false,
@@ -3041,6 +3048,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         let menu = Menu::map(
             &linked,
@@ -3065,6 +3073,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: Some(BorderTheme::Square),
+            resized: false,
         };
         let colors = ColorChoices {
             note: Some(None),
@@ -3120,6 +3129,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         let sizes = Some((30.0, Some(80.0)));
         Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 600.0, m)
@@ -3227,6 +3237,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         Menu::map(
             &colors,
@@ -3247,6 +3258,43 @@ mod tests {
             .iter()
             .position(|e| matches!(e, Entry::Items(i) if i.iter().any(|i| i.action == action)))
             .unwrap()
+    }
+
+    #[test]
+    fn reset_sits_beside_resize_only_for_a_resized_note() {
+        let m = metrics();
+        let colors = ColorChoices {
+            note: Some(None),
+            ..ColorChoices::default()
+        };
+        let menu = |resized| {
+            let note = MapNote {
+                title: "A",
+                pinned: false,
+                border: None,
+                resized,
+            };
+            Menu::map(
+                &colors,
+                Some(note),
+                None,
+                true,
+                100.0,
+                50.0,
+                800.0,
+                600.0,
+                &m,
+            )
+        };
+        let plain = menu(false);
+        assert!(!shown_actions(&plain).contains(&MenuAction::ResetSize));
+        let resized = menu(true);
+        assert!(shown_actions(&resized).contains(&MenuAction::ResetSize));
+        assert_eq!(
+            row_of(&resized, MenuAction::ResetSize),
+            row_of(&resized, MenuAction::ResizeNote),
+            "on Resize's row"
+        );
     }
 
     #[test]
@@ -3517,6 +3565,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         let on_note = Menu::map(&none, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let sizes = (0..on_note.commands().count())

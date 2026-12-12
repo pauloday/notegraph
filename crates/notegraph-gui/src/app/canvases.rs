@@ -306,6 +306,22 @@ impl App {
         self.changed(now);
     }
 
+    /// Gives note `page`, resized by hand, its regular size again:
+    /// drops its own `width`/`height`, so the Width:/Height: settings
+    /// size it like the rest. Saved at once; undone like a move.
+    pub(super) fn reset_size(&mut self, page: Option<NodeId>, now: Instant) {
+        let before = grid::places(&self.file.document);
+        let Some(note) = page.and_then(|id| self.file.document.page_mut(&id)) else {
+            return;
+        };
+        if note.dimensions().is_none() {
+            return;
+        }
+        note.set_dimensions(None);
+        self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
+        self.changed(now);
+    }
+
     /// Moves a note or a group from canvas `from` into cell `cell` of
     /// canvas `to` (each named as when the file opened is the active one,
     /// which it must be), as [`multicanvas::move_between`] does: log and
