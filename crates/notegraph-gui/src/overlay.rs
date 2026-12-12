@@ -454,10 +454,13 @@ fn spread(items: &[Item]) -> bool {
     if items.len() > 1 && items.iter().all(|i| i.label.starts_with('+')) {
         return true;
     }
-    items.len() == 2
-        && items
-            .iter()
-            .all(|i| matches!(i.action, MenuAction::Map | MenuAction::Index))
+    items.len() > 1
+        && items.iter().all(|i| {
+            matches!(
+                i.action,
+                MenuAction::Map | MenuAction::Index | MenuAction::Checklist
+            )
+        })
 }
 
 /// One row of the menu: commands side by side (most rows hold one), or a
@@ -1161,8 +1164,10 @@ impl Menu {
             new.push(command("+Group", MenuAction::AddGroup));
         }
         let mut background = vec![
-            item("Index", MenuAction::Index),
-            item("Checklist", MenuAction::Checklist),
+            Entry::Items(vec![
+                command("Index", MenuAction::Index),
+                command("Checklist", MenuAction::Checklist),
+            ]),
             Entry::Separator,
             Entry::Items(new),
             Entry::Separator,
@@ -2741,6 +2746,7 @@ mod tests {
                 MenuAction::LinkCanvas,
                 MenuAction::ExtractParagraphLinked,
                 MenuAction::ExtractParagraphUnlinked,
+                MenuAction::NewLinkedNote,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
@@ -2933,6 +2939,9 @@ mod tests {
         assert_eq!(
             actions(&on_note),
             [
+                MenuAction::NoteBorder(BorderTheme::Rounded),
+                MenuAction::NoteBorder(BorderTheme::Square),
+                MenuAction::NoteBorder(BorderTheme::Fancy),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3173,9 +3182,13 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::Pin),
+            Some(MenuAction::NoteBorder(BorderTheme::Fancy)),
             "as far along as it goes"
         );
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::Pin));
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::ResizeNote));
         menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         menu.move_rows(5);
@@ -3254,6 +3267,9 @@ mod tests {
                 MenuAction::NoteColor(Some(4)),
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
+                MenuAction::NoteBorder(BorderTheme::Rounded),
+                MenuAction::NoteBorder(BorderTheme::Square),
+                MenuAction::NoteBorder(BorderTheme::Fancy),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3311,7 +3327,8 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(5);
+        // Color, border, Pin, Resize, Delete, Canvas, Settings, Group ›.
+        menu.move_rows(7);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
@@ -3321,8 +3338,14 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::GroupKind(GroupKind::Freeform)),
-            "the kind row follows the color row"
+            Some(MenuAction::GroupKind(GroupKind::Row)),
+            "the kind row follows the color row, as far along"
+        );
+        menu.move_rows(1);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::GroupBorder(BorderTheme::Square)),
+            "then the border row"
         );
         menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
@@ -3332,7 +3355,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(4);
+        menu.move_rows(5);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -3548,9 +3571,10 @@ mod tests {
             &m,
         );
         assert_eq!(
-            actions(&overview)[..5],
+            actions(&overview)[..6],
             [
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
@@ -3684,7 +3708,8 @@ mod tests {
     /// A picker in two columns: "a" with 3 entries, "b" with 12.
     fn columns_picker() -> Picker {
         let a = (0..3).map(|i| PickItem::plain(format!("a{i}")).in_group("a"));
-        let b = (0..12).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
+        // Four rows longer than the list shows, so it scrolls by four.
+        let b = (0..PICKER_ROWS + 4).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
         Picker::new("", a.chain(b).collect(), true, "").in_columns()
     }
 
@@ -3695,7 +3720,7 @@ mod tests {
         let names: Vec<_> = columns.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(columns[0].1.len(), 3);
-        assert_eq!(picker.row_count(), 12, "the longest column");
+        assert_eq!(picker.row_count(), PICKER_ROWS + 4, "the longest column");
         assert_eq!(picker.row_of(4), 1, "b1 is on the second row");
     }
 

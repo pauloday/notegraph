@@ -561,9 +561,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     first in `COMMAND_KEYS` order wins (deterministically) and the app
     says so in the status line. After all of them, a **script
     shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
-    its command: `sh -c <command> <canvas-path>` on a background thread,
-    the notes file's path as the script's argument, the result on the
-    status line. Scripts run with the user's own permissions.
+    its command through `sh -c` on a background thread, after saving
+    any unsaved edits, with the notes file's path appended as the
+    command's last argument (`sh -c '<command> "$@"' sh <path>`; the
+    path is `$1` for a bare script path), the result on the status
+    line. Scripts run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -620,8 +622,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   A change the app did not make — its own atomic saves record the mtime they
   wrote — opens a centred dialog: **Reload** (discard local edits and load the
   file), **Keep mine** (the next save overwrites the file on disk), or
-  **Cancel** (ignore until the next external change). A change is reported
-  once. No watcher library: one stat call per second.
+  **Cancel** (decide later). A change is reported once. Until it is
+  answered with Reload, Keep mine or an explicit save (the save key),
+  autosave waits, so the outside change is never overwritten; a save
+  that cannot wait (closing the window, opening another file) writes
+  the open version beside the file as `<name>.mine.canvas` instead and
+  says so. Switching the active canvas carries the unanswered change
+  along, as a linked canvas's *Changed elsewhere* question. No watcher
+  library: one stat call per second.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from the user's defaults. A file

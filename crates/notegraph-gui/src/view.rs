@@ -3559,10 +3559,13 @@ mod tests {
     }
 
     /// Whether any pixel of `rect` is `color`.
+    /// Whether any pixel of `rect`, clipped to the window's width, is
+    /// `color`. (Unclipped, a rect past the right edge would read the
+    /// next row's pixels.)
     fn any_in(pixels: &[u32], width: f32, rect: Rect, color: Rgb) -> bool {
-        (rect.y as usize..rect.bottom() as usize).any(|y| {
-            (rect.x as usize..rect.right() as usize)
-                .any(|x| pixels[y * width as usize + x] == color)
+        let right = rect.right().min(width).max(0.0) as usize;
+        (rect.y.max(0.0) as usize..rect.bottom().max(0.0) as usize).any(|y| {
+            (rect.x.max(0.0) as usize..right).any(|x| pixels[y * width as usize + x] == color)
         })
     }
 
@@ -4383,7 +4386,7 @@ mod tests {
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
         assert_eq!(view.hit(&scene, 1.0, 1.0, None, None), MapHit::Nothing);
 
-        view.zoom = OVERVIEW_ZOOM - 0.01;
+        view.zoom = FULL_ZOOM - 0.01;
         let middle = view.nodes(&scene)[0].rect;
         let (x, y) = (middle.x + 20.0, middle.y + 20.0);
         assert_eq!(
@@ -5326,7 +5329,12 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // A plain background: the textured one is random and can hold
+        // any theme color, beside the frames checked here.
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
         let mut view = GraphView::new(&scene);
         // The child in the window, right of the root.
         view.origin.0 += -100.0;
@@ -5356,7 +5364,6 @@ mod tests {
         // Only beside the cursor's paragraph, "body": not along the top,
         // nor beside the title.
         let top = Rect {
-            w: scene.width - frame.x,
             h: 2.0 * bw,
             ..frame
         };
@@ -5416,8 +5423,16 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // A plain background: the textured one is random and can hold
+        // any theme color, beside the frames checked here.
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        // Both notes in the window: the linked one starts past its right
+        // edge.
+        view.origin.0 -= 300.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         view.draw(
@@ -6287,10 +6302,9 @@ mod tests {
         let core = map.canvases[1].core;
         let middle = core.y + core.h / 2.0;
         let here = NodeId::from("");
-        let drop = |y| {
-            view.canvas_drop(&scene, &here, core.x + 5.0, y)
-                .map(|(_, d)| d)
-        };
+        // Down the middle third across: the outer thirds are beside it.
+        let centre = core.x + core.w / 2.0;
+        let drop = |y| view.canvas_drop(&scene, &here, centre, y).map(|(_, d)| d);
         assert_eq!(drop(middle), Some(Drop::Swap));
         assert_eq!(drop(core.y + core.h - 2.0), Some(Drop::Below));
         assert_eq!(drop(core.y + 2.0), Some(Drop::Above));

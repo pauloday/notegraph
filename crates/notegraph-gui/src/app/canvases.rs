@@ -890,6 +890,11 @@ impl App {
         if self.unsaved_since.take().is_some() && !self.linked_dirty.contains(&was) {
             self.linked_dirty.push(was.clone());
         }
+        // An unanswered change on disk goes with the file: as a linked
+        // canvas, it is not saved until answered.
+        if std::mem::take(&mut self.file_conflict) && !self.linked_stale.contains(&was) {
+            self.linked_stale.push(was.clone());
+        }
         let target = self.others.remove(at);
         let watch = match self
             .linked_watches
@@ -906,6 +911,10 @@ impl App {
         if let Some(dirty) = self.linked_dirty.iter().position(|d| *d == target.id) {
             self.linked_dirty.remove(dirty);
             self.unsaved_since = Some(now);
+        }
+        if let Some(stale) = self.linked_stale.iter().position(|s| *s == target.id) {
+            self.linked_stale.remove(stale);
+            self.file_conflict = true;
         }
         let opened = target.id.as_str() == ROOT;
         self.active = if opened {

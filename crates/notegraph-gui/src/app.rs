@@ -382,6 +382,11 @@ pub struct App {
     log_polled: Option<Instant>,
     /// When the document first changed since the last save.
     unsaved_since: Option<Instant>,
+    /// The open notes file changed on disk and the user has not chosen
+    /// Reload or Keep mine yet: autosave waits, so the outside change is
+    /// not overwritten, and a save that cannot wait (closing, switching
+    /// files) writes beside it instead (see [`App::save`]).
+    file_conflict: bool,
     /// The pointer has moved since what it is over was last worked out.
     /// Pointers report far more often than frames are drawn, so that is
     /// done once a frame, or before the next click or key.
@@ -535,6 +540,7 @@ impl App {
             log_files: LogFiles::default(),
             log_polled: None,
             unsaved_since: None,
+            file_conflict: false,
             hover_stale: false,
             gpu_at_start,
             restart: false,
@@ -901,17 +907,53 @@ impl App {
         }
     }
 
+    /// Writes the open notes file, and the linked canvases edited here.
+    /// While the file has an unanswered change on disk
+    /// ([`Self::file_conflict`]), the file is left alone and the open
+    /// version goes beside it instead (see [`storage::conflict_path`]).
     fn save(&mut self) {
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
-        match storage::save(&self.path, &self.file) {
-            Ok(()) => {
-                self.unsaved_since = None;
-                self.watch.note_current();
+        if self.file_conflict || self.watch.poll() {
+            self.file_conflict = true;
+            self.save_beside();
+        } else {
+            match storage::save(&self.path, &self.file) {
+                Ok(()) => {
+                    self.unsaved_since = None;
+                    self.watch.note_current();
+                }
+                Err(err) => {
+                    self.set_status(format!("Could not save {}: {err}", self.path.display()))
+                }
             }
-            Err(err) => self.set_status(format!("Could not save {}: {err}", self.path.display())),
         }
         self.save_edited_linked();
+    }
+
+    /// Saves the open version of a notes file that changed on disk next
+    /// to it, leaving the file as the other program wrote it.
+    fn save_beside(&mut self) {
+        let beside = storage::conflict_path(&self.path);
+        let message = match storage::save(&beside, &self.file) {
+            Ok(()) => {
+                self.unsaved_since = None;
+                format!(
+                    "The notes file changed on disk; your version is in {}",
+                    beside.display()
+                )
+            }
+            Err(err) => format!("Could not save {}: {err}", beside.display()),
+        };
+        eprintln!("notegraph: {message}");
+        self.set_status(message);
+    }
+
+    /// Saves now, as asked (the save key): the open version overwrites
+    /// the file, even one changed on disk.
+    fn save_as_asked(&mut self) {
+        self.file_conflict = false;
+        self.save();
     }
 
     /// Whether the open notes file changed on disk since it was last
@@ -921,6 +963,7 @@ impl App {
         if !self.watch.poll() {
             return false;
         }
+        self.file_conflict = true;
         let dialog = Confirm::with_middle(
             vec![
                 "The notes file changed on disk:".into(),
@@ -1763,23 +1806,21 @@ impl App {
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     }
 
-    /// Runs a script shortcut on a background thread, as
-    /// `sh -c <command> <canvas-path>`: the notes file's path is the
-    /// script's argument. The result is reported on the status line
-    /// when it finishes (see [`UserEvent::ScriptFinished`]).
+    /// Runs a script shortcut on a background thread (see
+    /// [`script_command`]), the notes file's path its last argument.
+    /// Unsaved edits are saved first, so the script reads what is shown.
+    /// The result is reported on the status line when it finishes (see
+    /// [`UserEvent::ScriptFinished`]).
     fn run_script(&mut self, script: &notegraph_core::settings::ScriptShortcut) {
+        if self.unsaved_since.is_some() {
+            self.save();
+        }
         let name = script.name.clone();
-        let command = script.command.clone();
-        let canvas = self.full_path.clone();
+        let mut command = script_command(&script.command, &self.full_path);
         let proxy = self.proxy.clone();
         self.set_status(format!("Running {name}…"));
         std::thread::spawn(move || {
-            let result = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(&command)
-                .arg(&canvas)
-                .status();
-            let result = match result {
+            let result = match command.status() {
                 Ok(status) if status.success() => Ok(()),
                 Ok(status) => Err(format!("exited with {status}")),
                 Err(err) => Err(err.to_string()),
@@ -1829,6 +1870,7 @@ impl App {
                     self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
                     self.file = file;
                     self.unsaved_since = None;
+                    self.file_conflict = false;
                     self.collapse();
                     self.request_redraw();
                 }
@@ -1861,6 +1903,7 @@ impl App {
             .unwrap_or_default();
         self.load_others();
         self.watch = storage::Watch::new(&self.path);
+        self.file_conflict = false;
         self.screen = Screen::default();
         self.enter_mode(Mode::Normal);
         self.collapse();
@@ -2095,7 +2138,7 @@ impl App {
                 }
             }
             (Some(Shortcut::SelectAll), _) => page.apply(EditCommand::SelectAll, columns),
-            (Some(Shortcut::Save), _) => self.save(),
+            (Some(Shortcut::Save), _) => self.save_as_asked(),
             (None, Some(command)) => page.apply(command, columns),
             (None, None) => {}
         }
@@ -2335,10 +2378,13 @@ impl App {
                 Some(ConfirmButton::Middle) => {
                     // Keep the open version: the next save overwrites the
                     // file. The change was already recorded as seen.
+                    self.file_conflict = false;
                     self.unsaved_since = Some(now);
                     self.set_status("Kept the open version; the next save overwrites the file");
                 }
-                Some(ConfirmButton::Cancel) => {}
+                Some(ConfirmButton::Cancel) => self.set_status(
+                    "The notes file changed on disk: not saving it until you save or reload",
+                ),
                 // The dialog is modal: other clicks do nothing.
                 None => self.enter_mode(Mode::ConfirmFileChanged { dialog }),
             },
@@ -2581,7 +2627,7 @@ impl App {
                 Some(Shortcut::Cut) => self.copy_selection(true, now),
                 Some(Shortcut::Paste) => self.paste(now),
                 Some(Shortcut::SelectAll) => self.edit(EditCommand::SelectAll, now),
-                Some(Shortcut::Save) => self.save(),
+                Some(Shortcut::Save) => self.save_as_asked(),
                 None => {
                     if let Some(command) = self.command(event) {
                         self.edit(command, now);
@@ -2708,6 +2754,29 @@ fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
 }
 
 /// What the panels show, from the app's state.
+/// When unsaved edits made since `unsaved_since` are due to be saved:
+/// [`AUTOSAVE_DELAY`] later, or never while the file has a change on
+/// disk to answer (`conflict`), which saving would overwrite.
+fn autosave_at(unsaved_since: Option<Instant>, conflict: bool) -> Option<Instant> {
+    unsaved_since
+        .filter(|_| !conflict)
+        .map(|since| since + AUTOSAVE_DELAY)
+}
+
+/// The process a script shortcut runs: its command line through
+/// `sh -c`, with the notes file's path `canvas` appended as the last
+/// argument. (`sh -c <command> <path>` alone would hand the path to the
+/// shell as `$0`, and the command would get no arguments.)
+fn script_command(command: &str, canvas: &str) -> std::process::Command {
+    let mut process = std::process::Command::new("sh");
+    process
+        .arg("-c")
+        .arg(format!("{command} \"$@\""))
+        .arg("sh")
+        .arg(canvas);
+    process
+}
+
 fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
     let primary = parts.workspace.primary();
     let highlight = match parts.mode {
@@ -3102,10 +3171,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.request_redraw();
         }
         self.tick_log_files(now);
-        let file_changed = self.poll_file_change();
+        self.poll_file_change();
         self.poll_linked_changes();
-        let autosave_at = self.unsaved_since.map(|since| since + AUTOSAVE_DELAY);
-        if autosave_at.is_some_and(|at| at <= now) && !file_changed {
+        // Not while the file has a change on disk to answer: that would
+        // overwrite it.
+        if autosave_at(self.unsaved_since, self.file_conflict).is_some_and(|at| at <= now) {
             self.save();
         }
         let status_until = self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION);
@@ -3125,7 +3195,7 @@ impl ApplicationHandler<UserEvent> for App {
         let wakeups = [
             trim_at,
             self.blink.next_wakeup(),
-            self.unsaved_since.map(|since| since + AUTOSAVE_DELAY),
+            autosave_at(self.unsaved_since, self.file_conflict),
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
             self.next_log_poll(now),
             Some(now + WATCH_INTERVAL),
@@ -3144,6 +3214,63 @@ impl ApplicationHandler<UserEvent> for App {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn autosave_waits_while_the_file_has_a_change_on_disk_to_answer() {
+        let since = std::time::Instant::now();
+        assert_eq!(super::autosave_at(None, false), None, "nothing to save");
+        assert_eq!(
+            super::autosave_at(Some(since), false),
+            Some(since + super::AUTOSAVE_DELAY)
+        );
+        assert_eq!(
+            super::autosave_at(Some(since), true),
+            None,
+            "not over the change on disk, however long it waits"
+        );
+    }
+
+    #[test]
+    fn a_script_gets_the_notes_path_as_its_last_argument() {
+        let dir =
+            std::env::temp_dir().join(format!("notegraph-test-script-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("args.sh");
+        let out = dir.join("out");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '{}'\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let canvas = "/notes dir/my notes.canvas";
+        // A bare path, as the settings view adds it.
+        let status = super::script_command(&script.display().to_string(), canvas)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!("1|{canvas}|"),
+            "one argument: the path, spaces and all"
+        );
+        // A command line with arguments of its own: the path comes last.
+        let line = format!("{} --flag", script.display());
+        assert!(super::script_command(&line, canvas)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!("2|--flag|{canvas}|")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_click_on_a_tasks_box_or_just_after_it_is_on_the_checkbox() {

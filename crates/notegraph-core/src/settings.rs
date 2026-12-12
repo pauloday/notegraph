@@ -19,9 +19,9 @@
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
 //! instead of its default, which the app keeps in its own command key
 //! table. `script.<name>` lines hold script shortcuts ([`Scripts`],
-//! [`ScriptShortcut`]): a chord and a command line, run as
-//! `sh -c <command> <canvas-path>` when the chord is pressed, after the
-//! built-in command keys.
+//! [`ScriptShortcut`]): a chord and a command line, run through
+//! `sh -c` with the canvas's path appended as its last argument when
+//! the chord is pressed, after the built-in command keys.
 
 use std::ops::Range;
 
