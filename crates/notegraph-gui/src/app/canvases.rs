@@ -107,6 +107,7 @@ impl App {
             .push(notegraph_core::multicanvas::CanvasLink {
                 id: NodeId::generate(),
                 file,
+                scratch: false,
             });
         self.changed(now);
         self.load_others();
@@ -139,6 +140,7 @@ impl App {
             .push(notegraph_core::multicanvas::CanvasLink {
                 id: NodeId::generate(),
                 file,
+                scratch: false,
             });
         self.changed(now);
         self.load_others();
@@ -497,8 +499,8 @@ impl App {
                 });
             }
         }
-        for other in self.others.iter().filter(|o| ids.contains(&&o.id)) {
-            match storage::save(Path::new(&other.path), &other.canvas) {
+        for other in self.others.iter_mut().filter(|o| ids.contains(&&o.id)) {
+            match super::scratch::save_canvas(Path::new(&other.path), &mut other.canvas) {
                 Ok(()) => {
                     self.linked_dirty.retain(|id| *id != other.id);
                     let watch = self
@@ -703,9 +705,8 @@ impl App {
                 if let Some(start) = start {
                     self.record_undo(MapUndo::Layout(start));
                 }
-                // The scratch pad shown is not this file's to place.
-                let mut slots = slots;
-                slots.retain(|s| s.canvas != super::scratch::SCRATCH);
+                // The scratch pad's slot is kept while the app runs but
+                // never saved (see `scratch::save_canvas`).
                 self.file.canvas_layout = slots;
                 self.changed(now);
             }
