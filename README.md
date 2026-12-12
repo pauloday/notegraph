@@ -128,7 +128,7 @@ focused.
     name sits across its border at full size, whatever the zoom; click it
     to type a new one.
   - *Notes' own menu.* Right-click a note to color it, give it a border
-    style (rounded, square or fancy), resize it, or Pin it: a pinned note
+    style (rounded, square or chamfer), resize it, or Pin it: a pinned note
     keeps where it is on screen while the map moves under it, until you
     choose Unpin (its place in the file is unchanged).
   - *The background's menu.* Right-click the background for your recent
@@ -249,9 +249,6 @@ focused.
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
   one, or use "Background…" in the map's right-click menu), `border_width`,
-  `chrome_border` (the border style of panels, menus, dialogs and
-  scrollbars: `rounded`, the default, or `square`; click a value to
-  switch it; notes and groups take theirs from their right-click menu),
   `note_width` and `note_height` (the map's notes, in percent of the
   window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,

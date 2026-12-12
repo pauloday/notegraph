@@ -101,7 +101,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `{from}-p{line}-{to}-p{line}` (line 0 is the title);
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
-  - a node's `notegraphBorder` (`rounded`, `square` or `fancy`): the
+  - a node's `notegraphBorder` (`rounded`, `square` or `chamfer`; the
+    old name `fancy` reads as `chamfer`): the
     note's or group's own border theme, over the default (rounded);
     absent or unknown: unset;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
@@ -305,9 +306,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   without a seam or a doubled line: stacked headers, a header and the
   gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
-  in whole pixels of the theme's colors — or square, when `chrome_border`
-  is `square`. Scrollbar thumbs follow `chrome_border` too: square, with
-  corners cut back to the track. A thumb within a corner's reach
+  in whole pixels of the theme's colors — or square, or chamfered (cut
+  back and filled across at 45 degrees, a border's width further), as the
+  primary note's border (its `notegraphBorder`) is. Scrollbar thumbs
+  follow it too, their corners cut back to the track the same way. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
@@ -737,14 +739,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
-  - `chrome_border` (one of `rounded` (the default) or `square`; click a
-    value to pick the next): the border style of the chrome (panels,
-    menus, dialogs, scrollbars). The map's notes and groups take theirs
-    from their own `notegraphBorder` node field, rounded by default
-    (`fancy`, an ornate frame, is theirs alone). `rounded` cuts
-    corners back to arcs, `square` keeps them sharp;
-    line and adds finials on the corners; scrollbar thumbs match (square,
-    rounded, or capped ends). See *Canvas view* and *Editor*.
+  - There is no border style setting: the map's notes and groups take
+    theirs from their own `notegraphBorder` node field, rounded by
+    default, and the chrome (panels, menus, dialogs, scrollbars) takes
+    the primary note's — rounded, square or chamfered.
+    `rounded` cuts corners back to arcs, `square` keeps them sharp;
+    scrollbar thumbs match. See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,
     default 30 and 80): the map's notes at full size, their width and
     the most they are tall before they scroll. See *Map*.
@@ -1330,18 +1330,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen),
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets), a "Border:" row
-    (rounded, square, fancy; the current one in brackets), and
+    (rounded, square, chamfer; the current one in brackets), and
     "Delete group", which removes the box and never its notes; and on a note
     a "Border:" row the same, then
     "Pin" ("Unpin" once pinned), "Resize" (with "Reset" beside it once
     the note has been resized; see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
-    `notegraphBorder` field; `fancy` draws an ornate frame — square
-    corners, each hugged by a solid bracket whose arms (a fifth of the
-    edge) ease back into the border along a smooth curve, and a round tab
-    at each edge's middle, mirrored about it — whose ornaments lie outside
-    the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    `notegraphBorder` field; `chamfer` cuts each corner across at 45
+    degrees, four times the border's width back from it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
@@ -1414,8 +1411,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     moves its text: a 14-pixel-wide thumb in the frame color jutting
     from the note's right edge into the empty space beside it, with no
     track or tray drawn, travelling up and down that strip as the note
-    scrolls. Note and thumb are one shape: no border runs between them.
-    The thumb is part
+    scrolls. Note and thumb are one shape: no border runs between them,
+    and the thumb's outer corners match the note's — cut round or
+    chamfered as the note's are, where the note's own corner beside the
+    thumb is filled in so the outline carries on to the thumb's corner,
+    and the inner corners where it meets the note's side filled to the
+    same shape; square on a square note. The thumb is part
     of the note's edge, so a link whose end is beside it leaves from
     the thumb's side instead, moving out and back as the thumb passes.
     Dragging the thumb scrolls the note; a click in the strip above or

@@ -331,7 +331,8 @@ impl<'a> Canvas<'a> {
 
     /// Draws a border `t` pixels thick just inside the rectangle
     /// `(x, y, w, h)`, in the style of `theme`: corners cut to arcs
-    /// (rounded) or plain (square). See [`border_geometry`].
+    /// (rounded), plain (square) or chamfered (chamfer). See
+    /// [`border_geometry`].
     pub fn stroke_border(
         &mut self,
         (x, y, w, h): (i32, i32, i32, i32),
@@ -349,8 +350,9 @@ impl<'a> Canvas<'a> {
     }
 
     /// Fills the rectangle `(x, y, w, h)` in `color`, shaped by `theme`:
-    /// square, or with its corners cut back to arcs of `radius` (the cut
-    /// pixels painted in `around`) for rounded.
+    /// square, or with its corners cut back (the cut pixels painted in
+    /// `around`) to arcs of `radius` for rounded, a chamfer of `radius`
+    /// for chamfer.
     pub fn fill_shaped_rect(
         &mut self,
         (x, y, w, h): (i32, i32, i32, i32),
@@ -360,10 +362,8 @@ impl<'a> Canvas<'a> {
         theme: BorderTheme,
     ) {
         self.fill_rect(x, y, w, h, color);
-        if theme == BorderTheme::Rounded {
-            for (px, py) in corner_cut(x, y, w, h, radius) {
-                self.fill_rect(px, py, 1, 1, around);
-            }
+        for (px, py) in shaped_cut(theme, (x, y, w, h), radius) {
+            self.fill_rect(px, py, 1, 1, around);
         }
     }
 
@@ -381,30 +381,29 @@ impl<'a> Canvas<'a> {
 
 /// The geometry of a border drawn in a [`BorderTheme`], before any color
 /// is applied: the rectangles and the single pixels that make it up, and
-/// for a rounded border the corner pixels it cuts away.
+/// for a rounded or chamfered border the corner pixels it cuts away.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BorderGeometry {
     /// Filled rectangles as (x, y, w, h).
     pub rects: Vec<(i32, i32, i32, i32)>,
     /// Single pixels as (x, y).
     pub pixels: Vec<(i32, i32)>,
-    /// Corner pixels a rounded border leaves out, as (x, y).
+    /// Corner pixels a rounded or chamfered border leaves out, as (x, y).
     pub cut: Vec<(i32, i32)>,
 }
 
 /// The radius of a rounded border's corner arcs for a border `t` pixels
 /// thick in a `w`×`h` rectangle: three times the thickness, at least 4,
 /// and never more than half the rectangle.
-fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
+pub fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
     (3 * t).max(4).min(w / 2).min(h / 2).max(1)
 }
 
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them, fancy is square with a solid bracket on each corner and a
-/// round tab at each edge's middle, all outside the rectangle — never
-/// inside the border.
+/// round them, chamfer stops them short and cuts the corners across in a
+/// chamfer (45 degrees).
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -423,9 +422,30 @@ pub fn border_geometry(
     };
     match theme {
         BorderTheme::Square => edges(&mut geometry),
-        BorderTheme::Fancy => {
-            edges(&mut geometry);
-            fancy_ornaments(x, y, w, h, t, &mut geometry.pixels);
+        BorderTheme::Chamfer => {
+            let c = chamfer_size(w, h, t);
+            geometry.rects.push((x + c, y, w - 2 * c, t));
+            geometry.rects.push((x + c, y + h - t, w - 2 * c, t));
+            geometry.rects.push((x, y + c, t, h - 2 * c));
+            geometry.rects.push((x + w - t, y + c, t, h - 2 * c));
+            let band = chamfer_band(t);
+            for &(cx, cy, sx, sy) in &[
+                (x, y, 1, 1),
+                (x + w - 1, y, -1, 1),
+                (x, y + h - 1, 1, -1),
+                (x + w - 1, y + h - 1, -1, -1),
+            ] {
+                for u in 0..c {
+                    for v in 0..c {
+                        let (px, py) = (cx + sx * u, cy + sy * v);
+                        if u + v < c - 1 {
+                            geometry.cut.push((px, py));
+                        } else if u + v < c - 1 + band || u < t || v < t {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
         }
         BorderTheme::Rounded => {
             let r = corner_radius(w, h, t);
@@ -457,71 +477,54 @@ pub fn border_geometry(
     geometry
 }
 
-/// The fancy theme's ornaments for a border `t` pixels thick round the
-/// rectangle at (`x`, `y`) of size `w`×`h`, pushed onto `pixels`: a solid
-/// bracket hugging each corner from outside, `b` deep, its arms a fifth of
-/// the edge, each easing back into the border along a smooth (cosine)
-/// curve; and a round tab at each edge's middle. Every pixel is strictly
-/// outside the rectangle, and the frame is mirrored about each edge's
-/// middle.
-fn fancy_ornaments(x: i32, y: i32, w: i32, h: i32, t: i32, pixels: &mut Vec<(i32, i32)>) {
-    let b = fancy_depth(t);
-    // Whether the pixel `out` rows outside an edge `len` long, `along` from
-    // its start, is drawn. It sees only the distance to the nearer end and
-    // twice the distance to the middle (exact on even and odd lengths), so
-    // the two halves mirror.
-    let edge = |along: i32, len: i32, out: i32| {
-        let arm = (len / 5).max(b);
-        let ease = 3 * b;
-        let end = along.min(len - 1 - along);
-        let depth = if end < arm {
-            b as f32
-        } else if end < arm + ease {
-            let u = (end - arm) as f32 / ease as f32;
-            b as f32 * (1.0 + (std::f32::consts::PI * u).cos()) / 2.0
-        } else {
-            0.0
-        };
-        // The tab: half a disk of radius b + 1 on the edge's middle.
-        let mid2 = (2 * along - (len - 1)).abs();
-        let rr = 2 * (b + 1);
-        (out as f32) < depth.round() || mid2 * mid2 + (2 * out + 1) * (2 * out + 1) <= rr * rr
-    };
-    let reach = b + 1;
-    for along in 0..w {
-        for out in 0..reach {
-            if edge(along, w, out) {
-                pixels.push((x + along, y - 1 - out));
-                pixels.push((x + along, y + h + out));
-            }
-        }
-    }
-    for along in 0..h {
-        for out in 0..reach {
-            if edge(along, h, out) {
-                pixels.push((x - 1 - out, y + along));
-                pixels.push((x + w + out, y + along));
-            }
-        }
-    }
-    // The square off each corner joins its bracket's two arms.
-    for (cx, cy, dx, dy) in [
-        (x - 1, y - 1, -1, -1),
-        (x + w, y - 1, 1, -1),
-        (x - 1, y + h, -1, 1),
-        (x + w, y + h, 1, 1),
-    ] {
-        for i in 0..b {
-            for j in 0..b {
-                pixels.push((cx + dx * i, cy + dy * j));
-            }
-        }
-    }
+/// How far a chamfered border's corners are cut back for a
+/// border `t` pixels thick in a `w`×`h` rectangle: four times the
+/// thickness, at least 5, and never more than half the rectangle.
+pub fn chamfer_size(w: i32, h: i32, t: i32) -> i32 {
+    (4 * t).max(5).min(w / 2).min(h / 2).max(1)
 }
 
-/// How deep the fancy theme's brackets are for a border `t` pixels thick.
-fn fancy_depth(t: i32) -> i32 {
-    (t.max(1) / 2).max(1) + 1
+/// How many pixels along the diagonal a chamfer's border takes, for a
+/// border `t` thick: about as thick across as the straight edges are.
+fn chamfer_band(t: i32) -> i32 {
+    t + (t + 1) / 2
+}
+
+/// The pixels of the rectangle's four corners a chamfer of `size` cuts
+/// away (those within `size - 1` steps of the corner, counting across and
+/// down): what a chamfered fill of the rectangle leaves out, to paint in the
+/// surrounding color.
+pub fn chamfer_cut(x: i32, y: i32, w: i32, h: i32, size: i32) -> Vec<(i32, i32)> {
+    let c = size.max(1).min(w / 2).min(h / 2).max(1);
+    let mut cut = Vec::new();
+    for &(cx, cy, sx, sy) in &[
+        (x, y, 1, 1),
+        (x + w - 1, y, -1, 1),
+        (x, y + h - 1, 1, -1),
+        (x + w - 1, y + h - 1, -1, -1),
+    ] {
+        for u in 0..c {
+            for v in 0..c - u - 1 {
+                cut.push((cx + sx * u, cy + sy * v));
+            }
+        }
+    }
+    cut
+}
+
+/// The corner pixels a rectangle shaped by `theme` leaves out: cut back
+/// to arcs of `radius` (rounded), to a chamfer of `radius` (chamfer), or
+/// none (square).
+pub fn shaped_cut(
+    theme: BorderTheme,
+    (x, y, w, h): (i32, i32, i32, i32),
+    radius: i32,
+) -> Vec<(i32, i32)> {
+    match theme {
+        BorderTheme::Rounded => corner_cut(x, y, w, h, radius),
+        BorderTheme::Chamfer => chamfer_cut(x, y, w, h, radius),
+        BorderTheme::Square => Vec::new(),
+    }
 }
 
 /// The pixels of the rectangle's four corners outside quarter circles of
@@ -877,59 +880,39 @@ mod tests {
                     "{theme:?} rect"
                 );
             }
-            // Fancy's ornaments are the exception: they sit outside the
-            // rectangle on purpose.
-            let ornate = theme == BorderTheme::Fancy;
             for &(x, y) in g.pixels.iter().chain(&g.cut) {
                 let inside = (3..18).contains(&x) && (4..13).contains(&y);
-                assert!(
-                    inside || ornate,
-                    "{theme:?} pixel ({x}, {y}) outside the rectangle"
-                );
+                assert!(inside, "{theme:?} pixel ({x}, {y}) outside the rectangle");
             }
         }
     }
 
     #[test]
-    fn fancy_is_square_with_corner_brackets_and_edge_tabs_outside() {
-        let (x, y, t) = (40, 30, 2);
-        let b = fancy_depth(t);
-        for (w, h) in [(61, 33), (170, 96), (20, 12)] {
-            let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
-            let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
-            // The border itself is square: the four straight edges, no cuts.
-            assert_eq!(fancy.rects, square.rects);
-            assert!(fancy.cut.is_empty(), "square corners, not rounded");
-            let set: std::collections::HashSet<_> = fancy.pixels.iter().copied().collect();
-            for &(px, py) in &set {
-                let inside = (x..x + w).contains(&px) && (y..y + h).contains(&py);
-                assert!(!inside, "{w}x{h}: ({px}, {py}) is inside the border");
-                let out = (x - px)
-                    .max(px - (x + w - 1))
-                    .max(y - py)
-                    .max(py - (y + h - 1));
-                assert!(out <= b + 1, "{w}x{h}: ({px}, {py}) reaches {out}");
-                // Mirrored left to right and top to bottom.
-                assert!(set.contains(&(2 * x + w - 1 - px, py)), "{w}x{h}");
-                assert!(set.contains(&(px, 2 * y + h - 1 - py)), "{w}x{h}");
-            }
-        }
-        let (w, h) = (61, 33);
-        let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
-        let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
-        let mid = x + w / 2;
-        // A solid bracket fills each corner, b deep along its arms.
-        assert!(at(x - 1, y - 1) && at(x - b, y - b), "the corner is filled");
-        assert!(at(x + w / 10, y - b), "the arm is b deep");
-        assert!(!at(x + w / 10, y - b - 1), "and no deeper");
-        assert!(at(x + w - 1 + b, y + h / 10), "the right arm too");
-        // The arm eases back into the border before the middle.
-        assert!(!at(mid - 5, y - 1), "the arm has eased away");
-        assert!(at(x + w / 5 + b, y - 1), "easing, still touching");
-        // A round tab at each edge's middle.
-        assert!(at(mid, y - b - 1), "the top tab");
-        assert!(!at(mid - b, y - b - 1), "the tab is round");
-        assert!(at(x - b - 1, y + h / 2), "the left tab");
+    fn chamfer_cuts_the_corners_across() {
+        let (x, y, w, h, t) = (3, 4, 40, 30, 2);
+        let chamfer = border_geometry(BorderTheme::Chamfer, x, y, w, h, t);
+        let c = chamfer_size(w, h, t);
+        let at = |px: i32, py: i32| chamfer.pixels.contains(&(px, py));
+        let cut = |px: i32, py: i32| chamfer.cut.contains(&(px, py));
+        // The corner is cut across: the very corner and the diagonal up
+        // to c - 1 steps from it are gone.
+        assert!(cut(x, y) && cut(x + c - 2, y) && cut(x, y + c - 2));
+        assert!(!cut(x + c - 1, y), "the chamfer's end on the top edge");
+        // The border runs along the cut, at 45 degrees.
+        assert!(at(x + c - 1, y) && at(x, y + c - 1));
+        assert!(at(x + c / 2, y + c / 2 - 1), "on the diagonal");
+        // The same at every corner.
+        assert!(cut(x + w - 1, y + h - 1) && at(x + w - c, y + h - 1));
+        // Inside the band, the note shows: nothing drawn or cut.
+        let band = chamfer_band(t);
+        let (u, v) = (c / 2 + band, c / 2 + band);
+        assert!(!at(x + u, y + v) && !cut(x + u, y + v));
+        // A fill shaped the same leaves out exactly the cut.
+        let mut cut_fill = chamfer_cut(x, y, w, h, c);
+        let mut cut_border = chamfer.cut.clone();
+        cut_fill.sort_unstable();
+        cut_border.sort_unstable();
+        assert_eq!(cut_fill, cut_border);
     }
 
     #[test]

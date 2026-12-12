@@ -60,7 +60,7 @@ inserting, a highlight selecting.
 
 | Name | Setting | Description |
 | ---- | ------- | ----------- |
-| Border style | note_border, group_border, chrome_border | The border style of notes, groups and the chrome (panels, dialogs, scrollbars) — rounded or square. |
+| Border style | right-click menu | The border style of a note or group (rounded, square or chamfer), from its right-click menu. Panels, dialogs and scrollbars follow the open note's. |
 
 ## Map
 
