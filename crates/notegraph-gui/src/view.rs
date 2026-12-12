@@ -3559,10 +3559,13 @@ mod tests {
     }
 
     /// Whether any pixel of `rect` is `color`.
+    /// Whether any pixel of `rect`, clipped to the window's width, is
+    /// `color`. (Unclipped, a rect past the right edge would read the
+    /// next row's pixels.)
     fn any_in(pixels: &[u32], width: f32, rect: Rect, color: Rgb) -> bool {
-        (rect.y as usize..rect.bottom() as usize).any(|y| {
-            (rect.x as usize..rect.right() as usize)
-                .any(|x| pixels[y * width as usize + x] == color)
+        let right = rect.right().min(width).max(0.0) as usize;
+        (rect.y.max(0.0) as usize..rect.bottom().max(0.0) as usize).any(|y| {
+            (rect.x.max(0.0) as usize..right).any(|x| pixels[y * width as usize + x] == color)
         })
     }
 
@@ -4383,7 +4386,7 @@ mod tests {
         assert_eq!(at_title, MapHit::Note(child, Cursor { line: 0, col: 0 }));
         assert_eq!(view.hit(&scene, 1.0, 1.0, None, None), MapHit::Nothing);
 
-        view.zoom = OVERVIEW_ZOOM - 0.01;
+        view.zoom = FULL_ZOOM - 0.01;
         let middle = view.nodes(&scene)[0].rect;
         let (x, y) = (middle.x + 20.0, middle.y + 20.0);
         assert_eq!(
@@ -5326,7 +5329,12 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // A plain background: the textured one is random and can hold
+        // any theme color, beside the frames checked here.
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
         let mut view = GraphView::new(&scene);
         // The child in the window, right of the root.
         view.origin.0 += -100.0;
@@ -5356,7 +5364,6 @@ mod tests {
         // Only beside the cursor's paragraph, "body": not along the top,
         // nor beside the title.
         let top = Rect {
-            w: scene.width - frame.x,
             h: 2.0 * bw,
             ..frame
         };
@@ -5416,8 +5423,16 @@ mod tests {
         let mut fonts = fonts();
         let m = Metrics::new(&mut fonts, 1.0);
         let theme = Theme::default();
-        let scene = scene(&doc, &ws, &m, &theme);
-        let view = GraphView::new(&scene);
+        let mut scene = scene(&doc, &ws, &m, &theme);
+        // A plain background: the textured one is random and can hold
+        // any theme color, beside the frames checked here.
+        scene.wallpaper = notegraph_core::settings::Wallpaper::Solid(
+            notegraph_core::settings::Fill::Named("surface"),
+        );
+        let mut view = GraphView::new(&scene);
+        // Both notes in the window: the linked one starts past its right
+        // edge.
+        view.origin.0 -= 300.0;
         let (w, h) = (scene.width as usize, scene.height as usize);
         let mut pixels = vec![0; w * h];
         view.draw(
@@ -6133,17 +6148,17 @@ mod tests {
     }
 
     /// A right click over a linked canvas, at any zoom, names that
-    /// canvas, and a background written to its file's settings shows in
-    /// the next frame's canvas map: the chain the map menu's Background
-    /// action runs.
+    /// canvas (which the app then makes the active one), and the active
+    /// canvas's background is the scene's, the active file's setting
+    /// that the map menu's Background action writes.
     #[test]
     fn a_linked_canvases_background_menu_targets_and_shows_it() {
-        use notegraph_core::settings::{Settings, Wallpaper, SETTINGS_BG};
+        use notegraph_core::settings::Wallpaper;
         let (doc, root, ..) = grid_document();
         let ws = workspace(&doc, &root);
         let m = test_metrics();
         let theme = Theme::default();
-        let mut others = [linked_canvas("2")];
+        let others = [linked_canvas("2")];
         let slots = [
             notegraph_core::multicanvas::CanvasSlot {
                 canvas: String::new(),
@@ -6175,27 +6190,18 @@ mod tests {
             let linked = (!at.as_str().is_empty()).then_some(at);
             assert_eq!(linked.as_ref().map(|id| id.as_str()), Some("c1"));
         }
-        // set_canvas_wallpaper's write:
-        view.zoom = crate::graph::CANVAS_OVERVIEW_ZOOM * 0.8;
-        let core = view.canvas_map(&scene0).canvases[1].core;
-        let (x, y) = (core.x + core.w / 2.0, core.y + core.h / 2.0);
-        let linked = view.canvas_at(&scene0, x, y);
-        let other = others.iter_mut().find(|o| o.id == linked).unwrap();
-        other
-            .canvas
-            .settings
-            .insert(SETTINGS_BG.into(), "marble".into());
-        let defaults = notegraph_core::settings::Values::default();
-        other.wallpaper = Settings::from_values(&other.canvas.settings, &defaults).wallpaper;
-        assert_eq!(other.wallpaper, Wallpaper::Marble);
-        // The next frame's scene shows it:
+        // The active canvas (the scene's own, `""`) is drawn on the
+        // scene's background: the active file's setting, which Background
+        // writes, whichever file is active.
         let scene2 = Scene {
             canvases: &others,
             canvas_slots: &slots,
+            wallpaper: Wallpaper::Marble,
             ..scene(&doc, &ws, &m, &theme)
         };
         let map = view.canvas_map(&scene2);
-        assert_eq!(map.canvases[1].wallpaper, Wallpaper::Marble);
+        let current = map.canvases.iter().find(|c| c.is_current()).unwrap();
+        assert_eq!(current.wallpaper, Wallpaper::Marble);
     }
 
     #[test]
@@ -6296,10 +6302,9 @@ mod tests {
         let core = map.canvases[1].core;
         let middle = core.y + core.h / 2.0;
         let here = NodeId::from("");
-        let drop = |y| {
-            view.canvas_drop(&scene, &here, core.x + 5.0, y)
-                .map(|(_, d)| d)
-        };
+        // Down the middle third across: the outer thirds are beside it.
+        let centre = core.x + core.w / 2.0;
+        let drop = |y| view.canvas_drop(&scene, &here, centre, y).map(|(_, d)| d);
         assert_eq!(drop(middle), Some(Drop::Swap));
         assert_eq!(drop(core.y + core.h - 2.0), Some(Drop::Below));
         assert_eq!(drop(core.y + 2.0), Some(Drop::Above));

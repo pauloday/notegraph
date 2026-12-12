@@ -20,11 +20,13 @@
 //! `notegraphDimensions` flag): resizing changes the node's JSON Canvas
 //! dimensions directly, never its cell — moving still changes the cell,
 //! and a group is still exactly the notes whose cells its box holds.
+//! Its column grows as wide and its row as tall as it is (see
+//! [`grid_layout`]), so it never overlaps other notes.
 //!
 //! This module is the one layout engine for every consumer (the map, a
 //! board view, the `layout` CLI subcommand, note-under-cursor):
 //! [`layout_document`] fixes the cells by hand, [`cells`] is every note's
-//! cell, [`table_layout`] and [`group_rects`] place them, and
+//! cell, [`grid_layout`], [`table_layout`] and [`group_rects`] place them, and
 //! [`cell_at`], [`notes_in_group`] and [`bounds`] answer questions about
 //! the arrangement. All of it is pure: no windowing types, and the same
 //! document always lays out the same.
@@ -376,20 +378,13 @@ pub struct Point {
 /// and `height`, contains `point`; `None` when no note's box does.
 pub fn cell_at(
     cells: &HashMap<NodeId, Cell>,
-    width: i64,
+    width: impl Fn(&NodeId) -> i64,
     height: impl Fn(&NodeId) -> i64,
     point: Point,
 ) -> Option<Cell> {
-    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
-    let (tops, _) = rows(cells, &height, last);
+    let rects = table_layout(cells, width, height);
     cells.iter().find_map(|(id, cell)| {
-        let row = cell.row.max(0) as usize;
-        let rect = Rect {
-            x: cell.col * (width + COLUMN_GAP),
-            y: tops[row],
-            width,
-            height: height(id),
-        };
+        let rect = rects[id];
         let inside = (rect.x..rect.x + rect.width).contains(&point.x)
             && (rect.y..rect.y + rect.height).contains(&point.y);
         inside.then_some(*cell)
@@ -397,43 +392,24 @@ pub fn cell_at(
 }
 
 /// The cell a new note dropped at `point` takes: the snap cell holding
-/// the point — its box plus half the gap on each side, the bands the
-/// group boxes' edges lie on (see [`GROUP_MARGIN`]) — the exact inverse
-/// of the [`table_layout`]/[`group_rects`] math. Over a note's box that
-/// is the note's cell, so [`move_note`] swaps with it; over empty space
-/// it is the free cell under the point, extending the grid as far as
-/// needed, so the note lands visually under the pointer all the same.
+/// the point — its column and row plus half the gap on each side, the
+/// bands the group boxes' edges lie on (see [`GROUP_MARGIN`]) — the exact
+/// inverse of the [`table_layout`]/[`group_rects`] math. Over a note's
+/// box that is the note's cell, so [`move_note`] swaps with it; over
+/// empty space it is the free cell under the point, extending the grid
+/// as far as needed, so the note lands visually under the pointer all the
+/// same.
 pub fn drop_cell(
     cells: &HashMap<NodeId, Cell>,
-    width: i64,
+    width: impl Fn(&NodeId) -> i64,
     height: impl Fn(&NodeId) -> i64,
     point: Point,
 ) -> Cell {
-    let last = cells.values().map(|c| c.row).max().unwrap_or(0);
-    let (tops, heights) = rows(cells, &height, last);
-    let empty = cells.keys().map(&height).min().unwrap_or(0);
-    let pitch = width + COLUMN_GAP;
-    // The column whose band holds x: the bands tile the axis at the
-    // pitch, each box centred in its band.
-    let col = ((point.x + COLUMN_GAP / 2) as f64 / pitch as f64).floor() as i64;
-    // The row whose band holds y. The bands are contiguous, so above the
-    // first row and below the last they carry on at the empty rows'
-    // pitch.
-    let row = if point.y < tops[0] - ROW_GAP / 2 {
-        let above = tops[0] - ROW_GAP / 2 - point.y;
-        -((above as f64 / (empty + ROW_GAP) as f64).ceil() as i64)
-    } else if point.y >= tops[last as usize] + heights[last as usize] + ROW_GAP / 2 {
-        let below = tops[last as usize] + heights[last as usize] + ROW_GAP / 2;
-        last + 1 + ((point.y - below) as f64 / (empty + ROW_GAP) as f64).floor() as i64
-    } else {
-        (0..=last)
-            .find(|&r| {
-                let top = tops[r as usize];
-                (top - ROW_GAP / 2..top + heights[r as usize] + ROW_GAP / 2).contains(&point.y)
-            })
-            .unwrap_or(last)
-    };
-    Cell { col, row }
+    let grid = grid_layout(cells, width, height);
+    Cell {
+        col: grid.columns.band_at(point.x as f64),
+        row: grid.rows.band_at(point.y as f64),
+    }
 }
 
 /// The notes seated in `group`, in page order.
@@ -708,52 +684,196 @@ pub fn kind_cells(document: &Document) -> HashMap<NodeId, Cell> {
     laid
 }
 
-/// Notes `width` wide placed at `cells`, columns [`COLUMN_GAP`] apart and
-/// rows [`ROW_GAP`] apart, each row as tall as its tallest note by
-/// `height` (an empty row as the shortest note).
+/// The columns or the rows of the grid as [`table_layout`] places notes
+/// on it: where each starts and how big it is, in canvas units. Each is
+/// as big as its biggest note, `gap` from the next; one holding no note,
+/// and those past either end, as big as the smallest note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tracks {
+    /// The index of the first track in `starts` and `sizes`.
+    first: i64,
+    starts: Vec<i64>,
+    sizes: Vec<i64>,
+    /// The size of a track holding no note.
+    empty: i64,
+    gap: i64,
+}
+
+impl Tracks {
+    /// Tracks `gap` apart from index 0 (or the lowest in `biggest`, if
+    /// below) to the highest in `biggest`, each as big as `biggest` says
+    /// or else `empty`.
+    fn new(biggest: &HashMap<i64, i64>, empty: i64, gap: i64) -> Self {
+        let first = biggest.keys().copied().min().unwrap_or(0).min(0);
+        let last = biggest.keys().copied().max().unwrap_or(0).max(0);
+        let (mut starts, mut sizes) = (Vec::new(), Vec::new());
+        let mut at = 0;
+        for i in first..=last {
+            let size = biggest.get(&i).copied().unwrap_or(empty);
+            starts.push(at);
+            sizes.push(size);
+            at += size + gap;
+        }
+        // Index 0 starts at 0, wherever the first track is.
+        let zero = starts[(-first) as usize];
+        for start in &mut starts {
+            *start -= zero;
+        }
+        Self {
+            first,
+            starts,
+            sizes,
+            empty,
+            gap,
+        }
+    }
+
+    /// How far apart tracks holding no note are.
+    fn pitch(&self) -> i64 {
+        self.empty + self.gap
+    }
+
+    fn last(&self) -> i64 {
+        self.first + self.starts.len() as i64 - 1
+    }
+
+    /// Where track `i` starts.
+    pub fn start(&self, i: i64) -> i64 {
+        if i < self.first {
+            self.starts[0] - (self.first - i) * self.pitch()
+        } else if i > self.last() {
+            self.end(self.last()) + self.gap + (i - self.last() - 1) * self.pitch()
+        } else {
+            self.starts[(i - self.first) as usize]
+        }
+    }
+
+    /// How big track `i` is.
+    pub fn size(&self, i: i64) -> i64 {
+        if (self.first..=self.last()).contains(&i) {
+            self.sizes[(i - self.first) as usize]
+        } else {
+            self.empty
+        }
+    }
+
+    /// Where track `i` ends.
+    pub fn end(&self, i: i64) -> i64 {
+        self.start(i) + self.size(i)
+    }
+
+    /// The track whose band holds `v`: the track plus half the gap on
+    /// each side, so the bands tile the axis.
+    pub fn band_at(&self, v: f64) -> i64 {
+        let half = self.gap as f64 / 2.0;
+        let pitch = self.pitch() as f64;
+        let before = self.start(self.first) as f64 - half;
+        let after = self.end(self.last()) as f64 + half;
+        if v < before {
+            self.first + ((v - before) / pitch).floor() as i64
+        } else if v >= after {
+            self.last() + 1 + ((v - after) / pitch).floor() as i64
+        } else {
+            (self.first..=self.last())
+                .find(|&i| v < self.end(i) as f64 + half)
+                .unwrap_or(self.last())
+        }
+    }
+
+    /// The track whose start is nearest to `v`.
+    pub fn nearest_start(&self, v: f64) -> i64 {
+        let band = self.band_at(v);
+        (band - 1..=band + 1)
+            .min_by(|&a, &b| {
+                let da = (self.start(a) as f64 - v).abs();
+                let db = (self.start(b) as f64 - v).abs();
+                da.total_cmp(&db)
+            })
+            .unwrap_or(band)
+    }
+
+    /// The first and last tracks that the span from `from` to `to`
+    /// overlaps, if any: none when it lies within a gap.
+    pub fn touching(&self, from: f64, to: f64) -> Option<(i64, i64)> {
+        let first = self.band_at(from);
+        let first = match from >= self.end(first) as f64 {
+            true => first + 1,
+            false => first,
+        };
+        let last = self.band_at(to);
+        let last = match to <= self.start(last) as f64 {
+            true => last - 1,
+            false => last,
+        };
+        (first <= last).then_some((first, last))
+    }
+}
+
+/// The columns and rows notes at `cells` are placed on by
+/// [`table_layout`], each note `width` wide and `height` tall.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridLayout {
+    pub columns: Tracks,
+    pub rows: Tracks,
+}
+
+impl GridLayout {
+    /// Cell `cell`'s box: its column's and row's extent.
+    pub fn cell_rect(&self, cell: Cell) -> Rect {
+        Rect {
+            x: self.columns.start(cell.col),
+            y: self.rows.start(cell.row),
+            width: self.columns.size(cell.col),
+            height: self.rows.size(cell.row),
+        }
+    }
+}
+
+/// The grid notes at `cells`, each `width` wide and `height` tall, are
+/// placed on: each column as wide as its widest note and each row as tall
+/// as its tallest, so notes resized by hand never overlap.
+pub fn grid_layout(
+    cells: &HashMap<NodeId, Cell>,
+    width: impl Fn(&NodeId) -> i64,
+    height: impl Fn(&NodeId) -> i64,
+) -> GridLayout {
+    let tracks = |size: &dyn Fn(&NodeId) -> i64, index: fn(&Cell) -> i64, gap: i64| {
+        let mut biggest: HashMap<i64, i64> = HashMap::new();
+        for (id, cell) in cells {
+            let big = biggest.entry(index(cell)).or_default();
+            *big = (*big).max(size(id));
+        }
+        let empty = cells.keys().map(size).min().unwrap_or(0);
+        Tracks::new(&biggest, empty, gap)
+    };
+    GridLayout {
+        columns: tracks(&width, |c| c.col, COLUMN_GAP),
+        rows: tracks(&height, |c| c.row, ROW_GAP),
+    }
+}
+
+/// Notes `width` wide and `height` tall placed at `cells`, at the top
+/// left of their cells on [`grid_layout`]'s grid: columns [`COLUMN_GAP`]
+/// apart, each as wide as its widest note, and rows [`ROW_GAP`] apart,
+/// each as tall as its tallest (an empty one as the smallest note).
 pub fn table_layout(
     cells: &HashMap<NodeId, Cell>,
-    width: i64,
+    width: impl Fn(&NodeId) -> i64,
     height: impl Fn(&NodeId) -> i64,
 ) -> HashMap<NodeId, Rect> {
-    let (tops, _) = rows(cells, &height, 0);
+    let grid = grid_layout(cells, &width, &height);
     cells
         .iter()
         .map(|(id, cell)| {
             let rect = Rect {
-                x: cell.col * (width + COLUMN_GAP),
-                y: tops[cell.row.max(0) as usize],
-                width,
+                x: grid.columns.start(cell.col),
+                y: grid.rows.start(cell.row),
+                width: width(id),
                 height: height(id),
             };
             (id.clone(), rect)
         })
         .collect()
-}
-
-/// Each row's top and height in [`table_layout`], through row `last` at
-/// least.
-fn rows(
-    cells: &HashMap<NodeId, Cell>,
-    height: &impl Fn(&NodeId) -> i64,
-    last: i64,
-) -> (Vec<i64>, Vec<i64>) {
-    let mut tallest: HashMap<i64, i64> = HashMap::new();
-    for (id, cell) in cells {
-        let h = tallest.entry(cell.row).or_default();
-        *h = (*h).max(height(id));
-    }
-    let empty = cells.keys().map(height).min().unwrap_or(0);
-    let last = tallest.keys().copied().max().unwrap_or(0).max(last);
-    let (mut tops, mut heights) = (Vec::new(), Vec::new());
-    let mut y = 0;
-    for row in 0..=last {
-        let h = tallest.get(&row).copied().unwrap_or(empty);
-        tops.push(y);
-        heights.push(h);
-        y += h + ROW_GAP;
-    }
-    (tops, heights)
 }
 
 /// The boxes of `groups` round notes laid out by [`table_layout`] with
@@ -762,20 +882,18 @@ fn rows(
 pub fn group_rects(
     groups: &[Group],
     cells: &HashMap<NodeId, Cell>,
-    width: i64,
+    width: impl Fn(&NodeId) -> i64,
     height: impl Fn(&NodeId) -> i64,
 ) -> Vec<(NodeId, Rect)> {
-    let last = groups.iter().map(|g| g.to.row).max().unwrap_or(0);
-    let (tops, heights) = rows(cells, &height, last);
+    let grid = grid_layout(cells, width, height);
     let (mx, my) = GROUP_MARGIN;
     groups
         .iter()
         .map(|g| {
-            let (r0, r1) = (g.from.row.max(0) as usize, g.to.row.max(0) as usize);
-            let x = g.from.col * (width + COLUMN_GAP) - mx;
-            let right = g.to.col * (width + COLUMN_GAP) + width + mx;
-            let y = tops[r0] - my;
-            let bottom = tops[r1] + heights[r1] + my;
+            let x = grid.columns.start(g.from.col) - mx;
+            let right = grid.columns.end(g.to.col) + mx;
+            let y = grid.rows.start(g.from.row) - my;
+            let bottom = grid.rows.end(g.to.row) + my;
             let rect = Rect {
                 x,
                 y,
@@ -1026,7 +1144,7 @@ mod tests {
         let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 1))]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300)]);
         let group = Group::new(NodeId::from("g"), cell(1, 0), cell(1, 3));
-        let rects = group_rects(&[group], &cells, 400, |id| heights[id]);
+        let rects = group_rects(&[group], &cells, |_| 400, |id| heights[id]);
         let (mx, my) = GROUP_MARGIN;
         let rect = rects[0].1;
         assert_eq!(rect.x, 400 + COLUMN_GAP - mx);
@@ -1066,7 +1184,7 @@ mod tests {
             (ids[2].clone(), cell(1, 2)),
         ]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300), (&ids[2], 50)]);
-        let rects = table_layout(&cells, 400, |id| heights[id]);
+        let rects = table_layout(&cells, |_| 400, |id| heights[id]);
         assert_eq!(rects[&ids[1]].x, 400 + COLUMN_GAP);
         assert_eq!(rects[&ids[1]].y, 0);
         // Row 0 is 300 tall; the empty row 1 as short as the shortest note.
@@ -1136,13 +1254,13 @@ mod tests {
         ]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 300), (&ids[2], 50)]);
         let height = |id: &NodeId| heights[id];
-        let at = |x, y| cell_at(&cells, 400, height, Point { x, y });
+        let at = |x, y| cell_at(&cells, |_| 400, height, Point { x, y });
         assert_eq!(at(0, 0), Some(cell(0, 0)));
         assert_eq!(at(399, 99), Some(cell(0, 0)));
         assert_eq!(at(400 + COLUMN_GAP, 10), Some(cell(1, 0)));
         // Row 2 starts below row 0 (300 tall) and the empty row 1 (as
         // short as the shortest note, 50).
-        let rects = table_layout(&cells, 400, height);
+        let rects = table_layout(&cells, |_| 400, height);
         let y2 = rects[&ids[2]].y;
         assert_eq!(y2, 300 + ROW_GAP + 50 + ROW_GAP);
         assert_eq!(at(400 + COLUMN_GAP, y2), Some(cell(1, 2)));
@@ -1155,12 +1273,68 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_or_taller_note_widens_its_column_and_heightens_its_row() {
+        let ids: Vec<NodeId> = ["a", "b", "c"].map(NodeId::from).to_vec();
+        let cells = HashMap::from([
+            (ids[0].clone(), cell(0, 0)),
+            (ids[1].clone(), cell(1, 0)),
+            (ids[2].clone(), cell(0, 1)),
+        ]);
+        // "a" resized to 900 by 500; the rest 400 by 100.
+        let width = |id: &NodeId| if *id == ids[0] { 900 } else { 400 };
+        let height = |id: &NodeId| if *id == ids[0] { 500 } else { 100 };
+        let rects = table_layout(&cells, width, height);
+        assert_eq!(rects[&ids[1]].x, 900 + COLUMN_GAP, "clear of the wide note");
+        assert_eq!(rects[&ids[2]].y, 500 + ROW_GAP, "clear of the tall note");
+        assert_eq!(metrics(&Document::new(), &rects).overlaps, 0);
+        // Pointing goes by the same grid.
+        let drop = |x, y| drop_cell(&cells, width, height, Point { x, y });
+        assert_eq!(drop(899 + COLUMN_GAP / 2, 10), cell(0, 0));
+        assert_eq!(drop(900 + COLUMN_GAP / 2, 10), cell(1, 0));
+        assert_eq!(drop(10, 500 + ROW_GAP / 2), cell(0, 1));
+        assert_eq!(
+            cell_at(&cells, width, height, Point { x: 800, y: 400 }),
+            Some(cell(0, 0))
+        );
+        // Columns past the last are as wide as the narrowest note.
+        let grid = grid_layout(&cells, width, height);
+        assert_eq!(grid.columns.start(2), 900 + 400 + 2 * COLUMN_GAP);
+        assert_eq!(grid.columns.start(3), 900 + 2 * 400 + 3 * COLUMN_GAP);
+        assert_eq!(grid.columns.start(-1), -(400 + COLUMN_GAP));
+        // A group round the wide column is as wide as it.
+        let group = Group::new(NodeId::from("g"), cell(0, 0), cell(0, 1));
+        let (mx, _) = GROUP_MARGIN;
+        let rect = group_rects(&[group], &cells, width, height)[0].1;
+        assert_eq!(rect.width, 900 + 2 * mx);
+    }
+
+    #[test]
+    fn tracks_find_the_nearest_start_and_the_span_a_range_touches() {
+        let ids: Vec<NodeId> = ["a", "b"].map(NodeId::from).to_vec();
+        let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 0))]);
+        let width = |id: &NodeId| if *id == ids[0] { 900 } else { 400 };
+        let columns = grid_layout(&cells, width, |_| 100).columns;
+        let second = (900 + COLUMN_GAP) as f64;
+        assert_eq!(columns.nearest_start(0.0), 0);
+        assert_eq!(columns.nearest_start(second / 2.0 - 1.0), 0);
+        assert_eq!(columns.nearest_start(second / 2.0 + 1.0), 1);
+        assert_eq!(columns.nearest_start(-400.0), -1);
+        assert_eq!(columns.touching(10.0, 20.0), Some((0, 0)));
+        assert_eq!(columns.touching(800.0, second + 10.0), Some((0, 1)));
+        assert_eq!(
+            columns.touching(901.0, second - 1.0),
+            None,
+            "within the gap"
+        );
+    }
+
+    #[test]
     fn drop_cell_gives_the_snap_cell_under_the_point() {
         let ids: Vec<NodeId> = ["a", "b"].map(NodeId::from).to_vec();
         let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 0))]);
         let heights = HashMap::from([(&ids[0], 100), (&ids[1], 100)]);
         let height = |id: &NodeId| heights[id];
-        let drop = |x, y| drop_cell(&cells, 400, height, Point { x, y });
+        let drop = |x, y| drop_cell(&cells, |_| 400, height, Point { x, y });
         // Over a note's box: its cell, to swap with the note there.
         assert_eq!(drop(10, 10), cell(0, 0));
         assert_eq!(drop(400 + COLUMN_GAP + 10, 10), cell(1, 0));
@@ -1183,7 +1357,7 @@ mod tests {
         assert_eq!(
             drop_cell(
                 &both,
-                400,
+                |_| 400,
                 height,
                 Point {
                     x: 5,
@@ -1199,7 +1373,7 @@ mod tests {
         let (mut doc, ids) = document();
         let (group, _) = add_group(&mut doc, cell(1, 0), cell(1, 1));
         let cells = cells(&doc);
-        let width = 400;
+        let width = |_: &NodeId| 400;
         let heights: HashMap<NodeId, i64> = doc
             .pages()
             .iter()
@@ -1376,7 +1550,7 @@ mod tests {
             }
             // cell_at maps the middle of every note's box back to its cell,
             // and a point in no box to None.
-            let width = 400;
+            let width = |_: &NodeId| 400;
             let heights: HashMap<&NodeId, i64> = doc
                 .pages()
                 .iter()
@@ -1664,7 +1838,7 @@ mod tests {
     /// [`table_layout`], then [`metrics`].
     fn auto_metrics(doc: &Document) -> (HashMap<NodeId, Cell>, LayoutMetrics) {
         let cells = cells(doc);
-        let rects = table_layout(&cells, NODE_WIDTH, |_| 100);
+        let rects = table_layout(&cells, |_| NODE_WIDTH, |_| 100);
         let measured = metrics(doc, &rects);
         (cells, measured)
     }

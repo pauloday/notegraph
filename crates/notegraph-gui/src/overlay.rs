@@ -89,6 +89,8 @@ pub enum MenuAction {
     Unpin,
     /// Resize the note: the pointer previews a rectangle, a click sets it.
     ResizeNote,
+    /// Give a note resized by hand its regular size again.
+    ResetSize,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -150,6 +152,8 @@ pub struct MapNote<'a> {
     pub pinned: bool,
     /// Its own border theme, if the file gives it one.
     pub border: Option<BorderTheme>,
+    /// Whether it was resized by hand, so its size can be reset.
+    pub resized: bool,
 }
 
 /// The note widths the map's menu offers, in percent of the window.
@@ -454,10 +458,13 @@ fn spread(items: &[Item]) -> bool {
     if items.len() > 1 && items.iter().all(|i| i.label.starts_with('+')) {
         return true;
     }
-    items.len() == 2
-        && items
-            .iter()
-            .all(|i| matches!(i.action, MenuAction::Map | MenuAction::Index))
+    items.len() > 1
+        && items.iter().all(|i| {
+            matches!(
+                i.action,
+                MenuAction::Map | MenuAction::Index | MenuAction::Checklist
+            )
+        })
 }
 
 /// One row of the menu: commands side by side (most rows hold one), or a
@@ -500,8 +507,8 @@ pub struct ColorChoices {
     /// The border theme of the group the menu was opened on, if any:
     /// `Some(None)` for one with none of its own.
     pub group_border: Option<Option<BorderTheme>>,
-    /// Add an "Unlink canvas" item for a linked canvas in the canvas
-    /// overview.
+    /// Add an "Unlink canvas" item to the map's commands, for a linked
+    /// canvas.
     pub unlink: bool,
 }
 
@@ -1134,7 +1141,8 @@ impl Menu {
     /// group (`grouping`, in the overview), find a note, size the notes
     /// (given their current `sizes`, width and height in percent; no
     /// height in the overview, which ignores it), pick the background,
-    /// open a file, help and settings). The others are submenus at its
+    /// unlink the canvas, for a linked one (`colors.unlink`), open a
+    /// file, help and settings). The others are submenus at its
     /// end, "Group ›" and "Map ›", and typing finds their commands too.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
@@ -1160,8 +1168,10 @@ impl Menu {
             new.push(command("+Group", MenuAction::AddGroup));
         }
         let mut background = vec![
-            item("Index", MenuAction::Index),
-            item("Checklist", MenuAction::Checklist),
+            Entry::Items(vec![
+                command("Index", MenuAction::Index),
+                command("Checklist", MenuAction::Checklist),
+            ]),
             Entry::Separator,
             Entry::Items(new),
             Entry::Separator,
@@ -1182,9 +1192,11 @@ impl Menu {
                 ));
             }
         }
+        background.extend([item("Background…", MenuAction::Background), canvas_row()]);
+        if colors.unlink {
+            background.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
+        }
         background.extend([
-            item("Background…", MenuAction::Background),
-            canvas_row(),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -1199,20 +1211,18 @@ impl Menu {
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
         }
-        if colors.unlink {
-            first.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
-        }
         if let Some(note) = note {
             let pin = match note.pinned {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
             first.push(border_row(note.border, MenuAction::NoteBorder));
-            first.extend([
-                pin,
-                item("Resize", MenuAction::ResizeNote),
-                delete_item(Some(note.title)),
-            ]);
+            // "Reset" beside "Resize", once there is a size to reset.
+            let mut resize = vec![command("Resize", MenuAction::ResizeNote)];
+            if note.resized {
+                resize.push(command("Reset", MenuAction::ResetSize));
+            }
+            first.extend([pin, Entry::Items(resize), delete_item(Some(note.title))]);
         }
         if !first.is_empty() {
             first.push(Entry::Separator);
@@ -2895,6 +2905,7 @@ mod tests {
                 MenuAction::LinkCanvas,
                 MenuAction::ExtractParagraphLinked,
                 MenuAction::ExtractParagraphUnlinked,
+                MenuAction::NewLinkedNote,
                 MenuAction::Cut,
                 MenuAction::Copy,
                 MenuAction::Paste,
@@ -3074,6 +3085,7 @@ mod tests {
                 title: "A",
                 pinned: false,
                 border: None,
+                resized: false,
             }),
             None,
             false,
@@ -3087,6 +3099,9 @@ mod tests {
         assert_eq!(
             actions(&on_note),
             [
+                MenuAction::NoteBorder(BorderTheme::Rounded),
+                MenuAction::NoteBorder(BorderTheme::Square),
+                MenuAction::NoteBorder(BorderTheme::Fancy),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3103,6 +3118,7 @@ mod tests {
                 title: "A",
                 pinned: true,
                 border: None,
+                resized: false,
             }),
             None,
             false,
@@ -3150,12 +3166,72 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_canvas_has_the_maps_menu_and_unlink_canvas() {
+        let m = metrics();
+        let actions = |menu: &Menu| -> Vec<_> {
+            (0..menu.commands().count())
+                .filter_map(|i| menu.action(i))
+                .collect()
+        };
+        let linked = ColorChoices {
+            unlink: true,
+            ..ColorChoices::default()
+        };
+        for grouping in [false, true] {
+            let sizes = Some((100.0, (!grouping).then_some(100.0)));
+            let root = Menu::map(
+                &ColorChoices::default(),
+                None,
+                sizes,
+                grouping,
+                0.0,
+                0.0,
+                800.0,
+                600.0,
+                &m,
+            );
+            let menu = Menu::map(&linked, None, sizes, grouping, 0.0, 0.0, 800.0, 600.0, &m);
+            // The root's commands, "Unlink canvas" after the canvas row.
+            let mut want = actions(&root);
+            let at = want
+                .iter()
+                .position(|a| *a == MenuAction::LinkCanvas)
+                .unwrap();
+            want.insert(at + 1, MenuAction::UnlinkCanvas);
+            assert_eq!(actions(&menu), want, "the map's own menu, no submenu");
+            assert!(menu.subs.is_empty());
+        }
+        // On a note there, the note's menu, with the map's beside it.
+        let note = || MapNote {
+            title: "A",
+            pinned: false,
+            border: None,
+            resized: false,
+        };
+        let menu = Menu::map(
+            &linked,
+            Some(note()),
+            None,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(!actions(&menu).contains(&MenuAction::UnlinkCanvas));
+        let map = &menu.subs[0];
+        assert!(actions(map).contains(&MenuAction::UnlinkCanvas));
+    }
+
+    #[test]
     fn the_note_and_group_menus_offer_their_own_border_theme() {
         let m = crate::view::test_metrics();
         let note = MapNote {
             title: "A",
             pinned: false,
             border: Some(BorderTheme::Square),
+            resized: false,
         };
         let colors = ColorChoices {
             note: Some(None),
@@ -3211,6 +3287,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         let sizes = Some((30.0, Some(80.0)));
         Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 600.0, m)
@@ -3269,9 +3346,13 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::Pin),
+            Some(MenuAction::NoteBorder(BorderTheme::Fancy)),
             "as far along as it goes"
         );
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::Pin));
+        menu.move_rows(1);
+        assert_eq!(menu.hovered(), Some(MenuAction::ResizeNote));
         menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::DeleteNote));
         menu.move_rows(5);
@@ -3314,6 +3395,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         Menu::map(
             &colors,
@@ -3337,6 +3419,43 @@ mod tests {
     }
 
     #[test]
+    fn reset_sits_beside_resize_only_for_a_resized_note() {
+        let m = metrics();
+        let colors = ColorChoices {
+            note: Some(None),
+            ..ColorChoices::default()
+        };
+        let menu = |resized| {
+            let note = MapNote {
+                title: "A",
+                pinned: false,
+                border: None,
+                resized,
+            };
+            Menu::map(
+                &colors,
+                Some(note),
+                None,
+                true,
+                100.0,
+                50.0,
+                800.0,
+                600.0,
+                &m,
+            )
+        };
+        let plain = menu(false);
+        assert!(!shown_actions(&plain).contains(&MenuAction::ResetSize));
+        let resized = menu(true);
+        assert!(shown_actions(&resized).contains(&MenuAction::ResetSize));
+        assert_eq!(
+            row_of(&resized, MenuAction::ResetSize),
+            row_of(&resized, MenuAction::ResizeNote),
+            "on Resize's row"
+        );
+    }
+
+    #[test]
     fn a_note_in_a_group_has_the_group_and_the_map_as_submenus_beside_it() {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
@@ -3350,6 +3469,9 @@ mod tests {
                 MenuAction::NoteColor(Some(4)),
                 MenuAction::NoteColor(Some(5)),
                 MenuAction::NoteColor(Some(6)),
+                MenuAction::NoteBorder(BorderTheme::Rounded),
+                MenuAction::NoteBorder(BorderTheme::Square),
+                MenuAction::NoteBorder(BorderTheme::Fancy),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3407,7 +3529,8 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        menu.move_rows(5);
+        // Color, border, Pin, Resize, Delete, Canvas, Settings, Group ›.
+        menu.move_rows(7);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
@@ -3417,8 +3540,14 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::GroupKind(GroupKind::Freeform)),
-            "the kind row follows the color row"
+            Some(MenuAction::GroupKind(GroupKind::Row)),
+            "the kind row follows the color row, as far along"
+        );
+        menu.move_rows(1);
+        assert_eq!(
+            menu.hovered(),
+            Some(MenuAction::GroupBorder(BorderTheme::Square)),
+            "then the border row"
         );
         menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
@@ -3428,7 +3557,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(4);
+        menu.move_rows(5);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -3594,6 +3723,7 @@ mod tests {
             title: "A",
             pinned: false,
             border: None,
+            resized: false,
         };
         let on_note = Menu::map(&none, Some(note), None, false, 0.0, 0.0, 800.0, 600.0, &m);
         let sizes = (0..on_note.commands().count())
@@ -3644,9 +3774,10 @@ mod tests {
             &m,
         );
         assert_eq!(
-            actions(&overview)[..5],
+            actions(&overview)[..6],
             [
                 MenuAction::Index,
+                MenuAction::Checklist,
                 MenuAction::NewNote,
                 MenuAction::NewLogNote,
                 MenuAction::NewFileNote,
@@ -3780,7 +3911,8 @@ mod tests {
     /// A picker in two columns: "a" with 3 entries, "b" with 12.
     fn columns_picker() -> Picker {
         let a = (0..3).map(|i| PickItem::plain(format!("a{i}")).in_group("a"));
-        let b = (0..12).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
+        // Four rows longer than the list shows, so it scrolls by four.
+        let b = (0..PICKER_ROWS + 4).map(|i| PickItem::plain(format!("b{i}")).in_group("b"));
         Picker::new("", a.chain(b).collect(), true, "").in_columns()
     }
 
@@ -3791,7 +3923,7 @@ mod tests {
         let names: Vec<_> = columns.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(columns[0].1.len(), 3);
-        assert_eq!(picker.row_count(), 12, "the longest column");
+        assert_eq!(picker.row_count(), PICKER_ROWS + 4, "the longest column");
         assert_eq!(picker.row_of(4), 1, "b1 is on the second row");
     }
 

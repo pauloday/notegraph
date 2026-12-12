@@ -156,7 +156,10 @@ not arranged yet.
   closes it.
 - If the open notes file changes on disk (another editor, a sync tool, git),
   a dialog offers Reload (discard local edits), Keep mine (the next save
-  overwrites the file) or ignore until the next change.
+  overwrites the file) or Cancel (decide later). Until you answer, or
+  save with Ctrl+S, nothing autosaves over the other program's change;
+  closing the window meanwhile keeps your version beside the file as
+  `<name>.mine.canvas`.
 - Every menu works from the keyboard: Shift+F10 (or the Menu key) opens
   it at the cursor or on the map's selected note, the arrows choose,
   Enter runs, and typing finds any command, even ones the menu does not
@@ -178,9 +181,10 @@ not arranged yet.
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). Settings' "+ Script shortcut" link
   adds a chord that runs a script: press the chord, then type the
-  script's path; the chord (after the command keys above) runs
-  `sh -c <script> <notes-file-path>` in the background and reports on
-  the status line. Scripts run with your own permissions.
+  script's path; the chord (after the command keys above) saves any
+  unsaved edits, then runs the script through `sh -c` in the
+  background with the notes file's path as its last argument (`$1`
+  for a bare script path), and reports on the status line. Scripts run with your own permissions.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,

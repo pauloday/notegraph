@@ -561,9 +561,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     first in `COMMAND_KEYS` order wins (deterministically) and the app
     says so in the status line. After all of them, a **script
     shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
-    its command: `sh -c <command> <canvas-path>` on a background thread,
-    the notes file's path as the script's argument, the result on the
-    status line. Scripts run with the user's own permissions.
+    its command through `sh -c` on a background thread, after saving
+    any unsaved edits, with the notes file's path appended as the
+    command's last argument (`sh -c '<command> "$@"' sh <path>`; the
+    path is `$1` for a bare script path), the result on the status
+    line. Scripts run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -620,8 +622,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   A change the app did not make — its own atomic saves record the mtime they
   wrote — opens a centred dialog: **Reload** (discard local edits and load the
   file), **Keep mine** (the next save overwrites the file on disk), or
-  **Cancel** (ignore until the next external change). A change is reported
-  once. No watcher library: one stat call per second.
+  **Cancel** (decide later). A change is reported once. Until it is
+  answered with Reload, Keep mine or an explicit save (the save key),
+  autosave waits, so the outside change is never overwritten; a save
+  that cannot wait (closing the window, opening another file) writes
+  the open version beside the file as `<name>.mine.canvas` instead and
+  says so. Switching the active canvas carries the unanswered change
+  along, as a linked canvas's *Changed elsewhere* question. No watcher
+  library: one stat call per second.
 - **Settings** belong to the notes file: they are saved in it as the
   top-level `settings` object (`{"font_size": 18, "info": "#aa3377"}`),
   holding only the settings that differ from the user's defaults. A file
@@ -1036,11 +1044,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     *The active file.* notegraph edits several files at once: one at a
     time is the *active* one, which the editor, the menus and every
     command work on, as on a file opened alone, and the others stay
-    loaded. A click or right-click on a linked canvas's note (or, but in
-    the canvas overview, anywhere in it), or a double-click opening one,
-    makes its file the active one first, so linked notes open in the
-    editor, have the same menus, keep their own undo and their file its
-    own recent lists, and are saved to their own file. The map keeps the
+    loaded. A click on a linked canvas's note (or, but in the canvas
+    overview, anywhere in it), a right-click anywhere in a linked canvas
+    at any zoom, or a double-click opening one of its notes, makes its
+    file the active one first. So linked notes open in the editor, keep
+    their own undo and their file its own recent lists, and are saved
+    to their own file, and the canvas has the menus the file opened has
+    at that zoom, every command in them (its background and note sizes
+    too) working on that canvas. The map keeps the
     arrangement of the file opened, which keeps the map's state and the
     canvas links, and stays where it is when the active file changes;
     linking, unlinking and arranging canvases, and moving between files,
@@ -1111,8 +1122,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     dragged the map shows every canvas where the drop would leave it,
     so dropping changes nothing on screen. The map menu's "Canvas: New"
     makes a new canvas file, links it, and zooms out to here.
-    Right-clicking a linked canvas offers "Unlink canvas", which unlinks
-    it and opens it in a window of its own.
+    Right-clicking a linked canvas, at any zoom, shows the menu the file
+    opened shows there, working on that canvas, its map commands adding
+    "Unlink canvas" (after the "Canvas:" row), which unlinks it and
+    opens it in a window of its own.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the
@@ -1128,11 +1141,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     units, within 20 of the note's regular size for the current
     width/height settings snapped to that size exactly, and never below
     half it; a click sets the size (and only then writes the file), Esc or
-    right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
+    right-click cancels. Once a note has been resized, "Reset" beside
+    "Resize" gives it its regular size again, dropping its own
+    `width`/`height` (saved at once, undone like a move). Resizing changes the node's JSON Canvas `width`/`height`
     directly (never its grid cell), marked with a `notegraphDimensions`
     flag that keeps the map's Width:/Height: percent options from
-    resizing it again. Groups are unaffected: a group is still exactly
-    the notes whose cells its box holds. The file is saved immediately,
+    resizing it again. A resized note keeps its own size at every zoom,
+    the overviews included: its column grows as wide and its row as tall
+    as it is (while a resize is dragged too), so it never overlaps other
+    notes, and the highlight shown while it is dragged covers its own
+    size. Groups are unaffected: a group is still exactly the notes whose
+    cells its box holds, its box growing with their columns and rows. The file is saved immediately,
     and the change undoes like a move.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
@@ -1147,15 +1166,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     borders are the grid. A group's box leaves half a gap round its
     cells, and its border is always drawn the same way, whether or not
     anything is dragged: solid segments in the group's own color exactly
-    on its box's edges (over the drag highlight while dragging); where
+    on its box's edges; where
     two groups' borders lie on the same line, the overlap is a dashed
     line in their two colors; the group being dragged has no border —
     the highlight shows where it would land. The cells the drag
     would land on are one box inverting the pixels under it,
     extending half a gap past the outer cells plus half a frame width;
     the box
-    is drawn first, under the groups and notes, so the
-    dragged note or group sits on top of it. A dragged group
+    is drawn over the groups' backgrounds and borders, inverting them
+    too, and under the links and notes, so the dragged note sits on top
+    of it. A dragged group
     takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its automatic
     cell — each connected component of the link graph packed as a
@@ -1164,8 +1184,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     every note its current cell, so nothing is rearranged automatically
     again, and a note made later takes its automatic cell, or the first
     free one below it in its column. Every zoom places notes by their
-    cells, columns apart as before and each row as tall as its
-    tallest note's slot (an empty row as the shortest), and the file
+    cells, each column as wide as its widest note and each row as tall
+    as its tallest note's slot (an empty one as the smallest), so a note
+    resized by hand never overlaps its neighbours, and the file
     saves them so once arranged (`notegraph.grid`, see the file format),
     the change saved like an edit.
   - *Links.* Each link is a curve from the row its paragraph is shown on
@@ -1238,14 +1259,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     (rounded, square, fancy; the current one in brackets), and
     "Delete group", which removes the box and never its notes; and on a note
     a "Border:" row the same, then
-    "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
+    "Pin" ("Unpin" once pinned), "Resize" (with "Reset" beside it once
+    the note has been resized; see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
-    `notegraphBorder` field; `fancy` draws an ornate picture frame —
-    square corners, each with a spike and a small round dot touching it,
-    and a tooth on each edge whose two asymptotic (exponential) sides meet
-    in a dot-capped spike at the middle, about as tall as the dots — whose
-    ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    `notegraphBorder` field; `fancy` draws an ornate frame — square
+    corners, each hugged by a solid bracket whose arms (a fifth of the
+    edge) ease back into the border along a smooth curve, and a round tab
+    at each edge's middle, mirrored about it — whose ornaments lie outside
+    the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size

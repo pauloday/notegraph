@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use notegraph_core::grid;
 use notegraph_core::multicanvas::{self, CanvasSlot, MoveError, Moving};
-use notegraph_core::settings::{Values, Wallpaper, SETTINGS_BG};
+use notegraph_core::settings::Values;
 use notegraph_core::{Canvas as CanvasFile, Document, NodeId, Page, Settings, Workspace};
 
 use super::map_undo::MapUndo;
@@ -142,29 +142,6 @@ impl App {
             });
         self.changed(now);
         self.load_others();
-        self.request_redraw();
-    }
-
-    /// Makes wallpaper `name` the linked canvas `id`'s background, in its
-    /// own file's settings, and saves it there.
-    pub(super) fn set_canvas_wallpaper(&mut self, id: &NodeId, name: &str, now: Instant) {
-        if Wallpaper::parse(name).is_none() {
-            return;
-        }
-        let Some(other) = self.others.iter_mut().find(|o| &o.id == id) else {
-            return;
-        };
-        other
-            .canvas
-            .settings
-            .insert(SETTINGS_BG.into(), name.into());
-        other.wallpaper = Settings::from_values(&other.canvas.settings, &self.defaults).wallpaper;
-        if !self.linked_dirty.contains(id) {
-            self.linked_dirty.push(id.clone());
-        }
-        let id = id.clone();
-        self.save_linked(&[&id]);
-        self.changed(now);
         self.request_redraw();
     }
 
@@ -325,6 +302,22 @@ impl App {
             return self.request_redraw();
         };
         page.set_dimensions(Some(size));
+        self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
+        self.changed(now);
+    }
+
+    /// Gives note `page`, resized by hand, its regular size again:
+    /// drops its own `width`/`height`, so the Width:/Height: settings
+    /// size it like the rest. Saved at once; undone like a move.
+    pub(super) fn reset_size(&mut self, page: Option<NodeId>, now: Instant) {
+        let before = grid::places(&self.file.document);
+        let Some(note) = page.and_then(|id| self.file.document.page_mut(&id)) else {
+            return;
+        };
+        if note.dimensions().is_none() {
+            return;
+        }
+        note.set_dimensions(None);
         self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
         self.changed(now);
     }
@@ -902,7 +895,7 @@ impl App {
             "" => NodeId::from(ROOT),
             _ => self.active.clone(),
         };
-        let wallpaper = self.active_wallpaper.unwrap_or(self.settings.wallpaper);
+        let wallpaper = self.settings.wallpaper;
         let stashed = LoadedCanvas {
             id: was.clone(),
             file: std::mem::take(&mut self.file_name),
@@ -912,6 +905,11 @@ impl App {
         };
         if self.unsaved_since.take().is_some() && !self.linked_dirty.contains(&was) {
             self.linked_dirty.push(was.clone());
+        }
+        // An unanswered change on disk goes with the file: as a linked
+        // canvas, it is not saved until answered.
+        if std::mem::take(&mut self.file_conflict) && !self.linked_stale.contains(&was) {
+            self.linked_stale.push(was.clone());
         }
         let target = self.others.remove(at);
         let watch = match self
@@ -930,13 +928,16 @@ impl App {
             self.linked_dirty.remove(dirty);
             self.unsaved_since = Some(now);
         }
+        if let Some(stale) = self.linked_stale.iter().position(|s| *s == target.id) {
+            self.linked_stale.remove(stale);
+            self.file_conflict = true;
+        }
         let opened = target.id.as_str() == ROOT;
         self.active = if opened {
             NodeId::from("")
         } else {
             target.id.clone()
         };
-        self.active_wallpaper = (!opened).then_some(target.wallpaper);
         self.path = PathBuf::from(&target.path);
         self.full_path = target.path;
         self.file_name = target.file;
