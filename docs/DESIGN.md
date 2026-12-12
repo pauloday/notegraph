@@ -1174,8 +1174,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     linked by hand are never unlinked. "Show scratch pad" (in the editor's
     menu and the map's) loads the scratch file beside the file opened's
     canvases as a linked canvas, without adding it to `canvases` or
-    `canvasLayout` (it takes the next slot of the row; a canvas drag
-    never writes its slot); its menu offers "Open in new window" and
+    `canvasLayout`: it takes the next slot of the row, and is
+    arranged in the canvas overview like any canvas, its slot kept while
+    the app runs (also while hidden) but left out of every save
+    (`scratch::save_canvas`); its menu offers "Open in new window" and
     "Hide scratch pad" instead of "Unlink canvas". Its notes are dragged
     out like any linked canvas's. `notegraph scratch` opens the scratch
     file on a new note; `notegraph scratch TEXT` adds a note (the first
