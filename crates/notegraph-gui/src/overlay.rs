@@ -1627,13 +1627,6 @@ struct Switch {
     on: usize,
 }
 
-impl Switch {
-    /// The row's text: the two labels with a bar between them.
-    fn text(&self) -> String {
-        format!("{} | {}", self.labels[0], self.labels[1])
-    }
-}
-
 /// What Enter or a click chose in a [`Picker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -1997,15 +1990,15 @@ impl Picker {
 
     /// The switch row, if any, and where its text starts.
     fn switch_rect(&self, width: f32, height: f32, m: &Metrics) -> Option<(Rect, f32)> {
-        let switch = self.switch.as_ref()?;
+        self.switch.as_ref()?;
         let (field, _) = self.rects(width, height, m);
         let row = Rect {
             y: field.y + field.h - 1.0,
             h: self.switch_height(m) + 1.0,
             ..field
         };
-        let text_w = switch.text().chars().count() as f32 * m.advance();
-        Some((row, (row.x + (row.w - text_w) / 2.0).floor()))
+        // Left aligned with the field's text.
+        Some((row, row.x + m.px(PICKER_PAD)))
     }
 
     /// The side of the switch at (`x`, `y`): the half of its row on that
@@ -2077,7 +2070,7 @@ impl Picker {
         list.get(self.scroll + row).copied()
     }
 
-    /// Draws the switch row, if any: its two labels centred with a bar
+    /// Draws the switch row, if any: its two labels from the left, a bar
     /// between, the one on highlighted.
     fn draw_switch(
         &self,
@@ -3815,9 +3808,10 @@ mod tests {
         assert!(row.y >= field.y + field.h - 1.0 && row.y + row.h <= list.y + 1.0);
         let middle = row.y + row.h / 2.0;
         let text_w = "Light | Dark".len() as f32 * m.advance();
-        assert!(
-            ((start - row.x) - (row.x + row.w - start - text_w)).abs() <= 1.0,
-            "centred"
+        assert_eq!(
+            start,
+            field.x + m.px(PICKER_PAD),
+            "left aligned with the field's text"
         );
         assert_eq!(
             picker.switch_at(start + m.advance(), middle, w, h, &m),

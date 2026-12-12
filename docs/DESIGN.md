@@ -893,7 +893,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     The background pickers (the map's "Background…", a group's and the
     `settings_bg` list) list the patterns alphabetically in three
     columns under "Patterns", then the colors under "Colors", with a
-    "Light | Dark" switch under the field: choosing a pattern sets its
+    "Light | Dark" switch under the field, left aligned: choosing a pattern sets its
     `_light` or `_dark` name, by the side that is on. The switch itself is
     never saved; it opens on the side of the current value's suffix, or
     Light.
