@@ -1339,10 +1339,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     track or tray drawn, travelling up and down that strip as the note
     scrolls. Note and thumb are one shape: no border runs between them,
     and the thumb's outer corners match the note's — cut round or
-    chamfered as the note's are, where the note's own corner beside the
-    thumb is filled in so the outline carries on to the thumb's corner,
-    and the inner corners where it meets the note's side filled to the
-    same shape; square on a square note. The thumb is part
+    chamfered as the note's are (a chamfer no deeper than a third of the
+    thumb, so it keeps a straight side); square on a square note. Within
+    reach of the note's own corner the thumb runs on to the note's top or
+    bottom, the note's corner beside it filled in, so the two make one
+    corner. On a rounded note the inner corners where the thumb meets the
+    note's side are filled to an arc; on a chamfered one they stay
+    square. The thumb is part
     of the note's edge, so a link whose end is beside it leaves from
     the thumb's side instead, moving out and back as the thumb passes.
     Dragging the thumb scrolls the note; a click in the strip above or
