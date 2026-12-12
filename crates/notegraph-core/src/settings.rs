@@ -755,8 +755,8 @@ fn groups() -> Vec<Group> {
         ),
         (
             "The scratch pad's canvas file, for quick notes from any notes file\n\
-             (the scratch key): a path, ~/ for your home; empty for\n\
-             scratch.canvas beside the default notes file.\n",
+             (the scratch key): a path, ~/ for your home; empty for the\n\
+             default, the scratch.canvas notegraph opens when given no file.\n",
             one(SCRATCH_FILE),
         ),
         (COLORS_COMMENT, colors),
@@ -1753,7 +1753,7 @@ pub struct Settings {
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
     /// The scratch pad's canvas file; empty for the frontend's default
-    /// (`scratch.canvas` beside the default notes file).
+    /// (`scratch.canvas`, the file it opens when given none).
     pub scratch_file: String,
     /// Key chord overrides (`keys.<action>` settings): the chord that
     /// runs each command instead of its default.

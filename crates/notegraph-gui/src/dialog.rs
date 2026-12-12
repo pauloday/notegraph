@@ -204,8 +204,8 @@ mod tests {
     #[test]
     fn reads_the_chosen_path() {
         assert_eq!(
-            chosen_path(&output(0, "/home/me/notes.canvas\n")),
-            Some(PathBuf::from("/home/me/notes.canvas"))
+            chosen_path(&output(0, "/home/me/work.canvas\n")),
+            Some(PathBuf::from("/home/me/work.canvas"))
         );
     }
 

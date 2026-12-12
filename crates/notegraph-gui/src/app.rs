@@ -3307,7 +3307,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let canvas = "/notes dir/my notes.canvas";
+        let canvas = "/notes dir/my work.canvas";
         // A bare path, as the settings view adds it.
         let status = super::script_command(&script.display().to_string(), canvas)
             .status()

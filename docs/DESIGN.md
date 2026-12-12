@@ -490,8 +490,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   notepad shows nothing but the cursor.
 - Up/Down move by wrapped row and keep the screen column.
 - Notes autosave one second after the last change, on Ctrl+S and on exit,
-  to `notegraph [FILE]` or by default
-  `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
+  to `notegraph [FILE]` or by default the scratch pad,
+  `$XDG_DATA_HOME/notegraph/scratch.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
 - **Right-click menu** holds the editor's commands: a top row
@@ -759,8 +759,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     draws on the CPU and says why in the status line. See "GPU rendering".
   - `scratch_file` (a path, default empty): the scratch pad's canvas
     file (see *Scratch pad*). `~/` is the home folder and a relative path
-    is read from the notes file's folder; empty is `scratch.canvas`
-    beside the default notes file. The command line reads it from the
+    is read from the notes file's folder; empty is the default file,
+    `scratch.canvas`, which notegraph opens when given none. The command line reads it from the
     default settings.
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
