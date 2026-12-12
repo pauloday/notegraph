@@ -3,7 +3,9 @@
 //! border runs inside it wherever it meets the background, once, however
 //! the shape is made up, so surfaces that touch join without a seam. Its
 //! corners are rounded: an outer corner is cut back to an arc, an inner
-//! one (where two parts of the shape meet) is filled to one.
+//! one (where two parts of the shape meet) is filled to one. Chamfered
+//! (the chamfer theme), they are cut back and filled across at 45 degrees
+//! instead.
 //!
 //! Everything is drawn in whole pixels of the given colors, with no
 //! blending, so the theme's colors stay exact.
@@ -101,6 +103,8 @@ pub struct Outline {
     bounds: Area,
     width: i32,
     radius: i32,
+    /// Whether corners are cut across (a chamfer) rather than round.
+    chamfer: bool,
 }
 
 impl Outline {
@@ -119,6 +123,16 @@ impl Outline {
             // A radius below 1 would draw no corner at all; any radius up
             // to the width is allowed, so a square theme can pass 0.
             radius: (radius.round() as i32).max(1),
+            chamfer: false,
+        }
+    }
+
+    /// This outline with its corners chamfered — cut back and filled
+    /// across at 45 degrees — instead of round.
+    pub fn chamfered(self) -> Self {
+        Self {
+            chamfer: true,
+            ..self
         }
     }
 
@@ -216,8 +230,16 @@ impl Outline {
             }
         }
         // Corners: an arc of radius `r` about a centre `r` into the odd
-        // quadrant.
+        // quadrant, or a chamfer: a line across at 45 degrees, `r - 1`
+        // steps from the corner, measured from the same centre. A
+        // chamfer's border is a little wider along the diagonal, to look
+        // as thick across as the straight runs.
         let rf = r as f32;
+        let wf = if self.chamfer {
+            (w + (w + 1) / 2) as f32
+        } else {
+            w as f32
+        };
         for c in &corners {
             let span = c.span(w, r);
             for v in span.clone() {
@@ -226,17 +248,21 @@ impl Outline {
                     if self.at(px, py).is_none() {
                         continue;
                     }
-                    let d = (u as f32 + 0.5 - rf).hypot(v as f32 + 0.5 - rf);
+                    let d = if self.chamfer {
+                        (2 * r - u - v - 1) as f32
+                    } else {
+                        (u as f32 + 0.5 - rf).hypot(v as f32 + 0.5 - rf)
+                    };
                     let odd = u >= 0 && v >= 0;
                     if c.outer {
                         if d > rf {
                             put(px, py, background);
-                        } else if d > rf - w as f32 {
+                        } else if d > rf - wf || (self.chamfer && (u < w || v < w)) {
                             put(px, py, color(px, py));
                         }
                     } else if odd && d <= rf {
                         // Still background.
-                    } else if d <= rf + w as f32 {
+                    } else if d <= rf + wf {
                         put(px, py, color(px, py));
                     } else if odd {
                         put(px, py, surface);
@@ -319,6 +345,42 @@ mod tests {
         assert_eq!(at(10, 20), BORDER);
         assert_eq!(at(20, 35), BORDER);
         // No pixel but the given colors.
+        assert!(pixels.iter().all(|p| [BG, SURFACE, BORDER].contains(p)));
+    }
+
+    #[test]
+    fn chamfered_corners_are_cut_and_filled_across() {
+        let column = rect(20.0, 0.0, 10.0, 40.0);
+        let tab = rect(10.0, 15.0, 10.0, 10.0);
+        let rects = [column, tab];
+        let mut pixels = vec![BG; 40 * 40];
+        let mut canvas = Canvas::new(&mut pixels, 40, 40);
+        for r in &rects {
+            r.fill(&mut canvas, SURFACE);
+        }
+        let bounds = rect(0.0, 0.0, 40.0, 40.0);
+        Outline::new(&rects, bounds, 2.0, 6.0).chamfered().draw(
+            &mut canvas,
+            SURFACE,
+            BG,
+            |_, _| BORDER,
+        );
+        let at = |x: usize, y: usize| pixels[y * 40 + x];
+        // The tab's outer corner at (10, 15) is cut across: gone up to 5
+        // steps from the corner, the border along the cut.
+        assert_eq!(at(10, 15), BG);
+        assert_eq!(at(12, 17), BG, "on the diagonal, inside the cut");
+        assert_eq!(at(13, 17), BORDER, "the border along the cut");
+        assert_eq!(at(15, 15), BORDER, "where the cut meets the top edge");
+        // The inner corner above the tab, at (20, 15), is filled across:
+        // surface in the corner, the border at 45 degrees beyond it, out
+        // of the column into the tab.
+        assert_eq!(at(19, 14), SURFACE, "the corner is filled");
+        assert_eq!(at(16, 14), BORDER, "the border runs across it");
+        assert_eq!(at(19, 10), BORDER);
+        assert_eq!(at(14, 12), BG, "beyond the fill");
+        assert_eq!(at(17, 10), BG);
+        assert_eq!(at(20, 5), BORDER, "the column's edge above");
         assert!(pixels.iter().all(|p| [BG, SURFACE, BORDER].contains(p)));
     }
 

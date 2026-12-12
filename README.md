@@ -100,7 +100,7 @@ not arranged yet.
     name sits across its border at full size, whatever the zoom; click it
     to type a new one.
   - *Notes' own menu.* Right-click a note to color it, give it a border
-    style (rounded, square or fancy), resize it, or Pin it: a pinned note
+    style (rounded, square or chamfer), resize it, or Pin it: a pinned note
     keeps where it is on screen while the map moves under it, until you
     choose Unpin (its place in the file is unchanged).
   - *The background's menu.* Right-click the background for your recent

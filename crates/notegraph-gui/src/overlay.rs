@@ -3103,7 +3103,7 @@ mod tests {
             [
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
-                MenuAction::NoteBorder(BorderTheme::Fancy),
+                MenuAction::NoteBorder(BorderTheme::Chamfer),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3273,7 +3273,7 @@ mod tests {
             panic!("the third row is the border row")
         };
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Border:", "rounded", "[square]", "fancy"]);
+        assert_eq!(labels, ["Border:", "rounded", "[square]", "chamfer"]);
     }
 
     /// The commands `menu` shows, in order.
@@ -3352,7 +3352,7 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::NoteBorder(BorderTheme::Fancy)),
+            Some(MenuAction::NoteBorder(BorderTheme::Chamfer)),
             "as far along as it goes"
         );
         menu.move_rows(1);
@@ -3477,7 +3477,7 @@ mod tests {
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
-                MenuAction::NoteBorder(BorderTheme::Fancy),
+                MenuAction::NoteBorder(BorderTheme::Chamfer),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,

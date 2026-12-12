@@ -32,7 +32,7 @@ use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
 use crate::backdrop::Backdrop;
-use crate::canvas::{corner_cut, corner_radius, Canvas, Rgb};
+use crate::canvas::{chamfer_size, corner_radius, shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::view::{
     border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
@@ -2131,7 +2131,33 @@ impl GraphView {
                 w: rect.w - 2.0 * bw,
                 h: rect.h - 2.0 * bw,
             };
-            inner.fill(canvas, theme.background.0);
+            // Its inside, short of a chamfer's cut corners (which the
+            // frame does not cover, unlike an arc's).
+            let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            let border = page.border().unwrap_or_default();
+            match border {
+                BorderTheme::Chamfer => {
+                    let size = chamfer_size(outline.2, outline.3, bw as i32);
+                    let cut: std::collections::HashSet<_> =
+                        shaped_cut(border, outline, size).into_iter().collect();
+                    let (x0, y0) = (inner.x as i32, inner.y as i32);
+                    let x1 = x0 + inner.w as i32;
+                    // Row by row, from the first pixel past the cut to
+                    // the last before it.
+                    for py in y0..y0 + inner.h as i32 {
+                        let mut from = x0;
+                        while from < x1 && cut.contains(&(from, py)) {
+                            from += 1;
+                        }
+                        let mut to = x1;
+                        while to > from && cut.contains(&(to - 1, py)) {
+                            to -= 1;
+                        }
+                        canvas.fill_rect(from, py, to - from, 1, theme.background.0);
+                    }
+                }
+                _ => inner.fill(canvas, theme.background.0),
+            }
             // The frame is a ring `bw` thick in the note's border theme:
             // its own, else the default, rounded — square (the
             // plain ring filled before), rounded corners, or
@@ -3215,8 +3241,8 @@ impl Label {
 /// The scrollbar `thumb` jutting from `note`'s right edge, in the frame
 /// color: the two are one shape, the note's edge beside the thumb filled
 /// in so no border runs between them. The thumb's outer corners follow
-/// the note's border `theme`: rounded as the note's are when it is
-/// rounded. Where the thumb reaches a rounded corner of the note, the
+/// the note's border `theme`: rounded or chamfered as the note's are.
+/// Where the thumb reaches a rounded or chamfered corner of the note, the
 /// note's corner is filled in beside it, so the outline carries on to the
 /// thumb's own corner instead of notching in; where it meets the note's
 /// side, the inner corner is filled to an arc.
@@ -3235,13 +3261,17 @@ fn draw_jut(
     );
     let x = (note.right() - bw) as i32;
     canvas.fill_rect(x, ty, bw as i32, th, frame);
-    if theme != BorderTheme::Rounded {
-        thumb.fill(canvas, frame);
-        return;
-    }
     let (nx, ny, nw, nh) = (note.x as i32, note.y as i32, note.w as i32, note.h as i32);
-    let radius = corner_radius(nw, nh, bw as i32);
-    // The thumb, its two outer (right) corners cut to the note's radius.
+    let radius = match theme {
+        BorderTheme::Square => {
+            thumb.fill(canvas, frame);
+            return;
+        }
+        BorderTheme::Rounded => corner_radius(nw, nh, bw as i32),
+        BorderTheme::Chamfer => chamfer_size(nw, nh, bw as i32),
+    };
+    let corner_cut = |x, y, w, h, r| shaped_cut(theme, (x, y, w, h), r);
+    // The thumb, its two outer (right) corners cut as the note's are.
     let cut: std::collections::HashSet<(i32, i32)> = corner_cut(tx, ty, tw, th, radius)
         .into_iter()
         .filter(|&(px, _)| px >= tx + tw / 2)
@@ -3254,7 +3284,7 @@ fn draw_jut(
         }
     }
     // Where the thumb meets the note's side, the inner corner is filled
-    // to an arc of the same radius, as the chrome's inner corners are —
+    // to the same shape, as the chrome's inner corners are —
     // unless the thumb is that near the note's own corner.
     let (side, span) = (nx + nw, 2 * radius);
     if ty - radius >= ny {
@@ -3729,6 +3759,12 @@ mod tests {
         // A square note's thumb stays square.
         let square = draw(BorderTheme::Square, note.y);
         assert_eq!(at(&square, right, note.y), FRAME);
+        // A chamfered note's thumb is cut across, its corner beside the
+        // note filled in.
+        let chamfer = draw(BorderTheme::Chamfer, note.y);
+        assert_eq!(at(&chamfer, right, note.y), BG, "the thumb's corner is cut");
+        assert_eq!(at(&chamfer, right - 6.0, note.y), FRAME, "past the cut");
+        assert_eq!(at(&chamfer, note.right() - 1.0, note.y), FRAME);
     }
 
     /// A document whose root links a child, with a short-labelled group
