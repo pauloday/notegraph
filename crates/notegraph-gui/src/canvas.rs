@@ -426,8 +426,9 @@ pub fn border_geometry(
         BorderTheme::Fancy => {
             // Square corners, each with a spike and a small round dot
             // touching it, and a tooth on each edge (base corner to
-            // corner, two parabolic sides meeting in a spike at the
-            // middle) — an ornate picture frame.
+            // corner, two asymptotic sides meeting in a spike at the
+            // middle, a dot on the spike's tip) — an ornate picture
+            // frame.
             // Every ornament lies strictly outside the rectangle, so
             // nothing is drawn inside the border.
             edges(&mut geometry);
@@ -476,7 +477,7 @@ pub fn border_geometry(
             // only near the middle, where the halves meet in a point.
             let mid_x = x + w / 2;
             let mid_y = y + h / 2;
-            let k = 4.0_f32;
+            let k = 6.0_f32;
             let tooth = |p: i32, lo: i32, mid: i32, hi: i32| {
                 let (u, half) = if p <= mid {
                     (mid - p, mid - lo)
@@ -506,6 +507,25 @@ pub fn border_geometry(
                     }
                 }
             }
+            // A round dot on the tip of each edge's spike, same size as
+            // the corner dots.
+            let mut dot_at = |cx: i32, cy: i32, dx: i32, dy: i32| {
+                let (ccx, ccy) = (cx + dx * (f + r), cy + dy * (f + r));
+                for ddx in -r..=r {
+                    for ddy in -r..=r {
+                        if ddx * ddx + ddy * ddy <= r * r {
+                            let (px, py) = (ccx + ddx, ccy + ddy);
+                            if outside(px, py) {
+                                geometry.pixels.push((px, py));
+                            }
+                        }
+                    }
+                }
+            };
+            dot_at(mid_x, y, 0, -1);
+            dot_at(mid_x, y + h - 1, 0, 1);
+            dot_at(x, mid_y, -1, 0);
+            dot_at(x + w - 1, mid_y, 1, 0);
         }
         BorderTheme::Rounded => {
             let r = corner_radius(w, h, t);
@@ -945,11 +965,17 @@ mod tests {
             "pointed: the next column is shallower"
         );
         assert!(at(x + w / 2 - 1, y - f + 1), "the spike tapers");
-        assert!(!at(x + w / 2, y - f - 1), "nothing beyond the spike's tip");
         assert!(at(x + w / 4, y - 1), "the base still spans to the corner");
         assert!(
             !at(x + w / 4, y - 2),
             "asymptotic: shallow away from the middle"
+        );
+        // A round dot caps the spike's tip, same size as the corner dots.
+        assert!(at(x + w / 2, y - f - 1), "the dot on the spike's tip");
+        assert!(at(x + w / 2 + 1, y - f - 1), "the tip dot is round");
+        assert!(
+            !at(x + w / 2, y - f - 3),
+            "the dot caps the tip: nothing beyond it"
         );
         // A small round dot touches each corner from outside (r = 1 here,
         // centred at (x-1, y-1); (x-2, y-1) is dot-only — the spike never

@@ -1221,8 +1221,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `notegraphBorder` field; `fancy` draws an ornate picture frame —
     square corners, each with a spike and a small round dot touching it,
     and a tooth on each edge whose two asymptotic (exponential) sides meet
-    in a spike at the middle, about as tall as the dots — whose ornaments
-    lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    in a dot-capped spike at the middle, about as tall as the dots — whose
+    ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size

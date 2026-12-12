@@ -1608,9 +1608,9 @@ pub enum BorderTheme {
     Square,
     /// An ornate picture frame: square corners, each with a spike and a
     /// small round dot touching it, and a tooth on each edge whose two
-    /// asymptotic (exponential) sides meet in a spike at the middle, about
-    /// as tall as the dots — all drawn outside the border, never inside
-    /// it. Notes and groups only.
+    /// asymptotic (exponential) sides meet in a spike at the middle, capped
+    /// by a dot and about as tall as the corner dots — all drawn outside
+    /// the border, never inside it. Notes and groups only.
     Fancy,
 }
 
