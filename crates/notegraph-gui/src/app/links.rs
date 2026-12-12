@@ -561,13 +561,8 @@ impl App {
             .filter(|id| Some(id) != except)
             .filter_map(|id| {
                 let page = self.file.document.page(&id)?;
-                let title = self.file.document.shown_title(page);
-                let label = match title.trim() {
-                    "" => "Untitled",
-                    title => title,
-                };
                 Some(PickItem {
-                    label: label.to_owned(),
+                    label: self.file.document.list_label(page),
                     value: id.as_str().to_owned(),
                     group: "",
                 })
@@ -602,9 +597,9 @@ impl App {
             .into_iter()
             .filter(|(id, _)| Some(id) != primary)
             .map(|(id, title)| {
-                let label = match title.trim() {
-                    "" => "Untitled".to_owned(),
-                    title => title.to_owned(),
+                let label = match self.file.document.page(&id) {
+                    Some(page) => self.file.document.list_label(page),
+                    None => title,
                 };
                 ListItem::new(label, id)
             })

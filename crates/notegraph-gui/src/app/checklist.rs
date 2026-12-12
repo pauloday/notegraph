@@ -36,8 +36,7 @@ fn picker_for(document: &Document) -> ListPicker<CheckItem> {
         .map(|c| {
             let title = document
                 .page(&c.page)
-                .map(|p| document.shown_title(p).trim().to_owned())
-                .filter(|t| !t.is_empty())
+                .map(|p| document.list_label(p))
                 .unwrap_or_else(|| "Untitled".to_owned());
             let box_mark = if c.checked { "[x]" } else { "[ ]" };
             ListItem::new(

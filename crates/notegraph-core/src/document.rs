@@ -223,6 +223,31 @@ impl Document {
         }
     }
 
+    /// How `page` is named in lists (the index, pickers, the checklist):
+    /// its [shown title](Self::shown_title), or for an untitled note
+    /// `Untitled: ` and the start of its first paragraph with text, so
+    /// untitled notes can be told apart; `Untitled` when it has none.
+    pub fn list_label(&self, page: &Page) -> String {
+        const SHOWN: usize = 40;
+        let title = self.shown_title(page);
+        let title = title.trim();
+        if !title.is_empty() {
+            return title.to_owned();
+        }
+        let first = page.buffer().lines()[1..]
+            .iter()
+            .map(|line| line.trim())
+            .find(|line| !line.is_empty());
+        match first {
+            Some(text) if text.chars().count() > SHOWN => {
+                let start: String = text.chars().take(SHOWN).collect();
+                format!("Untitled: {}…", start.trim_end())
+            }
+            Some(text) => format!("Untitled: {text}"),
+            None => "Untitled".to_owned(),
+        }
+    }
+
     pub fn page(&self, id: &NodeId) -> Option<&Page> {
         self.pages.iter().find(|p| p.id() == id)
     }
@@ -915,6 +940,29 @@ mod tests {
         page.set_log_input("./build.log".into());
         let header_key = page.key(1);
         assert_eq!(doc.extract_paragraph(&log, header_key, false), None);
+    }
+
+    #[test]
+    fn untitled_notes_are_listed_by_their_first_paragraph() {
+        let mut doc = Document::new();
+        let id = doc.pages()[0].id().clone();
+        assert_eq!(doc.list_label(doc.page(&id).unwrap()), "Untitled");
+        doc.page_mut(&id).unwrap().insert("\n\n  milk and eggs  ");
+        assert_eq!(
+            doc.list_label(doc.page(&id).unwrap()),
+            "Untitled: milk and eggs"
+        );
+        let long = "a".repeat(50);
+        doc.page_mut(&id).unwrap().insert(&format!("\n{long}"));
+        let label = doc.list_label(doc.page(&id).unwrap());
+        assert_eq!(label, "Untitled: milk and eggs", "the first with text");
+        let other = doc.create_page();
+        doc.page_mut(&other).unwrap().insert(&format!("\n{long}"));
+        let label = doc.list_label(doc.page(&other).unwrap());
+        assert_eq!(label, format!("Untitled: {}…", "a".repeat(40)));
+        let titled = doc.create_page();
+        doc.page_mut(&titled).unwrap().insert("Shopping\nmilk");
+        assert_eq!(doc.list_label(doc.page(&titled).unwrap()), "Shopping");
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! buffers (`present`) to show a CPU-drawn framebuffer (or, when the
 //! `gpu_rendering` setting is on, OpenGL to draw it). No widget toolkit.
 //!
-//! Usage: `notegraph [FILE]`, or `notegraph layout FILE [--check]` to
+//! Usage: `notegraph [FILE]`, `notegraph --version`, or
+//! `notegraph layout FILE [--check]` to
 //! arrange a file's notes on the grid from the command line. Notes are
 //! kept in FILE (a JSON Canvas file), by default
 //! `$XDG_DATA_HOME/notegraph/notes.canvas`.
@@ -41,6 +42,7 @@ use notegraph_core::{grid, Canvas};
 
 const USAGE: &str = "usage: notegraph [FILE]
        notegraph layout FILE [--check]
+       notegraph --version
 
 Opens FILE (a JSON Canvas file, created if missing). Without FILE, notes are
 kept in $XDG_DATA_HOME/notegraph/notes.canvas.
@@ -61,6 +63,17 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
+        (Some(arg), None) if arg == "-V" || arg == "--version" => {
+            println!("notegraph {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        (Some(arg), None) if is_option(&arg) => {
+            eprintln!(
+                "notegraph: unknown option {}\n{USAGE}",
+                arg.to_string_lossy()
+            );
+            return ExitCode::FAILURE;
+        }
         (Some(arg), None) => PathBuf::from(arg),
         (Some(_), Some(_)) => {
             eprintln!("{USAGE}");
@@ -74,6 +87,13 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether `arg` looks like an option (`-x`, `--name`) rather than a
+/// file: an unknown one is an error, not a notes file to create. A file
+/// whose name starts with `-` is still reached as `./-name`.
+fn is_option(arg: &OsString) -> bool {
+    arg.to_string_lossy().starts_with('-')
 }
 
 /// The `layout` subcommand's arguments: a file, and `--check`.
@@ -90,6 +110,8 @@ fn parse_layout_args(args: impl Iterator<Item = OsString>) -> Result<LayoutArgs,
     for arg in args {
         if arg == "--check" {
             check = true;
+        } else if is_option(&arg) {
+            return Err(());
         } else if path.is_none() {
             path = Some(PathBuf::from(arg));
         } else {
@@ -193,6 +215,17 @@ mod tests {
         let child = document.create_linked_page(&root, 2).unwrap();
         document.page_mut(&child).unwrap().insert("Child\nbody");
         Canvas::new(document).save(path).unwrap();
+    }
+
+    #[test]
+    fn options_are_not_taken_for_files() {
+        assert!(is_option(&"--version".into()));
+        assert!(is_option(&"-v".into()));
+        assert!(!is_option(&"notes.canvas".into()));
+        assert!(!is_option(&"./-odd.canvas".into()));
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(parse_layout_args(args(&["--chek", "a.canvas"]).into_iter()).is_err());
+        assert!(parse_layout_args(args(&["a.canvas", "--check"]).into_iter()).is_ok());
     }
 
     #[test]

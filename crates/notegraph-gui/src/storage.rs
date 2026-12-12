@@ -204,7 +204,8 @@ mod tests {
 
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.document.pages()[0].title(), "Saved title");
-        assert!(!path.with_extension("canvas.tmp").exists());
+        let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(files, 1, "no temp file left behind");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -2158,8 +2158,6 @@ pub enum ListKey {
     Escape,
     /// The per-item action key, when the picker has one (see
     /// [`ListPicker::with_action`]): act on the highlighted item.
-    // Delivered ahead of its user (#38): nothing sets an action key yet.
-    #[allow(dead_code)]
     Action,
     /// Any other key, as an editing command: into the filter field, or
     /// Up/Down to move the highlight.
@@ -2223,8 +2221,6 @@ impl<T: Clone> ListPicker<T> {
 
     /// This picker with a per-item action key, labelled `hint` at the
     /// right of the field (e.g. "Space toggles").
-    // Delivered ahead of its user (#38): nothing sets an action key yet.
-    #[allow(dead_code)]
     pub fn with_action(mut self, hint: &'static str) -> Self {
         self.action_hint = Some(hint);
         self

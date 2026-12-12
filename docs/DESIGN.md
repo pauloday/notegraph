@@ -232,9 +232,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   opens a file that already exists: its text is the file's text, edited
   both ways like a live session, and its header is just the
   `input file: ` link, which opens the desktop's open dialog. notegraph
-  never creates or removes its file. While the file is missing (never
-  there, deleted or moved) the note shows `That file does not exist:
-  choose another.` and its text is locked until another path is chosen.
+  never creates or removes its file. An editor that saves by writing a
+  new file and renaming it over the old one (a new inode) still counts
+  as the same file. While the file is missing (never there, deleted or
+  moved), or holds bytes that are not UTF-8 text (which writing the note
+  back would lose), the note shows `That file does not exist: choose
+  another.` and its text is locked until another path is chosen.
   An untitled file note goes by its file's name.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
@@ -430,7 +433,11 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
-  recently edited first, in a picker; choosing one opens it.
+  recently edited first, in a picker; choosing one opens it. Lists of
+  notes (the index, the pickers, the checklist) name an untitled note
+  `Untitled: ` and the start of its first paragraph with text
+  (`Document::list_label`), so untitled notes can be told apart and
+  found by typing.
 - **Add link** (the gutter `+`, anchored at the clicked paragraph's
   `ParagraphKey`) keeps the
   paragraph marked, then asks
@@ -536,17 +543,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   back to the source note, Ctrl+Shift+D the same but unlinked (the
   paragraph moves into the new note's title, and a linked extraction
   keeps a link on the old key, which follows the removal to the
-  neighbouring line),
-  Ctrl+Alt+G select every note in the group under the pointer
-  Ctrl+, settings, Ctrl+D the current paragraph as its own note (a picker
-  asks whether to link it back to the source note; the paragraph moves
-  into the new note's title, and a linked extraction keeps a link on the
-  old key, which follows the removal to the neighbouring line),
-  a link from the current paragraph to a note via the menu (see *Add link*;
-  Esc or the chord again cancels, the source paragraph stays marked
-  while picking), Ctrl+Alt+G select every note in the group under the pointer
-  (on the map), F11 focus mode (on, and back).
-  Ctrl+Alt+G select every note in the group under the pointer
+  neighbouring line), Ctrl+Shift+L a new blank note linked to the
+  current paragraph, Ctrl+Alt+G select every note in the group under the pointer
   (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
@@ -1106,7 +1104,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the
-    notes a rubber-band rectangle touches on release, and Ctrl+G selects
+    notes a rubber-band rectangle touches on release, and Ctrl+Alt+G selects
     every note seated in the group under the pointer (`grid::notes_in_group`).
     Selected notes are framed in dashes in the selection color, at every
     zoom. Esc clears the selection (before stepping out as usual), and

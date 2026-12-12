@@ -59,7 +59,7 @@ impl App {
     /// file to link to this one, on a background thread.
     pub(super) fn choose_add_canvas(&mut self) {
         if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
+            self.set_status("A file dialog is already open");
             return;
         }
         self.dialog_open = true;
@@ -75,7 +75,7 @@ impl App {
     /// link to this one, on a background thread.
     pub(super) fn choose_link_canvas(&mut self) {
         if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
+            self.set_status("A file dialog is already open");
             return;
         }
         self.dialog_open = true;
@@ -689,11 +689,7 @@ impl App {
         let mut items = Vec::new();
         for other in &self.others {
             for page in other.canvas.document.pages() {
-                let title = other.canvas.document.shown_title(page);
-                let title = match title.trim() {
-                    "" => "Untitled",
-                    title => title,
-                };
+                let title = other.canvas.document.list_label(page);
                 items.push(PickItem {
                     label: format!("{title} ({})", other.file),
                     value: format!("{}{LINKED}{}", other.id.as_str(), page.id().as_str()),
