@@ -424,22 +424,23 @@ pub fn border_geometry(
     match theme {
         BorderTheme::Square => edges(&mut geometry),
         BorderTheme::Fancy => {
-            // Square corners, a single spike at each of them, and a wide
-            // triangle on each edge (base corner to corner, apex out at
-            // the middle) — an ornate picture frame. Every ornament lies
-            // strictly outside the rectangle, so nothing is drawn inside
-            // the border.
+            // Square corners, a spike and a round dot at each of them, and
+            // a wide tooth on each edge (base corner to corner, parabolic
+            // sides, apex out at the middle) — an ornate picture frame.
+            // Every ornament lies strictly outside the rectangle, so
+            // nothing is drawn inside the border.
             edges(&mut geometry);
             let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
             let f = (2 * t).max(3);
-            // Corner spikes: apex `f` out along the corner's diagonal,
-            // tip angle 30 degrees (half-angle 15 from the diagonal).
-            for &(cx, cy, dx, dy) in &[
+            let corners = [
                 (x, y, -1, -1),
                 (x + w - 1, y, 1, -1),
                 (x, y + h - 1, -1, 1),
                 (x + w - 1, y + h - 1, 1, 1),
-            ] {
+            ];
+            // Corner spikes: apex `f` out along the corner's diagonal,
+            // tip angle 30 degrees (half-angle 15 from the diagonal).
+            for &(cx, cy, dx, dy) in &corners {
                 for k in 0..=f {
                     let half = ((f - k) as f32 * (15.0_f32).tan()).round() as i32;
                     for j in -half..=half {
@@ -450,14 +451,32 @@ pub fn border_geometry(
                     }
                 }
             }
-            // Edge triangles: base the whole edge, apex `f` out at its
-            // middle.
+            // A round dot at each corner, just touching it from outside.
+            let r = t.max(2);
+            for &(cx, cy, dx, dy) in &corners {
+                let (ccx, ccy) = (cx + dx * r, cy + dy * r);
+                for ddx in -r..=r {
+                    for ddy in -r..=r {
+                        if ddx * ddx + ddy * ddy <= r * r {
+                            let (px, py) = (ccx + ddx, ccy + ddy);
+                            if outside(px, py) {
+                                geometry.pixels.push((px, py));
+                            }
+                        }
+                    }
+                }
+            }
+            // Edge teeth: base the whole edge, apex `f` out at its middle,
+            // the sides curving as parabolas (depth falls off with the
+            // square of the distance from the middle).
             let mid_x = x + w / 2;
             let mid_y = y + h / 2;
+            let depth_at = |p: i32, mid: i32, len: i32| {
+                let u = 2.0 * (p - mid).abs() as f32 / len as f32;
+                (f as f32 * (1.0 - u * u)).ceil().max(0.0) as i32
+            };
             for px in x..x + w {
-                let depth =
-                    (f as f32 * (1.0 - 2.0 * (px - mid_x).abs() as f32 / w as f32)).ceil() as i32;
-                for d in 0..depth {
+                for d in 0..depth_at(px, mid_x, w) {
                     for (px, py) in [(px, y - 1 - d), (px, y + h + d)] {
                         if outside(px, py) {
                             geometry.pixels.push((px, py));
@@ -466,9 +485,7 @@ pub fn border_geometry(
                 }
             }
             for py in y..y + h {
-                let depth =
-                    (f as f32 * (1.0 - 2.0 * (py - mid_y).abs() as f32 / h as f32)).ceil() as i32;
-                for d in 0..depth {
+                for d in 0..depth_at(py, mid_y, h) {
                     for (px, py) in [(x - 1 - d, py), (x + w + d, py)] {
                         if outside(px, py) {
                             geometry.pixels.push((px, py));
@@ -902,6 +919,21 @@ mod tests {
         assert!(
             at(x + w - 1 + f, y + h / 2),
             "the right edge triangle's apex"
+        );
+        // The tooth's sides are parabolas, not straight lines: at a
+        // quarter of the way along, the depth is f*(1-(1/2)^2) = 3f/4,
+        // deeper than a linear taper's f/2.
+        assert!(
+            at(x + w / 4, y - 3),
+            "parabolic side: deeper than linear at a quarter along"
+        );
+        // A round dot touches each corner from outside (r = t = 2 here,
+        // centred at (x-2, y-2); (x-2, y-1) is dot-only — the spike
+        // never reaches it).
+        assert!(at(x - 2, y - 1), "the round dot at the top left corner");
+        assert!(
+            at(x + w - 1 + 2, y + h - 1 + 1),
+            "the round dot at the bottom right corner"
         );
     }
 
