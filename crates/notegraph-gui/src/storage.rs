@@ -16,6 +16,37 @@ pub fn default_path() -> PathBuf {
         .join("notes.canvas")
 }
 
+/// The scratch pad's file: `setting` (the `scratch_file` setting) with
+/// `~/` read as the home folder and a relative path read from `dir`
+/// (the notes file's folder); empty, `scratch.canvas` beside the default
+/// notes file.
+pub fn scratch_path(setting: &str, dir: &Path) -> PathBuf {
+    let setting = setting.trim();
+    if setting.is_empty() {
+        return default_path().with_file_name(notegraph_core::scratch::DEFAULT_FILE_NAME);
+    }
+    if let Some(rest) = setting.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Path::new(&home).join(rest);
+        }
+    }
+    dir.join(setting)
+}
+
+/// The local time zone's offset from UTC in seconds, as `date +%z`
+/// prints it; 0 (UTC) when that cannot be run. std has no time zones and
+/// this is asked once per scratch note, so a child process is cheaper
+/// than a time zone library.
+pub fn utc_offset() -> i64 {
+    std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|text| notegraph_core::scratch::parse_offset(&text))
+        .unwrap_or(0)
+}
+
 /// `$XDG_CONFIG_HOME/notegraph/defaults.json`, falling back to
 /// `~/.config/notegraph/defaults.json`: the user's default settings.
 pub fn defaults_path() -> PathBuf {
@@ -172,6 +203,28 @@ mod tests {
             std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn the_scratch_file_is_the_setting_or_beside_the_default_notes() {
+        let dir = Path::new("/notes");
+        assert_eq!(
+            scratch_path("pad.canvas", dir),
+            PathBuf::from("/notes/pad.canvas")
+        );
+        assert_eq!(
+            scratch_path("/x/pad.canvas", dir),
+            PathBuf::from("/x/pad.canvas")
+        );
+        let default = scratch_path("  ", dir);
+        assert_eq!(default.parent(), default_path().parent());
+        assert!(default.ends_with("scratch.canvas"));
+        if let Some(home) = std::env::var_os("HOME") {
+            assert_eq!(
+                scratch_path("~/s.canvas", dir),
+                Path::new(&home).join("s.canvas")
+            );
+        }
     }
 
     #[test]

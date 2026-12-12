@@ -1185,6 +1185,10 @@ pub struct Scene<'a> {
     /// Where each canvas sits in the grid of canvases, as arranged by
     /// hand (see [`notegraph_core::multicanvas::slots`]).
     pub canvas_slots: &'a [notegraph_core::multicanvas::CanvasSlot],
+    /// A title for the bar across the top while no section is expanded,
+    /// such as "Scratch pad" while a scratch note is jotted; `None` for
+    /// no bar.
+    pub banner: Option<&'a str>,
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1386,8 +1390,15 @@ impl Scene<'_> {
         shown
     }
 
+    /// Whether there is a right panel: with other notes in the file, or
+    /// a link to a note of another (as a lone scratch note has).
     fn has_right_panel(&self) -> bool {
         self.document.pages().len() > 1
+            || self.primary().is_some_and(|p| {
+                !self
+                    .cross_connections(p.id(), self.current_line())
+                    .is_empty()
+            })
     }
 
     /// The text of `link`'s label, as being edited if it is.
@@ -1423,6 +1434,7 @@ impl Scene<'_> {
                 bar_height(label_box(&buffer, self.top_label_columns(), m).2, m)
             }
             (Some(_), None) => bar_height(0.0, m),
+            (None, _) if self.banner.is_some() => bar_height(0.0, m),
             _ => 0.0,
         };
         let columns = match self.expanded {
@@ -3297,6 +3309,15 @@ fn draw_top_bar(
 ) -> Vec<(Hit, Rect)> {
     let (m, theme) = (scene.metrics, scene.theme);
     top.fill(canvas, theme.surface.0);
+    if let (None, Some(text)) = (scene.expanded, scene.banner) {
+        // A title alone: nothing to pin.
+        let x = (top.w - fonts.info.width(text)) / 2.0;
+        let y = top.y + (top.h - m.line_height) / 2.0;
+        top.clip(canvas);
+        draw_link(canvas, &mut fonts.info, m, text, x, y, theme.info.0, false);
+        canvas.reset_clip();
+        return Vec::new();
+    }
     if scene.expanded_link().is_none() {
         let text = NOT_LINKED;
         let x = (top.w - fonts.info.width(text)) / 2.0;
@@ -3514,6 +3535,7 @@ mod tests {
             canvases: &[],
             canvas_slots: &[],
             current_path: "/test.canvas",
+            banner: None,
             link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
@@ -6548,6 +6570,49 @@ mod tests {
         assert_eq!(cross.len(), 1, "only the edge on the cursor's line");
         assert_eq!(cross[0].link, Some(LinkRef::Edge("x1".into())));
         assert_eq!(cross[0].line, 0);
+    }
+
+    #[test]
+    fn a_lone_note_linked_to_another_file_has_the_right_panel() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let mut doc = Document::new();
+        let note = doc.pages()[0].id().clone();
+        doc.page_mut(&note)
+            .unwrap()
+            .insert("Idea\n12-12-2026 15:22");
+        let ws = workspace(&doc, &note);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: note.clone(),
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root.clone(),
+                line: 1,
+            },
+            label: String::new(),
+        }];
+        let alone = scene(&doc, &ws, &m, &theme);
+        assert!(
+            alone.layout().right.is_none(),
+            "one note, no links: no panel"
+        );
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &edges,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        assert!(scene.layout().right.is_some());
+        let shown = scene.shown();
+        assert_eq!(shown.len(), 1);
+        assert_eq!((&shown[0].page, shown[0].line), (&other_root, 1));
     }
 
     #[test]

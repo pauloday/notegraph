@@ -10,7 +10,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
-use super::{App, Mode, Purpose, Target};
+use super::{scratch, App, Mode, Purpose, Target};
 use crate::graph::GraphView;
 use crate::keymap::Shortcut;
 use crate::overlay::{
@@ -83,6 +83,8 @@ impl App {
                 .and_then(|id| document.link(id))
                 .map(|l| l.color.clone()),
             unlink: false,
+            scratch_shown: self.scratch_shown,
+            on_scratch: false,
         }
     }
 
@@ -205,6 +207,7 @@ impl App {
         // a window of its own or unlink it.
         self.menu_canvas = (!self.active.as_str().is_empty()).then(|| self.active.clone());
         colors.unlink = self.menu_canvas.is_some();
+        colors.on_scratch = self.active.as_str() == scratch::SCRATCH;
         let (width, height) = self.window_size();
         // The note may live in a linked canvas's file, not the root's.
         let title = page
@@ -506,6 +509,8 @@ impl App {
             MenuAction::LinkCanvas => self.choose_link_canvas(),
             MenuAction::UnlinkCanvas => self.unlink_canvas(now),
             MenuAction::OpenCanvasWindow => self.open_canvas_in_window(),
+            MenuAction::Scratch => self.start_scratch(now),
+            MenuAction::ToggleScratchPad => self.toggle_scratch_pad(now),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),

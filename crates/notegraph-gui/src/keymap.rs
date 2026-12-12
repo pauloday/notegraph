@@ -213,6 +213,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         does: "a new blank note linked to the current paragraph, open in the side panel",
     },
     CommandKey {
+        key: "Ctrl+Shift+N",
+        action: Command::Menu(MenuAction::Scratch),
+        does: "jot a scratch note, linked to the current note or paragraph (Esc goes back)",
+    },
+    CommandKey {
         key: "Ctrl+R",
         action: Command::FocusMode,
         does: "focus mode: framed, then wallpaper, and back",
@@ -295,6 +300,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             MenuAction::ExtractParagraphUnlinked => Some("extract_paragraph_unlinked"),
             MenuAction::ResizeNote => Some("resize_note"),
             MenuAction::NewLinkedNote => Some("new_linked_note"),
+            MenuAction::Scratch => Some("scratch"),
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),
@@ -710,6 +716,10 @@ mod tests {
             Some(Command::Menu(MenuAction::Help))
         );
         assert_eq!(command_key(&character("r"), CTRL), Some(Command::FocusMode));
+        assert_eq!(
+            command_key(&character("N"), ctrl_shift),
+            Some(Command::Menu(MenuAction::Scratch))
+        );
         // Editing keys are not commands.
         assert_eq!(command_key(&character("c"), CTRL), None);
         assert_eq!(command_key(&character("z"), CTRL), None);

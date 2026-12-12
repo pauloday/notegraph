@@ -32,6 +32,7 @@ cargo run --release
 ```bash
 notegraph [FILE]
 notegraph layout FILE [--check]
+notegraph scratch [TEXT...]
 notegraph --version
 ```
 
@@ -44,6 +45,26 @@ on the map's grid (the same arrangement the map shows) and saves the file
 back atomically, so layouts can be regenerated from scripts, cron or CI.
 With `--check` it writes nothing and exits non-zero when FILE's notes are
 not arranged yet.
+
+`notegraph scratch` opens the scratch pad (below) on a new note, and
+`notegraph scratch TEXT` adds TEXT to it as a note without opening a
+window, so a desktop shortcut can jot an idea even while notegraph isn't
+focused.
+
+- **The scratch pad.** One canvas file for quick notes, the same whichever
+  notes file is open (setting `scratch_file`; by default `scratch.canvas`
+  beside the default notes file). Ctrl+Shift+N, in the editor or on the
+  map, opens a new scratch note in the main panel under a "Scratch pad"
+  bar: the time (`mm-dd-yyyy HH:MM`) is on its second line and the cursor
+  on its title, and it is linked to the note you were on (in insert mode,
+  to the cursor's paragraph), which shows beside it. Esc goes back to
+  exactly where you were; a note you typed nothing into is dropped. The
+  link is kept in the scratch file only, and the scratch file links the
+  canvases its notes point into, so opening it on its own shows them
+  (canvases no scratch note points into any more are unlinked again).
+  "Show scratch pad" in the right-click menu shows it on the map beside
+  this file's canvases, like a linked canvas ("Open in new window" too)
+  but without linking it; drag its notes into the canvas they belong to.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Editing works like any text editor: click, drag or Shift+arrows to
@@ -182,8 +203,8 @@ not arranged yet.
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
   paragraph as its own note linked to this one, Ctrl+Shift+D the same
   unlinked, Ctrl+Shift+L a new blank note linked to the current
-  paragraph, Ctrl+Alt+G selects every note in the group under the
-  pointer,
+  paragraph, Ctrl+Shift+N a scratch note (Esc goes back), Ctrl+Alt+G
+  selects every note in the group under the pointer,
   Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
@@ -227,7 +248,9 @@ not arranged yet.
   `note_width` and `note_height` (the map's notes, in percent of the
   window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
-  and switching it restarts the app on the same file, as it was), eight
+  and switching it restarts the app on the same file, as it was),
+  `scratch_file` (the scratch pad's file: a path, `~/` for your home, from
+  the notes file's folder if relative; empty for the default), eight
   theme colors and six canvas colors (`red` to `purple`), related
   settings side by side in columns. `script.*` lines are script shortcuts
   (`chord | command`, added with the header's "+ Script shortcut" link);

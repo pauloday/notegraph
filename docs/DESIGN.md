@@ -547,7 +547,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph moves into the new note's title, and a linked extraction
   keeps a link on the old key, which follows the removal to the
   neighbouring line), Ctrl+Shift+L a new blank note linked to the
-  current paragraph, Ctrl+Alt+G select every note in the group under the pointer
+  current paragraph, Ctrl+Shift+N a scratch note (see *Scratch pad*),
+  Ctrl+Alt+G select every note in the group under the pointer
   (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
@@ -731,6 +732,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     again in place on the same file, showing what it showed (see
     `notegraph.state`). If the GPU cannot be used the app
     draws on the CPU and says why in the status line. See "GPU rendering".
+  - `scratch_file` (a path, default empty): the scratch pad's canvas
+    file (see *Scratch pad*). `~/` is the home folder and a relative path
+    is read from the notes file's folder; empty is `scratch.canvas`
+    beside the default notes file. The command line reads it from the
+    default settings.
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
@@ -1133,6 +1139,42 @@ prompt, verbatim). This document summarizes the design derived from it.
     "Open in new window" saves, then opens that canvas's file in a
     window of its own, leaving it linked; "Unlink canvas" unlinks it and
     opens it in a window of its own.
+
+    *Scratch pad.* One canvas file for quick notes, the same whichever
+    notes file is open (`scratch_file`; core `scratch`, GUI
+    `app/scratch.rs`). The scratch key (Ctrl+Shift+N, `keys.scratch`)
+    works wherever command keys do (the editor and the map, never over
+    another overlay): the scratch file becomes the active canvas (loaded
+    for the purpose when the map does not have it) and a new note opens
+    in the main panel, under a bar titled "Scratch pad" (`Scene::banner`),
+    in the scratch grid's next free cell (rows read left to right, at
+    least three cells wide). Its first paragraph is the time stamp,
+    `mm-dd-yyyy HH:MM` in local time (the offset from `date +%z`), and
+    the cursor is on its title in insert mode, so typing naturally leaves
+    the stamp last. It is linked as a whole to what was focused: the
+    whole note when the cursor is on its title or vim is in normal mode
+    (on the map: the selected note, unless typed into in insert mode),
+    else the cursor's paragraph; a selection makes no difference. The
+    link is an inter-canvas link kept in the scratch file only, and the
+    scratch file links that canvas in its own `canvases`, so the scratch
+    file opened alone shows every canvas its notes point into. The note
+    linked shows in the right panel (a lone note with a link to another
+    file has the panel too). Esc (from vim's normal mode) goes back to
+    exactly where the key was pressed (active file, mode, map view and
+    selection, focus, expanded section, vim mode). A note with nothing
+    but the stamp is dropped with its link; the scratch file is saved,
+    unless nothing is left and it did not exist. Every save of the
+    scratch file unlinks the canvases none of its links point into any
+    more (`scratch::prune_canvases`). "Show scratch pad" (in the editor's
+    menu and the map's) loads the scratch file beside the file opened's
+    canvases as a linked canvas, without adding it to `canvases` or
+    `canvasLayout` (it takes the next slot of the row; a canvas drag
+    never writes its slot); its menu offers "Open in new window" and
+    "Hide scratch pad" instead of "Unlink canvas". Its notes are dragged
+    out like any linked canvas's. `notegraph scratch` opens the scratch
+    file on a new note; `notegraph scratch TEXT` adds a note (the first
+    line its title, the stamp last) and saves the file atomically, a
+    running notegraph reading it again as any file changed elsewhere.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the
