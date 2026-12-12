@@ -933,21 +933,18 @@ const MANDALA: i64 = 72;
 /// packing (alternate rows shifted half a tile across), each turned a
 /// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
 /// inner eight petals and a heart, drawn in the border and mid tones on
-/// the surface; the second-biggest ring, the smooth circle, is one of
-/// the border, background or selection colors, chosen at random per
-/// tile, and the heart and the ring of dots inside it take a random one
-/// of the six canvas preset colors (`"red"` to `"purple"`), per tile.
+/// the surface. Each mandala has one accent, a random one of the six
+/// canvas preset colors (`"red"` to `"purple"`): its second-biggest
+/// ring (the smooth circle), its ring of dots and its heart are all in
+/// it.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     let cy = y.div_euclid(MANDALA);
     let off = (cy.rem_euclid(2) == 1) as i64 * MANDALA / 2;
     let cx = (x + off).div_euclid(MANDALA);
     let h = hash(cx ^ 0x1a4d, cy);
-    // This tile's accent for the dots and heart: one of the six canvas
-    // preset colors (the last six tones), at random.
+    // This mandala's accent for its circle, dots and heart: one of the
+    // six canvas preset colors (the last six tones), at random.
     let accent = ALL_TONES[TONE_COUNT - 6 + ((h >> 24) as usize) % 6];
-    // The smooth circle (the second-biggest ring): border, background
-    // or selection, chosen at random.
-    let circle = [t.dark, t.light, t.selection][((h >> 32) as usize) % 3];
     let c = (
         (cx as f32 + 0.5) * MANDALA as f32 - off as f32 + (unit(h) - 0.5) * 6.0,
         (cy as f32 + 0.5) * MANDALA as f32 + (unit(h >> 8) - 0.5) * 6.0,
@@ -964,9 +961,9 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     if (-4.5..0.0).contains(&outer) {
         return t.mid;
     }
-    // The scalloped (smooth) ring.
+    // The smooth ring, in the accent.
     if (rr - 17.5).abs() < 0.7 {
-        return circle;
+        return accent;
     }
     // A ring of dots, one per outer petal, in the tile's accent color.
     if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
@@ -1753,6 +1750,30 @@ mod tests {
             let share =
                 accents.iter().map(|t| counts[*t as usize]).sum::<usize>() as f32 / total as f32;
             assert!(share < 0.45, "{name}: accents cover {share}");
+        }
+    }
+
+    /// Each mandala keeps to one accent: its circle, dots and heart
+    /// share a color.
+    #[test]
+    fn each_mandala_is_in_one_accent_color() {
+        let accents = &ALL_TONES[TONE_COUNT - 6..];
+        for cy in 0..4 {
+            for cx in 0..4 {
+                let (x0, y0) = (cx * MANDALA, cy * MANDALA);
+                let off = (cy % 2) * MANDALA / 2;
+                let mut seen = std::collections::BTreeSet::new();
+                // The tile's middle, well inside one mandala.
+                for y in y0 + 20..y0 + 52 {
+                    for x in x0 + 20 - off..x0 + 52 - off {
+                        let tone = mandala(x, y, &TONES);
+                        if accents.contains(&tone) {
+                            seen.insert(tone);
+                        }
+                    }
+                }
+                assert_eq!(seen.len(), 1, "mandala {cx},{cy}: {seen:?}");
+            }
         }
     }
 
