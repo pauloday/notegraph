@@ -1135,15 +1135,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     borders are the grid. A group's box leaves half a gap round its
     cells, and its border is always drawn the same way, whether or not
     anything is dragged: solid segments in the group's own color exactly
-    on its box's edges (over the drag highlight while dragging); where
+    on its box's edges; where
     two groups' borders lie on the same line, the overlap is a dashed
     line in their two colors; the group being dragged has no border —
     the highlight shows where it would land. The cells the drag
     would land on are one box inverting the pixels under it,
     extending half a gap past the outer cells plus half a frame width;
     the box
-    is drawn first, under the groups and notes, so the
-    dragged note or group sits on top of it. A dragged group
+    is drawn over the groups' backgrounds and borders, inverting them
+    too, and under the links and notes, so the dragged note sits on top
+    of it. A dragged group
     takes its label with it. Every note has a cell
     (`notegraph_core::grid`): until a note is first moved, its automatic
     cell — each connected component of the link graph packed as a

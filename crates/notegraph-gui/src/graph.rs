@@ -1396,8 +1396,9 @@ impl GraphView {
     /// land, each with the size of the note landing there (its column
     /// and row grow to fit it) — as one box inverting the pixels under it,
     /// extending half a gap past the outer cells plus half a border
-    /// width. Drawn first, under the groups and notes, so the dragged
-    /// note or group sits on top of it.
+    /// width. Drawn over the groups' backgrounds and borders, inverting
+    /// them too, and under the links and notes, so the dragged note sits
+    /// on top of it.
     fn draw_grid_highlight(&self, canvas: &mut Canvas, scene: &Scene, targets: &[LandingCell]) {
         let grid = self.grid(scene);
         let mut span: Option<(i64, i64, i64, i64)> = None;
@@ -2037,11 +2038,7 @@ impl GraphView {
                 highlight = vec![(first, (0, 0)), (last, (0, 0))];
             }
         }
-        // The drag highlight under everything else, groups and notes
-        // included: the dragged note or group sits on top of it.
-        self.draw_grid_highlight(canvas, scene, &highlight);
-
-        // Groups above the highlight, filled with their own backgrounds.
+        // Groups filled with their own backgrounds.
         self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
         for (id, rect) in &groups {
             // A group dragged in the group overview is drawn where the
@@ -2084,6 +2081,10 @@ impl GraphView {
             editing.selected,
             bw,
         );
+        // The drag highlight over the groups' backgrounds and borders, so
+        // it inverts them too, and under the links and notes: the dragged
+        // note sits on top of it.
+        self.draw_grid_highlight(canvas, scene, &highlight);
         let dash = m.px(DASH).max(1.0);
         // A selected note's links are dashed in the selection between
         // their own color, like its frame.
@@ -4469,6 +4470,44 @@ mod tests {
         let (iw, ih) = (span(|p| p.0), span(|p| p.1));
         let bw = frame_width(&m).max(1.0) as i32;
         assert_eq!((iw, ih), (w + bw / 2, h + bw / 2));
+    }
+
+    #[test]
+    fn the_drag_highlight_inverts_the_group_borders_under_it() {
+        let (mut doc, ids, _) = gridded_document();
+        // A group round Beta's cell, (1,1); Root is dragged onto it.
+        grid::add_group(&mut doc, Cell { col: 1, row: 1 }, Cell { col: 1, row: 1 });
+        let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let scene = scene(&doc, &ws, &m, &theme);
+        let mut view = GraphView::new(&scene);
+        view.zoom = 0.3;
+        view.origin = (40.0, 40.0);
+        let nodes = view.nodes(&scene);
+        let node = |id: &NodeId| nodes.iter().find(|n| n.page == *id).unwrap().rect;
+        let (root, beta) = (node(&ids[0]), node(&ids[2]));
+        let offset = (beta.x - root.x, beta.y - root.y);
+        let (_, group) = view.groups(&scene)[0];
+        let mut fonts = crate::view::Fonts::load("", crate::view::FONT_SIZE).unwrap();
+        let (w, h) = (scene.width as usize, scene.height as usize);
+        let draw = |moving: Option<(f32, f32)>, fonts: &mut crate::view::Fonts| {
+            let mut pixels = vec![0u32; w * h];
+            let editing = Editing {
+                note: Some(&ids[0]),
+                moving,
+                ..Editing::default()
+            };
+            view.draw(&mut Canvas::new(&mut pixels, w, h), fonts, &scene, &editing);
+            pixels
+        };
+        let still = draw(None, &mut fonts);
+        let dragged = draw(Some(offset), &mut fonts);
+        // A point on the group's left border, halfway down.
+        let (x, y) = (group.x as usize, (group.y + group.h / 2.0) as usize);
+        let at = |pixels: &[u32]| pixels[y * w + x] & 0x00ff_ffff;
+        assert_eq!(at(&still), theme.border.0 & 0x00ff_ffff, "the border");
+        assert_eq!(at(&dragged), at(&still) ^ 0x00ff_ffff, "inverted");
     }
 
     #[test]
