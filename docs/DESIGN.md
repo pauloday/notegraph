@@ -298,7 +298,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
   in whole pixels of the theme's colors — or square, when the primary
-  note's border (its `notegraphBorder`) is `square` or `fancy`.
+  note's border (its `notegraphBorder`) is `square` or `fancy`. When it
+  is `fancy`, each corner of the background (a page's corners beside
+  the top bar, the gutter and the section headers, and where a thumb
+  meets its track) gets the fancy frame's bracket: the border grows a
+  further bracket depth into the surface along both edges for an arm's
+  length, then eases back along a smooth curve.
   Scrollbar thumbs follow it too: square, with corners cut back to the
   track. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
@@ -712,7 +717,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   - There is no border style setting: the map's notes and groups take
     theirs from their own `notegraphBorder` node field, rounded by
     default, and the chrome (panels, menus, dialogs, scrollbars) takes
-    the primary note's — rounded or square, and square for a fancy note.
+    the primary note's — rounded, square, or square with the fancy
+    frame's brackets at its corners.
     `rounded` cuts corners back to arcs, `square` keeps them sharp;
     scrollbar thumbs match. See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,

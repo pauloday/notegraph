@@ -2527,10 +2527,16 @@ impl Screen {
             w: scene.width,
             h: scene.height,
         };
-        // The chrome's corners are square in the square theme, rounded
+        // The chrome's corners are rounded in the rounded theme, square
+        // otherwise; the fancy theme brackets the background's corners,
+        // as a fancy note's frame does.
         let radius = match m.borders().chrome {
-            BorderTheme::Square => 0.0,
-            _ => m.px(CORNER_RADIUS).round(),
+            BorderTheme::Rounded => m.px(CORNER_RADIUS).round(),
+            BorderTheme::Square | BorderTheme::Fancy => 0.0,
+        };
+        let brackets = match m.borders().chrome {
+            BorderTheme::Fancy => crate::canvas::fancy_depth(border_width(m) as i32),
+            _ => 0,
         };
         let (bw, radius) = (border_width(m), radius);
         let gutter = layout.gutter;
@@ -2586,12 +2592,9 @@ impl Screen {
             }
         };
         canvas.reset_clip();
-        Outline::new(&rects, bounds, bw, radius).draw(
-            canvas,
-            theme.surface.0,
-            theme.background.0,
-            color,
-        );
+        Outline::new(&rects, bounds, bw, radius)
+            .with_brackets(brackets)
+            .draw(canvas, theme.surface.0, theme.background.0, color);
     }
 
     /// Focus mode: the text column centred and full height, on nothing

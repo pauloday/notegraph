@@ -28,7 +28,7 @@ use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{FocusMode, Pin, Session};
-use notegraph_core::settings::{BorderTheme, BorderThemes, Values, Wallpaper};
+use notegraph_core::settings::{BorderThemes, Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
@@ -679,19 +679,14 @@ impl App {
     }
 
     /// The chrome's border theme: the primary note's own, rounded if it
-    /// has none or no note is open. The chrome has no fancy frame of its
-    /// own yet: a fancy note's chrome is square, as its border is.
+    /// has none or no note is open.
     fn chrome_borders(&self) -> BorderThemes {
-        let chrome = match self
+        let chrome = self
             .workspace
             .primary()
             .and_then(|id| self.file.document.page(id))
             .and_then(|page| page.border())
-            .unwrap_or_default()
-        {
-            BorderTheme::Fancy => BorderTheme::Square,
-            theme => theme,
-        };
+            .unwrap_or_default();
         BorderThemes { chrome }
     }
 

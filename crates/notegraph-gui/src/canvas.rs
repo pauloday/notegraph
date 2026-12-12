@@ -520,7 +520,7 @@ fn fancy_ornaments(x: i32, y: i32, w: i32, h: i32, t: i32, pixels: &mut Vec<(i32
 }
 
 /// How deep the fancy theme's brackets are for a border `t` pixels thick.
-fn fancy_depth(t: i32) -> i32 {
+pub fn fancy_depth(t: i32) -> i32 {
     (t.max(1) / 2).max(1) + 1
 }
 

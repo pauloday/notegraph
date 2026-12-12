@@ -3,7 +3,11 @@
 //! border runs inside it wherever it meets the background, once, however
 //! the shape is made up, so surfaces that touch join without a seam. Its
 //! corners are rounded: an outer corner is cut back to an arc, an inner
-//! one (where two parts of the shape meet) is filled to one.
+//! one (where two parts of the shape meet) is filled to one. In the fancy
+//! theme they are square, and each inner corner — a corner of the
+//! background, as a note's are — gets the fancy frame's bracket: the
+//! border thickened along both edges near it, easing back along a smooth
+//! curve, and filled square in the corner.
 //!
 //! Everything is drawn in whole pixels of the given colors, with no
 //! blending, so the theme's colors stay exact.
@@ -101,6 +105,8 @@ pub struct Outline {
     bounds: Area,
     width: i32,
     radius: i32,
+    /// How deep the fancy brackets at inner corners are; 0 for none.
+    brackets: i32,
 }
 
 impl Outline {
@@ -119,6 +125,16 @@ impl Outline {
             // A radius below 1 would draw no corner at all; any radius up
             // to the width is allowed, so a square theme can pass 0.
             radius: (radius.round() as i32).max(1),
+            brackets: 0,
+        }
+    }
+
+    /// This outline with the fancy frame's brackets, `depth` pixels deep
+    /// beyond the border, at its inner corners.
+    pub fn with_brackets(self, depth: i32) -> Self {
+        Self {
+            brackets: depth.max(0),
+            ..self
         }
     }
 
@@ -215,6 +231,9 @@ impl Outline {
                 }
             }
         }
+        if self.brackets > 0 {
+            self.draw_brackets(&corners, &mut put, &color);
+        }
         // Corners: an arc of radius `r` about a centre `r` into the odd
         // quadrant.
         let rf = r as f32;
@@ -240,6 +259,62 @@ impl Outline {
                         put(px, py, color(px, py));
                     } else if odd {
                         put(px, py, surface);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Outline {
+    /// The fancy brackets at the inner corners: beside each of the
+    /// corner's two background edges, the border grows `brackets` deeper
+    /// into the shape for an arm's length, then eases back to the border
+    /// along a cosine; the square where the arms meet is filled.
+    fn draw_brackets(
+        &self,
+        corners: &[Corner],
+        put: &mut impl FnMut(i32, i32, Rgb),
+        color: &impl Fn(i32, i32) -> Rgb,
+    ) {
+        let (w, b) = (self.width, self.brackets);
+        let (arm, ease) = (20 * b, 4 * b);
+        let depth = |along: i32| {
+            if along < arm {
+                b as f32
+            } else if along < arm + ease {
+                let t = (along - arm) as f32 / ease as f32;
+                b as f32 * (1.0 + (std::f32::consts::PI * t).cos()) / 2.0
+            } else {
+                0.0
+            }
+        };
+        for c in corners.iter().filter(|c| !c.outer) {
+            let mut draw = |u: i32, v: i32| {
+                let (px, py) = c.pixel(u, v);
+                if self.at(px, py) == Some(true) {
+                    put(px, py, color(px, py));
+                }
+            };
+            // The square where the arms meet, beyond the border.
+            for u in -(w + b)..0 {
+                for v in -(w + b)..0 {
+                    draw(u, v);
+                }
+            }
+            // The arms: along each background edge while it lasts.
+            for along in 0..arm + ease {
+                let d = depth(along).round() as i32;
+                let (bx, by) = c.pixel(along, 0);
+                if self.at(bx, by) == Some(false) {
+                    for k in 1..=w + d {
+                        draw(along, -k);
+                    }
+                }
+                let (bx, by) = c.pixel(0, along);
+                if self.at(bx, by) == Some(false) {
+                    for k in 1..=w + d {
+                        draw(-k, along);
                     }
                 }
             }
@@ -320,6 +395,36 @@ mod tests {
         assert_eq!(at(20, 35), BORDER);
         // No pixel but the given colors.
         assert!(pixels.iter().all(|p| [BG, SURFACE, BORDER].contains(p)));
+    }
+
+    #[test]
+    fn fancy_inner_corners_get_brackets_into_the_shape() {
+        // A tall column with a tab to its left, square and bracketed 2
+        // deep.
+        let rects = [rect(20.0, 0.0, 10.0, 120.0), rect(10.0, 100.0, 10.0, 10.0)];
+        let mut pixels = vec![BG; 120 * 120];
+        let mut canvas = Canvas::new(&mut pixels, 120, 120);
+        for r in &rects {
+            r.fill(&mut canvas, SURFACE);
+        }
+        let bounds = rect(0.0, 0.0, 120.0, 120.0);
+        Outline::new(&rects, bounds, 2.0, 0.0)
+            .with_brackets(2)
+            .draw(&mut canvas, SURFACE, BG, |_, _| BORDER);
+        let at = |x: usize, y: usize| pixels[y * 120 + x];
+        // The inner corner above the tab, at (20, 100): the background is
+        // up and left. Near it the column's left edge is bordered 2 + 2
+        // deep, and the tab's top edge too.
+        assert_eq!(at(23, 97), BORDER, "the column's edge, thickened");
+        assert_eq!(at(24, 97), SURFACE, "2 deeper than the border, no more");
+        assert_eq!(at(15, 103), BORDER, "the tab's top edge, thickened");
+        assert_eq!(at(15, 104), SURFACE);
+        assert_eq!(at(23, 103), BORDER, "the square where the arms meet");
+        // Away from the corner it eases back to the plain border.
+        assert_eq!(at(23, 40), SURFACE, "eased back far from the corner");
+        assert_eq!(at(21, 40), BORDER, "where the plain border runs on");
+        // The outer corners stay square: nothing cut away.
+        assert_eq!(at(10, 100), BORDER);
     }
 
     #[test]
