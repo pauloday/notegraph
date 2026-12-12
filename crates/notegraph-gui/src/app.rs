@@ -138,8 +138,6 @@ enum Purpose {
     Centre,
     /// Make the chosen wallpaper the map's background.
     Wallpaper,
-    /// Make the chosen wallpaper this linked canvas's background.
-    CanvasWallpaper(NodeId),
     /// Make the chosen wallpaper (empty: the map's) this group's
     /// background.
     GroupWallpaper(NodeId),
@@ -352,8 +350,6 @@ pub struct App {
     /// While a linked canvas is the active one: every canvas's slot as
     /// the file opened has them, named as the active one sees them.
     layout_view: Option<Vec<multicanvas::CanvasSlot>>,
-    /// While a linked canvas is the active one: its background.
-    active_wallpaper: Option<Wallpaper>,
     /// What was moved on the map, to undo: a chain for each zoom past
     /// full size (see `map_undo`).
     map_undo: [Vec<map_undo::MapUndo>; 3],
@@ -509,7 +505,6 @@ impl App {
             map_canvas: None,
             active: NodeId::from(""),
             layout_view: None,
-            active_wallpaper: None,
             linked_dirty: Vec::new(),
             map_undo: Default::default(),
             linked_stale: Vec::new(),
@@ -636,7 +631,6 @@ impl App {
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
-            active_wallpaper: self.active_wallpaper,
             link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
@@ -734,7 +728,6 @@ impl App {
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
-            active_wallpaper: self.active_wallpaper,
             link_edges: &self.file.link_edges,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
@@ -1861,7 +1854,6 @@ impl App {
         self.path = path;
         self.active = NodeId::from("");
         self.layout_view = None;
-        self.active_wallpaper = None;
         self.file_name = self
             .path
             .file_name()
@@ -2703,8 +2695,6 @@ struct SceneParts<'a> {
     canvas_slots: &'a [multicanvas::CanvasSlot],
     current_path: &'a str,
     link_edges: &'a [multicanvas::LinkEdge],
-    /// The active canvas's own background, when it is a linked one.
-    active_wallpaper: Option<Wallpaper>,
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2754,9 +2744,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
-        wallpaper: previewed_wallpaper(parts.mode)
-            .or(parts.active_wallpaper)
-            .unwrap_or(parts.settings.wallpaper),
+        wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),
         group_background: previewed_group_wallpaper(parts.mode),
         pins: parts.pins,
@@ -3092,7 +3080,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
                     self.resizing = None;
-                    self.open_map_menu(false);
+                    self.open_map_menu_at_pointer(now);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Normal) => {
                     self.open_menu(false);

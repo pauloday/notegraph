@@ -500,8 +500,8 @@ pub struct ColorChoices {
     /// The border theme of the group the menu was opened on, if any:
     /// `Some(None)` for one with none of its own.
     pub group_border: Option<Option<BorderTheme>>,
-    /// Add an "Unlink canvas" item for a linked canvas in the canvas
-    /// overview.
+    /// Add an "Unlink canvas" item to the map's commands, for a linked
+    /// canvas.
     pub unlink: bool,
 }
 
@@ -1134,7 +1134,8 @@ impl Menu {
     /// group (`grouping`, in the overview), find a note, size the notes
     /// (given their current `sizes`, width and height in percent; no
     /// height in the overview, which ignores it), pick the background,
-    /// open a file, help and settings). The others are submenus at its
+    /// unlink the canvas, for a linked one (`colors.unlink`), open a
+    /// file, help and settings). The others are submenus at its
     /// end, "Group ›" and "Map ›", and typing finds their commands too.
     #[allow(clippy::too_many_arguments)]
     pub fn map(
@@ -1182,9 +1183,11 @@ impl Menu {
                 ));
             }
         }
+        background.extend([item("Background…", MenuAction::Background), canvas_row()]);
+        if colors.unlink {
+            background.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
+        }
         background.extend([
-            item("Background…", MenuAction::Background),
-            canvas_row(),
             item("Open…", MenuAction::Open),
             item("Help", MenuAction::Help),
             item("Settings", MenuAction::Settings),
@@ -1198,9 +1201,6 @@ impl Menu {
         }
         if let Some(color) = &colors.link {
             first.push(color_row(color.as_deref(), MenuAction::LinkColor));
-        }
-        if colors.unlink {
-            first.push(item("Unlink canvas", MenuAction::UnlinkCanvas));
         }
         if let Some(note) = note {
             let pin = match note.pinned {
@@ -2993,6 +2993,64 @@ mod tests {
         );
         let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
         assert_eq!(actions(&editor).last(), Some(&MenuAction::Settings));
+    }
+
+    #[test]
+    fn a_linked_canvas_has_the_maps_menu_and_unlink_canvas() {
+        let m = metrics();
+        let actions = |menu: &Menu| -> Vec<_> {
+            (0..menu.commands().count())
+                .filter_map(|i| menu.action(i))
+                .collect()
+        };
+        let linked = ColorChoices {
+            unlink: true,
+            ..ColorChoices::default()
+        };
+        for grouping in [false, true] {
+            let sizes = Some((100.0, (!grouping).then_some(100.0)));
+            let root = Menu::map(
+                &ColorChoices::default(),
+                None,
+                sizes,
+                grouping,
+                0.0,
+                0.0,
+                800.0,
+                600.0,
+                &m,
+            );
+            let menu = Menu::map(&linked, None, sizes, grouping, 0.0, 0.0, 800.0, 600.0, &m);
+            // The root's commands, "Unlink canvas" after the canvas row.
+            let mut want = actions(&root);
+            let at = want
+                .iter()
+                .position(|a| *a == MenuAction::LinkCanvas)
+                .unwrap();
+            want.insert(at + 1, MenuAction::UnlinkCanvas);
+            assert_eq!(actions(&menu), want, "the map's own menu, no submenu");
+            assert!(menu.subs.is_empty());
+        }
+        // On a note there, the note's menu, with the map's beside it.
+        let note = || MapNote {
+            title: "A",
+            pinned: false,
+            border: None,
+        };
+        let menu = Menu::map(
+            &linked,
+            Some(note()),
+            None,
+            false,
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            &m,
+        );
+        assert!(!actions(&menu).contains(&MenuAction::UnlinkCanvas));
+        let map = &menu.subs[0];
+        assert!(actions(map).contains(&MenuAction::UnlinkCanvas));
     }
 
     #[test]

@@ -1013,11 +1013,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     *The active file.* notegraph edits several files at once: one at a
     time is the *active* one, which the editor, the menus and every
     command work on, as on a file opened alone, and the others stay
-    loaded. A click or right-click on a linked canvas's note (or, but in
-    the canvas overview, anywhere in it), or a double-click opening one,
-    makes its file the active one first, so linked notes open in the
-    editor, have the same menus, keep their own undo and their file its
-    own recent lists, and are saved to their own file. The map keeps the
+    loaded. A click on a linked canvas's note (or, but in the canvas
+    overview, anywhere in it), a right-click anywhere in a linked canvas
+    at any zoom, or a double-click opening one of its notes, makes its
+    file the active one first. So linked notes open in the editor, keep
+    their own undo and their file its own recent lists, and are saved
+    to their own file, and the canvas has the menus the file opened has
+    at that zoom, every command in them (its background and note sizes
+    too) working on that canvas. The map keeps the
     arrangement of the file opened, which keeps the map's state and the
     canvas links, and stays where it is when the active file changes;
     linking, unlinking and arranging canvases, and moving between files,
@@ -1088,8 +1091,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     dragged the map shows every canvas where the drop would leave it,
     so dropping changes nothing on screen. The map menu's "Canvas: New"
     makes a new canvas file, links it, and zooms out to here.
-    Right-clicking a linked canvas offers "Unlink canvas", which unlinks
-    it and opens it in a window of its own.
+    Right-clicking a linked canvas, at any zoom, shows the menu the file
+    opened shows there, working on that canvas, its map commands adding
+    "Unlink canvas" (after the "Canvas:" row), which unlinks it and
+    opens it in a window of its own.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the

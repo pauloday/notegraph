@@ -149,6 +149,22 @@ impl App {
         self.changed(now);
     }
 
+    /// The canvas view's menu, from a right click: over a linked canvas,
+    /// at any zoom, that canvas becomes the active file first, so the
+    /// menu is the one the file opened has there and every command in it
+    /// works on that canvas (its "Map ›" adds "Unlink canvas").
+    pub(super) fn open_map_menu_at_pointer(&mut self, now: Instant) {
+        let (x, y) = self.pointer_xy();
+        let at = match &self.mode {
+            Mode::Graph(view) => view.canvas_at(&self.scene(), x, y),
+            _ => return,
+        };
+        if !at.as_str().is_empty() {
+            self.switch_to(&at, now);
+        }
+        self.open_map_menu(false);
+    }
+
     /// The canvas view's menu: at the pointer, for the note, label or
     /// group under it; or, from the `keyboard`, for the selected note
     /// (the background, with none).
@@ -186,14 +202,9 @@ impl App {
         self.grouping = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link.clone(), self.menu_group.as_ref());
-        // A right click over a linked canvas is that canvas's menu, at
-        // any zoom: its backdrop and borders are drawn at every one.
-        let at = view.canvas_at(&self.scene(), x, y);
-        self.menu_canvas = (!at.as_str().is_empty()).then_some(at);
-        colors.unlink = self
-            .menu_canvas
-            .as_ref()
-            .is_some_and(|id| !id.as_str().is_empty());
+        // On a linked canvas, now the active one, the menu can unlink it.
+        self.menu_canvas = (!self.active.as_str().is_empty()).then(|| self.active.clone());
+        colors.unlink = self.menu_canvas.is_some();
         let (width, height) = self.window_size();
         // The note may live in a linked canvas's file, not the root's.
         let title = page
@@ -392,22 +403,11 @@ impl App {
             MenuAction::Copy => self.copy_selection(false, now),
             MenuAction::Paste => self.paste(now),
             MenuAction::Background => {
-                // On a linked canvas's menu the background is that
-                // canvas's, not the root file's.
-                let linked = self
-                    .menu_canvas
-                    .as_ref()
-                    .filter(|id| !id.as_str().is_empty());
-                let current = match linked.and_then(|id| self.others.iter().find(|o| &o.id == id)) {
-                    Some(other) => other.wallpaper.name(),
-                    None => self.settings.wallpaper.name(),
-                };
+                // The active canvas's: a linked one's when the menu was
+                // opened on it.
+                let current = self.settings.wallpaper.name();
                 let picker = super::settings_mode::background_picker(&current);
-                let purpose = match linked {
-                    Some(id) => Purpose::CanvasWallpaper(id.clone()),
-                    None => Purpose::Wallpaper,
-                };
-                self.open_picker(picker, purpose, now);
+                self.open_picker(picker, Purpose::Wallpaper, now);
             }
             MenuAction::Checklist => self.open_checklist(now),
             MenuAction::Index if self.map.is_some() => {
@@ -635,9 +635,6 @@ impl App {
             (Purpose::Wallpaper, Choice::Item(name) | Choice::New(name)) => {
                 self.set_wallpaper(&name)
             }
-            (Purpose::CanvasWallpaper(id), Choice::Item(name) | Choice::New(name)) => {
-                self.set_canvas_wallpaper(&id, &name, now)
-            }
             (Purpose::GroupWallpaper(group), Choice::Item(name) | Choice::New(name)) => {
                 let wallpaper = Wallpaper::parse(&name);
                 if wallpaper.is_some() || name.is_empty() {
@@ -669,10 +666,7 @@ impl App {
                             self.map = Some(view);
                         }
                     }
-                    Purpose::Wallpaper
-                    | Purpose::CanvasWallpaper(_)
-                    | Purpose::GroupWallpaper(_)
-                    | Purpose::LogSession(_) => {}
+                    Purpose::Wallpaper | Purpose::GroupWallpaper(_) | Purpose::LogSession(_) => {}
                 }
             }
             (Purpose::Link(from), Choice::New(title)) => self.new_linked_note(from, &title, now),
