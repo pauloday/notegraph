@@ -59,7 +59,7 @@ impl App {
     /// file to link to this one, on a background thread.
     pub(super) fn choose_add_canvas(&mut self) {
         if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
+            self.set_status("A file dialog is already open");
             return;
         }
         self.dialog_open = true;
@@ -75,7 +75,7 @@ impl App {
     /// link to this one, on a background thread.
     pub(super) fn choose_link_canvas(&mut self) {
         if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
+            self.set_status("A file dialog is already open");
             return;
         }
         self.dialog_open = true;

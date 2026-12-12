@@ -1832,7 +1832,7 @@ impl App {
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
-            eprintln!("notegraph: a file dialog is already open");
+            self.set_status("A file dialog is already open");
             return;
         }
         self.dialog_open = true;
