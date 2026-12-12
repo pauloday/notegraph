@@ -1321,6 +1321,8 @@ pub enum Wallpaper {
     Bitfield,
     /// Carbon fiber cloth: a two-by-two twill of glossy dark tows.
     Carbon,
+    /// A fine square mesh of pale threads, mottled in patches.
+    Mesh,
     /// A workshop pegboard: a pale board pierced by a grid of holes.
     Pegboard,
     /// A flame-y explosion: tongues of fire around a hot core.
@@ -1334,7 +1336,7 @@ pub enum Wallpaper {
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 41] = [
+    pub const ALL: [Wallpaper; 42] = [
         Wallpaper::Stipple,
         Wallpaper::Weave,
         Wallpaper::Bubbles,
@@ -1371,6 +1373,7 @@ impl Wallpaper {
         Wallpaper::Chladni,
         Wallpaper::Bitfield,
         Wallpaper::Carbon,
+        Wallpaper::Mesh,
         Wallpaper::Pegboard,
         Wallpaper::Fireball,
         Wallpaper::Shell,
@@ -1378,7 +1381,7 @@ impl Wallpaper {
         Wallpaper::Brick,
     ];
     /// The textures' names, in [`Wallpaper::ALL`] order.
-    const TEXTURES: [&'static str; 41] = [
+    const TEXTURES: [&'static str; 42] = [
         "stipple",
         "weave",
         "bubbles",
@@ -1415,6 +1418,7 @@ impl Wallpaper {
         "chladni",
         "bitfield",
         "carbon",
+        "mesh",
         "pegboard",
         "fireball",
         "shell",
@@ -1422,7 +1426,7 @@ impl Wallpaper {
         "brick",
     ];
     /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 41] = [
+    const CATEGORIES: [&'static str; 42] = [
         "Abstract",
         "Artificial",
         "Natural",
@@ -1458,6 +1462,7 @@ impl Wallpaper {
         "Abstract",
         "Abstract",
         "Abstract",
+        "Artificial",
         "Artificial",
         "Artificial",
         "Natural",
@@ -1510,6 +1515,7 @@ impl Wallpaper {
         "chladni",
         "bitfield",
         "carbon",
+        "mesh",
         "pegboard",
         "fireball",
         "shell",
@@ -2358,6 +2364,7 @@ mod tests {
         assert_eq!(kind.next("arcs").as_deref(), Some("starfield"));
         assert!(kind.next("stipple").is_some());
         assert_eq!(kind.next("bitfield").as_deref(), Some("carbon"));
+        assert_eq!(kind.next("carbon").as_deref(), Some("mesh"));
         assert_eq!(kind.next("pegboard").as_deref(), Some("fireball"));
         assert_eq!(kind.next("fireball").as_deref(), Some("shell"));
         assert_eq!(kind.next("shell").as_deref(), Some("rivers"));

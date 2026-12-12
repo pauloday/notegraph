@@ -48,6 +48,7 @@ pub(super) fn shade(wallpaper: Wallpaper) -> Option<Shade> {
         Wallpaper::Chladni => chladni,
         Wallpaper::Bitfield => bitfield,
         Wallpaper::Carbon => carbon,
+        Wallpaper::Mesh => mesh,
         Wallpaper::Pegboard => pegboard,
         Wallpaper::Fireball => fireball,
         Wallpaper::Shell => shell,
@@ -1052,6 +1053,30 @@ fn carbon(x: i64, y: i64, t: &Tones) -> u8 {
     pick(x, y, level, &[t.ink, t.ink1, t.ink2, t.ink3])
 }
 
+/// Side of a mesh square, in texels.
+const MESH: i64 = 4;
+
+/// Mesh (artificial, light): a fine square mesh of threads in the border
+/// color over the surface, each two-by-two block of squares its own
+/// shade, a sheen running along one diagonal of each.
+fn mesh(x: i64, y: i64, t: &Tones) -> u8 {
+    let (tx, ty) = (x.div_euclid(MESH), y.div_euclid(MESH));
+    let (lx, ly) = (x.rem_euclid(MESH), y.rem_euclid(MESH));
+    if lx == 0 || ly == 0 {
+        return t.dark;
+    }
+    let bundle = (tx.div_euclid(2) + ty.div_euclid(2)) & 1 == 0;
+    let diag = if bundle {
+        lx + ly
+    } else {
+        lx + (MESH - 1 - ly)
+    };
+    let sheen = diag as f32 / (2 * MESH - 2) as f32;
+    // Each block's own brightness, so the mesh never repeats visibly.
+    let mottle = unit(hash(tx.div_euclid(2) ^ 0xcab, ty.div_euclid(2))) * 0.35;
+    pick(x, y, 0.2 + sheen * 0.55 + mottle, &[t.dark, t.mid, t.light])
+}
+
 /// Spacing of the pegboard's holes, in texels.
 const PEG: i64 = 18;
 
@@ -1164,7 +1189,7 @@ fn shell(x: i64, y: i64, t: &Tones) -> u8 {
 /// Newton (dark): Newton's method run from every texel towards the
 /// roots scattered about it, one to a cell, each weighed down the further
 /// it lies, so the plane splits into the basins of the roots it is drawn
-/// to, each root's basin plain or, as often as not, tinted toward the
+/// to, most roots' basins plain and about one in four tinted toward the
 /// info, selection or important color, and where basins meet their borders
 /// break into the fractal lace of points that cannot decide.
 fn newton(x: i64, y: i64, t: &Tones) -> u8 {
@@ -1202,7 +1227,11 @@ fn newton(x: i64, y: i64, t: &Tones) -> u8 {
             if d2 < 1.5 {
                 // Shade by root, and step by step, so the slow points
                 // along the basins' borders show their lace.
-                let tone = [t.ink, t.ink, t.ink_info, t.ink_sel, t.ink_imp][(h >> 40) as usize % 5];
+                let tone = if (h >> 40) % 4 == 0 {
+                    [t.ink_info, t.ink_sel, t.ink_imp][(h >> 44) as usize % 3]
+                } else {
+                    t.ink
+                };
                 return match step {
                     0..=3 => tone,
                     s if s % 2 == 0 => t.ink3,
@@ -1638,7 +1667,7 @@ mod tests {
             .iter()
             .filter(|w| shade(**w).is_some())
             .count();
-        assert_eq!(count, 35);
+        assert_eq!(count, 36);
     }
 
     /// The mosaic really does use every one of the theme's base colors.
