@@ -12,8 +12,7 @@
 //! Among the fixed settings, `chrome_border` picks the [`BorderTheme`]
 //! (rounded or square) of the chrome; the map's notes and groups take
 //! theirs from their node's `notegraphBorder` field, rounded by default
-//! (a node may also ask for an ornate frame: `fancy`, `greek`, `bracket`,
-//! `steps` or `sweep`)
+//! (a node may also ask for `fancy`, an ornate frame)
 //! (panels, menus, dialogs, scrollbars).
 //!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
@@ -1607,50 +1606,22 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
-    /// An ornate picture frame: square corners, each with a spike and a
-    /// small round dot touching it, and a tooth on each edge whose two
-    /// asymptotic (exponential) sides meet in a spike at the middle, capped
-    /// by a dot and about as tall as the corner dots — all drawn outside
-    /// the border, never inside it. Notes and groups only.
+    /// An ornate frame: square corners, each hugged by a solid bracket
+    /// whose arms ease back into the border along a smooth curve, and a
+    /// round tab at each edge's middle — all drawn outside the border,
+    /// never inside it. Notes and groups only.
     Fancy,
-    /// A Greek key (meander) band round the border, mirrored about each
-    /// edge's middle so the keys turn toward it, with a hollow square
-    /// block at the middle and at each corner. Outside the border, notes
-    /// and groups only.
-    Greek,
-    /// A solid bracket hugging each corner, its arms easing back into the
-    /// border along a smooth curve, and a round tab at each edge's middle.
-    /// Outside the border, notes and groups only.
-    Bracket,
-    /// A stepped pyramid on each corner and a stepped ziggurat at each
-    /// edge's middle. Outside the border, notes and groups only.
-    Steps,
-    /// A thin curve beside each edge, touching it at the middle and
-    /// sweeping out past each corner to end in the middle of a round ball
-    /// there. Outside the border, notes and groups only.
-    Sweep,
 }
 
 impl BorderTheme {
     /// Every theme, in [`BorderTheme::NAMES`] order.
-    pub const ALL: [BorderTheme; 7] = [
-        Self::Rounded,
-        Self::Square,
-        Self::Fancy,
-        Self::Greek,
-        Self::Bracket,
-        Self::Steps,
-        Self::Sweep,
-    ];
+    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Fancy];
 
     /// The themes' names, as stored in a setting and offered in the
     /// settings view's list.
-    pub const NAMES: &'static [&'static str] = &[
-        "rounded", "square", "fancy", "greek", "bracket", "steps", "sweep",
-    ];
+    pub const NAMES: &'static [&'static str] = &["rounded", "square", "fancy"];
 
-    /// The themes the chrome may take: the ornate ones (fancy, greek,
-    /// bracket, steps, sweep) are for notes and groups.
+    /// The themes the chrome may take: fancy is for notes and groups.
     pub const CHROME_NAMES: &'static [&'static str] = &["rounded", "square"];
 
     /// The theme's name, as stored in a setting.

@@ -307,11 +307,9 @@ fn kind_row(current: GroupKind) -> Entry {
     Entry::Items(items)
 }
 
-/// The menu rows choosing a border theme, the one equal to `current` in
-/// brackets: `Border:` with the first three of [`BorderTheme::ALL`]
-/// (rounded, square, fancy), then `Frame:` with the other ornate frames —
-/// two rows, so the menu stays narrow.
-fn border_rows(current: Option<BorderTheme>, action: fn(BorderTheme) -> MenuAction) -> [Entry; 2] {
+/// A menu row choosing a border theme: `Border:`, then each of
+/// [`BorderTheme::ALL`], the one equal to `current` in brackets.
+fn border_row(current: Option<BorderTheme>, action: fn(BorderTheme) -> MenuAction) -> Entry {
     let item = |label: String, action, enabled| Item {
         label,
         hint: String::new(),
@@ -319,25 +317,21 @@ fn border_rows(current: Option<BorderTheme>, action: fn(BorderTheme) -> MenuActi
         enabled,
         swatch: None,
     };
-    let row = |heading: &str, themes: &[BorderTheme]| {
-        let mut items = vec![item(
-            heading.to_owned(),
-            action(current.unwrap_or_default()),
-            false,
-        )];
-        for &theme in themes {
-            let name = theme.name();
-            let label = if current == Some(theme) {
-                format!("[{name}]")
-            } else {
-                name.to_owned()
-            };
-            items.push(item(label, action(theme), true));
-        }
-        Entry::Items(items)
-    };
-    let (first, frames) = BorderTheme::ALL.split_at(3);
-    [row("Border:", first), row("Frame:", frames)]
+    let mut items = vec![item(
+        "Border:".to_owned(),
+        action(current.unwrap_or_default()),
+        false,
+    )];
+    for theme in BorderTheme::ALL {
+        let name = theme.name();
+        let label = if current == Some(theme) {
+            format!("[{name}]")
+        } else {
+            name.to_owned()
+        };
+        items.push(item(label, action(theme), true));
+    }
+    Entry::Items(items)
 }
 
 /// A color choice drawn in a menu row.
@@ -1218,7 +1212,7 @@ impl Menu {
                 false => item("Pin", MenuAction::Pin),
                 true => item("Unpin", MenuAction::Unpin),
             };
-            first.extend(border_rows(note.border, MenuAction::NoteBorder));
+            first.push(border_row(note.border, MenuAction::NoteBorder));
             first.extend([
                 pin,
                 item("Resize", MenuAction::ResizeNote),
@@ -1235,21 +1229,14 @@ impl Menu {
         if let Some(color) = &colors.group {
             menus.push((
                 "Group",
-                [
+                vec![
                     color_row(color.as_deref(), MenuAction::GroupColor),
                     kind_row(colors.group_kind.unwrap_or_default()),
-                ]
-                .into_iter()
-                .chain(border_rows(
-                    colors.group_border.flatten(),
-                    MenuAction::GroupBorder,
-                ))
-                .chain([
+                    border_row(colors.group_border.flatten(), MenuAction::GroupBorder),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
                     item("Delete group", MenuAction::DeleteGroup),
-                ])
-                .collect(),
+                ],
             ));
         }
         menus.push(("Map", background));
@@ -2955,10 +2942,6 @@ mod tests {
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
                 MenuAction::NoteBorder(BorderTheme::Fancy),
-                MenuAction::NoteBorder(BorderTheme::Greek),
-                MenuAction::NoteBorder(BorderTheme::Bracket),
-                MenuAction::NoteBorder(BorderTheme::Steps),
-                MenuAction::NoteBorder(BorderTheme::Sweep),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3115,17 +3098,13 @@ mod tests {
                 "the group menu offers {theme:?}"
             );
         }
-        // The rows mark the group's current theme in brackets, and offer
-        // no way back to the default: a choice always sets the field. The
-        // first three themes are one row, the other frames the next.
-        let labels = |row: usize| {
-            let Entry::Items(items) = &menu.entries[row] else {
-                panic!("row {row} is a border row")
-            };
-            items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()
+        // The row marks the group's current theme in brackets, and offers
+        // no way back to the default: a choice always sets the field.
+        let Entry::Items(items) = &menu.entries[2] else {
+            panic!("the third row is the border row")
         };
-        assert_eq!(labels(2), ["Border:", "rounded", "[square]", "fancy"]);
-        assert_eq!(labels(3), ["Frame:", "greek", "bracket", "steps", "sweep"]);
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Border:", "rounded", "[square]", "fancy"]);
     }
 
     /// The commands `menu` shows, in order.
@@ -3205,12 +3184,6 @@ mod tests {
             menu.hovered(),
             Some(MenuAction::NoteBorder(BorderTheme::Fancy)),
             "as far along as it goes"
-        );
-        menu.move_rows(1);
-        assert_eq!(
-            menu.hovered(),
-            Some(MenuAction::NoteBorder(BorderTheme::Steps)),
-            "the frames' row, at the same place along"
         );
         menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::Pin));
@@ -3297,10 +3270,6 @@ mod tests {
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
                 MenuAction::NoteBorder(BorderTheme::Fancy),
-                MenuAction::NoteBorder(BorderTheme::Greek),
-                MenuAction::NoteBorder(BorderTheme::Bracket),
-                MenuAction::NoteBorder(BorderTheme::Steps),
-                MenuAction::NoteBorder(BorderTheme::Sweep),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3358,9 +3327,8 @@ mod tests {
         let m = metrics();
         let mut menu = note_in_group_menu(&m);
         menu.select_first();
-        // Color, border, frame, Pin, Resize, Delete, Canvas, Settings,
-        // Group ›.
-        menu.move_rows(8);
+        // Color, border, Pin, Resize, Delete, Canvas, Settings, Group ›.
+        menu.move_rows(7);
         assert_eq!(menu.chosen_sub(), Some(0));
         menu.right();
         assert_eq!((menu.open, menu.in_sub), (Some(0), true));
@@ -3380,12 +3348,6 @@ mod tests {
             "then the border row"
         );
         menu.move_rows(1);
-        assert_eq!(
-            menu.hovered(),
-            Some(MenuAction::GroupBorder(BorderTheme::Bracket)),
-            "then the frames' row"
-        );
-        menu.move_rows(1);
         assert_eq!(menu.hovered(), Some(MenuAction::GroupLabel));
         menu.left();
         assert_eq!(menu.open, None, "Left at a row's start goes back");
@@ -3393,7 +3355,7 @@ mod tests {
         // Enter goes in too; Esc's part is to fold it.
         assert_eq!(menu.enter(), None);
         assert!(menu.in_sub);
-        menu.move_rows(6);
+        menu.move_rows(5);
         assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
         assert!(menu.close_sub());
         assert!(!menu.close_sub());
@@ -3503,10 +3465,8 @@ mod tests {
         assert_eq!(new_note.len(), 1);
         assert_eq!(new_note[0].hint, "Ctrl+N");
         assert_eq!(row_of(MenuAction::NoteColor(Some(3))).unwrap().len(), 7);
-        // Centred at the top (or as near as fits: this window is short
-        // for the whole list), with a line to type into first.
-        assert!(palette.rect.y <= m.px(PICKER_TOP));
-        assert!(palette.rect.y >= 0.0 && palette.rect.bottom() <= 600.0);
+        // Centred at the top, with a line to type into first.
+        assert_eq!(palette.rect.y, m.px(PICKER_TOP));
         assert!((palette.rect.x + palette.rect.w / 2.0 - 400.0).abs() <= 1.0);
         assert!(matches!(&palette.entries[0], Entry::Items(i) if i[0].label.is_empty()));
         let mut typed = palette;

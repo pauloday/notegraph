@@ -402,9 +402,9 @@ fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them, fancy is square with a spike at each corner and a wide
-/// triangle on each edge, all outside the rectangle — never inside the
-/// border.
+/// round them, fancy is square with a solid bracket on each corner and a
+/// round tab at each edge's middle, all outside the rectangle — never
+/// inside the border.
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -424,112 +424,8 @@ pub fn border_geometry(
     match theme {
         BorderTheme::Square => edges(&mut geometry),
         BorderTheme::Fancy => {
-            // Square corners, each with a spike and a small round dot
-            // touching it, and a tooth on each edge (base corner to
-            // corner, two asymptotic sides meeting in a spike at the
-            // middle, a dot on the spike's tip) — an ornate picture
-            // frame.
-            // Every ornament lies strictly outside the rectangle, so
-            // nothing is drawn inside the border.
             edges(&mut geometry);
-            let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
-            let r = (t / 2).max(1);
-            // The teeth's spike is about as tall as the corner dots.
-            let f = 2 * r + 1;
-            let corners = [
-                (x, y, -1, -1),
-                (x + w - 1, y, 1, -1),
-                (x, y + h - 1, -1, 1),
-                (x + w - 1, y + h - 1, 1, 1),
-            ];
-            // Corner spikes: apex `f` out along the corner's diagonal,
-            // tip angle 30 degrees (half-angle 15 from the diagonal).
-            for &(cx, cy, dx, dy) in &corners {
-                for k in 0..=f {
-                    let half = ((f - k) as f32 * (15.0_f32).tan()).round() as i32;
-                    for j in -half..=half {
-                        let (px, py) = (cx + dx * k - dy * j, cy + dy * k + dx * j);
-                        if outside(px, py) {
-                            geometry.pixels.push((px, py));
-                        }
-                    }
-                }
-            }
-            // A small round dot at each corner, just touching it from
-            // outside.
-            for &(cx, cy, dx, dy) in &corners {
-                let (ccx, ccy) = (cx + dx * r, cy + dy * r);
-                for ddx in -r..=r {
-                    for ddy in -r..=r {
-                        if ddx * ddx + ddy * ddy <= r * r {
-                            let (px, py) = (ccx + ddx, ccy + ddy);
-                            if outside(px, py) {
-                                geometry.pixels.push((px, py));
-                            }
-                        }
-                    }
-                }
-            }
-            // Edge teeth: base the whole edge, and two asymptotic
-            // (exponential) sides meeting in a spike at its middle — each
-            // half's depth rises as (e^(k(1-u)) - 1) / (e^k - 1) of its
-            // approach to the middle: flat along the corner, shooting up
-            // only near the middle, where the halves meet in a point.
-            let mid_x = x + w / 2;
-            let mid_y = y + h / 2;
-            let k = 6.0_f32;
-            let tooth = |p: i32, lo: i32, mid: i32, hi: i32| {
-                let (u, half) = if p <= mid {
-                    (mid - p, mid - lo)
-                } else {
-                    (p - mid, hi - mid)
-                };
-                let u = u as f32 / half.max(1) as f32;
-                (f as f32 * (k * (1.0 - u)).exp_m1() / k.exp_m1())
-                    .ceil()
-                    .max(0.0) as i32
-            };
-            for px in x..x + w {
-                for d in 0..tooth(px, x, mid_x, x + w - 1) {
-                    for (px, py) in [(px, y - 1 - d), (px, y + h + d)] {
-                        if outside(px, py) {
-                            geometry.pixels.push((px, py));
-                        }
-                    }
-                }
-            }
-            for py in y..y + h {
-                for d in 0..tooth(py, y, mid_y, y + h - 1) {
-                    for (px, py) in [(x - 1 - d, py), (x + w + d, py)] {
-                        if outside(px, py) {
-                            geometry.pixels.push((px, py));
-                        }
-                    }
-                }
-            }
-            // A round dot on the tip of each edge's spike, same size as
-            // the corner dots.
-            let mut dot_at = |cx: i32, cy: i32, dx: i32, dy: i32| {
-                let (ccx, ccy) = (cx + dx * (f + r), cy + dy * (f + r));
-                for ddx in -r..=r {
-                    for ddy in -r..=r {
-                        if ddx * ddx + ddy * ddy <= r * r {
-                            let (px, py) = (ccx + ddx, ccy + ddy);
-                            if outside(px, py) {
-                                geometry.pixels.push((px, py));
-                            }
-                        }
-                    }
-                }
-            };
-            dot_at(mid_x, y, 0, -1);
-            dot_at(mid_x, y + h - 1, 0, 1);
-            dot_at(x, mid_y, -1, 0);
-            dot_at(x + w - 1, mid_y, 1, 0);
-        }
-        BorderTheme::Greek | BorderTheme::Bracket | BorderTheme::Steps | BorderTheme::Sweep => {
-            edges(&mut geometry);
-            frame_ornaments(theme, x, y, w, h, t, &mut geometry.pixels);
+            fancy_ornaments(x, y, w, h, t, &mut geometry.pixels);
         }
         BorderTheme::Rounded => {
             let r = corner_radius(w, h, t);
@@ -561,165 +457,39 @@ pub fn border_geometry(
     geometry
 }
 
-/// How far the ornate themes' ornaments reach outside a border `t`
-/// pixels thick, as fancy's do: its dots' radius `r`, and the reach
-/// `4r + 1`.
-fn ornament_reach(t: i32) -> (i32, i32) {
-    let r = (t / 2).max(1);
-    (r, 4 * r + 1)
-}
-
-/// The ornaments of the greek, bracket, steps and sweep themes, pushed onto
-/// `pixels`: all strictly outside the rectangle, and the same on every
-/// edge and corner, mirrored about each edge's middle.
-///
-/// Each theme is two shapes. Along an edge `len` long, a pixel `along`
-/// from its start and `out` (0 the first row) outside it is drawn if the
-/// edge's shape holds there; it sees only the distance to the nearer end
-/// and to the middle, so the two halves mirror. In the square just off
-/// each corner (along its diagonal), a pixel `i` and `j` out from the
-/// corner's two edges is drawn if the corner's shape holds, given the
-/// lengths of the edges `i` and `j` run beside.
-fn frame_ornaments(
-    theme: BorderTheme,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    t: i32,
-    pixels: &mut Vec<(i32, i32)>,
-) {
-    let t = t.max(1);
-    let (r, reach) = ornament_reach(t);
-    // The distance from the nearer end, and twice the distance from the
-    // middle (exact on even and odd lengths alike).
-    let end = |along: i32, len: i32| along.min(len - 1 - along);
-    let mid2 = |along: i32, len: i32| (2 * along - (len - 1)).abs();
-    type EdgeShape<'a> = Box<dyn Fn(i32, i32, i32) -> bool + 'a>;
-    type CornerShape<'a> = Box<dyn Fn(i32, i32, i32, i32) -> bool + 'a>;
-    let (edge, corner): (EdgeShape, CornerShape) = match theme {
-        BorderTheme::Greek => {
-            // A meander band three modules deep: from each end inward, a
-            // gap, then whole periods of a key (a hook, its top, a stem
-            // down to the border, a gap), so the keys on either half turn
-            // toward the middle; a hollow square block at the middle and
-            // at each corner.
-            let u = ((reach + 1) / 3).max(1);
-            let key = |col: i32, row: i32| match col {
-                0 => row <= 1,
-                1 => row == 0,
-                2 => true,
-                _ => false,
-            };
-            let block = move |a: i32, b: i32| {
-                (0..3 * u).contains(&a)
-                    && (0..3 * u).contains(&b)
-                    && !((u..2 * u).contains(&a) && (u..2 * u).contains(&b))
-            };
-            (
-                Box::new(move |along, len, out| {
-                    if out >= 3 * u {
-                        return false;
-                    }
-                    let row = 2 - out / u;
-                    let m = mid2(along, len);
-                    if m < 3 * u {
-                        // The middle block: 3u wide, hollow at its centre.
-                        return !(m < u && (u..2 * u).contains(&out));
-                    }
-                    let e = end(along, len) - u;
-                    if e < 0 {
-                        return false;
-                    }
-                    // Only whole periods, clear of the middle block.
-                    let periods = ((len / 2 - 2 * u - (3 * u + 1) / 2) / (4 * u)).max(0);
-                    e < periods * 4 * u && key(e / u % 4, row)
-                }),
-                Box::new(move |i, j, _, _| block(i, j)),
-            )
-        }
-        BorderTheme::Bracket => {
-            // A solid bracket hugging each corner, its arms a fifth of the
-            // edge, each easing back into the border along a smooth
-            // (cosine) curve; a round tab at each edge's middle.
-            let b = r + 1;
-            (
-                Box::new(move |along, len, out| {
-                    let arm = (len / 5).max(b);
-                    let ease = 3 * b;
-                    let e = end(along, len);
-                    let depth = if e < arm {
-                        b as f32
-                    } else if e < arm + ease {
-                        let u = (e - arm) as f32 / ease as f32;
-                        b as f32 * (1.0 + (std::f32::consts::PI * u).cos()) / 2.0
-                    } else {
-                        0.0
-                    };
-                    let m = mid2(along, len);
-                    // The tab: half a disk of radius b + 1, centred on the
-                    // edge's middle.
-                    let rr = 2 * (b + 1);
-                    let tab = m * m + (2 * out + 1) * (2 * out + 1) <= rr * rr;
-                    (out as f32) < depth.round() || tab
-                }),
-                Box::new(move |i, j, _, _| i < b && j < b),
-            )
-        }
-        BorderTheme::Steps => {
-            // Steps: a stepped pyramid three tiers high centred on each
-            // corner, and a stepped ziggurat at each edge's middle, its
-            // tiers twice as wide as they are high.
-            let s = ((reach + 1) / 3).max(1);
-            (
-                Box::new(move |along, len, out| {
-                    let tiers = |run: i32| 3 - run / s;
-                    let e = end(along, len);
-                    let m = mid2(along, len);
-                    // The middle's tiers are twice as wide as they are
-                    // high, narrower on a short edge so the ziggurat keeps
-                    // clear of the corners; m is twice the distance from
-                    // the middle.
-                    let wide = (len / 16).clamp(1, 2 * s);
-                    out / s < tiers(e) || out / s < 3 - m / 2 / wide
-                }),
-                Box::new(move |i, j, _, _| i / s + j / s < 3),
-            )
-        }
-        BorderTheme::Sweep => {
-            // A thin curve outside each edge, touching the border at the
-            // middle and sweeping out past the corner, where it ends at
-            // the middle of a ball: the two curves from a corner's edges
-            // meet in its ball.
-            let s = (t / 2).max(1);
-            let ball = r + 1;
-            // The ball's centre, a little past fancy's reach so the
-            // curve has room to sweep.
-            let c = reach - 1;
-            // How far out the curve is along an edge `len` long, `along`
-            // from its start (beyond the end too, to the ball): a power
-            // curve from the middle, leaving the border soon after it
-            // and `c` out at the ball's centre.
-            let curve = move |along: i32, len: i32, out: i32| {
-                let span = (len - 1) as f32 / 2.0 + 1.0 + c as f32;
-                let dist = (2 * along - (len - 1)).abs() as f32 / 2.0;
-                let o = (c as f32 * (dist / span).powf(1.5)).round() as i32;
-                (o..o + s).contains(&out)
-            };
-            (
-                Box::new(curve),
-                Box::new(move |i, j, w, h| {
-                    let in_ball = (i - c).pow(2) + (j - c).pow(2) < ball * ball + ball;
-                    in_ball || (i <= c && curve(-1 - i, w, j)) || (j <= c && curve(-1 - j, h, i))
-                }),
-            )
-        }
-        // Not ornate: nothing outside the border.
-        BorderTheme::Rounded | BorderTheme::Square | BorderTheme::Fancy => return,
+/// The fancy theme's ornaments for a border `t` pixels thick round the
+/// rectangle at (`x`, `y`) of size `w`×`h`, pushed onto `pixels`: a solid
+/// bracket hugging each corner from outside, `b` deep, its arms a fifth of
+/// the edge, each easing back into the border along a smooth (cosine)
+/// curve; and a round tab at each edge's middle. Every pixel is strictly
+/// outside the rectangle, and the frame is mirrored about each edge's
+/// middle.
+fn fancy_ornaments(x: i32, y: i32, w: i32, h: i32, t: i32, pixels: &mut Vec<(i32, i32)>) {
+    let b = fancy_depth(t);
+    // Whether the pixel `out` rows outside an edge `len` long, `along` from
+    // its start, is drawn. It sees only the distance to the nearer end and
+    // twice the distance to the middle (exact on even and odd lengths), so
+    // the two halves mirror.
+    let edge = |along: i32, len: i32, out: i32| {
+        let arm = (len / 5).max(b);
+        let ease = 3 * b;
+        let end = along.min(len - 1 - along);
+        let depth = if end < arm {
+            b as f32
+        } else if end < arm + ease {
+            let u = (end - arm) as f32 / ease as f32;
+            b as f32 * (1.0 + (std::f32::consts::PI * u).cos()) / 2.0
+        } else {
+            0.0
+        };
+        // The tab: half a disk of radius b + 1 on the edge's middle.
+        let mid2 = (2 * along - (len - 1)).abs();
+        let rr = 2 * (b + 1);
+        (out as f32) < depth.round() || mid2 * mid2 + (2 * out + 1) * (2 * out + 1) <= rr * rr
     };
-    let outward = 3 * reach;
+    let reach = b + 1;
     for along in 0..w {
-        for out in 0..outward {
+        for out in 0..reach {
             if edge(along, w, out) {
                 pixels.push((x + along, y - 1 - out));
                 pixels.push((x + along, y + h + out));
@@ -727,27 +497,31 @@ fn frame_ornaments(
         }
     }
     for along in 0..h {
-        for out in 0..outward {
+        for out in 0..reach {
             if edge(along, h, out) {
                 pixels.push((x - 1 - out, y + along));
                 pixels.push((x + w + out, y + along));
             }
         }
     }
+    // The square off each corner joins its bracket's two arms.
     for (cx, cy, dx, dy) in [
         (x - 1, y - 1, -1, -1),
         (x + w, y - 1, 1, -1),
         (x - 1, y + h, -1, 1),
         (x + w, y + h, 1, 1),
     ] {
-        for i in 0..outward {
-            for j in 0..outward {
-                if corner(i, j, w, h) {
-                    pixels.push((cx + dx * i, cy + dy * j));
-                }
+        for i in 0..b {
+            for j in 0..b {
+                pixels.push((cx + dx * i, cy + dy * j));
             }
         }
     }
+}
+
+/// How deep the fancy theme's brackets are for a border `t` pixels thick.
+fn fancy_depth(t: i32) -> i32 {
+    (t.max(1) / 2).max(1) + 1
 }
 
 /// The pixels of the rectangle's four corners outside quarter circles of
@@ -1103,13 +877,13 @@ mod tests {
                     "{theme:?} rect"
                 );
             }
-            // The ornate themes are the exception: their ornaments sit outside the
+            // Fancy's ornaments are the exception: they sit outside the
             // rectangle on purpose.
-            let finial = !matches!(theme, BorderTheme::Rounded | BorderTheme::Square);
+            let ornate = theme == BorderTheme::Fancy;
             for &(x, y) in g.pixels.iter().chain(&g.cut) {
                 let inside = (3..18).contains(&x) && (4..13).contains(&y);
                 assert!(
-                    inside || finial,
+                    inside || ornate,
                     "{theme:?} pixel ({x}, {y}) outside the rectangle"
                 );
             }
@@ -1117,186 +891,45 @@ mod tests {
     }
 
     #[test]
-    fn fancy_is_square_with_corner_spikes_and_wide_edge_triangles_outside() {
-        let (x, y, w, h, t) = (3, 4, 15, 9, 2);
-        let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
-        let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
-        // The border itself is square: the four straight edges, no cuts.
-        assert_eq!(fancy.rects, square.rects);
-        assert!(fancy.cut.is_empty(), "square corners, not rounded");
-        let inside = |&(px, py): &(i32, i32)| (x..x + w).contains(&px) && (y..y + h).contains(&py);
-        assert!(
-            fancy.pixels.iter().all(|p| !inside(p)),
-            "every ornament pixel is strictly outside: nothing inside the border"
-        );
-        let r = (t / 2).max(1);
-        let f = 2 * r + 1;
-        let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
-        // A single-point spike at each corner, apex f out along the diagonal.
-        assert!(at(x - f, y - f), "the top left spike's apex");
-        assert!(
-            at(x + w - 1 + f, y + h - 1 + f),
-            "the bottom right spike's apex"
-        );
-        // A wide triangle on each edge: base corner to corner, apex out at
-        // the middle.
-        assert!(at(x + w / 2, y - f), "the top edge triangle's apex");
-        assert!(at(x + w / 4, y - 1), "the top triangle's base is wide");
-        assert!(at(x - f, y + h / 2), "the left edge triangle's apex");
-        assert!(
-            at(x + w - 1 + f, y + h / 2),
-            "the right edge triangle's apex"
-        );
-        // The tooth's sides are asymptotic (exponential), meeting in a
-        // spike at the middle: the apex is a single pixel at full depth —
-        // the next column over is shallower, which a dome would not be —
-        // nothing lies beyond the tip, and away from the middle the curve
-        // hugs the edge (a quarter along, only one pixel deep).
-        assert!(at(x + w / 2, y - f), "the spike at the top edge's middle");
-        assert!(
-            !at(x + w / 2 - 1, y - f),
-            "pointed: the next column is shallower"
-        );
-        assert!(at(x + w / 2 - 1, y - f + 1), "the spike tapers");
-        assert!(at(x + w / 4, y - 1), "the base still spans to the corner");
-        assert!(
-            !at(x + w / 4, y - 2),
-            "asymptotic: shallow away from the middle"
-        );
-        // A round dot caps the spike's tip, same size as the corner dots.
-        assert!(at(x + w / 2, y - f - 1), "the dot on the spike's tip");
-        assert!(at(x + w / 2 + 1, y - f - 1), "the tip dot is round");
-        assert!(
-            !at(x + w / 2, y - f - 3),
-            "the dot caps the tip: nothing beyond it"
-        );
-        // A small round dot touches each corner from outside (r = 1 here,
-        // centred at (x-1, y-1); (x-2, y-1) is dot-only — the spike never
-        // reaches it — and the dot ends there).
-        assert!(at(x - 2, y - 1), "the round dot at the top left corner");
-        assert!(!at(x - 3, y - 1), "the dot is small");
-        assert!(
-            at(x + w - 1 + 1, y + h - 1 + 2),
-            "the round dot at the bottom right corner"
-        );
-    }
-
-    #[test]
-    fn greek_bracket_and_steps_stay_outside_and_mirror() {
+    fn fancy_is_square_with_corner_brackets_and_edge_tabs_outside() {
         let (x, y, t) = (40, 30, 2);
-        for theme in [
-            BorderTheme::Greek,
-            BorderTheme::Bracket,
-            BorderTheme::Steps,
-            BorderTheme::Sweep,
-        ] {
-            for (w, h) in [(61, 33), (170, 96), (20, 12)] {
-                let g = border_geometry(theme, x, y, w, h, t);
-                let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
-                assert_eq!(g.rects, square.rects, "{theme:?}: the border is square");
-                assert!(g.cut.is_empty());
-                let set: std::collections::HashSet<_> = g.pixels.iter().copied().collect();
-                let (_, reach) = ornament_reach(t);
-                for &(px, py) in &set {
-                    let inside = (x..x + w).contains(&px) && (y..y + h).contains(&py);
-                    assert!(!inside, "{theme:?} {w}x{h}: ({px}, {py}) is inside");
-                    let out = (x - px)
-                        .max(px - (x + w - 1))
-                        .max(y - py)
-                        .max(py - (y + h - 1));
-                    assert!(
-                        out <= reach + (t / 2).max(1) + 1,
-                        "{theme:?} {w}x{h}: ({px}, {py}) reaches {out}"
-                    );
-                    // Mirrored left to right and top to bottom.
-                    assert!(set.contains(&(2 * x + w - 1 - px, py)), "{theme:?} {w}x{h}");
-                    assert!(set.contains(&(px, 2 * y + h - 1 - py)), "{theme:?} {w}x{h}");
-                }
+        let b = fancy_depth(t);
+        for (w, h) in [(61, 33), (170, 96), (20, 12)] {
+            let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
+            let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
+            // The border itself is square: the four straight edges, no cuts.
+            assert_eq!(fancy.rects, square.rects);
+            assert!(fancy.cut.is_empty(), "square corners, not rounded");
+            let set: std::collections::HashSet<_> = fancy.pixels.iter().copied().collect();
+            for &(px, py) in &set {
+                let inside = (x..x + w).contains(&px) && (y..y + h).contains(&py);
+                assert!(!inside, "{w}x{h}: ({px}, {py}) is inside the border");
+                let out = (x - px)
+                    .max(px - (x + w - 1))
+                    .max(y - py)
+                    .max(py - (y + h - 1));
+                assert!(out <= b + 1, "{w}x{h}: ({px}, {py}) reaches {out}");
+                // Mirrored left to right and top to bottom.
+                assert!(set.contains(&(2 * x + w - 1 - px, py)), "{w}x{h}");
+                assert!(set.contains(&(px, 2 * y + h - 1 - py)), "{w}x{h}");
             }
         }
-    }
-
-    #[test]
-    fn greek_bracket_and_steps_shapes() {
-        let (x, y, w, h, t) = (40, 30, 61, 33, 2);
-        let (r, reach) = ornament_reach(t);
-        let at = |theme, px, py| {
-            border_geometry(theme, x, y, w, h, t)
-                .pixels
-                .contains(&(px, py))
-        };
+        let (w, h) = (61, 33);
+        let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
+        let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
         let mid = x + w / 2;
-        // Greek: a hollow block at each edge's middle and off each corner.
-        let u = (reach + 1) / 3;
-        assert!(at(BorderTheme::Greek, mid, y - 1), "the middle block");
-        assert!(
-            !at(BorderTheme::Greek, mid, y - 1 - u),
-            "hollow at its centre"
-        );
-        assert!(
-            at(BorderTheme::Greek, mid, y - 3 * u),
-            "the middle block's top"
-        );
-        assert!(at(BorderTheme::Greek, x - 1, y - 1), "the corner block");
-        assert!(
-            !at(BorderTheme::Greek, x - 1 - u, y - 1 - u),
-            "hollow at its centre"
-        );
-        // A key's stem stands on the border, its hook clear of it.
-        assert!(
-            at(BorderTheme::Greek, x + 3 * u, y - 1),
-            "the first key's stem"
-        );
-        assert!(
-            !at(BorderTheme::Greek, x + u, y - 1),
-            "the hook clears the border"
-        );
-        assert!(at(BorderTheme::Greek, x + u, y - 3 * u), "the hook's top");
-        // Bracket: solid along the corner, eased away by the middle, with
-        // a round tab there.
-        let b = r + 1;
-        assert!(
-            at(BorderTheme::Bracket, x - 1, y - 1),
-            "the bracket fills the corner"
-        );
-        assert!(
-            at(BorderTheme::Bracket, x + w / 10, y - b),
-            "the arm is b deep"
-        );
-        assert!(
-            !at(BorderTheme::Bracket, x + w / 10, y - b - 1),
-            "and no deeper"
-        );
-        assert!(
-            !at(BorderTheme::Bracket, mid - 5, y - 1),
-            "the arm has eased away"
-        );
-        assert!(at(BorderTheme::Bracket, mid, y - b - 1), "the middle's tab");
-        // Steps: a pyramid three tiers high on each corner, a ziggurat at
-        // the middle.
-        let s = (reach + 1) / 3;
-        assert!(
-            at(BorderTheme::Steps, x - 1, y - 3 * s),
-            "the corner pyramid's top"
-        );
-        assert!(
-            !at(BorderTheme::Steps, x - 1, y - 3 * s - 1),
-            "three tiers high"
-        );
-        assert!(
-            at(BorderTheme::Steps, x - 1 - s, y - 2 * s),
-            "the next tier down"
-        );
-        assert!(
-            !at(BorderTheme::Steps, x - 1 - s, y - 2 * s - 1),
-            "is stepped"
-        );
-        assert!(at(BorderTheme::Steps, mid, y - 3 * s), "the ziggurat's top");
-        assert!(!at(BorderTheme::Steps, mid, y - 3 * s - 1));
-        assert!(
-            !at(BorderTheme::Steps, x + w / 4, y - 1),
-            "plain between them"
-        );
+        // A solid bracket fills each corner, b deep along its arms.
+        assert!(at(x - 1, y - 1) && at(x - b, y - b), "the corner is filled");
+        assert!(at(x + w / 10, y - b), "the arm is b deep");
+        assert!(!at(x + w / 10, y - b - 1), "and no deeper");
+        assert!(at(x + w - 1 + b, y + h / 10), "the right arm too");
+        // The arm eases back into the border before the middle.
+        assert!(!at(mid - 5, y - 1), "the arm has eased away");
+        assert!(at(x + w / 5 + b, y - 1), "easing, still touching");
+        // A round tab at each edge's middle.
+        assert!(at(mid, y - b - 1), "the top tab");
+        assert!(!at(mid - b, y - b - 1), "the tab is round");
+        assert!(at(x - b - 1, y + h / 2), "the left tab");
     }
 
     #[test]
