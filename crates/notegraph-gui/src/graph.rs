@@ -3242,10 +3242,12 @@ impl Label {
 /// color: the two are one shape, the note's edge beside the thumb filled
 /// in so no border runs between them. The thumb's outer corners follow
 /// the note's border `theme`: rounded or chamfered as the note's are.
-/// Where the thumb reaches a rounded or chamfered corner of the note, the
-/// note's corner is filled in beside it, so the outline carries on to the
-/// thumb's own corner instead of notching in; where it meets the note's
-/// side, the inner corner is filled to an arc.
+/// Within reach of a rounded or chamfered corner of the note, the thumb
+/// runs on to the note's top or bottom and the note's corner is filled
+/// in beside it, so the two make one corner, the thumb's; where a rounded
+/// note's thumb meets its side, the inner corner is filled to an arc (a
+/// chamfered note's stays square). The thumb's corners are the note's
+/// size where it has room, smaller on a narrow or short thumb.
 fn draw_jut(
     canvas: &mut Canvas,
     note: &Rect,
@@ -3253,63 +3255,78 @@ fn draw_jut(
     (bw, theme): (f32, BorderTheme),
     frame: Rgb,
 ) {
-    let (tx, ty, tw, th) = (
-        thumb.x as i32,
-        thumb.y as i32,
-        thumb.w as i32,
-        thumb.h as i32,
-    );
-    let x = (note.right() - bw) as i32;
-    canvas.fill_rect(x, ty, bw as i32, th, frame);
     let (nx, ny, nw, nh) = (note.x as i32, note.y as i32, note.w as i32, note.h as i32);
+    let (tx, tw) = (thumb.x as i32, thumb.w as i32);
+    let (mut top, mut bottom) = (thumb.y as i32, thumb.bottom() as i32);
+    let x = (note.right() - bw) as i32;
     let radius = match theme {
         BorderTheme::Square => {
+            canvas.fill_rect(x, top, bw as i32, bottom - top, frame);
             thumb.fill(canvas, frame);
             return;
         }
         BorderTheme::Rounded => corner_radius(nw, nh, bw as i32),
         BorderTheme::Chamfer => chamfer_size(nw, nh, bw as i32),
     };
+    // Within reach of the note's own corner, the thumb runs on to the
+    // note's top (or bottom), so the two make one corner: the thumb's.
+    if top - ny < radius {
+        top = ny;
+    }
+    if ny + nh - bottom < radius {
+        bottom = ny + nh;
+    }
+    let th = bottom - top;
+    canvas.fill_rect(x, top, bw as i32, th, frame);
+    // The thumb's own corners: the note's size, as far as the thumb has
+    // room for one at each end. A chamfer keeps to a third of the thumb,
+    // so a straight side is left between its cuts, not an arrow's point.
+    let room = match theme {
+        BorderTheme::Chamfer => (tw / 3).min(th / 3),
+        _ => (tw / 2).min(th / 2),
+    };
+    let r = radius.min(room).max(1);
     let corner_cut = |x, y, w, h, r| shaped_cut(theme, (x, y, w, h), r);
     // The thumb, its two outer (right) corners cut as the note's are.
-    let cut: std::collections::HashSet<(i32, i32)> = corner_cut(tx, ty, tw, th, radius)
+    let cut: std::collections::HashSet<(i32, i32)> = corner_cut(tx, top, tw, th, r)
         .into_iter()
         .filter(|&(px, _)| px >= tx + tw / 2)
         .collect();
-    for py in ty..ty + th {
-        for px in tx..tx + tw {
-            if !cut.contains(&(px, py)) {
-                canvas.fill_rect(px, py, 1, 1, frame);
-            }
+    for py in top..bottom {
+        let mut to = tx + tw;
+        while to > tx && cut.contains(&(to - 1, py)) {
+            to -= 1;
         }
+        canvas.fill_rect(tx, py, to - tx, 1, frame);
     }
-    // Where the thumb meets the note's side, the inner corner is filled
-    // to the same shape, as the chrome's inner corners are —
-    // unless the thumb is that near the note's own corner.
-    let (side, span) = (nx + nw, 2 * radius);
-    if ty - radius >= ny {
+    // Where a rounded note's thumb meets its side, the inner corner is
+    // filled to an arc, as the chrome's inner corners are. A chamfer's
+    // stays square: filled across it would make the thumb a wedge.
+    let (side, span) = (nx + nw, 2 * r);
+    let fillets = theme == BorderTheme::Rounded;
+    if fillets && top > ny {
         // Above the thumb: the bottom-left corner of the square there.
-        for (px, py) in corner_cut(side, ty - span, span, span, radius) {
-            if px < side + radius && py >= ty - radius {
+        for (px, py) in corner_cut(side, top - span, span, span, r) {
+            if px < side + r && py >= top - r {
                 canvas.fill_rect(px, py, 1, 1, frame);
             }
         }
     }
-    if ty + th + radius <= ny + nh {
+    if fillets && bottom < ny + nh {
         // Below it: the top-left corner of the square there.
-        for (px, py) in corner_cut(side, ty + th, span, span, radius) {
-            if px < side + radius && py < ty + th + radius {
+        for (px, py) in corner_cut(side, bottom, span, span, r) {
+            if px < side + r && py < bottom + r {
                 canvas.fill_rect(px, py, 1, 1, frame);
             }
         }
     }
-    // The note's right-hand corners beside the thumb, filled in.
+    // The note's right-hand corner the thumb has run on to, filled in.
     for (px, py) in corner_cut(nx, ny, nw, nh, radius) {
         let right = px >= nx + nw / 2;
         let beside = if py < ny + nh / 2 {
-            py >= ty
+            top == ny
         } else {
-            py < ty + th
+            bottom == ny + nh
         };
         if right && beside {
             canvas.fill_rect(px, py, 1, 1, frame);
@@ -3765,6 +3782,18 @@ mod tests {
         assert_eq!(at(&chamfer, right, note.y), BG, "the thumb's corner is cut");
         assert_eq!(at(&chamfer, right - 6.0, note.y), FRAME, "past the cut");
         assert_eq!(at(&chamfer, note.right() - 1.0, note.y), FRAME);
+        // Within reach of the note's corner, the thumb runs on to the
+        // note's top: one corner, not a notch beside the note's.
+        let near = draw(BorderTheme::Chamfer, note.y + 3.0);
+        assert_eq!(at(&near, right - 6.0, note.y), FRAME, "run on to the top");
+        assert_eq!(at(&near, note.right() - 1.0, note.y), FRAME);
+        assert_eq!(at(&near, right, note.y), BG, "the one corner is cut");
+        // Its corners are no bigger than the thumb has room for: a
+        // straight side is left between them, not an arrow's point.
+        let mid = draw(BorderTheme::Chamfer, 14.0);
+        for y in [20.0, 22.0, 24.0] {
+            assert_eq!(at(&mid, right, y), FRAME, "the straight side, row {y}");
+        }
     }
 
     /// A document whose root links a child, with a short-labelled group
