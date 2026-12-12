@@ -673,11 +673,7 @@ impl App {
         let mut items = Vec::new();
         for other in &self.others {
             for page in other.canvas.document.pages() {
-                let title = other.canvas.document.shown_title(page);
-                let title = match title.trim() {
-                    "" => "Untitled",
-                    title => title,
-                };
+                let title = other.canvas.document.list_label(page);
                 items.push(PickItem {
                     label: format!("{title} ({})", other.file),
                     value: format!("{}{LINKED}{}", other.id.as_str(), page.id().as_str()),

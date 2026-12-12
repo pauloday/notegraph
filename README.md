@@ -143,7 +143,7 @@ not arranged yet.
   note goes by `log: ` and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
-- Right-click for the menu: Map, Index (pages by last edit) and
+- Right-click for the menu: Map, Index (pages by last edit; an untitled note by its first paragraph) and
   Checklist in its
   top row, then a section of +Note, +Log and +File splitting the menu's
   width in three, then Cut, Copy, Paste, Create new note and Create new

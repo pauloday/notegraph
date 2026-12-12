@@ -433,7 +433,11 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
-  recently edited first, in a picker; choosing one opens it.
+  recently edited first, in a picker; choosing one opens it. Lists of
+  notes (the index, the pickers, the checklist) name an untitled note
+  `Untitled: ` and the start of its first paragraph with text
+  (`Document::list_label`), so untitled notes can be told apart and
+  found by typing.
 - **Add link** (the gutter `+`, anchored at the clicked paragraph's
   `ParagraphKey`) keeps the
   paragraph marked, then asks
