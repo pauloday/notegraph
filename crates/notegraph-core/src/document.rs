@@ -542,6 +542,85 @@ impl Document {
         lines
     }
 
+    /// The titles of notes other than `except` that hold `typed`, in any
+    /// case, best first: the same title, then titles starting with it,
+    /// then the rest, each in document order. Untitled notes are left
+    /// out.
+    pub fn titles_holding(&self, typed: &str, except: &NodeId) -> Vec<&str> {
+        let typed = typed.trim().to_lowercase();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        let mut found: Vec<(u8, &str)> = self
+            .pages
+            .iter()
+            .filter(|p| p.id() != except)
+            .filter_map(|p| {
+                let title = p.title().trim();
+                let lower = title.to_lowercase();
+                let rank = if lower == typed {
+                    0
+                } else if lower.starts_with(&typed) {
+                    1
+                } else if lower.contains(&typed) {
+                    2
+                } else {
+                    return None;
+                };
+                Some((rank, title))
+            })
+            .collect();
+        found.sort_by_key(|&(rank, _)| rank);
+        found.into_iter().map(|(_, title)| title).collect()
+    }
+
+    /// The note other than `except` titled `title`, in any case and
+    /// ignoring spaces at either end. Titles are unique within a file:
+    /// typing a note's title into another note leads to it.
+    pub fn page_titled(&self, title: &str, except: &NodeId) -> Option<&NodeId> {
+        let title = title.trim().to_lowercase();
+        if title.is_empty() {
+            return None;
+        }
+        self.pages
+            .iter()
+            .find(|p| p.id() != except && p.title().trim().to_lowercase() == title)
+            .map(Page::id)
+    }
+
+    /// Folds note `from` into note `into`: every link of `from` is moved
+    /// to `into`'s title (keeping its label and color), and `from` is
+    /// deleted. For a title-only note (a tag) typed with the title of one
+    /// that already exists, which nothing is lost by. Returns whether it
+    /// was done.
+    pub fn merge_into(&mut self, from: &NodeId, into: &NodeId) -> bool {
+        if from == into || self.page(from).is_none() || self.page(into).is_none() {
+            return false;
+        }
+        let moved: Vec<Link> = self
+            .links
+            .iter()
+            .filter(|l| l.ends.iter().any(|e| e.page == *from))
+            .cloned()
+            .collect();
+        self.delete_page(from);
+        for link in moved {
+            let Some(other) = link.ends.iter().find(|e| e.page != *from) else {
+                continue;
+            };
+            let Some(line) = self.line_of(other) else {
+                continue;
+            };
+            let other = other.page.clone();
+            if let Some(id) = self.add_link((&other, line), (into, 0), &link.label) {
+                if link.color.is_some() && self.link(id).is_some_and(|l| l.color.is_none()) {
+                    self.set_link_color(id, link.color.clone());
+                }
+            }
+        }
+        true
+    }
+
     /// Deletes page `id` and every link to it. Returns whether it existed.
     pub fn delete_page(&mut self, id: &NodeId) -> bool {
         let before = self.pages.len();
@@ -578,6 +657,59 @@ mod tests {
 
     fn pages(connections: &[Connection]) -> Vec<(&NodeId, usize)> {
         connections.iter().map(|c| (&c.page, c.line)).collect()
+    }
+
+    #[test]
+    fn titles_holding_ranks_the_same_title_then_starts_then_the_rest() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("rust");
+        titled(&mut doc, "Trust");
+        titled(&mut doc, "Rustacean");
+        titled(&mut doc, "RUST");
+        titled(&mut doc, "Go");
+        titled(&mut doc, "");
+        assert_eq!(
+            doc.titles_holding(" Rust ", &root),
+            ["RUST", "Rustacean", "Trust"]
+        );
+        assert!(doc.titles_holding("  ", &root).is_empty());
+    }
+
+    #[test]
+    fn page_titled_finds_another_note_by_title_in_any_case() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Ideas");
+        let other = titled(&mut doc, "Rust\nbody");
+        assert_eq!(doc.page_titled(" rust ", &root), Some(&other));
+        assert_eq!(doc.page_titled("Rust", &other), None, "not itself");
+        assert_eq!(doc.page_titled("Ideas", &other), Some(&root));
+        assert_eq!(doc.page_titled("", &other), None);
+    }
+
+    #[test]
+    fn merging_a_tag_moves_its_links_to_the_existing_note() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none");
+        let tag = titled(&mut doc, "Rust");
+        let existing = titled(&mut doc, "rust\nabout it");
+        let first = doc.add_link((&root, 1), (&tag, 0), "uses").unwrap();
+        doc.set_link_color(first, Some("2".into()));
+        // Already linked to the existing note: the merge keeps one link.
+        let other = titled(&mut doc, "Other\ntext");
+        doc.add_link((&other, 1), (&existing, 0), "").unwrap();
+        doc.add_link((&other, 1), (&tag, 0), "").unwrap();
+        assert!(doc.merge_into(&tag, &existing));
+        assert!(doc.page(&tag).is_none());
+        assert_eq!(doc.links().len(), 2);
+        let moved = doc.link_between((&root, 1), (&existing, 0)).unwrap();
+        let moved = doc.link(moved).unwrap();
+        assert_eq!(moved.label, "uses");
+        assert_eq!(moved.color.as_deref(), Some("2"));
+        assert!(doc.link_between((&other, 1), (&existing, 0)).is_some());
+        assert!(!doc.merge_into(&existing, &existing));
     }
 
     #[test]
