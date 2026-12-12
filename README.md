@@ -32,18 +32,40 @@ cargo run --release
 ```bash
 notegraph [FILE]
 notegraph layout FILE [--check]
+notegraph scratch [TEXT...]
 notegraph --version
 ```
 
 Notes are kept in FILE (a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
 file, created if missing), by default
-`$XDG_DATA_HOME/notegraph/notes.canvas`. They autosave as you type.
+the scratch pad, `$XDG_DATA_HOME/notegraph/scratch.canvas`. They
+autosave as you type.
 
 From the command line, `notegraph layout FILE` arranges the notes in FILE
 on the map's grid (the same arrangement the map shows) and saves the file
 back atomically, so layouts can be regenerated from scripts, cron or CI.
 With `--check` it writes nothing and exits non-zero when FILE's notes are
 not arranged yet.
+
+`notegraph scratch` opens the scratch pad (below) on a new note, and
+`notegraph scratch TEXT` adds TEXT to it as a note without opening a
+window, so a desktop shortcut can jot an idea even while notegraph isn't
+focused.
+
+- **The scratch pad.** One canvas file for quick notes, the same whichever
+  notes file is open (setting `scratch_file`; by default `scratch.canvas`,
+  the file notegraph opens when given none). Ctrl+Shift+N, in the editor or on the
+  map, opens a new scratch note in the main panel under a "Scratch pad"
+  bar: the time (`mm-dd-yyyy HH:MM`) is on its second line and the cursor
+  on its title, and it is linked to the note you were on (in insert mode,
+  to the cursor's paragraph), which shows beside it. Esc goes back to
+  exactly where you were; a note you typed nothing into is dropped. The
+  link is kept in the scratch file only, and the scratch file links the
+  canvases its notes point into, so opening it on its own shows them
+  (canvases no scratch note points into any more are unlinked again).
+  "Show scratch pad" in the right-click menu shows it on the map beside
+  this file's canvases, like a linked canvas ("Open in new window" too)
+  but without linking it; drag its notes into the canvas they belong to.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Titles are unique within a file. While you type a title, other notes'
@@ -118,9 +140,11 @@ not arranged yet.
     space past its notes (the edge moves as they do); canvases with the
     same background are parted by an inverted border. In the overviews,
     drag a note across a border to move it into that canvas's file: links
-    it had to notes left behind are kept as inter-canvas links in both
-    files (other apps don't see them, but the map draws them), and become
-    ordinary links again if the notes meet in one file. notegraph edits
+    it had to notes left behind are kept as inter-canvas links in the
+    moved note's file (other apps don't see them, but the map draws them),
+    and become ordinary links again if the notes meet in one file. An
+    inter-canvas link is kept only in the file that made it: open the
+    other file alone and it isn't shown, until that file links this one. notegraph edits
     all these files at once: click a linked canvas's note and its file
     becomes the active one, with the same editor, menus and undo, saved to
     itself; the Index lists their notes too, and a paragraph links to a
@@ -186,8 +210,8 @@ not arranged yet.
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
   paragraph as its own note linked to this one, Ctrl+Shift+D the same
   unlinked, Ctrl+Shift+L a new blank note linked to the current
-  paragraph, Ctrl+Alt+G selects every note in the group under the
-  pointer,
+  paragraph, Ctrl+Shift+N a scratch note (Esc goes back), Ctrl+Alt+G
+  selects every note in the group under the pointer,
   Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
@@ -231,7 +255,9 @@ not arranged yet.
   `note_width` and `note_height` (the map's notes, in percent of the
   window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
-  and switching it restarts the app on the same file, as it was), eight
+  and switching it restarts the app on the same file, as it was),
+  `scratch_file` (the scratch pad's file: a path, `~/` for your home, from
+  the notes file's folder if relative; empty for the default), eight
   theme colors and six canvas colors (`red` to `purple`), related
   settings side by side in columns. `script.*` lines are script shortcuts
   (`chord | command`, added with the header's "+ Script shortcut" link);

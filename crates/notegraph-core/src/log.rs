@@ -143,7 +143,7 @@ pub fn display_time(key: &str) -> String {
 }
 
 /// The date `days` after 1970-01-01 (Howard Hinnant's algorithm).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -183,9 +183,9 @@ mod tests {
 
     #[test]
     fn display_path_uses_the_filename_and_then_parents_until_unique() {
-        let paths = ["a/notes.canvas", "b/notes.canvas", "c/todo.md"];
-        assert_eq!(display_path("a/notes.canvas", &paths), "a/notes.canvas");
-        assert_eq!(display_path("b/notes.canvas", &paths), "b/notes.canvas");
+        let paths = ["a/work.canvas", "b/work.canvas", "c/todo.md"];
+        assert_eq!(display_path("a/work.canvas", &paths), "a/work.canvas");
+        assert_eq!(display_path("b/work.canvas", &paths), "b/work.canvas");
         assert_eq!(display_path("c/todo.md", &paths), "todo.md");
         assert_eq!(display_path("", &paths), "");
     }

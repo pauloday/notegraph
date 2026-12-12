@@ -485,6 +485,18 @@ impl App {
             .copied()
             .filter(|id| !stale.contains(id))
             .collect();
+        // The scratch pad unlinks the canvases it no longer links into.
+        let scratch = NodeId::from(super::scratch::SCRATCH);
+        if ids.contains(&&scratch) {
+            if let Some(other) = self.others.iter_mut().find(|o| o.id == scratch) {
+                let dir = Path::new(&other.path)
+                    .parent()
+                    .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+                notegraph_core::scratch::prune_canvases(&mut other.canvas, |file| {
+                    full_path(&dir.join(file))
+                });
+            }
+        }
         for other in self.others.iter().filter(|o| ids.contains(&&o.id)) {
             match storage::save(Path::new(&other.path), &other.canvas) {
                 Ok(()) => {
@@ -534,6 +546,8 @@ impl App {
             .iter()
             .map(|o| (o.id.clone(), storage::Watch::new(Path::new(&o.path))))
             .collect();
+        // The scratch pad stays on the map while shown.
+        self.load_scratch_shown();
         self.sync_log_files();
     }
 
@@ -689,6 +703,9 @@ impl App {
                 if let Some(start) = start {
                     self.record_undo(MapUndo::Layout(start));
                 }
+                // The scratch pad shown is not this file's to place.
+                let mut slots = slots;
+                slots.retain(|s| s.canvas != super::scratch::SCRATCH);
                 self.file.canvas_layout = slots;
                 self.changed(now);
             }
@@ -725,13 +742,14 @@ impl App {
 
     /// Links paragraph `from` (a note and its line) of the active file to
     /// the whole of a linked canvas's note, named as the pick-lists name
-    /// it: an inter-canvas link, kept in both files' `link_edges`.
+    /// it: an inter-canvas link, kept only in the active file's
+    /// `link_edges`, the file that made it.
     pub(super) fn link_across(&mut self, (page, line): (NodeId, usize), value: &str, now: Instant) {
         let Some((canvas, note)) = value.split_once(LINKED) else {
             return;
         };
         let (canvas, note) = (NodeId::from(canvas), NodeId::from(note));
-        let Some(other) = self.others.iter_mut().find(|o| o.id == canvas) else {
+        let Some(other) = self.others.iter().find(|o| o.id == canvas) else {
             return;
         };
         let edge = multicanvas::LinkEdge {
@@ -748,11 +766,7 @@ impl App {
             },
             label: String::new(),
         };
-        other.canvas.link_edges.push(edge.clone());
         self.file.link_edges.push(edge);
-        if !self.linked_dirty.contains(&canvas) {
-            self.linked_dirty.push(canvas);
-        }
         self.set_status("Linked to a note of another file: the map shows it");
         self.changed(now);
     }

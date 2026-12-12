@@ -13,6 +13,7 @@ mod links;
 mod log_notes;
 mod map_keys;
 mod map_undo;
+mod scratch;
 mod session;
 mod settings_mode;
 mod title_complete;
@@ -413,6 +414,13 @@ pub struct App {
     switcher_tap: bool,
     /// Other notes' titles offered while the main note's title is typed.
     completion: Option<notegraph_core::completion::TitleCompletion>,
+    /// The scratch note being jotted, and what Esc goes back to.
+    scratch: Option<scratch::Capture>,
+    /// Whether the scratch pad is shown on the map, as a linked canvas
+    /// the open file does not link.
+    scratch_shown: bool,
+    /// Open a new note once the window shows (`notegraph scratch`).
+    new_note_at_start: bool,
 }
 
 /// Whether a click placing the cursor at `cursor` is on the checkbox of
@@ -539,6 +547,9 @@ impl App {
             modifiers: ModifiersState::empty(),
             switcher_tap: false,
             completion: None,
+            scratch: None,
+            scratch_shown: false,
+            new_note_at_start: false,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,
             status,
@@ -560,6 +571,11 @@ impl App {
         app.load_others();
         app.open_log_files();
         Ok(app)
+    }
+
+    /// Opens a new note, ready to type into, once the window shows.
+    pub fn start_on_new_note(&mut self) {
+        self.new_note_at_start = true;
     }
 
     /// Re-derives font sizes from the display scale and the settings.
@@ -647,6 +663,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             completion: self.completion.as_ref(),
+            banner: self.jotting().then_some(scratch::BANNER),
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -695,6 +712,12 @@ impl App {
         if let Some(session) = self.pending_session.take() {
             // The map is placed by the window's size, known only now.
             self.restore(&session);
+            if std::mem::take(&mut self.new_note_at_start) {
+                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                    self.map = Some(view);
+                }
+                self.run_menu_action(MenuAction::NewNote, None, None, Instant::now());
+            }
         } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
             let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
             let map = match &mut self.mode {
@@ -723,6 +746,7 @@ impl App {
             .resizing
             .as_ref()
             .and_then(|r| self.resize_preview(r).map(|size| (&r.page, size)));
+        let banner = self.jotting().then_some(scratch::BANNER);
         let Some(gui) = &mut self.gui else { return };
         let scene = build_scene(SceneParts {
             file: &self.file,
@@ -745,6 +769,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             completion: self.completion.as_ref(),
+            banner,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -923,6 +948,7 @@ impl App {
     /// ([`Self::file_conflict`]), the file is left alone and the open
     /// version goes beside it instead (see [`storage::conflict_path`]).
     fn save(&mut self) {
+        self.prune_scratch();
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
         if self.file_conflict || self.watch.poll() {
@@ -1199,6 +1225,10 @@ impl App {
         }
         if self.label.is_some() {
             self.leave_label();
+        } else if self.jotting() {
+            // Back to where the scratch key was pressed.
+            self.end_scratch(now);
+            return;
         } else if self.expanded.is_some() {
             if !self.pinned() {
                 self.collapse();
@@ -1557,16 +1587,6 @@ impl App {
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
             Hit::TogglePin => self.toggle_pin(now),
-            Hit::Edit(index) => {
-                if let Some(shown) = self.screen.section(&self.scene(), index) {
-                    self.open_shown(&shown, now);
-                }
-            }
-            Hit::EditExpanded => {
-                if let Some(page) = self.expanded.as_ref().map(|e| e.page.clone()) {
-                    self.open_page(&page, now);
-                }
-            }
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Completion(index) => self.complete_title(Some(index), now),
@@ -1603,7 +1623,7 @@ impl App {
             self.leave_label();
             // The note opens in the editor exactly like any other: a
             // linked canvas's too, its file becoming the active one
-            // first, as the section's edit link does.
+            // first.
             let shown = {
                 let scene = self.scene();
                 scene.shown().into_iter().find(|s| s.page == page)
@@ -1900,6 +1920,7 @@ impl App {
     /// Makes `file` the open one, at `path`.
     fn adopt_file(&mut self, file: CanvasFile, path: PathBuf, in_map: bool) {
         self.close_log_files();
+        self.scratch = None;
         self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let settings = Settings::from_values(&file.settings, &self.defaults);
         self.file = file;
@@ -2766,6 +2787,8 @@ struct SceneParts<'a> {
     current_path: &'a str,
     link_edges: &'a [multicanvas::LinkEdge],
     completion: Option<&'a notegraph_core::completion::TitleCompletion>,
+    /// The bar's title over the main panel, if any (see `Scene::banner`).
+    banner: Option<&'a str>,
 }
 
 /// The rectangle with corners `a` and `b`.
@@ -2851,6 +2874,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             .filter(|c| c.is_shown() && matches!(parts.mode, Mode::Normal)),
         current_path: parts.current_path,
         link_edges: parts.link_edges,
+        banner: parts.banner,
     }
 }
 
@@ -3283,7 +3307,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let canvas = "/notes dir/my notes.canvas";
+        let canvas = "/notes dir/my work.canvas";
         // A bare path, as the settings view adds it.
         let status = super::script_command(&script.display().to_string(), canvas)
             .status()
