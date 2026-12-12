@@ -46,6 +46,12 @@ With `--check` it writes nothing and exits non-zero when FILE's notes are
 not arranged yet.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
+  Titles are unique within a file. While you type a title, other notes'
+  titles holding what you typed show dimly below it: Tab fills in the
+  first, Up/Down or a click choose one (Enter then fills it in). Enter on
+  a title another note already has opens that note, so a new linked note
+  given a tag's title becomes a link to the tag; a note with text cannot
+  take a title that is taken.
   Editing works like any text editor: click, drag or Shift+arrows to
   select, Ctrl+A/C/X/V, Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes,
   Ctrl+S saves immediately.

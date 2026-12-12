@@ -29,6 +29,7 @@
 
 use std::collections::HashMap;
 
+use notegraph_core::completion::TitleCompletion;
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
@@ -1096,6 +1097,8 @@ pub enum Hit {
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
+    /// Title completion option `index`, below the focused note's title.
+    Completion(usize),
     Nothing,
 }
 
@@ -1195,6 +1198,9 @@ pub struct Scene<'a> {
     /// Where each canvas sits in the grid of canvases, as arranged by
     /// hand (see [`notegraph_core::multicanvas::slots`]).
     pub canvas_slots: &'a [notegraph_core::multicanvas::CanvasSlot],
+    /// Other notes' titles offered below the focused note's title while
+    /// it is typed (see [`TitleCompletion`]).
+    pub completion: Option<&'a TitleCompletion>,
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -2297,6 +2303,9 @@ impl Screen {
     /// What is under (`x`, `y`).
     pub fn hit(&self, scene: &Scene, x: f32, y: f32) -> Hit {
         // In focus mode only the centred text column can be hit.
+        if let Some(index) = self.completion_at(scene, x, y) {
+            return Hit::Completion(index);
+        }
         if scene.focus_mode != FocusMode::Off {
             return self
                 .frame(scene, Pane::Primary)
@@ -2461,6 +2470,7 @@ impl Screen {
         if scene.focus_mode != FocusMode::Off {
             self.update_scroll(scene, Pane::Primary);
             self.draw_focus(canvas, fonts, scene, cursor_visible);
+            self.draw_completion(canvas, fonts, scene, hover);
             self.pins = Vec::new();
             self.follow_cursor = false;
             return;
@@ -2471,6 +2481,7 @@ impl Screen {
         self.update_right_scroll(scene, &layout);
 
         self.draw_main(canvas, fonts, scene, cursor_visible);
+        self.draw_completion(canvas, fonts, scene, hover);
         // Scrollbars go first: section headers run over the right one's
         // column. Their thumbs are outlined with the rest of the surface.
         let reach = outline_reach(scene.metrics);
@@ -2614,6 +2625,78 @@ impl Screen {
         let cursor = focused && cursor_visible;
         let current = (scene.dim_others && focused).then(|| page.cursor().line);
         draw_page(canvas, fonts, scene, page, &area, cursor, current);
+    }
+
+    /// Where the title completion's options are: one row of the info
+    /// face each, just below the focused note's title, from the title's
+    /// first column to the editor's right edge.
+    fn completion_rows(&self, scene: &Scene) -> Vec<Rect> {
+        let Some(count) = scene.completion.map(|c| c.shown().len()) else {
+            return Vec::new();
+        };
+        let Focus::Pane(pane) = scene.focus else {
+            return Vec::new();
+        };
+        let Some((frame, page, text)) = self.editor(scene, pane) else {
+            return Vec::new();
+        };
+        let area = self.area(&frame, page, &text);
+        let title = &text.lines[0];
+        let x = area.x + Page::indent(0) as f32 * title.metrics(scene.metrics).advance;
+        let top = area.origin + title.bottom;
+        let h = scene.metrics.info_grid().line_height();
+        let w = (frame.clip.right() - x).max(0.0);
+        (0..count)
+            .map(|i| Rect {
+                x,
+                y: top + i as f32 * h,
+                w,
+                h,
+            })
+            .map(|r| r.intersect(&frame.clip))
+            .collect()
+    }
+
+    /// The title completion's options over the text below the title, in
+    /// the info face: dim, the one chosen by hand in the text color, the
+    /// hovered one underlined.
+    fn draw_completion(&self, canvas: &mut Canvas, fonts: &mut Fonts, scene: &Scene, hover: &Hit) {
+        let Some(completion) = scene.completion else {
+            return;
+        };
+        let (theme, grid) = (scene.theme, scene.metrics.info_grid());
+        let rows = self.completion_rows(scene);
+        for (i, (row, title)) in rows.iter().zip(completion.shown()).enumerate() {
+            if row.h <= 0.0 {
+                continue;
+            }
+            row.fill(canvas, theme.background.0);
+            let color = if completion.selected() == Some(i) {
+                theme.text.0
+            } else {
+                theme.dim.0
+            };
+            row.clip(canvas);
+            let hovered = *hover == Hit::Completion(i);
+            draw_link(
+                canvas,
+                &mut fonts.info,
+                &grid,
+                title,
+                row.x,
+                row.y,
+                color,
+                hovered,
+            );
+            canvas.reset_clip();
+        }
+    }
+
+    /// The title completion option at (`x`, `y`), if any.
+    fn completion_at(&self, scene: &Scene, x: f32, y: f32) -> Option<usize> {
+        self.completion_rows(scene)
+            .iter()
+            .position(|r| r.contains(x, y))
     }
 
     /// The main panel's page.
@@ -3521,6 +3604,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             link_edges: &[],
             vim: None,
@@ -5657,6 +5741,39 @@ mod tests {
     }
 
     #[test]
+    fn title_completion_rows_sit_below_the_title_over_the_text() {
+        let m = test_metrics();
+        let theme = Theme::default();
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        let page = doc.page_mut(&root).unwrap();
+        page.insert("Ru\nbody");
+        page.set_cursor(Cursor { line: 0, col: 2 });
+        for title in ["Rust", "Trust"] {
+            let id = doc.create_page();
+            doc.page_mut(&id).unwrap().insert(title);
+        }
+        let ws = workspace(&doc, &root);
+        let completion = TitleCompletion::refresh(None, &doc, &root).unwrap();
+        let base = scene(&doc, &ws, &m, &theme);
+        let shown = Scene {
+            completion: Some(&completion),
+            ..base.clone()
+        };
+        let screen = Screen::default();
+        let rows = screen.completion_rows(&shown);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].y, rows[0].bottom(), "one under another");
+        let (x, y) = (rows[0].x + 1.0, rows[0].y + 1.0);
+        // Where the body's text is without the list, the first option.
+        assert!(matches!(screen.hit(&base, x, y), Hit::Text { .. }));
+        assert_eq!(screen.hit(&shown, x, y), Hit::Completion(0));
+        let (x, y) = (rows[1].x + 1.0, rows[1].y + 1.0);
+        assert_eq!(screen.hit(&shown, x, y), Hit::Completion(1));
+        assert!(screen.completion_rows(&base).is_empty());
+    }
+
+    #[test]
     fn focus_mode_hit_testing_follows_the_centred_column() {
         let m = test_metrics();
         let (doc, root, _) = linked_document(&["first", "second"]);
@@ -6173,6 +6290,7 @@ mod tests {
         let scene0 = Scene {
             canvases: &others,
             canvas_slots: &slots,
+            completion: None,
             ..scene(&doc, &ws, &m, &theme)
         };
         let mut view = GraphView::new(&scene0);
@@ -6197,6 +6315,7 @@ mod tests {
         let scene2 = Scene {
             canvases: &others,
             canvas_slots: &slots,
+            completion: None,
             wallpaper: Wallpaper::Marble,
             ..scene(&doc, &ws, &m, &theme)
         };
@@ -6283,6 +6402,7 @@ mod tests {
         let scene = Scene {
             canvases: &others,
             canvas_slots: &slots,
+            completion: None,
             ..scene(&doc, &ws, &m, &theme)
         };
         let mut view = GraphView::new(&scene);
