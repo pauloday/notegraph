@@ -931,10 +931,9 @@ const MANDALA: i64 = 72;
 
 /// Mandala (light): an ornate radial medallion per tile on a hexagonal
 /// packing (alternate rows shifted half a tile across), each turned a
-/// little: a twelve-petal outer ring, a scalloped ring, a ring of dots,
-/// inner eight petals and a heart, drawn in the border and mid tones on
-/// the surface; the second-biggest ring, the smooth circle, is in the
-/// border color like the outermost outline. Each mandala has one accent,
+/// little: a twelve-petal outer ring, a ring of small dots, one
+/// centred on each outer petal, inner eight petals and a heart, drawn in
+/// the border and mid tones on the surface. Each mandala has one accent,
 /// a random one of the six canvas preset colors (`"red"` to
 /// `"purple"`), for its ring of dots and its heart.
 fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
@@ -961,12 +960,17 @@ fn mandala(x: i64, y: i64, t: &Tones) -> u8 {
     if (-4.5..0.0).contains(&outer) {
         return t.mid;
     }
-    // The smooth ring, in the outermost outline's color.
-    if (rr - 17.5).abs() < 0.7 {
-        return t.dark;
-    }
-    // A ring of dots, one per outer petal, in the tile's accent color.
-    if (rr - 13.5).abs() < 1.0 && (p12 - 0.5).abs() < 0.09 {
+    // A ring of round dots, one centred on each outer petal, in the
+    // tile's accent color.
+    let petal = ((th * 12.0 / TAU).floor() + 0.5) * TAU / 12.0 - unit(h >> 16) * TAU;
+    // Each dot's centre snapped to a texel, so every dot has the same
+    // small plus shape.
+    let snap = |v: f32| v.floor() + 0.5;
+    let (px, py) = (
+        snap(c.0 + 17.0 * petal.cos()),
+        snap(c.1 + 17.0 * petal.sin()),
+    );
+    if (x as f32 + 0.5 - px).powi(2) + (y as f32 + 0.5 - py).powi(2) < 1.3 * 1.3 {
         return accent;
     }
     // The inner eight petals.
