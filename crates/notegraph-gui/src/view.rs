@@ -104,11 +104,7 @@ const NOT_LINKED: &str = "not linked";
 const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
-const PIN_COLUMNS: usize = EDIT.len() + LINK_GAP.len() + PIN.len() + 1;
-/// The link beside pin that opens a section's note in the main panel.
-const EDIT: &str = "edit";
-/// The space between the edit and pin links.
-const LINK_GAP: &str = "   ";
+const PIN_COLUMNS: usize = PIN.len() + 1;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -1087,12 +1083,6 @@ pub enum Hit {
     Scrollbar(Panel, BarPart),
     /// The pin link in section `index`'s header: expands it, pinned.
     Pin(usize),
-    /// The edit link in section `index`'s header: opens its note in the
-    /// main panel.
-    Edit(usize),
-    /// The top bar's edit link: opens the expanded note in the main
-    /// panel.
-    EditExpanded,
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
@@ -2813,14 +2803,12 @@ impl Screen {
                 let header = section.header;
                 let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(PIN);
                 let top = header.y + (header.h - m.line_height) / 2.0;
-                let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
-                for (text, x, hit) in [(PIN, x, Hit::Pin(i)), (EDIT, edit_x, Hit::Edit(i))] {
-                    let hovered = *hover == hit;
-                    let color = theme.info.0;
-                    let rect = draw_link(canvas, &mut fonts.info, m, text, x, top, color, hovered);
-                    if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
-                        pins.push((hit, visible));
-                    }
+                let hit = Hit::Pin(i);
+                let hovered = *hover == hit;
+                let color = theme.info.0;
+                let rect = draw_link(canvas, &mut fonts.info, m, PIN, x, top, color, hovered);
+                if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
+                    pins.push((hit, visible));
                 }
             }
             canvas.reset_clip();
@@ -3321,17 +3309,21 @@ fn draw_top_bar(
     let text = if pinned { UNPIN } else { PIN };
     let x = top.right() - m.px(PADDING) - fonts.info.width(text);
     let y = top.y + (top.h - m.line_height) / 2.0;
-    let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
     top.clip(canvas);
-    let mut links = Vec::new();
-    for (text, x, hit) in [(text, x, Hit::TogglePin), (EDIT, edit_x, Hit::EditExpanded)] {
-        let hovered = *hover == hit;
-        let color = theme.info.0;
-        let rect = draw_link(canvas, &mut fonts.info, m, text, x, y, color, hovered);
-        links.push((hit, rect));
-    }
+    let hit = Hit::TogglePin;
+    let hovered = *hover == hit;
+    let rect = draw_link(
+        canvas,
+        &mut fonts.info,
+        m,
+        text,
+        x,
+        y,
+        theme.info.0,
+        hovered,
+    );
     canvas.reset_clip();
-    links
+    vec![(hit, rect)]
 }
 
 /// A blocky scrollbar: a background track and a surface thumb, in the
@@ -6510,7 +6502,7 @@ mod tests {
         use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
         let (doc, ws, m, theme, mut others, edges, other_root) = cross_label_scene();
         let other_far = others[0].canvas.document.pages()[1].id().clone();
-        // The same edge kept in both files shows one section, and an
+        // The same edge kept in both files (as older files did) shows one section, and an
         // edge between the current line's note and another file's shows
         // too; one at another line, or wholly in the other file, does not.
         others[0].canvas.link_edges.push(edges[0].clone());
@@ -7242,11 +7234,7 @@ mod tests {
         assert!(sections[0].expanded && sections[0].rect.y < sections[1].rect.y);
         assert!(sections[1].header.h > 0.0, "the other's header, below");
         let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
-        assert_eq!(
-            pins,
-            [Hit::TogglePin, Hit::EditExpanded],
-            "only the top bar's"
-        );
+        assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
     }
 
     #[test]
@@ -7721,7 +7709,7 @@ mod tests {
     }
 
     #[test]
-    fn headers_and_the_top_bar_have_pin_and_edit_links() {
+    fn headers_and_the_top_bar_have_a_pin_link_only() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -7737,15 +7725,11 @@ mod tests {
         assert!(any_in(&pixels, scene.width, rect, theme.info.0), "drawn");
         let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
         assert_eq!(screen.hit(&scene, x, y), Hit::Pin(0));
-        let (hit, edit) = screen.pins[1].clone();
-        assert_eq!(hit, Hit::Edit(0));
-        assert!(edit.right() < rect.x, "edit before pin");
-        let gap = rect.x - edit.right();
-        let space = fonts.info.width(" ");
-        // Three spaces, less the slop around each link's clickable area.
-        assert!(gap >= 2.0 * space, "three spaces apart: {gap}");
-        let (x, y) = (edit.x + 1.0, edit.y + edit.h / 2.0);
-        assert_eq!(screen.hit(&scene, x, y), Hit::Edit(0));
+        assert_eq!(
+            screen.pins.len(),
+            1,
+            "no edit link: double-click opens the note"
+        );
 
         let open = |pinned| Expanded {
             pinned,
@@ -7758,9 +7742,8 @@ mod tests {
             render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
             let top = scene.layout().top.unwrap();
             let n = screen.pins.len();
-            let (hit, rect) = screen.pins[n - 2].clone();
+            let (hit, rect) = screen.pins[n - 1].clone();
             assert_eq!(hit, Hit::TogglePin);
-            assert_eq!(screen.pins[n - 1].0, Hit::EditExpanded);
             assert!(top.contains(rect.x, rect.y) && rect.right() <= top.right());
             widths.push(rect.w);
         }

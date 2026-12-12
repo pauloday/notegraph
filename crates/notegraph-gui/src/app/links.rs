@@ -55,9 +55,7 @@ impl App {
     fn link_at(&self, hit: &Hit) -> Option<LinkRef> {
         let scene = self.scene();
         match hit {
-            Hit::Section(index) | Hit::Pin(index) | Hit::Edit(index) => {
-                self.screen.section(&scene, *index)?.link
-            }
+            Hit::Section(index) | Hit::Pin(index) => self.screen.section(&scene, *index)?.link,
             Hit::Label { link, .. } => Some(link.clone()),
             _ => scene.expanded_link().map(LinkRef::Doc),
         }
@@ -946,7 +944,7 @@ impl App {
         };
         if self.file.document.page(&shown.page).is_none() {
             // A note of a linked canvas: its file becomes the active one
-            // and the note opens in the editor, as its edit link does.
+            // and the note opens in the editor, as a double-click does.
             self.open_remote(&shown, now);
             return;
         }

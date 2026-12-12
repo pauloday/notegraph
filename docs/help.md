@@ -15,7 +15,7 @@ above; scripts run with your own permissions.
 | Name | Shortcut | Description |
 | ---- | -------- | ----------- |
 | Menu | Right-click | The menu for what is under the pointer; type in it to find any command. |
-| Link paragraph | Click the gutter | Click the gutter beside a paragraph to link it to a note; click a section to expand it, its header links to edit or pin it. |
+| Link paragraph | Click the gutter | Click the gutter beside a paragraph to link it to a note; click a section to expand it, double-click it to open its note; its header's pin link keeps it open. |
 | Open note | Double-click | Double-click a note anywhere to open it in the main panel or map. |
 | Pan the map | Middle-drag | Middle-drag in the editor to pan the map from where the note is. |
 
