@@ -1180,17 +1180,7 @@ impl GraphView {
         // Painted on several threads at once: only plain data is shared.
         let shift = key.shift;
         let paint = |tile: &mut Canvas, origin: (i32, i32)| {
-            tile.clear(theme.surface.0);
-            // The stipple has no light or dark version of its own.
-            match wallpaper.base() {
-                Wallpaper::Stipple => draw_stipple(tile, (m, theme), origin, shift),
-                wallpaper => {
-                    let texel = m.px(1.0).max(1.0) as i32;
-                    let mut cache = wallpaper::Cache::default();
-                    let at = (origin.0 as f32, origin.1 as f32);
-                    wallpaper::draw(tile, &mut cache, wallpaper, theme, texel, (at, shift));
-                }
-            }
+            paint_wallpaper_tile(tile, wallpaper, (m, theme), origin, shift);
         };
         backdrop.draw_within(canvas, key, origin, area, paint);
     }
@@ -3393,6 +3383,29 @@ fn draw_curve(
 /// over the last, and sparsest to densest: the boldest dots are few and
 /// partly covered. A dot is one pixel (of [`STIPPLE_DOT`]), two, three in
 /// an L or four in a square.
+/// Paints one backdrop tile in `wallpaper`, the canvas origin at
+/// `origin` on it and the pattern offset by `shift` texels.
+fn paint_wallpaper_tile(
+    tile: &mut Canvas,
+    wallpaper: Wallpaper,
+    (m, theme): (&Metrics, &Theme),
+    origin: (i32, i32),
+    shift: (i64, i64),
+) {
+    tile.clear(theme.surface.0);
+    // The stipple has no light or dark version of its own.
+    match wallpaper.base() {
+        Wallpaper::Stipple => draw_stipple(tile, (m, theme), origin, shift),
+        // The texture as named, its light or dark version kept.
+        _ => {
+            let texel = m.px(1.0).max(1.0) as i32;
+            let mut cache = wallpaper::Cache::default();
+            let at = (origin.0 as f32, origin.1 as f32);
+            wallpaper::draw(tile, &mut cache, wallpaper, theme, texel, (at, shift));
+        }
+    }
+}
+
 /// Stipples the canvas, the canvas origin at `origin` on it.
 fn draw_stipple(
     canvas: &mut Canvas,
@@ -4045,6 +4058,22 @@ mod tests {
     fn stipple_dots_are_one_to_four_pixels() {
         let sizes: std::collections::BTreeSet<_> = (0..10).map(|b| dot_shape(b).len()).collect();
         assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_backdrop_tile_draws_the_light_or_dark_version_asked() {
+        let m = crate::view::test_metrics();
+        let theme = Theme::default();
+        let tile = |wallpaper: Wallpaper| {
+            let mut pixels = vec![0; 64 * 64];
+            let mut canvas = Canvas::new(&mut pixels, 64, 64);
+            paint_wallpaper_tile(&mut canvas, wallpaper, (&m, &theme), (0, 0), (0, 0));
+            pixels
+        };
+        let light = tile(Wallpaper::parse("arcs_light").unwrap());
+        let dark = tile(Wallpaper::parse("arcs_dark").unwrap());
+        assert_ne!(light, dark, "the version reaches the tile");
+        assert_eq!(light, tile(Wallpaper::Arcs), "arcs is a light texture");
     }
 
     #[test]

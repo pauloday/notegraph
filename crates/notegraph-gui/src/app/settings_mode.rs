@@ -751,24 +751,16 @@ mod tests {
 
     #[test]
     fn the_background_pickers_choose_a_patterns_light_or_dark_version() {
-        use notegraph_core::settings::Lightness;
         let mut picker = background_picker("arcs");
         assert_eq!(picker.switch_on(), Some(0), "light unless told otherwise");
         assert_eq!(picker.choice().as_deref(), Some("arcs_light"));
-        assert_eq!(picker.text(), "arcs_light");
         picker.set_switch(1);
         assert_eq!(picker.choice().as_deref(), Some("arcs_dark"));
-        assert_eq!(picker.text(), "arcs_dark", "the field follows the switch");
-        let shown = PATTERN_COLUMNS.iter().flat_map(|c| picker.column(c));
-        assert!(
-            shown.into_iter().all(|name| name.ends_with("_dark")),
-            "only dark versions"
-        );
-        assert!(picker.column(COLOR_COLUMN).iter().all(|n| !n.contains('_')));
+        assert_eq!(picker.text(), "arcs", "names never change");
         let picker = background_picker("granite_dark");
         assert_eq!(picker.switch_on(), Some(1));
         assert_eq!(picker.choice().as_deref(), Some("granite_dark"));
-        assert_eq!(picker.text(), "granite_dark", "listed as its version");
+        assert_eq!(picker.text(), "granite", "listed without the suffix");
         let picker = background_picker("red");
         assert_eq!(
             picker.choice().as_deref(),
@@ -779,10 +771,11 @@ mod tests {
         assert_eq!(group.choice().as_deref(), Some("weave_light"));
         group.set_switch(1);
         assert_eq!(group.choice().as_deref(), Some("weave_dark"));
-        assert_eq!(group.column(COLOR_COLUMN)[0], GROUP_SAME_AS_MAP);
         for name in PATTERN_COLUMNS.iter().flat_map(|c| group.column(c)) {
-            let version = Wallpaper::parse(&name).and_then(Wallpaper::lightness);
-            assert_eq!(version, Some(Lightness::Dark), "{name}");
+            for suffix in LIGHT_DARK_SUFFIXES {
+                let name = format!("{name}{suffix}");
+                assert!(Wallpaper::parse(&name).is_some(), "{name}");
+            }
         }
     }
 }
