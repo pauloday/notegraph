@@ -2358,6 +2358,8 @@ impl App {
                 if let Some(side) = picker.switch_at(x, y, width, height, m) {
                     picker.set_switch(side);
                     self.enter_mode(Mode::PickNote { picker, purpose });
+                    // The field, list and previewed background all change.
+                    self.request_redraw();
                     return;
                 }
                 match picker.item_at(x, y, width, height, m) {
@@ -3179,6 +3181,20 @@ mod tests {
     use super::*;
     use crate::overlay::ColorChoices;
     use crate::view::FONT_SIZE;
+
+    #[test]
+    fn the_background_pickers_switch_previews_the_version_it_picks() {
+        let mut picker = settings_mode::background_picker("arcs_light");
+        let preview = |picker: &Picker| {
+            previewed_wallpaper(&Mode::PickNote {
+                picker: Box::new(picker.clone()),
+                purpose: Purpose::Wallpaper,
+            })
+        };
+        assert_eq!(preview(&picker), Wallpaper::parse("arcs_light"));
+        picker.set_switch(1);
+        assert_eq!(preview(&picker), Wallpaper::parse("arcs_dark"));
+    }
 
     #[test]
     fn a_groups_background_picker_previews_its_choice_in_the_group() {

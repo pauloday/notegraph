@@ -1650,8 +1650,7 @@ impl Picker {
     /// it. The whole list stays shown, with `value`'s entry selected, until
     /// the text is edited.
     pub fn with_value(mut self, value: &str) -> Self {
-        // A value with a suffix of the switch turns that side on, and is
-        // listed without it.
+        // A value with a suffix of the switch turns that side on.
         let mut value = value;
         if let Some(switch) = &mut self.switch {
             for (side, suffix) in switch.suffixes.iter().enumerate() {
@@ -1663,6 +1662,7 @@ impl Picker {
                     }
                 }
             }
+            self.relabel();
         }
         let Some(item) = self.items.iter().position(|i| i.value == value) else {
             return self;
@@ -1725,6 +1725,7 @@ impl Picker {
             groups,
             on: 0,
         });
+        self.relabel();
         self
     }
 
@@ -1734,15 +1735,42 @@ impl Picker {
         self.switch.as_ref().map(|s| s.on)
     }
 
-    /// Turns side `side` of the switch on.
+    /// Turns side `side` of the switch on: the switch's items are listed
+    /// as its version from then on, and the field, if it still holds the
+    /// selected entry as listed, follows it.
     pub fn set_switch(&mut self, side: usize) {
-        if let Some(switch) = &mut self.switch {
-            switch.on = side.min(1);
+        let Some(switch) = &mut self.switch else {
+            return;
+        };
+        switch.on = side.min(1);
+        let shown = self.selected.and_then(|i| self.matches.get(i)).copied();
+        let before = shown.map(|item| self.items[item].label.clone());
+        self.relabel();
+        if let (Some(item), Some(before)) = (shown, before) {
+            if self.text() == before {
+                self.input = TextBuffer::from_text(&self.items[item].label);
+                self.input.apply(EditCommand::SelectAll);
+            }
+        }
+    }
+
+    /// Lists each item in the switch's groups as the version the switch
+    /// has on: its value with that side's suffix.
+    fn relabel(&mut self) {
+        let Some(switch) = &self.switch else {
+            return;
+        };
+        let groups = switch.groups;
+        for item in 0..self.items.len() {
+            if groups.contains(&self.items[item].group) {
+                let label = self.value_of(item);
+                self.items[item].label = label;
+            }
         }
     }
 
     /// The value choosing `item` gives: its own, with the switch's suffix
-    /// if it is in one of the switch's groups.
+    /// if it is in one of the switch's groups (as it is also listed).
     fn value_of(&self, item: usize) -> String {
         let item = &self.items[item];
         match &self.switch {
@@ -3828,7 +3856,7 @@ mod tests {
         let picker = columns_picker()
             .with_switch(["Light", "Dark"], ["_l", "_d"], &["b"])
             .with_value("b2_d");
-        assert_eq!((picker.switch_on(), picker.text()), (Some(1), "b2"));
+        assert_eq!((picker.switch_on(), picker.text()), (Some(1), "b2_d"));
     }
 
     #[test]
