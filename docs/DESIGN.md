@@ -232,9 +232,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   opens a file that already exists: its text is the file's text, edited
   both ways like a live session, and its header is just the
   `input file: ` link, which opens the desktop's open dialog. notegraph
-  never creates or removes its file. While the file is missing (never
-  there, deleted or moved) the note shows `That file does not exist:
-  choose another.` and its text is locked until another path is chosen.
+  never creates or removes its file. An editor that saves by writing a
+  new file and renaming it over the old one (a new inode) still counts
+  as the same file. While the file is missing (never there, deleted or
+  moved), or holds bytes that are not UTF-8 text (which writing the note
+  back would lose), the note shows `That file does not exist: choose
+  another.` and its text is locked until another path is chosen.
   An untitled file note goes by its file's name.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).

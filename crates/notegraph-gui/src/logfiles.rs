@@ -96,16 +96,18 @@ impl LogFiles {
         Ok(created)
     }
 
-    /// Opens `path`, which must exist, for file note `id`: watched and
-    /// written like a created file, but never removed. Returns its text.
+    /// Opens `path`, which must exist and hold UTF-8 text, for file note
+    /// `id`: watched and written like a created file, but never removed.
+    /// Returns its text. (Other bytes would be lost when the note writes
+    /// the file back, so such a file is refused.)
     pub fn open(&mut self, id: &NodeId, path: PathBuf) -> io::Result<String> {
         self.close(id);
         let meta = fs::metadata(&path)?;
         if !meta.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
         }
-        let bytes = fs::read(&path)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = String::from_utf8(fs::read(&path)?)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8 text"))?;
         let watched = Watched {
             path,
             stamp: Stamp::of(&meta),
@@ -155,8 +157,11 @@ impl LogFiles {
                 }
             };
             let stamp = Stamp::of(&meta);
-            if stamp.inode != watched.stamp.inode {
+            if stamp.inode != watched.stamp.inode && (watched.owned || !meta.is_file()) {
                 // Moved away and another put in its place: not ours.
+                // (A file note's file under a new inode is still the
+                // user's file: editors save by writing a new file and
+                // renaming it over the old one.)
                 changes.push(Change::Gone(id.clone()));
                 continue;
             }
@@ -167,7 +172,16 @@ impl LogFiles {
             let Ok(bytes) = fs::read(&watched.path) else {
                 continue;
             };
-            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                // A file note's file is the user's: never written back
+                // with its other bytes replaced.
+                Err(_) if !watched.owned => {
+                    changes.push(Change::Gone(id.clone()));
+                    continue;
+                }
+                Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+            };
             if text != watched.text {
                 watched.text = text.clone();
                 changes.push(Change::Written(id.clone(), text));
@@ -295,6 +309,19 @@ mod tests {
         files.write(&id, "milk\neggs");
         assert_eq!(fs::read_to_string(&path).unwrap(), "milk\neggs");
         assert_eq!(files.poll(), []);
+        // An editor's save: a new file renamed over the old one.
+        let saved = dir.join("todo.md.new");
+        fs::write(&saved, "milk\neggs\nbread").unwrap();
+        fs::rename(&saved, &path).unwrap();
+        assert_eq!(
+            files.poll(),
+            [Change::Written(id.clone(), "milk\neggs\nbread".into())],
+            "still the same note's file"
+        );
+        // Bytes that are not text end the link rather than be rewritten.
+        fs::write(&path, b"milk\xff").unwrap();
+        assert_eq!(files.poll(), [Change::Gone(id.clone())]);
+        assert!(files.open(&id, path.clone()).is_err(), "not text");
         files.close_all();
         assert!(path.exists(), "the user's file stays");
         fs::remove_dir_all(&dir).unwrap();

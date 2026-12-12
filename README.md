@@ -140,7 +140,7 @@ not arranged yet.
   file. Deleting or moving the file ends the session and starts a new
   one; `(n) session:` picks an older session to show. Untitled, a log
   note goes by `log: ` and its file's name.
-- File notes (+File) show and edit a file that already exists, both
+- File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
 - Right-click for the menu: Map, Index (pages by last edit) and
   Checklist in its
