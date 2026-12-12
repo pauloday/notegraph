@@ -67,7 +67,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
@@ -559,16 +559,47 @@ impl Canvas {
 }
 
 /// Writes `text` to `path` atomically, creating its directory: a crash
-/// mid-save leaves the old file intact.
+/// or power loss mid-save leaves the old file intact. The text goes to a
+/// temporary file beside the target, named for this process so two
+/// running copies never share one, is flushed to disk, and is renamed
+/// over the target. A symlink is followed, so the file it points to is
+/// replaced and the link kept, and an existing file's permissions carry
+/// over to the new one.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf);
+    if let Some(dir) = &dir {
         std::fs::create_dir_all(dir)?;
     }
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = PathBuf::from(temp);
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, path)
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = (|| {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.sync_all()?;
+        std::fs::rename(&temp, &target)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return written;
+    }
+    // The rename itself is durable once the folder is flushed too.
+    if let Some(dir) = dir {
+        if let Ok(dir) = std::fs::File::open(dir) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
 }
 
 fn take_array(top: &mut Map<String, Value>, key: &'static str) -> Result<Vec<Value>, CanvasError> {
@@ -1598,7 +1629,7 @@ mod tests {
         assert_eq!((node.get("text"), node.get("sessions")), (None, None));
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
+    fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1613,12 +1644,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
         write_atomic(&path, "two, longer").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two, longer");
-        let mut temp = path.as_os_str().to_owned();
-        temp.push(".tmp");
+        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["notes.canvas"], "the temp file is renamed away");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_keeps_symlinks_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("write-atomic-link");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let real = dir.join("real/notes.canvas");
+        let link = dir.join("notes.canvas");
+        write_atomic(&real, "one").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "two").unwrap();
         assert!(
-            !PathBuf::from(temp).exists(),
-            "the temp file is renamed away"
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "still a link"
         );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "two");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "permissions kept");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
