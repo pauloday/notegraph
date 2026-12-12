@@ -1425,56 +1425,6 @@ impl Wallpaper {
         "rivers",
         "brick",
     ];
-    /// The textures' categories, in [`Wallpaper::ALL`] order.
-    const CATEGORIES: [&'static str; 42] = [
-        "Abstract",
-        "Artificial",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Natural",
-        "Natural",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Natural",
-        "Artificial",
-        "Artificial",
-        "Abstract",
-        "Natural",
-        "Natural",
-        "Abstract",
-        "Natural",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Abstract",
-        "Artificial",
-        "Artificial",
-        "Artificial",
-        "Natural",
-        "Natural",
-        "Natural",
-        "Artificial",
-    ];
-    /// The background picker's columns, in order: the textures'
-    /// categories, then [`Wallpaper::COLOR_CATEGORY`].
-    pub const CATEGORY_ORDER: [&'static str; 4] = ["Artificial", "Natural", "Abstract", "Color"];
-    /// The category of the plain colors.
-    pub const COLOR_CATEGORY: &'static str = "Color";
     /// The values offered in the setting's list: the textures, then the
     /// plainest colors. Any other color's name, or a hex code, can be
     /// typed.
@@ -1525,15 +1475,6 @@ impl Wallpaper {
         "surface",
         "text",
     ];
-
-    /// What kind of background this is, for the picker's columns: a
-    /// texture's category, or [`Wallpaper::COLOR_CATEGORY`].
-    pub fn category(self) -> &'static str {
-        match Self::ALL.iter().position(|w| *w == self) {
-            Some(i) => Self::CATEGORIES[i],
-            None => Self::COLOR_CATEGORY,
-        }
-    }
 
     /// Every color a plain background can be named by: the color
     /// settings, then the canvas colors.
@@ -2339,19 +2280,7 @@ mod tests {
     }
 
     #[test]
-    fn every_texture_has_a_picker_category_and_solids_are_colors() {
-        for (wallpaper, category) in Wallpaper::ALL.into_iter().zip(Wallpaper::CATEGORIES) {
-            assert_eq!(wallpaper.category(), category);
-            assert!(Wallpaper::CATEGORY_ORDER.contains(&category), "{category}");
-        }
-        assert_eq!(
-            Wallpaper::Solid(Fill::Named("text")).category(),
-            Wallpaper::COLOR_CATEGORY
-        );
-        assert_eq!(
-            Wallpaper::CATEGORY_ORDER.last(),
-            Some(&Wallpaper::COLOR_CATEGORY)
-        );
+    fn the_color_names_include_the_theme_and_canvas_colors() {
         let colors: Vec<_> = Wallpaper::color_names().collect();
         assert!(colors.contains(&"info"));
         assert!(colors.contains(&"red"));

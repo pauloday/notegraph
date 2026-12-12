@@ -490,23 +490,29 @@ impl App {
     }
 }
 
-/// The background picker's entries, in columns by kind: the textures of
-/// each category, then every color by name; `first` heads the color
-/// column.
+/// The background picker's pattern columns: "Patterns" heads the first,
+/// and the others, headed by blanks (distinct, since a picker tells its
+/// columns apart by heading), carry on from it.
+const PATTERN_COLUMNS: [&str; 3] = ["Patterns", " ", "  "];
+
+/// The background picker's color column heading.
+const COLOR_COLUMN: &str = "Colors";
+
+/// The background picker's entries, in columns: every texture in
+/// alphabetical order, down one column and on into the next, then every
+/// color by name; `first` heads the color column.
 fn background_items(first: Option<PickItem>) -> Vec<PickItem> {
-    let mut items = Vec::new();
-    for category in Wallpaper::CATEGORY_ORDER {
-        if category == Wallpaper::COLOR_CATEGORY {
-            items.extend(first.clone().map(|item| item.in_group(category)));
-            let colors = Wallpaper::color_names();
-            items.extend(colors.map(|name| PickItem::plain(name).in_group(category)));
-            continue;
-        }
-        let textures = Wallpaper::ALL
-            .into_iter()
-            .filter(|w| w.category() == category);
-        items.extend(textures.map(|w| PickItem::plain(w.name()).in_group(category)));
-    }
+    let mut names: Vec<String> = Wallpaper::ALL.into_iter().map(|w| w.name()).collect();
+    names.sort();
+    let per_column = names.len().div_ceil(PATTERN_COLUMNS.len());
+    let mut items: Vec<PickItem> = names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| PickItem::plain(name).in_group(PATTERN_COLUMNS[i / per_column]))
+        .collect();
+    items.extend(first.map(|item| item.in_group(COLOR_COLUMN)));
+    let colors = Wallpaper::color_names();
+    items.extend(colors.map(|name| PickItem::plain(name).in_group(COLOR_COLUMN)));
     items
 }
 
@@ -528,9 +534,9 @@ pub(super) fn group_background_picker(current: &str) -> Picker {
 /// The group background picker's entry for the map's own background.
 pub(super) const GROUP_SAME_AS_MAP: &str = "same as the map";
 
-/// The list of map backgrounds, `current` selected, in columns by kind:
-/// the textures, and every color by name; any color can also be typed by
-/// name or code.
+/// The list of map backgrounds, `current` selected, in columns: the
+/// textures alphabetically, and every color by name; any color can also
+/// be typed by name or code.
 pub(super) fn background_picker(current: &str) -> Picker {
     let hint = "choose a background, or type a color's name or #rrggbb";
     Picker::new(hint, background_items(None), true, "")
@@ -698,16 +704,32 @@ mod tests {
     }
 
     #[test]
-    fn the_background_picker_has_a_column_per_kind_and_every_color() {
+    fn the_background_picker_lists_patterns_alphabetically_then_colors() {
         let picker = background_picker("granite");
         assert_eq!(picker.choice(), Some("granite".to_string()));
         let names: Vec<_> = picker.column_names();
-        assert_eq!(names, Wallpaper::CATEGORY_ORDER);
-        let colors = picker.column(Wallpaper::COLOR_CATEGORY);
+        assert_eq!(names, ["Patterns", " ", "  ", "Colors"]);
+        let patterns: Vec<String> = PATTERN_COLUMNS
+            .iter()
+            .flat_map(|name| picker.column(name))
+            .collect();
+        let mut sorted = patterns.clone();
+        sorted.sort();
+        assert_eq!(patterns, sorted, "alphabetical, down each column");
+        assert_eq!(patterns.len(), Wallpaper::ALL.len());
+        let lengths: Vec<_> = PATTERN_COLUMNS
+            .iter()
+            .map(|n| picker.column(n).len())
+            .collect();
+        assert!(
+            lengths.iter().max().unwrap() - lengths.iter().min().unwrap() <= 2,
+            "{lengths:?}"
+        );
+        let colors = picker.column(COLOR_COLUMN);
         let all: Vec<_> = Wallpaper::color_names().collect();
         assert_eq!(colors, all, "every color, by name");
         let group = group_background_picker("");
-        let colors = group.column(Wallpaper::COLOR_CATEGORY);
+        let colors = group.column(COLOR_COLUMN);
         assert_eq!(colors[0], GROUP_SAME_AS_MAP, "heads the color column");
     }
 }
