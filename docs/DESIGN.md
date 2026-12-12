@@ -1219,9 +1219,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     "Delete "title"…" (confirmed in a
     dialog over the map). The "Border:" row sets the note's or group's own
     `notegraphBorder` field; `fancy` draws an ornate picture frame —
-    square corners, each with a spike and a round dot touching it, and a
-    wide parabolic-sided tooth on each edge — whose ornaments lie outside
-    the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    square corners, each with a spike and a small round dot touching it,
+    and a tooth on each edge whose two parabolic sides meet in a spike at
+    the middle — whose ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size

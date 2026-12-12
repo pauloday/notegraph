@@ -1607,9 +1607,9 @@ pub enum BorderTheme {
     /// Plain square corners.
     Square,
     /// An ornate picture frame: square corners, each with a spike and a
-    /// round dot touching it, and a wide parabolic-sided tooth on each
-    /// edge — all drawn outside the border, never inside it. Notes and
-    /// groups only.
+    /// small round dot touching it, and a tooth on each edge whose two
+    /// parabolic sides meet in a spike at the middle — all drawn outside
+    /// the border, never inside it. Notes and groups only.
     Fancy,
 }
 

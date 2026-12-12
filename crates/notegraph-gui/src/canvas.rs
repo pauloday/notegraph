@@ -424,9 +424,10 @@ pub fn border_geometry(
     match theme {
         BorderTheme::Square => edges(&mut geometry),
         BorderTheme::Fancy => {
-            // Square corners, a spike and a round dot at each of them, and
-            // a wide tooth on each edge (base corner to corner, parabolic
-            // sides, apex out at the middle) — an ornate picture frame.
+            // Square corners, each with a spike and a small round dot
+            // touching it, and a tooth on each edge (base corner to
+            // corner, two parabolic sides meeting in a spike at the
+            // middle) — an ornate picture frame.
             // Every ornament lies strictly outside the rectangle, so
             // nothing is drawn inside the border.
             edges(&mut geometry);
@@ -451,8 +452,9 @@ pub fn border_geometry(
                     }
                 }
             }
-            // A round dot at each corner, just touching it from outside.
-            let r = t.max(2);
+            // A small round dot at each corner, just touching it from
+            // outside.
+            let r = (t / 2).max(1);
             for &(cx, cy, dx, dy) in &corners {
                 let (ccx, ccy) = (cx + dx * r, cy + dy * r);
                 for ddx in -r..=r {
@@ -466,17 +468,23 @@ pub fn border_geometry(
                     }
                 }
             }
-            // Edge teeth: base the whole edge, apex `f` out at its middle,
-            // the sides curving as parabolas (depth falls off with the
-            // square of the distance from the middle).
+            // Edge teeth: base the whole edge, and two parabolas meeting
+            // in a spike at its middle — each half's depth falls off with
+            // the square of its distance from its corner, so the sides
+            // curve and meet in a point.
             let mid_x = x + w / 2;
             let mid_y = y + h / 2;
-            let depth_at = |p: i32, mid: i32, len: i32| {
-                let u = 2.0 * (p - mid).abs() as f32 / len as f32;
+            let tooth = |p: i32, lo: i32, mid: i32, hi: i32| {
+                let (u, half) = if p <= mid {
+                    (mid - p, mid - lo)
+                } else {
+                    (p - mid, hi - mid)
+                };
+                let u = u as f32 / half.max(1) as f32;
                 (f as f32 * (1.0 - u * u)).ceil().max(0.0) as i32
             };
             for px in x..x + w {
-                for d in 0..depth_at(px, mid_x, w) {
+                for d in 0..tooth(px, x, mid_x, x + w - 1) {
                     for (px, py) in [(px, y - 1 - d), (px, y + h + d)] {
                         if outside(px, py) {
                             geometry.pixels.push((px, py));
@@ -485,7 +493,7 @@ pub fn border_geometry(
                 }
             }
             for py in y..y + h {
-                for d in 0..depth_at(py, mid_y, h) {
+                for d in 0..tooth(py, y, mid_y, y + h - 1) {
                     for (px, py) in [(x - 1 - d, py), (x + w + d, py)] {
                         if outside(px, py) {
                             geometry.pixels.push((px, py));
@@ -920,19 +928,23 @@ mod tests {
             at(x + w - 1 + f, y + h / 2),
             "the right edge triangle's apex"
         );
-        // The tooth's sides are parabolas, not straight lines: at a
-        // quarter of the way along, the depth is f*(1-(1/2)^2) = 3f/4,
-        // deeper than a linear taper's f/2.
+        // The tooth is two parabolas meeting in a spike at the middle:
+        // the apex is a single point, nothing beyond it, and at a quarter
+        // of the way along the depth is f*(1-(1/2)^2) = 3f/4, deeper than
+        // a linear taper's f/2.
+        assert!(at(x + w / 2, y - f), "the spike at the top edge's middle");
+        assert!(!at(x + w / 2, y - f - 1), "nothing beyond the spike's tip");
         assert!(
             at(x + w / 4, y - 3),
             "parabolic side: deeper than linear at a quarter along"
         );
-        // A round dot touches each corner from outside (r = t = 2 here,
-        // centred at (x-2, y-2); (x-2, y-1) is dot-only — the spike
-        // never reaches it).
+        // A small round dot touches each corner from outside (r = 1 here,
+        // centred at (x-1, y-1); (x-2, y-1) is dot-only — the spike never
+        // reaches it — and the dot ends there).
         assert!(at(x - 2, y - 1), "the round dot at the top left corner");
+        assert!(!at(x - 3, y - 1), "the dot is small");
         assert!(
-            at(x + w - 1 + 2, y + h - 1 + 1),
+            at(x + w - 1 + 1, y + h - 1 + 2),
             "the round dot at the bottom right corner"
         );
     }
