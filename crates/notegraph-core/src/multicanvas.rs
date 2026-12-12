@@ -4,7 +4,9 @@
 //!
 //! The file format additions, all optional:
 //! - top-level `"canvases"`: `{"id": ..., "file": ...}` entries, the linked
-//!   canvas files (paths relative to this file);
+//!   canvas files (paths relative to this file); `"scratch": true` marks
+//!   one the scratch pad linked for its notes' links (see
+//!   [`crate::scratch`]), unlinked again when none points into it;
 //! - top-level `"link_edges"`: links that bridge two canvases, as
 //!   `{"id", "from": {"file", "note", "line"}, "to": {...}, "label"}`,
 //!   `file` being the full path of the canvas file the note is in. They
@@ -47,6 +49,10 @@ pub struct CanvasLink {
     pub id: NodeId,
     /// The canvas file's path, relative to this file's.
     pub file: String,
+    /// Linked by the scratch pad because a scratch note links into it
+    /// (`"scratch": true`), so unlinked again once none does; a canvas
+    /// linked by hand is never unlinked for that.
+    pub scratch: bool,
 }
 
 /// One end of an inter-canvas link.
@@ -72,13 +78,18 @@ pub struct LinkEdge {
 
 impl CanvasLink {
     pub fn to_value(&self) -> Value {
-        json!({ "id": self.id.as_str(), "file": self.file })
+        let mut value = json!({ "id": self.id.as_str(), "file": self.file });
+        if self.scratch {
+            value["scratch"] = Value::Bool(true);
+        }
+        value
     }
 
     fn from_value(value: &Value) -> Option<Self> {
         Some(Self {
             id: NodeId::from(value.get("id")?.as_str()?),
             file: value.get("file")?.as_str()?.to_owned(),
+            scratch: value.get("scratch").and_then(Value::as_bool) == Some(true),
         })
     }
 }
@@ -1036,6 +1047,40 @@ mod tests {
     }
 
     #[test]
+    fn a_note_moved_into_the_file_that_linked_it_is_linked_there_plainly() {
+        // The scratch pad's case: b made a link to a's root; the root
+        // moves into b.
+        let (mut a, root, _) = canvas_with_note();
+        let mut b = Canvas::new(Document::new());
+        let note = b.document.pages()[0].id().clone();
+        b.document.page_mut(&note).unwrap().insert("Idea");
+        b.link_edges.push(LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: B.into(),
+                note: note.clone(),
+                line: 0,
+            },
+            to: LinkEnd {
+                file: A.into(),
+                note: root.clone(),
+                line: 0,
+            },
+            label: String::new(),
+        });
+        let to = Cell { col: 4, row: 0 };
+        let moved = move_between(&mut a, A, &mut b, B, Moving::Note(&root), to).unwrap();
+        assert_eq!(moved.restored, 1);
+        assert!(
+            b.link_edges.iter().all(|e| e.id != "x1"),
+            "an ordinary link now"
+        );
+        assert!(b.document.links().iter().any(|l| {
+            l.ends.iter().any(|e| e.page == note) && l.ends.iter().any(|e| e.page == root)
+        }));
+    }
+
+    #[test]
     fn older_files_keeping_both_copies_keep_theirs_until_an_end_leaves() {
         let (mut a, root, child) = canvas_with_note();
         let (mut b, _, _) = canvas_with_note();
@@ -1151,10 +1196,18 @@ mod tests {
     #[test]
     fn multicanvas_fields_round_trip_through_json() {
         let (mut canvas, ..) = canvas_with_note();
-        canvas.canvases = vec![CanvasLink {
-            id: NodeId::from("abc123"),
-            file: "other.canvas".into(),
-        }];
+        canvas.canvases = vec![
+            CanvasLink {
+                id: NodeId::from("abc123"),
+                file: "other.canvas".into(),
+                scratch: false,
+            },
+            CanvasLink {
+                id: NodeId::from("def456"),
+                file: "source.canvas".into(),
+                scratch: true,
+            },
+        ];
         canvas.link_edges = vec![LinkEdge {
             id: "x1".into(),
             from: LinkEnd {

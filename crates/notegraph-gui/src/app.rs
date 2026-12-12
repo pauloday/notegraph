@@ -564,6 +564,9 @@ impl App {
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
+        // The scratch pad opened drops the canvases none of its notes
+        // link into any more, before they are loaded.
+        app.prune_scratch();
         app.load_others();
         app.open_log_files();
         Ok(app)
@@ -941,7 +944,6 @@ impl App {
     /// ([`Self::file_conflict`]), the file is left alone and the open
     /// version goes beside it instead (see [`storage::conflict_path`]).
     fn save(&mut self) {
-        self.prune_scratch();
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
         if self.file_conflict || self.watch.poll() {
@@ -1926,6 +1928,7 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        self.prune_scratch();
         self.load_others();
         self.watch = storage::Watch::new(&self.path);
         self.file_conflict = false;
