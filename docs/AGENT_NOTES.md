@@ -26,6 +26,7 @@ A note is a node with `"type": "text"`:
 - `x`, `y`, `width`, `height`: see *Positions and groups*. `width` and `height` can be left out; the app works them out.
 - `color` (optional): `"1"` to `"6"` (JSON Canvas presets: red, orange, yellow, green, cyan, purple) or `"#rrggbb"`.
 - A note with only a title (`"text": ""`) works as a **tag**: a named category that other notes link to.
+- **Titles are unique within a file**, ignoring case and spaces at either end: before adding a note, look for one with that title and link to it instead (the app opens the existing note when a title is typed that another note has).
 - A note with no text at all (empty title and text) is dropped on save.
 
 Markdown is shown live in paragraphs (not in titles), one paragraph at a

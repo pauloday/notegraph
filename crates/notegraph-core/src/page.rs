@@ -335,6 +335,14 @@ impl Page {
         }
     }
 
+    /// Replaces the title with `title` as one edit, the cursor after it.
+    pub fn set_title(&mut self, title: &str) {
+        let end = self.buffer.line_len(0);
+        self.move_to(Cursor { line: 0, col: 0 }, false);
+        self.move_to(Cursor { line: 0, col: end }, true);
+        self.insert(title);
+    }
+
     /// Inserts `text` at the cursor, replacing the selection.
     pub fn insert(&mut self, text: &str) {
         self.guarded(|page| {
@@ -1530,6 +1538,17 @@ mod tests {
         page.apply(EditCommand::Move(Motion::Up), 4);
         assert_eq!(page.buffer().selection(), None);
         assert_eq!(page.cursor(), at(1, 1));
+    }
+
+    #[test]
+    fn set_title_replaces_the_title_as_one_undo_step() {
+        let mut p = page("Ru", &["body"]);
+        p.set_cursor(Cursor { line: 0, col: 1 });
+        p.set_title("Rust");
+        assert_eq!(p.buffer().lines(), ["Rust", "body"]);
+        assert_eq!(p.cursor(), Cursor { line: 0, col: 4 });
+        p.apply(EditCommand::Undo, 80);
+        assert_eq!(p.title(), "Ru");
     }
 
     #[test]
