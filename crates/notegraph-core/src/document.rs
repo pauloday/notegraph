@@ -9,7 +9,7 @@ use crate::grid::{Group, GroupKind};
 use crate::id::NodeId;
 use crate::markdown;
 use crate::page::Page;
-use crate::settings::Wallpaper;
+use crate::settings::{BorderTheme, Wallpaper};
 
 /// One end of a link: a paragraph, named by its key so the link follows
 /// it through edits.
@@ -147,6 +147,14 @@ impl Document {
     pub fn set_group_kind(&mut self, id: &NodeId, kind: GroupKind) {
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
             group.kind = kind;
+        }
+    }
+
+    /// Gives group `id` its own border theme, or the default (rounded)
+    /// back when `None`.
+    pub fn set_group_border(&mut self, id: &NodeId, border: Option<BorderTheme>) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == *id) {
+            group.border = border;
         }
     }
 

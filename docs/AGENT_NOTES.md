@@ -75,6 +75,8 @@ A group's members are exactly the notes in its cells: a note whose cell is insid
 
 A group may also carry `"notegraphKind": "row"`, `"column"` or `"stack"`, a layout hint only: the app then places the group's notes within the box as one row across its top (left-to-right by their cells' columns), one column down its left (top-to-bottom by their rows), or a pile at its top left cell, and draws the box's border in a style of its own for the kind. Leave the field out for the default (freeform: notes at their own cells, solid border) — the app omits it when it is the default, and an unknown value reads as freeform, so old and newer files both load.
 
+A note or group node may also carry `"notegraphBorder": "rounded"`, `"square"` or `"fancy"`: its own border theme, over the default (rounded). `"fancy"` draws an ornate picture frame — square corners, each with a spike and a small round dot touching it, and a tooth on each edge whose two asymptotic (exponential) sides meet in a dot-capped spike at the middle, about as tall as the dots — with its ornaments outside the border, never inside it. Leave the field out for the default — the app omits it when unset, and an unknown value reads as unset.
+
 ### Log notes and file notes: use sparingly
 
 Two other note types show text that lives **in a file outside the notes file**, which the app reads and writes while it runs. They are for:

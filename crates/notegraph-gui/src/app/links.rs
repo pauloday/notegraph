@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use notegraph_core::settings::{Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
+use notegraph_core::settings::{BorderTheme, Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -76,6 +76,7 @@ impl App {
                 .and_then(|id| document.group(id))
                 .map(|g| g.color.clone()),
             group_kind: group.and_then(|id| document.group(id)).map(|g| g.kind),
+            group_border: group.and_then(|id| document.group(id)).map(|g| g.border),
             note: page
                 .and_then(|id| self.page_in_any_file(id))
                 .map(|p| p.color().map(str::to_owned)),
@@ -117,6 +118,31 @@ impl App {
             }
         } else if let Some(LinkRef::Doc(link)) = link {
             self.file.document.set_link_color(link, color);
+        } else {
+            return;
+        }
+        self.changed(now);
+    }
+
+    /// Gives `page` its own border theme. A page in a linked canvas is
+    /// changed in that canvas's file.
+    fn set_note_border(&mut self, page: Option<NodeId>, theme: BorderTheme, now: Instant) {
+        let Some(page) = page else {
+            return;
+        };
+        if let Some(note) = self.file.document.page_mut(&page) {
+            note.set_border(Some(theme));
+        } else if let Some(other) = self
+            .others
+            .iter_mut()
+            .find(|o| o.canvas.document.page(&page).is_some())
+        {
+            if let Some(note) = other.canvas.document.page_mut(&page) {
+                note.set_border(Some(theme));
+            }
+            if !self.linked_dirty.contains(&other.id) {
+                self.linked_dirty.push(other.id.clone());
+            }
         } else {
             return;
         }
@@ -177,7 +203,15 @@ impl App {
         let pinned = page
             .as_ref()
             .is_some_and(|id| self.pins.iter().any(|p| p.note == *id));
-        let note = title.as_deref().map(|title| MapNote { title, pinned });
+        let border = page
+            .as_ref()
+            .and_then(|id| self.page_in_any_file(id))
+            .and_then(|p| p.border());
+        let note = title.as_deref().map(|title| MapNote {
+            title,
+            pinned,
+            border,
+        });
         // The notes' sizes; the overview has no use for their height.
         let note_height = (!view.reflowed()).then_some(self.settings.note_height);
         let sizes = Some((self.settings.note_width, note_height));
@@ -316,6 +350,13 @@ impl App {
             MenuAction::GroupKind(kind) => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.set_group_kind(&group, kind);
+                    self.changed(now);
+                }
+            }
+            MenuAction::NoteBorder(theme) => self.set_note_border(page, theme, now),
+            MenuAction::GroupBorder(theme) => {
+                if let Some(group) = self.menu_group.take() {
+                    self.file.document.set_group_border(&group, Some(theme));
                     self.changed(now);
                 }
             }

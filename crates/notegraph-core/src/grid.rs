@@ -41,7 +41,7 @@ use std::collections::{HashMap, HashSet};
 use crate::document::Document;
 use crate::id::NodeId;
 use crate::jsoncanvas::{Rect, COLUMN_GAP, ROW_GAP};
-use crate::settings::Wallpaper;
+use crate::settings::{BorderTheme, Wallpaper};
 
 /// A place on the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -110,6 +110,9 @@ pub struct Group {
     pub to: Cell,
     /// A JSON Canvas color, as notes and links have.
     pub color: Option<String>,
+    /// The box's own border theme, if the file gives it one; `None`
+    /// for the default, rounded.
+    pub border: Option<BorderTheme>,
     /// The background inside its box, if not the map's.
     pub background: Option<Wallpaper>,
     /// The name shown above its box, if any.
@@ -132,6 +135,7 @@ impl Group {
                 row: a.row.max(b.row),
             },
             color: None,
+            border: None,
             background: None,
             label: None,
             kind: GroupKind::default(),

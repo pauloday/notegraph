@@ -101,6 +101,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     `{from}-p{line}-{to}-p{line}` (line 0 is the title);
   - the standard `color` field of nodes and edges is a note's or link's
     color, read and written;
+  - a node's `notegraphBorder` (`rounded`, `square` or `fancy`): the
+    note's or group's own border theme, over the default (rounded);
+    absent or unknown: unset;
   - top-level `notegraph.open` and `notegraph.edited`: page ids in
     most-recently-opened and most-recently-edited order. The saved lists
     keep at most the 10 most recent ids and are written on a single line
@@ -142,7 +145,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     of their own (a name `settings_bg` takes; absent: the map's), and
     `notegraphKind`, the group's layout kind (`row`, `column` or
     `stack`; absent or unknown: freeform, so files saved before kinds
-    existed still load); other
+    existed still load), and `notegraphBorder`, the box's own border
+    theme (absent or unknown: the default, rounded); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
     kept as they are and not shown. A group is exactly the set of notes
     whose cells its rectangle holds: all group queries and operations go
@@ -697,10 +701,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
-  - `note_border`, `group_border` and `chrome_border` (one of `rounded`
-    (the default) or `square`, side by side; click a value to
-    pick the next): the border style of the map's notes, of groups, and
-    of the chrome (panels, menus, dialogs, scrollbars). `rounded` cuts
+  - `chrome_border` (one of `rounded` (the default) or `square`; click a
+    value to pick the next): the border style of the chrome (panels,
+    menus, dialogs, scrollbars). The map's notes and groups take theirs
+    from their own `notegraphBorder` node field, rounded by default
+    (`fancy`, an ornate frame, is theirs alone). `rounded` cuts
     corners back to arcs, `square` keeps them sharp;
     line and adds finials on the corners; scrollbar thumbs match (square,
     rounded, or capped ends). See *Canvas view* and *Editor*.
@@ -906,7 +911,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
   `border`; frames and links are twice `border_width` thick, the frame
-  drawn in the `note_border` style (rounded or square). The
+  drawn in the note's own `notegraphBorder` style if the file gives it
+  one, else the default (rounded). The
   selected note's frame stays its color, but beside the paragraph
   holding its cursor its left and right edges (the thumb's side, where
   the scrollbar's thumb juts there) are dashed in `selection`. Beside
@@ -1205,11 +1211,18 @@ prompt, verbatim). This document summarizes the design derived from it.
     background…" (the backgrounds picker, led by "same as the map",
     the hovered or typed one shown in the group until chosen),
     the hovered or typed one shown in the group until chosen), a "Kind:" row
-    (freeform, row, column, stack; the current one in brackets) and
+    (freeform, row, column, stack; the current one in brackets), a "Border:" row
+    (rounded, square, fancy; the current one in brackets), and
     "Delete group", which removes the box and never its notes; and on a note
+    a "Border:" row the same, then
     "Pin" ("Unpin" once pinned), "Resize" (see *Resizing notes*) and
     "Delete "title"…" (confirmed in a
-    dialog over the map). The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
+    dialog over the map). The "Border:" row sets the note's or group's own
+    `notegraphBorder` field; `fancy` draws an ornate picture frame —
+    square corners, each with a spike and a small round dot touching it,
+    and a tooth on each edge whose two asymptotic (exponential) sides meet
+    in a dot-capped spike at the middle, about as tall as the dots — whose
+    ornaments lie outside the border, never inside it. The background's menu goes on with a "Width:" row of six note widths (20, 25, 30, 40, 50,
     60) and a "Height:" row of six greatest heights (50 to 100; not in
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size

@@ -402,7 +402,9 @@ fn corner_radius(w: i32, h: i32, t: i32) -> i32 {
 /// The geometry of the border `t` pixels thick just inside the rectangle
 /// at (`x`, `y`) of size `w`×`h`, in the style of `theme`: square is the
 /// four straight edges, rounded stops them short of the corners and arcs
-/// round them.
+/// round them, fancy is square with a spike at each corner and a wide
+/// triangle on each edge, all outside the rectangle — never inside the
+/// border.
 pub fn border_geometry(
     theme: BorderTheme,
     x: i32,
@@ -421,6 +423,110 @@ pub fn border_geometry(
     };
     match theme {
         BorderTheme::Square => edges(&mut geometry),
+        BorderTheme::Fancy => {
+            // Square corners, each with a spike and a small round dot
+            // touching it, and a tooth on each edge (base corner to
+            // corner, two asymptotic sides meeting in a spike at the
+            // middle, a dot on the spike's tip) — an ornate picture
+            // frame.
+            // Every ornament lies strictly outside the rectangle, so
+            // nothing is drawn inside the border.
+            edges(&mut geometry);
+            let outside = |px: i32, py: i32| px < x || px >= x + w || py < y || py >= y + h;
+            let r = (t / 2).max(1);
+            // The teeth's spike is about as tall as the corner dots.
+            let f = 2 * r + 1;
+            let corners = [
+                (x, y, -1, -1),
+                (x + w - 1, y, 1, -1),
+                (x, y + h - 1, -1, 1),
+                (x + w - 1, y + h - 1, 1, 1),
+            ];
+            // Corner spikes: apex `f` out along the corner's diagonal,
+            // tip angle 30 degrees (half-angle 15 from the diagonal).
+            for &(cx, cy, dx, dy) in &corners {
+                for k in 0..=f {
+                    let half = ((f - k) as f32 * (15.0_f32).tan()).round() as i32;
+                    for j in -half..=half {
+                        let (px, py) = (cx + dx * k - dy * j, cy + dy * k + dx * j);
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+            // A small round dot at each corner, just touching it from
+            // outside.
+            for &(cx, cy, dx, dy) in &corners {
+                let (ccx, ccy) = (cx + dx * r, cy + dy * r);
+                for ddx in -r..=r {
+                    for ddy in -r..=r {
+                        if ddx * ddx + ddy * ddy <= r * r {
+                            let (px, py) = (ccx + ddx, ccy + ddy);
+                            if outside(px, py) {
+                                geometry.pixels.push((px, py));
+                            }
+                        }
+                    }
+                }
+            }
+            // Edge teeth: base the whole edge, and two asymptotic
+            // (exponential) sides meeting in a spike at its middle — each
+            // half's depth rises as (e^(k(1-u)) - 1) / (e^k - 1) of its
+            // approach to the middle: flat along the corner, shooting up
+            // only near the middle, where the halves meet in a point.
+            let mid_x = x + w / 2;
+            let mid_y = y + h / 2;
+            let k = 6.0_f32;
+            let tooth = |p: i32, lo: i32, mid: i32, hi: i32| {
+                let (u, half) = if p <= mid {
+                    (mid - p, mid - lo)
+                } else {
+                    (p - mid, hi - mid)
+                };
+                let u = u as f32 / half.max(1) as f32;
+                (f as f32 * (k * (1.0 - u)).exp_m1() / k.exp_m1())
+                    .ceil()
+                    .max(0.0) as i32
+            };
+            for px in x..x + w {
+                for d in 0..tooth(px, x, mid_x, x + w - 1) {
+                    for (px, py) in [(px, y - 1 - d), (px, y + h + d)] {
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+            for py in y..y + h {
+                for d in 0..tooth(py, y, mid_y, y + h - 1) {
+                    for (px, py) in [(x - 1 - d, py), (x + w + d, py)] {
+                        if outside(px, py) {
+                            geometry.pixels.push((px, py));
+                        }
+                    }
+                }
+            }
+            // A round dot on the tip of each edge's spike, same size as
+            // the corner dots.
+            let mut dot_at = |cx: i32, cy: i32, dx: i32, dy: i32| {
+                let (ccx, ccy) = (cx + dx * (f + r), cy + dy * (f + r));
+                for ddx in -r..=r {
+                    for ddy in -r..=r {
+                        if ddx * ddx + ddy * ddy <= r * r {
+                            let (px, py) = (ccx + ddx, ccy + ddy);
+                            if outside(px, py) {
+                                geometry.pixels.push((px, py));
+                            }
+                        }
+                    }
+                }
+            };
+            dot_at(mid_x, y, 0, -1);
+            dot_at(mid_x, y + h - 1, 0, 1);
+            dot_at(x, mid_y, -1, 0);
+            dot_at(x + w - 1, mid_y, 1, 0);
+        }
         BorderTheme::Rounded => {
             let r = corner_radius(w, h, t);
             geometry.rects.push((x + r, y, w - 2 * r, t));
@@ -804,13 +910,82 @@ mod tests {
                     "{theme:?} rect"
                 );
             }
+            // Fancy's finials are the exception: they sit outside the
+            // rectangle on purpose.
+            let finial = theme == BorderTheme::Fancy;
             for &(x, y) in g.pixels.iter().chain(&g.cut) {
+                let inside = (3..18).contains(&x) && (4..13).contains(&y);
                 assert!(
-                    (3..18).contains(&x) && (4..13).contains(&y),
-                    "{theme:?} pixel ({x}, {y})"
+                    inside || finial,
+                    "{theme:?} pixel ({x}, {y}) outside the rectangle"
                 );
             }
         }
+    }
+
+    #[test]
+    fn fancy_is_square_with_corner_spikes_and_wide_edge_triangles_outside() {
+        let (x, y, w, h, t) = (3, 4, 15, 9, 2);
+        let fancy = border_geometry(BorderTheme::Fancy, x, y, w, h, t);
+        let square = border_geometry(BorderTheme::Square, x, y, w, h, t);
+        // The border itself is square: the four straight edges, no cuts.
+        assert_eq!(fancy.rects, square.rects);
+        assert!(fancy.cut.is_empty(), "square corners, not rounded");
+        let inside = |&(px, py): &(i32, i32)| (x..x + w).contains(&px) && (y..y + h).contains(&py);
+        assert!(
+            fancy.pixels.iter().all(|p| !inside(p)),
+            "every ornament pixel is strictly outside: nothing inside the border"
+        );
+        let r = (t / 2).max(1);
+        let f = 2 * r + 1;
+        let at = |px: i32, py: i32| fancy.pixels.contains(&(px, py));
+        // A single-point spike at each corner, apex f out along the diagonal.
+        assert!(at(x - f, y - f), "the top left spike's apex");
+        assert!(
+            at(x + w - 1 + f, y + h - 1 + f),
+            "the bottom right spike's apex"
+        );
+        // A wide triangle on each edge: base corner to corner, apex out at
+        // the middle.
+        assert!(at(x + w / 2, y - f), "the top edge triangle's apex");
+        assert!(at(x + w / 4, y - 1), "the top triangle's base is wide");
+        assert!(at(x - f, y + h / 2), "the left edge triangle's apex");
+        assert!(
+            at(x + w - 1 + f, y + h / 2),
+            "the right edge triangle's apex"
+        );
+        // The tooth's sides are asymptotic (exponential), meeting in a
+        // spike at the middle: the apex is a single pixel at full depth —
+        // the next column over is shallower, which a dome would not be —
+        // nothing lies beyond the tip, and away from the middle the curve
+        // hugs the edge (a quarter along, only one pixel deep).
+        assert!(at(x + w / 2, y - f), "the spike at the top edge's middle");
+        assert!(
+            !at(x + w / 2 - 1, y - f),
+            "pointed: the next column is shallower"
+        );
+        assert!(at(x + w / 2 - 1, y - f + 1), "the spike tapers");
+        assert!(at(x + w / 4, y - 1), "the base still spans to the corner");
+        assert!(
+            !at(x + w / 4, y - 2),
+            "asymptotic: shallow away from the middle"
+        );
+        // A round dot caps the spike's tip, same size as the corner dots.
+        assert!(at(x + w / 2, y - f - 1), "the dot on the spike's tip");
+        assert!(at(x + w / 2 + 1, y - f - 1), "the tip dot is round");
+        assert!(
+            !at(x + w / 2, y - f - 3),
+            "the dot caps the tip: nothing beyond it"
+        );
+        // A small round dot touches each corner from outside (r = 1 here,
+        // centred at (x-1, y-1); (x-2, y-1) is dot-only — the spike never
+        // reaches it — and the dot ends there).
+        assert!(at(x - 2, y - 1), "the round dot at the top left corner");
+        assert!(!at(x - 3, y - 1), "the dot is small");
+        assert!(
+            at(x + w - 1 + 1, y + h - 1 + 2),
+            "the round dot at the bottom right corner"
+        );
     }
 
     #[test]
