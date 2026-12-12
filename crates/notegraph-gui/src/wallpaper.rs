@@ -8,7 +8,7 @@
 //! the tones between; the starfield's sky is the text color, and granite
 //! and static fleck in a little selection and info.
 
-use notegraph_core::settings::Wallpaper;
+use notegraph_core::settings::{Lightness, Wallpaper};
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
@@ -104,7 +104,7 @@ fn mix(a: u32, b: u32, amount: f32) -> u32 {
 /// The theme's colors for [`TONES`], in index order.
 fn colors(theme: &Theme) -> [u32; TONE_COUNT] {
     let (text, dim) = (theme.text.0, theme.dim.0);
-    [
+    let mut colors = [
         theme.background.0,
         theme.surface.0,
         theme.border.0,
@@ -118,17 +118,22 @@ fn colors(theme: &Theme) -> [u32; TONE_COUNT] {
         mix(text, dim, 0.45),
         mix(theme.surface.0, theme.border.0, 0.5),
         mix(theme.border.0, dim, 0.35),
-        mix(text, theme.info.0, 0.3),
-        mix(text, theme.info.0, 0.5),
-        mix(text, theme.selection.0, 0.25),
-        mix(text, theme.important.0, 0.35),
+        // The text's tints, filled in below.
+        text,
+        text,
+        text,
+        text,
         theme.canvas[0].0,
         theme.canvas[1].0,
         theme.canvas[2].0,
         theme.canvas[3].0,
         theme.canvas[4].0,
         theme.canvas[5].0,
-    ]
+    ];
+    for (tone, accent, amount) in tints(theme) {
+        colors[tone as usize] = mix(text, accent, amount);
+    }
+    colors
 }
 
 /// A texture: the tone of texel (`x`, `y`).
@@ -212,7 +217,7 @@ pub fn draw(
     texel: i32,
     (origin, shift): ((f32, f32), (i64, i64)),
 ) {
-    let shade: Shade = match wallpaper {
+    let shade: Shade = match wallpaper.base() {
         Wallpaper::Weave => weave,
         Wallpaper::Bubbles => bubbles,
         Wallpaper::Arcs => arcs,
@@ -225,7 +230,12 @@ pub fn draw(
             None => return,
         },
     };
-    let colors = colors(theme);
+    let mut colors = colors(theme);
+    if let Some(lightness) = wallpaper.lightness() {
+        if needs_swap(shade, lightness, theme) {
+            swap_grounds(&mut colors, theme);
+        }
+    }
     let origin = (origin.0.round() as i32, origin.1.round() as i32);
     let size = texel.max(1) as i64;
     let (width, height) = canvas.size();
@@ -237,6 +247,77 @@ pub fn draw(
     let rows = (last(height, origin.1) - y + 1) as usize;
     cache.cover((wallpaper, shift), shade, (x, y), (columns, rows));
     canvas.fill_texels(texel, origin, |tx, ty| colors[cache.get(tx, ty) as usize]);
+}
+
+/// The pairs of tones a texture's light and dark versions trade: each
+/// tone drawn on the surface with the one that plays its part on the
+/// text, from the ground itself out to the strongest contrast.
+const GROUND_PAIRS: [(u8, u8); 5] = [
+    (TONES.base, TONES.ink),
+    (TONES.light, TONES.ink1),
+    (TONES.mid, TONES.ink2),
+    (TONES.dark, TONES.ink3),
+    (TONES.deep, TONES.faint),
+];
+
+/// Trades the surface-side tones in `colors` for the text-side ones and
+/// back, which turns a texture laid on the surface into one laid on the
+/// text, and the other way round; the text's tints toward the accent
+/// colors become the surface's, so they keep to the ground they are on.
+fn swap_grounds(colors: &mut [u32; TONE_COUNT], theme: &Theme) {
+    for (a, b) in GROUND_PAIRS {
+        colors.swap(a as usize, b as usize);
+    }
+    let surface = theme.surface.0;
+    for (tone, accent, amount) in tints(theme) {
+        colors[tone as usize] = mix(surface, accent, amount);
+    }
+}
+
+/// The text's tints: each tone, the accent color it leans to and how far.
+fn tints(theme: &Theme) -> [(u8, u32, f32); 4] {
+    [
+        (TONES.ink_info, theme.info.0, 0.3),
+        (TONES.ink_info2, theme.info.0, 0.5),
+        (TONES.ink_sel, theme.selection.0, 0.25),
+        (TONES.ink_imp, theme.important.0, 0.35),
+    ]
+}
+
+/// Whether `shade` is laid on the text color rather than the surface:
+/// whether more of a sample of it is in text-side tones.
+fn on_text(shade: Shade) -> bool {
+    let mut text_side = 0i32;
+    for j in 0..20 {
+        for i in 0..20 {
+            let tone = shade(i * 7 + 3, j * 7 + 1, &TONES);
+            if GROUND_PAIRS.iter().any(|(_, b)| *b == tone) {
+                text_side += 1;
+            } else if GROUND_PAIRS.iter().any(|(a, _)| *a == tone) {
+                text_side -= 1;
+            }
+        }
+    }
+    text_side > 0
+}
+
+/// How light a color looks, 0 to 1.
+fn luminance(color: u32) -> f32 {
+    let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.0;
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// Whether `shade` must trade its grounds to come out in its `lightness`
+/// version in `theme`: whether the ground it is laid on (the surface or
+/// the text) is not the lighter or darker of the two as asked.
+fn needs_swap(shade: Shade, lightness: Lightness, theme: &Theme) -> bool {
+    let (surface, text) = (luminance(theme.surface.0), luminance(theme.text.0));
+    let ground_lighter = if on_text(shade) {
+        text > surface
+    } else {
+        surface >= text
+    };
+    ground_lighter != (lightness == Lightness::Light)
 }
 
 /// Basket weave: squares of three strands, across and down in turn,
@@ -631,7 +712,15 @@ mod tests {
             // the mandala's accent dots use.
             let mut allowed = colors(&theme).to_vec();
             allowed.extend(theme.canvas.iter().map(|c| c.0));
-            for wallpaper in Wallpaper::ALL {
+            // And the same with the grounds traded, for the versions
+            // drawn on the other ground.
+            let mut swapped = colors(&theme);
+            swap_grounds(&mut swapped, &theme);
+            allowed.extend(swapped);
+            let versions = Wallpaper::ALL
+                .into_iter()
+                .flat_map(|w| [w, w.toned(Lightness::Light), w.toned(Lightness::Dark)]);
+            for wallpaper in versions {
                 let mut canvas = Canvas::new(&mut pixels, w, h);
                 canvas.clear(theme.surface.0);
                 let mut cache = Cache::default();
@@ -645,6 +734,46 @@ mod tests {
                 );
                 let stray = pixels.iter().find(|p| !allowed.contains(p));
                 assert_eq!(stray, None, "{}", wallpaper.name());
+            }
+        }
+    }
+
+    #[test]
+    fn every_texture_comes_out_light_or_dark_as_asked_in_either_theme() {
+        let (w, h) = (120, 90);
+        let render = |wallpaper: Wallpaper, theme: &Theme| {
+            let mut pixels = vec![0; w * h];
+            let mut canvas = Canvas::new(&mut pixels, w, h);
+            let at = ((0.0, 0.0), (0, 0));
+            draw(&mut canvas, &mut Cache::default(), wallpaper, theme, 1, at);
+            pixels
+        };
+        let brightness = |pixels: &[u32]| {
+            pixels.iter().map(|p| luminance(*p)).sum::<f32>() / pixels.len() as f32
+        };
+        for theme in [Theme::default(), dark_theme()] {
+            for texture in Wallpaper::ALL {
+                if texture == Wallpaper::Stipple {
+                    continue;
+                }
+                let name = texture.name();
+                let light = render(texture.toned(Lightness::Light), &theme);
+                let dark = render(texture.toned(Lightness::Dark), &theme);
+                // The fireball is all flame, in the canvas colors: it has
+                // no ground to trade, so both its versions are the same.
+                if texture == Wallpaper::Fireball {
+                    assert!(light == dark);
+                    continue;
+                }
+                assert!(
+                    brightness(&light) > brightness(&dark) + 0.3,
+                    "{name}: light {} dark {}",
+                    brightness(&light),
+                    brightness(&dark)
+                );
+                // One of the two is the texture as it always was.
+                let native = render(texture, &theme);
+                assert!(native == light || native == dark, "{name}");
             }
         }
     }

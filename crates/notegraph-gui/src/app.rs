@@ -2350,8 +2350,16 @@ impl App {
                 // The dialog is modal: other clicks do nothing.
                 None => self.enter_mode(Mode::ConfirmFileChanged { dialog }),
             },
-            Mode::PickNote { picker, purpose } => {
+            Mode::PickNote {
+                mut picker,
+                purpose,
+            } => {
                 let m = &self.metrics;
+                if let Some(side) = picker.switch_at(x, y, width, height, m) {
+                    picker.set_switch(side);
+                    self.enter_mode(Mode::PickNote { picker, purpose });
+                    return;
+                }
                 match picker.item_at(x, y, width, height, m) {
                     Some(index) => {
                         if let Some(id) = picker.value_at(index) {
@@ -3181,8 +3189,8 @@ mod tests {
             purpose: Purpose::GroupWallpaper(group.clone()),
         };
         assert_eq!(
-            previewed_group_wallpaper(&mode("marble")),
-            Some((&group, Some(Wallpaper::Marble)))
+            previewed_group_wallpaper(&mode("marble_dark")),
+            Some((&group, Wallpaper::parse("marble_dark")))
         );
         // The first entry is the map's own background.
         let same = mode("");

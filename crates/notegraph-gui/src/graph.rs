@@ -1181,7 +1181,8 @@ impl GraphView {
         let shift = key.shift;
         let paint = |tile: &mut Canvas, origin: (i32, i32)| {
             tile.clear(theme.surface.0);
-            match wallpaper {
+            // The stipple has no light or dark version of its own.
+            match wallpaper.base() {
                 Wallpaper::Stipple => draw_stipple(tile, (m, theme), origin, shift),
                 wallpaper => {
                     let texel = m.px(1.0).max(1.0) as i32;

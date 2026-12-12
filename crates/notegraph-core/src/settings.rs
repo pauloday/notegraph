@@ -1333,6 +1333,27 @@ pub enum Wallpaper {
     Rivers,
     /// A running-bond brick wall, each brick its own pale shade.
     Brick,
+    /// A texture (by its place in [`Wallpaper::ALL`]) drawn in its light or
+    /// dark version, named `<texture>_light` or `<texture>_dark`.
+    Toned(u8, Lightness),
+}
+
+/// Which version of a texture to draw: on the lighter or the darker of
+/// the theme's surface and text colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lightness {
+    Light,
+    Dark,
+}
+
+impl Lightness {
+    /// The suffix a texture's name takes for this version.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Lightness::Light => "_light",
+            Lightness::Dark => "_dark",
+        }
+    }
 }
 
 impl Wallpaper {
@@ -1486,6 +1507,9 @@ impl Wallpaper {
         match self {
             Wallpaper::Solid(Fill::Named(name)) => name.to_owned(),
             Wallpaper::Solid(Fill::Hex(color)) => color.hex(),
+            Wallpaper::Toned(i, lightness) => {
+                format!("{}{}", Self::TEXTURES[i as usize], lightness.suffix())
+            }
             texture => {
                 let i = Self::ALL.iter().position(|w| *w == texture).unwrap_or(0);
                 Self::TEXTURES[i].to_owned()
@@ -1493,12 +1517,45 @@ impl Wallpaper {
         }
     }
 
-    /// A texture's name, a color setting's name or a `#rrggbb` (or
-    /// `#rgb`) code; `None` for anything else.
+    /// The texture drawn, without its light or dark version; a plain
+    /// color is itself.
+    pub fn base(self) -> Self {
+        match self {
+            Wallpaper::Toned(i, _) => Self::ALL[i as usize],
+            other => other,
+        }
+    }
+
+    /// Which version of its texture this is, if it names one.
+    pub fn lightness(self) -> Option<Lightness> {
+        match self {
+            Wallpaper::Toned(_, lightness) => Some(lightness),
+            _ => None,
+        }
+    }
+
+    /// This texture's `lightness` version; a plain color is itself.
+    pub fn toned(self, lightness: Lightness) -> Self {
+        let base = self.base();
+        match Self::ALL.iter().position(|w| *w == base) {
+            Some(i) => Wallpaper::Toned(i as u8, lightness),
+            None => self,
+        }
+    }
+
+    /// A texture's name (with `_light` or `_dark` for one of its
+    /// versions), a color setting's name or a `#rrggbb` (or `#rgb`) code;
+    /// `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         if let Some(i) = Self::TEXTURES.iter().position(|n| *n == text) {
             return Some(Self::ALL[i]);
+        }
+        for lightness in [Lightness::Light, Lightness::Dark] {
+            let texture = text.strip_suffix(lightness.suffix());
+            if let Some(i) = texture.and_then(|t| Self::TEXTURES.iter().position(|n| *n == t)) {
+                return Some(Wallpaper::Toned(i as u8, lightness));
+            }
         }
         let named = COLORS
             .iter()
@@ -2277,6 +2334,29 @@ mod tests {
             let first = line.split(':').next().unwrap_or_default();
             assert!(kind_of(first).is_none(), "comment line {line:?}");
         }
+    }
+
+    #[test]
+    fn every_texture_has_a_light_and_a_dark_version_by_name() {
+        for texture in Wallpaper::ALL {
+            for (lightness, suffix) in [(Lightness::Light, "_light"), (Lightness::Dark, "_dark")] {
+                let toned = texture.toned(lightness);
+                let name = format!("{}{suffix}", texture.name());
+                assert_eq!(toned.name(), name);
+                assert_eq!(Wallpaper::parse(&name), Some(toned));
+                assert_eq!(toned.base(), texture);
+                assert_eq!(toned.lightness(), Some(lightness));
+            }
+            assert_eq!(texture.lightness(), None);
+        }
+        let red = Wallpaper::parse("red").unwrap();
+        assert_eq!(
+            red.toned(Lightness::Dark),
+            red,
+            "a plain color has no versions"
+        );
+        assert_eq!(Wallpaper::parse("red_dark"), None);
+        assert_eq!(Wallpaper::parse("arcs_dim"), None);
     }
 
     #[test]
