@@ -172,6 +172,29 @@ impl App {
         }
     }
 
+    /// Opens the linked canvas the menu was opened on in another window,
+    /// leaving it linked here. Edits made here are saved first, so the
+    /// new window starts from them.
+    pub(super) fn open_canvas_in_window(&mut self) {
+        let Some(id) = self.menu_canvas.take() else {
+            return;
+        };
+        let path = if self.active == id {
+            self.path.clone()
+        } else {
+            match self.others.iter().find(|o| o.id == id) {
+                Some(other) => PathBuf::from(&other.path),
+                None => return,
+            }
+        };
+        self.save();
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
+        if let Err(err) = spawned {
+            self.set_status(format!("Could not open {}: {err}", path.display()));
+        }
+    }
+
     /// Puts a note or group dragged on the map from canvas `from` into
     /// cell `cell` of canvas `to` (each `""` for the open file): moved
     /// on its grid when they are the same canvas, else moved between
