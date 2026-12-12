@@ -47,11 +47,11 @@ Eight more, one per kind, on `vibe/wallpapers-8cb397`:
 |---|---|---|
 | agate | nature, light | wavy closed bands round wandering centres |
 | cobbles | city, light | rounded stones in dark mortar, lit from above |
-| tartan | textile, light | crossing plaid bands with pale hairlines |
+| tartan | textile, light | twill-woven plaid bands with info and important pinstripes |
 | gears | machine, light | toothed gears meshed on a bare plate |
 | synthwave | 90s, dark | striped sun and perspective grid, fixed in the world |
 | fireflies | dark | warm glowing specks with wide halos in swarms |
-| moire | crazy-subtle, dark | two gratings a breath apart beating into rosettes |
+| moire | crazy-subtle, dark | two gratings a few degrees apart beating into fringes |
 | ulam | the unthinkable one | primes lit on the Ulam spiral, a Fermat test per texel |
 
 Nine more whose only color is a quiet accent of `info` and/or `important`

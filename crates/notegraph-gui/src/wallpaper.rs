@@ -3,7 +3,7 @@
 //! speckles, snow) with enough randomness from a hash of where it
 //! is that it never visibly repeats. They are drawn on a grid of texels
 //! (a logical pixel each, so chunky on dense displays) fixed to the
-//! canvas, only in the theme's own colors (never the six canvas colors):
+//! canvas, mostly in the theme's own colors:
 //! mostly its surface, background and border, with ordered dithering for
 //! the tones between; the starfield's sky is the text color, and granite
 //! and static fleck in a little selection and info.
@@ -311,11 +311,14 @@ fn bubbles(x: i64, y: i64, t: &Tones) -> u8 {
 
 /// Arcs: square tiles each holding two quarter circles about opposite
 /// corners, turned at random, so the arcs join into winding lines; each
-/// is a groove with a lit edge beside it.
+/// is a groove with a lit edge beside it. The lines part the plane into
+/// two kinds of region, and every other one is shaded in, so the winding
+/// shapes read as ribbons.
 fn arcs(x: i64, y: i64, t: &Tones) -> u8 {
     let (tx, ty) = (x.div_euclid(ARC_TILE), y.div_euclid(ARC_TILE));
     let (mut lx, ly) = (x.rem_euclid(ARC_TILE), y.rem_euclid(ARC_TILE));
-    if hash(tx ^ 0x91, ty) & 1 == 0 {
+    let flipped = hash(tx ^ 0x91, ty) & 1 == 0;
+    if flipped {
         lx = ARC_TILE - 1 - lx;
     }
     let size = ARC_TILE as f32;
@@ -333,7 +336,26 @@ fn arcs(x: i64, y: i64, t: &Tones) -> u8 {
             return t.light;
         }
     }
-    t.base
+    // Every region holds tile corners of one parity only (a corner
+    // region holds one, the band between the arcs the other two), so the
+    // parity of the corners a texel's region holds colors the plane in
+    // two.
+    let between = d1 >= 0.0 && d2 >= 0.0;
+    let parity = (tx + ty + i64::from(flipped) + i64::from(between)) & 1;
+    if parity == 0 {
+        pick_two(x, y, 0.5, t.base, t.mid)
+    } else {
+        t.base
+    }
+}
+
+/// `a` or `b`, ordered-dithered so `level` (0 to 1) of texels are `b`.
+fn pick_two(x: i64, y: i64, level: f32, a: u8, b: u8) -> u8 {
+    if bayer(x, y) < level {
+        b
+    } else {
+        a
+    }
 }
 
 /// Starfield: a sky of the text color strewn with faint stars in the dim
@@ -522,6 +544,25 @@ mod tests {
                 "{name}: {light} light, {dark} dark"
             );
         }
+    }
+
+    #[test]
+    fn arcs_shade_every_other_ribbon_whole() {
+        // Whether the pair of texels from (x, y) is shaded: one of any two
+        // side by side is, wherever the region is.
+        let shaded = |x, y| arcs(x, y, &TONES) == TONES.mid || arcs(x + 1, y, &TONES) == TONES.mid;
+        for ty in 0..20 {
+            for tx in 0..20 {
+                let (x, y) = (tx * ARC_TILE, ty * ARC_TILE);
+                let (left, right) = (shaded(x, y), shaded(x + ARC_TILE - 2, y));
+                // Of a tile's top corners one is in a corner region and
+                // the other in the band between the arcs, shaded apart.
+                assert_ne!(left, right, "tile {tx},{ty}");
+                // A corner's region carries on into the next tile.
+                assert_eq!(right, shaded(x + ARC_TILE, y), "tile {tx},{ty}");
+            }
+        }
+        assert!(shares(arcs, 200)[TONES.mid as usize] > 0.1);
     }
 
     #[test]

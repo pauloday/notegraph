@@ -1252,7 +1252,7 @@ pub enum Wallpaper {
     /// Scattered bubbles with a highlight.
     Bubbles,
     /// Quarter-circle tiles, each turned at random, joining into
-    /// meandering lines.
+    /// meandering ribbons, every other one shaded.
     Arcs,
     /// Stars of the background color, of many sizes, on a sky of the
     /// text color.
@@ -1294,9 +1294,10 @@ pub enum Wallpaper {
     Agate,
     /// Cobblestones: rounded stones in dark mortar.
     Cobbles,
-    /// Tartan plaid: crossing bands of the border color.
+    /// Tartan plaid: twill-woven bands of the border color with info and
+    /// important pinstripes.
     Tartan,
-    /// Two fine gratings a breath apart, beating into moire rosettes.
+    /// Two fine gratings a few degrees apart, beating into moire fringes.
     Moire,
     /// A classic damask motif, mirrored each way.
     Damask,
