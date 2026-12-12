@@ -1113,8 +1113,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     right-click cancels. Resizing changes the node's JSON Canvas `width`/`height`
     directly (never its grid cell), marked with a `notegraphDimensions`
     flag that keeps the map's Width:/Height: percent options from
-    resizing it again. Groups are unaffected: a group is still exactly
-    the notes whose cells its box holds. The file is saved immediately,
+    resizing it again. A resized note keeps its own size at every zoom,
+    the overviews included: its column grows as wide and its row as tall
+    as it is (while a resize is dragged too), so it never overlaps other
+    notes, and the highlight shown while it is dragged covers its own
+    size. Groups are unaffected: a group is still exactly the notes whose
+    cells its box holds, its box growing with their columns and rows. The file is saved immediately,
     and the change undoes like a move.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
@@ -1146,8 +1150,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     every note its current cell, so nothing is rearranged automatically
     again, and a note made later takes its automatic cell, or the first
     free one below it in its column. Every zoom places notes by their
-    cells, columns apart as before and each row as tall as its
-    tallest note's slot (an empty row as the shortest), and the file
+    cells, each column as wide as its widest note and each row as tall
+    as its tallest note's slot (an empty one as the smallest), so a note
+    resized by hand never overlaps its neighbours, and the file
     saves them so once arranged (`notegraph.grid`, see the file format),
     the change saved like an edit.
   - *Links.* Each link is a curve from the row its paragraph is shown on
