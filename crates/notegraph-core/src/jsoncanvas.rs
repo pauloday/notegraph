@@ -156,6 +156,9 @@ pub struct Canvas {
     pub(crate) extra_group_fields: HashMap<NodeId, Map<String, Value>>,
     extra_link_fields: HashMap<LinkId, Map<String, Value>>,
     extra_top_level: Map<String, Value>,
+    /// The fields of the top-level `notegraph` object notegraph does not
+    /// know (a newer build's), written back unchanged.
+    extra_notegraph: Map<String, Value>,
 }
 
 #[derive(Debug)]
@@ -213,7 +216,13 @@ impl Canvas {
             .and_then(|n| n.get("state"))
             .map(Session::from_value)
             .unwrap_or_default();
-        top.remove("notegraph");
+        let mut extra_notegraph = match top.remove("notegraph") {
+            Some(Value::Object(fields)) => fields,
+            _ => Map::new(),
+        };
+        for known in ["open", "edited", "grid", "state"] {
+            extra_notegraph.remove(known);
+        }
         let settings = match top.remove("settings") {
             Some(Value::Object(settings)) => settings,
             Some(_) => return Err(CanvasError::Format("settings is not an object")),
@@ -230,6 +239,7 @@ impl Canvas {
             link_edges,
             canvas_layout,
             extra_top_level: top,
+            extra_notegraph,
             ..Self::default()
         };
         let mut pages = Vec::new();
@@ -345,8 +355,9 @@ impl Canvas {
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
-        let mut notegraph =
-            json!({ "open": existing(&self.open), "edited": existing(&self.edited) });
+        let mut notegraph = Value::Object(self.extra_notegraph.clone());
+        notegraph["open"] = json!(existing(&self.open));
+        notegraph["edited"] = json!(existing(&self.edited));
         if let Some((width, height)) = grid {
             notegraph["grid"] = json!({ "width": width, "height": height });
         }
@@ -965,6 +976,16 @@ mod tests {
         let reply = doc.page(&NodeId::from("reply-1")).unwrap();
         assert_eq!(reply.cell(), Some(cell(2, 1)));
         assert_eq!(canvas.open[0].as_str(), "plan");
+    }
+
+    #[test]
+    fn unknown_notegraph_fields_survive_a_load_and_save() {
+        let json = r#"{"nodes":[],"edges":[],
+            "notegraph":{"open":[],"future":{"x":1},"grid":{"width":640,"height":400}}}"#;
+        let canvas = Canvas::from_json(json).unwrap();
+        let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+        assert_eq!(saved["notegraph"]["future"], json!({"x": 1}));
+        assert!(saved["notegraph"]["open"].is_array(), "its own fields too");
     }
 
     #[test]
