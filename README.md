@@ -265,8 +265,9 @@ focused.
   from fontconfig, as set by KDE) and is drawn at the display's physical
   resolution, including fractional scales.
 
-The workspace has two crates: `crates/notegraph-core` (UI-free document
-model) and `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`).
+The workspace has three crates: `crates/notegraph-core` (UI-free document
+model), `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`)
+and `crates/spanprof` (opt-in CPU profiling, compiled in only with the `profiling` feature).
 
 ## Docs
 

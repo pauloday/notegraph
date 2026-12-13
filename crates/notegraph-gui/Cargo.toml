@@ -35,9 +35,10 @@ smithay-clipboard = "=0.7.2"
 # nothing extra.
 glutin = { version = "0.32", default-features = false, features = ["egl", "wayland"] }
 glow = "0.16"
-# Opt-in CPU profiling (src/profile.rs), off by default so normal builds
-# link nothing extra: `cargo run --profile profiling --features profiling`.
-pprof = { version = "0.15", default-features = false, features = ["flamegraph"], optional = true }
+# Opt-in CPU profiling (crates/spanprof). Its timing calls compile to
+# nothing and it links nothing extra unless the `profiling` feature is on:
+# `cargo run --profile profiling --features profiling`.
+spanprof = { path = "../spanprof" }
 
 [features]
-profiling = ["dep:pprof"]
+profiling = ["spanprof/enabled"]

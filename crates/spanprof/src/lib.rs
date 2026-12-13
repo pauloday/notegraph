@@ -1,35 +1,57 @@
-//! Opt-in CPU profiling, built only with the `profiling` cargo feature.
+//! Opt-in CPU profiling for a single-threaded event loop, built only with
+//! the `enabled` cargo feature.
 //!
 //! Without the feature every item here compiles to nothing: [`span`]
 //! returns a zero-sized value with no destructor, so the timing calls
 //! left in the event loop and the drawing code cost nothing in normal
 //! builds, and no profiling dependency is linked.
 //!
-//! With the feature (`cargo run --profile profiling --features profiling`):
+//! The interface is five calls, all on the event loop's thread:
 //!
-//! - Named spans time the event loop's work: each key, pointer move,
-//!   wheel turn and frame, and the main steps inside a frame. Their
-//!   count, mean, worst and total time are printed to stderr every
-//!   10 seconds while the app is busy, and once more at exit.
-//! - A top-level span slower than `NOTEGRAPH_PROFILE_SLOW_MS`
-//!   (default 16 ms, one frame at 60 Hz) is printed as it happens, with
-//!   the steps inside it that took longest.
-//! - A small box in the window's top right corner shows the last and
-//!   worst recent times of frames and input, unless
-//!   `NOTEGRAPH_PROFILE_HUD=0`.
-//! - With `NOTEGRAPH_FLAMEGRAPH=FILE.svg`, the whole run is sampled
-//!   (pprof, 999 Hz) and a flame graph is written to FILE.svg when the
-//!   window closes.
+//! - [`start`] once, with the app's [`Options`], before the loop runs;
+//!   [`Session::finish`] once it returns.
+//! - [`span`] around each piece of work worth timing; spans nest.
+//! - [`tick`] each time the loop waits, to print reports when due.
+//! - [`hud_lines`] when drawing, for an on-screen timing box.
+//!
+//! With the feature:
+//!
+//! - Named spans are counted and timed. Their count, mean, worst and
+//!   total time are printed to stderr every 10 seconds while the app is
+//!   busy, and once more at exit.
+//! - A top-level span slower than `{PREFIX}_PROFILE_SLOW_MS` (default
+//!   16 ms, one frame at 60 Hz) is printed as it happens, with the steps
+//!   inside it that took longest.
+//! - [`hud_lines`] gives the last and worst recent times of the spans
+//!   named in [`Options::hud_spans`], unless `{PREFIX}_PROFILE_HUD=0`.
+//! - With `{PREFIX}_FLAMEGRAPH=FILE.svg`, the whole run is sampled
+//!   (pprof, 999 Hz) and a flame graph is written to FILE.svg by
+//!   [`Session::finish`].
+//!
+//! `{PREFIX}` is [`Options::env_prefix`].
 
-#[cfg(feature = "profiling")]
+/// What an app tells the profiler about itself.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// Starts each line printed to stderr, as `{name} profile: …`.
+    pub name: &'static str,
+    /// Starts the environment variables read, as `{PREFIX}_FLAMEGRAPH`.
+    pub env_prefix: &'static str,
+    /// Spans shown by [`hud_lines`], in order, as `(span, label)`.
+    pub hud_spans: &'static [(&'static str, &'static str)],
+}
+
+#[cfg(feature = "enabled")]
 pub use enabled::*;
 
-#[cfg(not(feature = "profiling"))]
+#[cfg(not(feature = "enabled"))]
 pub use disabled::*;
 
-#[cfg(not(feature = "profiling"))]
+#[cfg(not(feature = "enabled"))]
 mod disabled {
-    /// A timed region; without the `profiling` feature, nothing.
+    use super::Options;
+
+    /// A timed region; without the `enabled` feature, nothing.
     pub struct Span;
 
     impl Span {
@@ -39,13 +61,13 @@ mod disabled {
     }
 
     /// Starts timing `name` until the returned value is dropped; without
-    /// the `profiling` feature, does nothing.
+    /// the `enabled` feature, does nothing.
     #[inline(always)]
     pub fn span(_name: &'static str) -> Span {
         Span
     }
 
-    /// Whether the timing box is drawn; never without the feature.
+    /// The timing box's lines; never any without the feature.
     #[inline(always)]
     pub fn hud_lines() -> Option<Vec<String>> {
         None
@@ -55,13 +77,13 @@ mod disabled {
     #[inline(always)]
     pub fn tick() {}
 
-    /// Starts the sampling profiler if asked; nothing without the feature.
+    /// Starts profiling; nothing without the feature.
     #[inline(always)]
-    pub fn start() -> Session {
+    pub fn start(_options: Options) -> Session {
         Session
     }
 
-    /// The sampling profiler's run; nothing without the feature.
+    /// The profiled run; nothing without the feature.
     pub struct Session;
 
     impl Session {
@@ -71,8 +93,9 @@ mod disabled {
     }
 }
 
-#[cfg(feature = "profiling")]
+#[cfg(feature = "enabled")]
 mod enabled {
+    use super::Options;
     use std::cell::RefCell;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -83,13 +106,12 @@ mod enabled {
     /// How long a span's "worst recent" time is kept for the timing box.
     const RECENT: Duration = Duration::from_secs(2);
 
-    /// Spans shown in the timing box, in order, with their labels.
-    const HUD_SPANS: [(&str, &str); 4] = [
-        ("frame", "frame"),
-        ("key", "key"),
-        ("pointer", "pointer"),
-        ("wheel", "wheel"),
-    ];
+    /// Options used until [`start`] is called.
+    const DEFAULT: Options = Options {
+        name: "spanprof",
+        env_prefix: "SPANPROF",
+        hud_spans: &[],
+    };
 
     /// Times of one named span.
     #[derive(Clone, Default)]
@@ -121,6 +143,7 @@ mod enabled {
 
     /// Everything recorded on this (the event loop's) thread.
     struct Profiler {
+        options: Options,
         /// Per span name: since the last report, and since start.
         stats: Vec<(&'static str, Stat, Stat)>,
         /// Open spans, innermost last.
@@ -132,21 +155,34 @@ mod enabled {
         hud: bool,
     }
 
+    /// The value of `{prefix}_{name}`, if set.
+    fn env(options: &Options, name: &str) -> Option<std::ffi::OsString> {
+        std::env::var_os(format!("{}_{name}", options.env_prefix))
+    }
+
     impl Profiler {
         fn new() -> Self {
-            let slow = std::env::var("NOTEGRAPH_PROFILE_SLOW_MS")
-                .ok()
-                .and_then(|ms| ms.parse::<f64>().ok())
-                .unwrap_or(16.0);
-            let hud = std::env::var("NOTEGRAPH_PROFILE_HUD").map_or(true, |v| v != "0");
-            Profiler {
+            let mut profiler = Profiler {
+                options: DEFAULT,
                 stats: Vec::new(),
                 depth: 0,
                 children: Vec::new(),
                 last_report: Instant::now(),
-                slow: Duration::from_secs_f64(slow / 1000.0),
-                hud,
-            }
+                slow: Duration::ZERO,
+                hud: true,
+            };
+            profiler.configure(DEFAULT);
+            profiler
+        }
+
+        /// Takes `options`, and the settings they name in the environment.
+        fn configure(&mut self, options: Options) {
+            let slow = env(&options, "PROFILE_SLOW_MS")
+                .and_then(|ms| ms.to_str()?.parse::<f64>().ok())
+                .unwrap_or(16.0);
+            self.slow = Duration::from_secs_f64(slow / 1000.0);
+            self.hud = env(&options, "PROFILE_HUD").is_none_or(|v| v != "0");
+            self.options = options;
         }
 
         fn stat(&mut self, name: &'static str) -> (&mut Stat, &mut Stat) {
@@ -179,7 +215,8 @@ mod enabled {
                     .map(|(n, depth, t)| format!("{}{n} {}", "  ".repeat(*depth), ms(*t)))
                     .collect();
                 eprintln!(
-                    "notegraph profile: slow {name}: {}\n  {}",
+                    "{} profile: slow {name}: {}\n  {}",
+                    self.options.name,
                     ms(took),
                     steps.join("\n  ")
                 );
@@ -199,8 +236,8 @@ mod enabled {
             }
             rows.sort_by_key(|row| std::cmp::Reverse(row.1.total));
             let mut out = format!(
-                "notegraph profile: {title}\n  {:<30} {:>7} {:>10} {:>10} {:>10}\n",
-                "span", "count", "mean", "worst", "total"
+                "{} profile: {title}\n  {:<30} {:>7} {:>10} {:>10} {:>10}\n",
+                self.options.name, "span", "count", "mean", "worst", "total"
             );
             for (name, s) in rows {
                 let mean = s.total / s.count.max(1) as u32;
@@ -257,15 +294,18 @@ mod enabled {
         }
     }
 
-    /// The timing box's lines: the last and worst recent time of frames
-    /// and input. `None` when the box is turned off.
+    /// The timing box's lines: the last and worst recent time of each of
+    /// [`Options::hud_spans`] seen so far. `None` when the box is turned
+    /// off.
     pub fn hud_lines() -> Option<Vec<String>> {
         PROFILER.with(|p| {
             let p = p.borrow();
             if !p.hud {
                 return None;
             }
-            let lines = HUD_SPANS
+            let lines = p
+                .options
+                .hud_spans
                 .iter()
                 .filter_map(|(name, label)| {
                     let (_, _, all) = p.stats.iter().find(|(n, ..)| n == name)?;
@@ -290,16 +330,17 @@ mod enabled {
         });
     }
 
-    /// The run's sampling profiler, when `NOTEGRAPH_FLAMEGRAPH` asks
-    /// for one.
+    /// The profiled run, with its sampling profiler when
+    /// `{PREFIX}_FLAMEGRAPH` asks for one.
     pub struct Session {
         sampler: Option<(pprof::ProfilerGuard<'static>, PathBuf)>,
     }
 
-    /// Starts the sampling profiler if `NOTEGRAPH_FLAMEGRAPH` names a
-    /// file to write the flame graph to.
-    pub fn start() -> Session {
-        let path = std::env::var_os("NOTEGRAPH_FLAMEGRAPH").map(PathBuf::from);
+    /// Takes the app's `options`, and starts the sampling profiler if
+    /// `{PREFIX}_FLAMEGRAPH` names a file to write the flame graph to.
+    pub fn start(options: Options) -> Session {
+        PROFILER.with(|p| p.borrow_mut().configure(options));
+        let path = env(&options, "FLAMEGRAPH").map(PathBuf::from);
         let sampler = path.and_then(|path| {
             match pprof::ProfilerGuardBuilder::default()
                 .frequency(999)
@@ -308,7 +349,7 @@ mod enabled {
             {
                 Ok(guard) => Some((guard, path)),
                 Err(err) => {
-                    eprintln!("notegraph profile: cannot start the sampler: {err}");
+                    eprintln!("{} profile: cannot start the sampler: {err}", options.name);
                     None
                 }
             }
@@ -320,7 +361,11 @@ mod enabled {
         /// Prints the whole run's span table, and writes the flame graph
         /// if one was asked for.
         pub fn finish(self) {
-            PROFILER.with(|p| p.borrow_mut().report("whole run", true));
+            let name = PROFILER.with(|p| {
+                let mut p = p.borrow_mut();
+                p.report("whole run", true);
+                p.options.name
+            });
             let Some((guard, path)) = self.sampler else {
                 return;
             };
@@ -333,8 +378,8 @@ mod enabled {
                     report.flamegraph(file).map_err(|e| e.to_string())
                 });
             match written {
-                Ok(()) => eprintln!("notegraph profile: flame graph in {}", path.display()),
-                Err(err) => eprintln!("notegraph profile: cannot write {}: {err}", path.display()),
+                Ok(()) => eprintln!("{name} profile: flame graph in {}", path.display()),
+                Err(err) => eprintln!("{name} profile: cannot write {}: {err}", path.display()),
             }
         }
     }
@@ -368,10 +413,18 @@ mod enabled {
         }
 
         #[test]
-        fn the_timing_box_lists_frames_once_one_is_drawn() {
+        fn the_timing_box_lists_its_spans_once_one_is_timed() {
+            let options = Options {
+                name: "test",
+                env_prefix: "SPANPROF_TEST",
+                hud_spans: &[("frame", "frame"), ("key", "key")],
+            };
+            let session = start(options);
             span("frame").end();
             let lines = hud_lines().unwrap();
-            assert!(lines.iter().any(|l| l.starts_with("frame")), "{lines:?}");
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(lines[0].starts_with("frame"), "{lines:?}");
+            drop(session);
         }
     }
 }

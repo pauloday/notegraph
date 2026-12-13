@@ -733,27 +733,7 @@ impl App {
         else {
             return;
         };
-        if let Some(session) = self.pending_session.take() {
-            // The map is placed by the window's size, known only now.
-            self.restore(&session);
-            if std::mem::take(&mut self.new_note_at_start) {
-                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
-                    self.map = Some(view);
-                }
-                self.run_menu_action(MenuAction::NewNote, None, None, Instant::now());
-            }
-        } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
-            let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
-            let map = match &mut self.mode {
-                Mode::Graph(view) => Some(view),
-                _ => self.map.as_mut(),
-            };
-            if let Some(view) = map {
-                // Resized about its centre.
-                view.origin = ((view.origin.0 + dx).round(), (view.origin.1 + dy).round());
-            }
-        }
-        self.drawn_size = (w, h);
+        self.follow_window_size((w, h));
         let size = self.window_size();
         let moving = self.moving_offset();
         let moving_group = match (&self.drag, &self.map_group) {
@@ -875,38 +855,17 @@ impl App {
             }
         }
         let overlay_span = profile::span("frame: overlays");
-        match &mut self.mode {
-            Mode::Settings(editor) => {
-                editor.draw(
-                    &mut canvas,
-                    fonts,
-                    m,
-                    theme,
-                    (w, h),
-                    cursor,
-                    &self.system_font,
-                );
-            }
-            Mode::PickNote { picker, .. } => {
-                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
-            }
-            Mode::Switcher { picker, .. } => {
-                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor)
-            }
-            Mode::Checklist(picker) => {
-                checklist::draw_header(&mut canvas, fonts, m, theme, w, &self.file.document);
-                picker.draw(&mut canvas, fonts, m, theme, w, h, cursor);
-            }
-            Mode::Menu { menu, .. } => menu.draw(&mut canvas, fonts, m, theme),
-            Mode::Help(help) => help.draw(&mut canvas, fonts, m, theme, (w, h)),
-            Mode::Graph(_) => {}
-            Mode::ConfirmDelete { dialog, .. }
-            | Mode::ConfirmUnlink { dialog, .. }
-            | Mode::ConfirmFileChanged { dialog } => {
-                dialog.draw(&mut canvas, fonts, m, theme, (w, h))
-            }
-            Mode::Normal => {}
-        }
+        let extra = (self.system_font.as_str(), &self.file.document);
+        draw_mode(
+            &mut self.mode,
+            &mut canvas,
+            fonts,
+            m,
+            theme,
+            (w, h),
+            cursor,
+            extra,
+        );
         let map_prompt = match self.mode {
             Mode::Graph(_) => self.map_keys.prompt(),
             _ => None,
@@ -931,6 +890,31 @@ impl App {
         if let Err(err) = shown {
             fail(&*err);
         }
+    }
+
+    /// Keeps the map in place as the window's size becomes known or
+    /// changes: the first frame restores the saved session (placed by the
+    /// window's size), and a resize keeps the map about its centre.
+    fn follow_window_size(&mut self, (w, h): (f32, f32)) {
+        if let Some(session) = self.pending_session.take() {
+            self.restore(&session);
+            if std::mem::take(&mut self.new_note_at_start) {
+                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                    self.map = Some(view);
+                }
+                self.run_menu_action(MenuAction::NewNote, None, None, Instant::now());
+            }
+        } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
+            let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
+            let map = match &mut self.mode {
+                Mode::Graph(view) => Some(view),
+                _ => self.map.as_mut(),
+            };
+            if let Some(view) = map {
+                view.origin = ((view.origin.0 + dx).round(), (view.origin.1 + dy).round());
+            }
+        }
+        self.drawn_size = (w, h);
     }
 
     /// Records a change to the document and shows the cursor.
@@ -3344,6 +3328,40 @@ impl ApplicationHandler<UserEvent> for App {
         self.save();
         self.close_log_files();
         self.gui = None;
+    }
+}
+
+/// Draws what the mode shows over the editors or the map: the settings
+/// editor, a picker, a menu, help or a dialog. `extra` is the system
+/// font's name (for the settings editor) and the document (for the
+/// checklist's header).
+#[allow(clippy::too_many_arguments)]
+fn draw_mode(
+    mode: &mut Mode,
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    m: &Metrics,
+    theme: &notegraph_core::Theme,
+    (w, h): (f32, f32),
+    cursor: bool,
+    (system_font, document): (&str, &Document),
+) {
+    match mode {
+        Mode::Settings(editor) => {
+            editor.draw(canvas, fonts, m, theme, (w, h), cursor, system_font);
+        }
+        Mode::PickNote { picker, .. } => picker.draw(canvas, fonts, m, theme, w, h, cursor),
+        Mode::Switcher { picker, .. } => picker.draw(canvas, fonts, m, theme, w, h, cursor),
+        Mode::Checklist(picker) => {
+            checklist::draw_header(canvas, fonts, m, theme, w, document);
+            picker.draw(canvas, fonts, m, theme, w, h, cursor);
+        }
+        Mode::Menu { menu, .. } => menu.draw(canvas, fonts, m, theme),
+        Mode::Help(help) => help.draw(canvas, fonts, m, theme, (w, h)),
+        Mode::ConfirmDelete { dialog, .. }
+        | Mode::ConfirmUnlink { dialog, .. }
+        | Mode::ConfirmFileChanged { dialog } => dialog.draw(canvas, fonts, m, theme, (w, h)),
+        Mode::Graph(_) | Mode::Normal => {}
     }
 }
 

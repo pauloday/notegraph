@@ -525,7 +525,7 @@ impl GraphView {
             if shown.is_current() || shown.wallpaper == scene.wallpaper {
                 continue;
             }
-            let area = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            let area = rect.outline();
             if let Wallpaper::Solid(fill) = shown.wallpaper {
                 canvas.fill_rect(area.0, area.1, area.2, area.3, fill.color(scene.theme).0);
                 continue;
@@ -589,7 +589,7 @@ impl GraphView {
             // A border running down stops where it meets one across.
             for h in &across {
                 let meet = r.intersect(h);
-                if meet.w <= 0.0 || meet.h <= 0.0 {
+                if meet.is_empty() {
                     continue;
                 }
                 if h.y <= r.y {
@@ -741,12 +741,7 @@ impl GraphView {
         let bw = frame_width(m).max(1.0);
         for (i, r, name) in labels {
             r.fill(canvas, canvas_color(theme, &map.canvases[i]));
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
+            let inner = r.inset(bw);
             inner.fill(canvas, theme.background.0);
             let face = fonts.face(Face::Info);
             draw_chars(
@@ -874,12 +869,7 @@ impl GraphView {
                 continue;
             }
             r.fill(canvas, color);
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
+            let inner = r.inset(bw);
             inner.fill(canvas, theme.background.0);
             let face = fonts.face(Face::Info);
             draw_chars(
@@ -1014,7 +1004,7 @@ impl GraphView {
         for (link, label) in labelled.into_iter().zip(labels) {
             let r = label.rect;
             let seen = r.intersect(&window);
-            if seen.w <= 0.0 || seen.h <= 0.0 {
+            if seen.is_empty() {
                 continue;
             }
             let Stroke { color, dashes } = stroke(link);
@@ -1022,15 +1012,10 @@ impl GraphView {
             let color = if label.dimmed { theme.dim.0 } else { color };
             r.fill(canvas, color);
             if let Some((on, dash)) = dashes {
-                let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+                let frame = r.outline();
                 canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
             }
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
+            let inner = r.inset(bw);
             inner.fill(canvas, theme.background.0);
             let text_color = if label.dimmed {
                 theme.dim.0

@@ -633,7 +633,7 @@ impl StyleDialog {
         };
         r.fill(canvas, theme.background.0);
         canvas.stroke_border(
-            (r.x as i32, r.y as i32, r.w as i32, r.h as i32),
+            r.outline(),
             border_width(m) as i32,
             notegraph_core::settings::BorderTheme::Square,
             theme.border.0,
