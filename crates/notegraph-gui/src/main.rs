@@ -25,7 +25,6 @@ mod logfiles;
 mod outline;
 mod overlay;
 mod present;
-mod profile;
 mod settings_view;
 mod storage;
 mod text;
@@ -41,6 +40,20 @@ use winit::event_loop::EventLoop;
 
 use app::{App, UserEvent};
 use notegraph_core::{grid, Canvas};
+/// CPU profiling, compiled in only with the `profiling` feature.
+use spanprof as profile;
+
+/// How the profiler names this app, and the spans its timing box shows.
+const PROFILE: profile::Options = profile::Options {
+    name: "notegraph",
+    env_prefix: "NOTEGRAPH",
+    hud_spans: &[
+        ("frame", "frame"),
+        ("key", "key"),
+        ("pointer", "pointer"),
+        ("wheel", "wheel"),
+    ],
+};
 
 const USAGE: &str = "usage: notegraph [FILE]
        notegraph layout FILE [--check]
@@ -242,7 +255,7 @@ fn run(path: PathBuf, new_note: bool) -> Result<(), Box<dyn std::error::Error>> 
     if new_note {
         app.start_on_new_note();
     }
-    let profiling = profile::start();
+    let profiling = profile::start(PROFILE);
     let ran = event_loop.run_app(&mut app);
     profiling.finish();
     ran?;

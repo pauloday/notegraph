@@ -65,6 +65,7 @@ cargo fmt --all
 cargo clippy --all-targets -q -- -D warnings
 cargo clippy --all-targets -q --features profiling -- -D warnings
 cargo test -q
+cargo test -q --features profiling
 RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps
 ```
 
@@ -73,9 +74,10 @@ fontconfig are loaded at runtime, so all tests run without a display.
 
 ## Where things are
 
-Two crates: `crates/notegraph-core` (the document model and editing
-logic; depends on `serde_json` only, and must never depend on UI crates)
-and `crates/notegraph-gui` (binary `notegraph`). Every module starts
+Three crates: `crates/notegraph-core` (the document model and editing
+logic; depends on `serde_json` only, and must never depend on UI crates),
+`crates/notegraph-gui` (binary `notegraph`) and `crates/spanprof`
+(opt-in CPU profiling, with no notegraph types). Every module starts
 with a `//!` comment saying what it holds; read it first.
 
 | To change… | Look in |
@@ -96,7 +98,7 @@ with a `//!` comment saying what it holds; read it first.
 | Help text | GUI `help.rs` (`SECTIONS`, plus `COMMAND_KEYS`) |
 | Input routing, autosave, the event loop | GUI `app.rs`, split by area into `app/*.rs` |
 | Drawing primitives, fonts, presenting frames | GUI `canvas.rs`, `text.rs`, `fonts.rs`, `present.rs`, `gpu.rs` (opt-in) |
-| CPU profiling (spans, timing box, flame graphs) | GUI `profile.rs`, behind the `profiling` feature; see *Profiling CPU time* in `docs/PERFORMANCE.md` |
+| CPU profiling (spans, timing box, flame graphs) | `crates/spanprof` (used in the GUI as `profile`), behind the GUI's `profiling` feature; see *Profiling CPU time* in `docs/PERFORMANCE.md` |
 | Settings editor | GUI `settings_view.rs`, `app/settings_mode.rs` |
 | Where files live, atomic saves | GUI `storage.rs` |
 

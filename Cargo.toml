@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/notegraph-core", "crates/notegraph-gui"]
+members = ["crates/notegraph-core", "crates/notegraph-gui", "crates/spanprof"]
 
 [workspace.package]
 edition = "2021"

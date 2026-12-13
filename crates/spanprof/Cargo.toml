@@ -1,0 +1,14 @@
+[package]
+name = "spanprof"
+version = "0.1.0"
+description = "Opt-in span timing, a timing box and flame graphs for an event loop; free when off"
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Sampling and flame graphs, linked only with the `enabled` feature.
+pprof = { version = "0.15", default-features = false, features = ["flamegraph"], optional = true }
+
+[features]
+# Without it every item compiles to nothing and pprof is not linked.
+enabled = ["dep:pprof"]

@@ -44,6 +44,12 @@ NOTEGRAPH_FLAMEGRAPH=/tmp/flame.svg target/profiling/notegraph work.canvas
   every thread at 999 Hz and writes a flame graph when the window
   closes. Open it in a browser and click to zoom.
 
+The profiler is its own crate, `crates/spanprof`, with no notegraph
+types in it: the app gives it a name, an environment variable prefix
+and the spans for the timing box (`PROFILE` in `main.rs`), and calls
+`span`, `tick`, `hud_lines`, `start` and `finish`. The GUI's
+`profiling` feature turns on its `enabled` feature.
+
 Without the feature, `profile::span` returns a zero-sized value with no
 destructor and pprof is not linked: the release binary is byte-for-byte
 the same size as without the spans. `perf record -g` (or `cargo
