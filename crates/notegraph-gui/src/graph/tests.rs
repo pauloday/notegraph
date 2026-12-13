@@ -1251,3 +1251,55 @@ fn a_click_on_a_shared_curve_cycles_through_its_links() {
         "an inter-canvas link restarts"
     );
 }
+
+#[test]
+fn a_selection_dragged_from_a_linked_canvas_highlights_every_landing_cell() {
+    // The selection lives in the linked canvas; the open file has only
+    // its own, unrelated note.
+    let (linked, ids, _) = gridded_document();
+    let mut canvas = notegraph_core::jsoncanvas::Canvas::default();
+    canvas.document = linked;
+    let here = Document::new();
+    let others = [LoadedCanvas {
+        id: NodeId::from("c1"),
+        file: "other.canvas".into(),
+        path: "/notes/other.canvas".into(),
+        wallpaper: notegraph_core::settings::Wallpaper::Stipple,
+        canvas,
+    }];
+    let ws = Workspace::new(&here, &[], &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let mut scene = scene(&here, &ws, &m, &theme);
+    scene.canvases = &others;
+    let view = GraphView::new(&scene);
+    let selected = [ids[0].clone(), ids[1].clone(), ids[2].clone()];
+    let editing = Editing {
+        note: Some(&ids[0]),
+        selected: &selected,
+        canvas: Some(&others[0].id),
+        moving: Some((0.0, 0.0)),
+        ..Editing::default()
+    };
+    let open_file = NodeId::from("");
+    let drop = Some((open_file.clone(), Cell { col: 2, row: 0 }));
+    // Root, Alpha and Beta land together in the open file, as they would
+    // on their own canvas.
+    let cells: Vec<Cell> = view
+        .drop_cells(&scene, &editing, &drop, &open_file)
+        .iter()
+        .map(|(c, _)| *c)
+        .collect();
+    assert_eq!(
+        cells,
+        vec![
+            Cell { col: 2, row: 0 },
+            Cell { col: 2, row: 1 },
+            Cell { col: 3, row: 1 }
+        ]
+    );
+    // The linked canvas, not dropped on, shows none.
+    assert!(view
+        .drop_cells(&scene, &editing, &drop, &others[0].id)
+        .is_empty());
+}

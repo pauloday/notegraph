@@ -1378,6 +1378,35 @@ impl GraphView {
         }
     }
 
+    /// The cells of canvas `shown` (`""` for the open file) that the
+    /// note being dragged, and every selected note with it, would land in
+    /// when dropped on `drop`; none when the drop is on another canvas.
+    /// The notes' sizes and places come from the canvas they are dragged
+    /// from, wherever they land.
+    fn drop_cells(
+        &self,
+        scene: &Scene,
+        editing: &Editing,
+        drop: &Option<(NodeId, Cell)>,
+        shown: &NodeId,
+    ) -> Vec<LandingCell> {
+        let Some((_, cell)) = drop.as_ref().filter(|(to, _)| to == shown) else {
+            return Vec::new();
+        };
+        let source = match editing.canvas.filter(|c| !c.as_str().is_empty()) {
+            None => Some(scene.document),
+            Some(from) => scene
+                .canvases
+                .iter()
+                .find(|c| c.id == *from)
+                .map(|c| &c.canvas.document),
+        };
+        match (source, editing.note) {
+            (Some(doc), Some(note)) => Self::landing_cells(doc, editing.selected, note, *cell),
+            _ => vec![(*cell, (0, 0))],
+        }
+    }
+
     /// The cells a dragged note and, when it is in a multi-selection,
     /// every selected note with it would land in, in `document`'s canvas:
     /// the drop `target` cell plus each selected note's cell shifted by
@@ -1869,27 +1898,7 @@ impl GraphView {
         for &layer in layers {
             for shown in &quiet {
                 let (view, sub) = self.canvas_view(scene, shown);
-                let cells = match &drop {
-                    Some((to, cell)) if *to == shown.id => {
-                        let from = editing.canvas.cloned().unwrap_or_else(|| NodeId::from(""));
-                        let doc = if from.as_str().is_empty() {
-                            Some(scene.document)
-                        } else {
-                            scene
-                                .canvases
-                                .iter()
-                                .find(|c| c.id == from)
-                                .map(|c| &c.canvas.document)
-                        };
-                        match (doc, editing.note) {
-                            (Some(doc), Some(note)) => {
-                                Self::landing_cells(doc, editing.selected, note, *cell)
-                            }
-                            _ => vec![(*cell, (0, 0))],
-                        }
-                    }
-                    _ => Vec::new(),
-                };
+                let cells = self.drop_cells(scene, editing, &drop, &shown.id);
                 let plain = Editing {
                     layer,
                     drop_cells: cells,
@@ -1897,15 +1906,7 @@ impl GraphView {
                 };
                 view.draw_contents(canvas, fonts, &sub, &plain);
             }
-            let own_cells = match &drop {
-                Some((to, cell)) if to.as_str().is_empty() => match editing.note {
-                    Some(note) => {
-                        Self::landing_cells(scene.document, editing.selected, note, *cell)
-                    }
-                    None => vec![(*cell, (0, 0))],
-                },
-                _ => Vec::new(),
-            };
+            let own_cells = self.drop_cells(scene, editing, &drop, &NodeId::from(""));
             self.draw_contents(
                 canvas,
                 fonts,
