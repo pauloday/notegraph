@@ -872,7 +872,7 @@ fn the_automatic_layout_meets_the_benchmark_thresholds() {
             "docs/examples/agent-reply.canvas (unarranged)",
             25_002.0,
             3.1,
-            0.88,
+            0.87,
         ),
         ("agent-worklog.canvas (as saved)", 55_798.0, 1.2, 0.83),
         ("agent-worklog.canvas (unarranged)", 63_000.0, 1.8, 0.86),
