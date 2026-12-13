@@ -24,11 +24,14 @@
 //! - [`map_keys`]: vim-style keys for getting about the map.
 //! - [`session`]: what the app showed when it closed, kept in the file.
 //! - [`scratch`]: the scratch pad, one canvas file for quick notes.
+//! - [`cli`]: the command line's editing commands (notes, links, tags,
+//!   log and file notes, groups), for scripts.
 //! - [`viewport`]: scrolling and hit-testing math.
 //! - [`buffer`], [`page`], [`document`], [`workspace`] and [`id`]: the
 //!   modules behind the types above.
 
 pub mod buffer;
+pub mod cli;
 pub mod completion;
 pub mod document;
 pub mod fuzzy;

@@ -4,7 +4,7 @@ You will be given a notegraph notes file (JSON Canvas, `.canvas`) and, usually, 
 
 The user runs your script, the app picks up the changes (it reloads a file changed on disk), they read and answer in the app, and they send you the file again.
 
-> **Status:** the editing commands in section 5 are specified in [issue #99](https://github.com/pauloday/notegraph/issues/99) and not yet in a release. Linking to lines of a file note is [issue #100](https://github.com/pauloday/notegraph/issues/100).
+> Linking to lines of a file note is not supported yet: see [issue #100](https://github.com/pauloday/notegraph/issues/100).
 
 Read this whole guide once. Section 1 is how to read the file; sections 2 to 4 are how to think in it; sections 5 and 6 are how to write back.
 

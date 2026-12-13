@@ -102,6 +102,7 @@ with a `//!` comment saying what it holds; read it first.
 | CPU profiling (spans, timing box, flame graphs) | `crates/spanprof` (used in the GUI as `profile`), behind the GUI's `profiling` feature; see *Profiling CPU time* in `docs/PERFORMANCE.md` |
 | Settings editor | GUI `settings_view.rs`, `app/settings_mode.rs` |
 | Where files live, atomic saves | GUI `storage.rs` |
+| Command line editing (`note add`, `link`, `group add`, ...) | core `cli.rs`; dispatched from GUI `main.rs`; the worked example is run end to end by GUI `tests/agent_example.rs` |
 
 Prefer putting logic in core, where it can be unit-tested without a
 window, and keep the GUI to layout, drawing and input routing.

@@ -5,7 +5,8 @@
 //! Usage: `notegraph [FILE]`, `notegraph --version`,
 //! `notegraph layout FILE [--check]` to
 //! arrange a file's notes on the grid from the command line, or
-//! `notegraph scratch [TEXT]` for the scratch pad. Notes are
+//! `notegraph scratch [TEXT]` for the scratch pad, or the editing
+//! commands of [`notegraph_core::cli`] (`note add`, `link`, ...). Notes are
 //! kept in FILE (a JSON Canvas file), by default the scratch pad,
 //! `$XDG_DATA_HOME/notegraph/scratch.canvas`.
 
@@ -55,9 +56,15 @@ const PROFILE: profile::Options = profile::Options {
     ],
 };
 
+/// The usage text, with the editing commands' lines.
+fn usage() -> String {
+    USAGE.replace("{EDIT_USAGE}", notegraph_core::cli::USAGE)
+}
+
 const USAGE: &str = "usage: notegraph [FILE]
        notegraph layout FILE [--check]
        notegraph scratch [TEXT...]
+{EDIT_USAGE}
        notegraph --version
 
 Opens FILE (a JSON Canvas file, created if missing). Without FILE, notes are
@@ -69,7 +76,12 @@ non-zero when FILE's notes are not arranged, for scripts and CI.
 
 The `scratch` subcommand opens the scratch pad (the scratch_file setting of
 your default settings, else the default file above) on a new note. With TEXT, it adds TEXT to the scratch pad as a new note (its
-first line the title, stamped with the time) without opening a window.";
+first line the title, stamped with the time) without opening a window.
+
+The note, link, tag, log, file and group commands edit FILE in place for
+scripts (see docs/AGENT_NOTES.md): NOTE is a note's id or title, N a
+paragraph number from 0 after the title. Commands that add a note or group
+print its id. --stdin reads paragraphs, one a line, from standard input.";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -80,10 +92,17 @@ fn main() -> ExitCode {
     if first.as_ref().is_some_and(|arg| arg == "scratch") {
         return scratch_command(args);
     }
+    if let Some(command) = first
+        .as_ref()
+        .map(|a| a.to_string_lossy().into_owned())
+        .filter(|a| notegraph_core::cli::is_command(a))
+    {
+        return edit_command(command, args);
+    }
     let path = match (first, args.next()) {
         (None, _) => storage::default_path(),
         (Some(arg), None) if arg == "-h" || arg == "--help" => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return ExitCode::SUCCESS;
         }
         (Some(arg), None) if arg == "-V" || arg == "--version" => {
@@ -92,14 +111,15 @@ fn main() -> ExitCode {
         }
         (Some(arg), None) if is_option(&arg) => {
             eprintln!(
-                "notegraph: unknown option {}\n{USAGE}",
-                arg.to_string_lossy()
+                "notegraph: unknown option {}\n{}",
+                arg.to_string_lossy(),
+                usage()
             );
             return ExitCode::FAILURE;
         }
         (Some(arg), None) => PathBuf::from(arg),
         (Some(_), Some(_)) => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return ExitCode::FAILURE;
         }
     };
@@ -107,6 +127,27 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("notegraph: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs one of the editing commands (`note add`, `link`, ...): see
+/// [`notegraph_core::cli`].
+fn edit_command(command: String, args: impl Iterator<Item = OsString>) -> ExitCode {
+    let args: Vec<String> = std::iter::once(command)
+        .chain(args.map(|a| a.to_string_lossy().into_owned()))
+        .collect();
+    let mut stdin = || std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+    match notegraph_core::cli::run(&args, &mut stdin) {
+        Ok(out) => {
+            if !out.is_empty() {
+                println!("{out}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("notegraph {}: {err}", args[0]);
             ExitCode::FAILURE
         }
     }
@@ -152,7 +193,7 @@ fn layout_command(args: impl Iterator<Item = OsString>) -> ExitCode {
     let args = match parse_layout_args(args) {
         Ok(args) => args,
         Err(()) => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return ExitCode::FAILURE;
         }
     };

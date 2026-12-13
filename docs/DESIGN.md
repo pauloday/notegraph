@@ -139,7 +139,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     none, via `grid::layout_document`, and saves the file atomically
     (core `jsoncanvas::write_atomic`); `notegraph layout FILE --check`
     only reports whether the file is arranged, exiting non-zero when it
-    is not, for CI.
+    is not, for CI. The editing subcommands (`note add`, `note append`,
+    `note color`, `link`, `tag`, `log add`, `file add`, `group add`;
+    core `cli`) load the file, make one change through the same document
+    calls the app uses, and save it atomically. New notes take the
+    nearest free cell (outside every group) to the right of `--near` or
+    of the most recently open note when the file is arranged, and are
+    left to the automatic layout when it is not. `link` refuses, with a
+    message, what `Document::add_link` would merge (a paragraph to a
+    second paragraph of the same note, a paragraph beside a title link).
+    `group add` lays its notes out alone (a row or column in the order
+    given, else `grid::cells` on a copy holding only them), finds the
+    nearest rectangle that size with no other note in it and a cell's
+    clearance from other groups, moves them there and adds the box.
   - standard `group` nodes, with a `notegraph.grid`, are groups: boxes
     round a rectangle of grid cells. Written first (so other viewers
     draw them under the notes) round their cells' nodes with a quarter
