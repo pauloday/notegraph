@@ -143,6 +143,18 @@ impl Page {
         page
     }
 
+    /// Adds `paragraphs` after the last one of a text note; links keep
+    /// to the paragraphs they had. Nothing on a log or file note.
+    pub fn append_paragraphs(&mut self, paragraphs: Vec<String>) {
+        if self.log.is_some() {
+            return;
+        }
+        for paragraph in paragraphs {
+            let at = self.buffer.line_count();
+            self.buffer.insert_line(at, paragraph);
+        }
+    }
+
     /// The note's color, as a canvas file gives it: a preset `"1"` to
     /// `"6"` or `#rrggbb`.
     pub fn color(&self) -> Option<&str> {

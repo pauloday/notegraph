@@ -33,6 +33,11 @@ cargo run --release
 notegraph [FILE]
 notegraph layout FILE [--check]
 notegraph scratch [TEXT...]
+notegraph note add|append|color FILE ...
+notegraph link FILE --from NOTE [--from-para N] --to NOTE [--to-para N] ...
+notegraph tag FILE TAG NOTE...
+notegraph log add|file add FILE --title TITLE --input PATH ...
+notegraph group add FILE --label LABEL NOTE...
 notegraph --version
 ```
 
@@ -46,6 +51,17 @@ on the map's grid (the same arrangement the map shows) and saves the file
 back atomically, so layouts can be regenerated from scripts, cron or CI.
 With `--check` it writes nothing and exits non-zero when FILE's notes are
 not arranged yet.
+
+The `note`, `link`, `tag`, `log`, `file` and `group` commands edit FILE
+in place for scripts, such as an LLM's reply (see
+[`docs/AGENT_NOTES.md`](docs/AGENT_NOTES.md)): add notes (by title, with
+paragraphs from arguments or standard input, a color, beside another
+note), append to them, link paragraphs (refusing links the app would
+merge), tag notes, add log and file notes, and gather notes into a group,
+which lays them out by their links and finds them free space so scripts
+never deal in coordinates. A note is named by its id or title, a paragraph
+by its number from 0 after the title; `notegraph --help` lists every
+option.
 
 `notegraph scratch` opens the scratch pad (below) on a new note, and
 `notegraph scratch TEXT` adds TEXT to it as a note without opening a
