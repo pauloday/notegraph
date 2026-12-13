@@ -12,7 +12,7 @@
 //! pixel into its own palette: a quarter of the memory of its pixels.
 //!
 //! The map's own backdrop ([`Backdrop::for_map`]) keeps more than the
-//! tiles in view: up to [`MAP_KEEP_BYTES`] of tiles painted before,
+//! tiles in view: up to [`MAP_KEEP_MB`] megabytes of tiles painted before,
 //! dropping the least recently shown first, so panning or zooming back
 //! over ground already seen paints nothing. A frame paints no more new
 //! tiles itself than fit in [`MAP_PAINT_BUDGET`]; the rest are painted
@@ -32,9 +32,9 @@ use crate::canvas::Canvas;
 /// Side of a tile, in physical pixels.
 pub const TILE: usize = 256;
 
-/// Memory the map's backdrop may keep in tiles out of view: about 500
+/// Megabytes the map's backdrop may keep in tiles out of view: about 500
 /// tiles of a few colors, some eleven screens at 1920×1080.
-pub const MAP_KEEP_BYTES: usize = 32 << 20;
+pub const MAP_KEEP_MB: usize = 32;
 
 /// Time the map's backdrop may spend painting new tiles in one frame,
 /// once it has a first screenful; tiles left over are painted on
@@ -233,13 +233,13 @@ impl<K> Default for Backdrop<K> {
 }
 
 impl<K> Backdrop<K> {
-    /// The map's own backdrop: keeps up to [`MAP_KEEP_BYTES`] of tiles out
+    /// The map's own backdrop: keeps up to [`MAP_KEEP_MB`] megabytes of tiles out
     /// of view, and paints at most [`MAP_PAINT_BUDGET`] of new ones a
     /// frame, the rest on background threads, calling `waker` as each is
     /// done.
     pub fn for_map(waker: Option<Waker>) -> Self {
         Self {
-            keep_bytes: MAP_KEEP_BYTES,
+            keep_bytes: MAP_KEEP_MB << 20,
             paint_budget: Some(MAP_PAINT_BUDGET),
             waker,
             ..Self::default()

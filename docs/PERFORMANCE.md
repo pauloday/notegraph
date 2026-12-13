@@ -117,7 +117,7 @@ largest part, and they scale with the window: at 3840×2160 one is
   `present.rs` keeps one, and a second only while frames need it.
 - **Map background tiles.** 256×256 tiles kept while the map shows, one
   byte a pixel into a palette: ~40 tiles, ~2.6 MB, at 1080p for those in
-  view. Tiles out of view are kept too, up to 32 MB (`MAP_KEEP_BYTES` in
+  view. Tiles out of view are kept too, up to 32 MB (`MAP_KEEP_MB` in
   `backdrop.rs`), so after a lot of panning and zooming the map can hold
   that much more; it is all freed when the map closes.
 - **Heap otherwise.** The document, layouts and glyph caches: ~0.5 MB for
