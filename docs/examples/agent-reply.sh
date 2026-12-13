@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The agent's reply to "make a plan", for a file holding one note,
 # "Kitchen renovation". Running it turns that file into
-# agent-reply.canvas (up to layout). See docs/AGENT_NOTES.md, section 7.
+# agent-reply.canvas, but for layout and for coloring only the reply
+# yellow. See docs/AGENT_NOTES.md, section 7.
 #
 # Run it with: bash agent-reply.sh path/to/kitchen.canvas
 set -euo pipefail
