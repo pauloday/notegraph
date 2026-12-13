@@ -91,7 +91,7 @@ with a `//!` comment saying what it holds; read it first.
 | Linked canvases (several files on one map) | core `multicanvas.rs` (file format, the grid of canvases, moving notes between files); GUI `graph/canvases.rs` (layout, borders, canvas overview) and `app/canvases.rs` (linking, dragging, saving) |
 | Log and file notes | core `log.rs` and the log section of `page.rs`; GUI `logfiles.rs` (the files) and `app/log_notes.rs` |
 | Which note is open, recent notes | core `workspace.rs` |
-| Layout, painting and hit testing of the editors | GUI `view.rs` (no winit types; tests at the bottom), `editor.rs` (the shared text area), `outline.rs` |
+| Layout, painting and hit testing of the editors | GUI `view.rs` (no winit types; tests in `view/tests.rs`), `editor.rs` (the shared text area), `outline.rs` |
 | The map (canvas view, overview) | GUI `graph.rs`; backgrounds in `backdrop.rs`, `wallpaper.rs` |
 | Menus, pickers, dialogs over the editors | GUI `overlay.rs` (`MenuAction`, menu specs) |
 | Keys and shortcuts | GUI `keymap.rs`: `COMMAND_KEYS` is the one table of command keys; the help page and menu hints are generated from it |
@@ -116,10 +116,12 @@ window, and keep the GUI to layout, drawing and input routing.
   (`help.rs`, `keymap.rs`). A file format change updates the data model
   section of `DESIGN.md`, `jsoncanvas.rs`'s module docs and, where notes
   authors need it, `docs/AGENT_NOTES.md`. The worked example in
-  `docs/examples/` is loaded by a test in `jsoncanvas.rs`.
+  `docs/examples/` is loaded by a test in `jsoncanvas/tests.rs`.
 - **Doc comments** say what a thing is or does, in plain sentences; the
   existing ones are a good guide to tone and detail.
-- **Tests** live in a `mod tests` at the bottom of each module. GUI
+- **Tests** live in a `mod tests` at the bottom of each module; in
+  the long modules (`view`, `graph`, `overlay`, `settings`, `page`,
+  `grid`, `jsoncanvas`) it is its own file, `<module>/tests.rs`. GUI
   layout tests use `view::test_metrics()` and build a `Scene` by hand;
   look at a nearby test before writing one.
 - **Locked text** (log note headers, settings names) is protected by
