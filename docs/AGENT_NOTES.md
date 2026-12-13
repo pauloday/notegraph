@@ -54,7 +54,9 @@ Two note types show text from a file outside the notes file. Neither has `text`;
  "sessions": {"2026-12-08T09:30:00Z": {"name": "first run", "text": "running 12 tests\n..."}}}
 ```
 
-A log note's sessions **are** in the file: they are how program output comes back to you (see section 4). Read the latest session as the answer to whatever asked for the run.
+A log note may also carry `defaults`, its **default contents**: text the app writes into the input file each time it creates it. They are usually a script that fills the note (see section 4).
+
+A log note's sessions **are** in the file: they are how program output comes back to you. Read the latest session as the answer to whatever asked for the run.
 
 ### Positions, groups and other canvases
 
@@ -108,15 +110,25 @@ Link when one idea refers to, depends on, or continues another. Don't link every
 
 ### "Run this and show me the output"
 
-When you need the output of a program on the user's machine (tests, a build, `--help`, a query, a profile), don't ask them to paste it. In your script:
+When you need the output of a program on the user's machine (tests, a build, `--help`, a query, a profile), don't ask them to paste it, and don't write files beside the notes file: everything you send lives in the one canvas file. Add a **log note** whose default contents are a script that overwrites its own file with the output:
 
-1. Add a **log note** for it, with a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`). Put it next to the note that needs the output and link it from the exact paragraph that asks.
-2. Write a small **runner script** beside the notes file that runs the command and writes its output to that file, replacing what was there: `cargo test -p parser 2>&1 | tee ./logs/parser-tests.log` or `cmd > ./logs/x.log 2>&1`. Make it `chmod +x`.
-3. Put the command to run the runner in a paragraph of your reply, linked to the log note.
+```sh
+# Run: sh ./logs/parser-tests.log
+{
+  cd ~/src/parser
+  cargo test -p parser -- --nocapture
+  exit
+} > "$0" 2>&1
+```
 
-The user runs the runner with notegraph open; the output fills the log note's session, and comes back to you in the file on the next turn. Running it again later (after removing the file, or with a runner that `rm`s it first) starts a new session, so before-and-after runs sit side by side in one note.
+1. Give it a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`; the folder must exist). Put it beside the note that needs the output and link it from the exact paragraph that asks.
+2. Put the script in its default contents (`notegraph log add ... --defaults-stdin`). The first line says how to run it, since that is what the user sees in the note.
+3. Keep the whole script inside `{ ...; exit; } > "$0" 2>&1`, as above. The shell reads the group in full before running it, so overwriting the file it is reading is safe, and `exit` stops it reading on. Don't use `exec > "$0"` or redirect line by line: the shell would read the output back as commands.
+4. In your reply, link the log note from a paragraph that says what the run is for.
 
-The app creates the log file when it opens the notes file and removes it on close, so the runner must run **while the app is open**. If the file already exists when the app opens, the note reports it and is not fed: never create the log file from your reply script itself.
+When the user opens the notes file, the app creates `./logs/parser-tests.log` holding the script, and the note shows it. The user runs `sh ./logs/parser-tests.log`; the output replaces the script in the file, fills the note's session, and comes back to you in the canvas next turn. To run it again, they remove the file (the app recreates it, script and all, as a new session), so before-and-after runs sit side by side in one note. Sessions that only ever held the script are not kept.
+
+Write the script for `sh`, quote paths, and `cd` where it needs to run: it starts in whatever folder the user is in. Never put anything destructive in it, and keep one command per log note unless the outputs only make sense together.
 
 ### Opening files
 
@@ -126,7 +138,7 @@ When the work is about files on the user's machine (code to review, a config to 
 - a **set of files** the discussion keeps returning to, so they are one click from the notes about them;
 - a long-running reference, like a project's `TODO.md`.
 
-You can't see a file note's contents unless they are in the file another way: if you need them, ask for them with a log note (`cat path/to/file > ./logs/file.log`). Until notes can link to lines of a file ([#100](https://github.com/pauloday/notegraph/issues/100)), link the file note as a whole and name the lines in your paragraph (`lexer.rs` lines 40–55, the `next_token` loop).
+You can't see a file note's contents unless they are in the file another way: if you need them, ask for them with a log note whose script `cat`s the file. Until notes can link to lines of a file ([#100](https://github.com/pauloday/notegraph/issues/100)), link the file note as a whole and name the lines in your paragraph (`lexer.rs` lines 40–55, the `next_token` loop).
 
 For data that won't change, or that you can see yourself, write ordinary notes instead: you can link their paragraphs, and they travel with the file.
 
@@ -149,7 +161,7 @@ Each command edits the file in place and saves it atomically; anything it doesn'
 | `notegraph note color F NOTE C` | Sets a note's color (`none` clears it). |
 | `notegraph link F --from NOTE [--from-para PARA] --to NOTE [--to-para PARA] [--label L] [--color C]` | Links two paragraphs, or whole notes where a PARA is left out. |
 | `notegraph tag F TAG NOTE...` | Links each NOTE to the tag note TAG, creating it if missing. |
-| `notegraph log add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a log note. PATH must not exist. |
+| `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--id ID] [--near NOTE]` | Adds a log note with those default contents. PATH must not exist. |
 | `notegraph file add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a file note. |
 | `notegraph group add F --label L [--color C] [--kind row\|column\|stack] NOTE...` | Groups the notes' cells. |
 | `notegraph layout F` | Arranges all notes on the grid. Only when the file has no hand placement worth keeping. |
