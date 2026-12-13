@@ -28,6 +28,9 @@ pub const CONFLICT_TEXT: &str =
 pub const MISSING_TEXT: &str = "That file does not exist: choose another.";
 /// A log note's time line before its first session.
 pub const NO_SESSION_TEXT: &str = "no session yet: choose an input file";
+/// A log note's time line while it shows its default contents.
+pub const DEFAULTS_TEXT: &str =
+    "default contents: written to the input file whenever notegraph creates it";
 
 /// A line of a log or file note's header, between its title and its
 /// text.
@@ -207,11 +210,15 @@ impl Page {
     }
 
     /// Whether the page has no text: such a page is never saved. A log
-    /// note is empty without a title, an input file or a session.
+    /// note is empty without a title, an input file, a session or
+    /// default contents.
     pub fn is_empty(&self) -> bool {
         match &self.log {
             Some(log) => {
-                self.title().trim().is_empty() && log.input.is_empty() && log.sessions.is_empty()
+                self.title().trim().is_empty()
+                    && log.input.is_empty()
+                    && log.runs().next().is_none()
+                    && self.log_defaults().is_empty()
             }
             None => self.buffer.lines().iter().all(|l| l.trim().is_empty()),
         }
@@ -915,7 +922,11 @@ impl Page {
 
     /// A new log note with `title`, no input file yet.
     pub fn new_log(id: NodeId, title: String) -> Self {
-        Self::from_log(id, title, Log::default())
+        Self::from_log(
+            id,
+            title,
+            Log::new(String::new(), BTreeMap::new(), String::new()),
+        )
     }
 
     /// A new file note with `title`, no file yet.
@@ -1076,9 +1087,9 @@ impl Page {
             .map(|(_, link)| link)
     }
 
-    /// `(n) session:`, counting the sessions.
+    /// `(n) session:`, counting the sessions (not the default contents).
     fn session_label(&self) -> String {
-        let count = self.log.as_ref().map_or(0, |l| l.sessions.len());
+        let count = self.log.as_ref().map_or(0, |l| l.runs().count());
         format!("({count}) session:")
     }
 
@@ -1112,6 +1123,7 @@ impl Page {
                 self.session_label()
             ),
             LogLine::Time => match log.and_then(|l| l.shown.as_deref()) {
+                Some(log::DEFAULTS) => DEFAULTS_TEXT.to_owned(),
                 Some(key) => log::display_time(key),
                 None => NO_SESSION_TEXT.to_owned(),
             },
@@ -1183,15 +1195,17 @@ impl Page {
         }
     }
 
-    /// Every session of a log note, the shown one as the note has it, to
-    /// save. Sessions with no text and no name are left out, but for the
-    /// live one. A file note keeps none.
+    /// Every session of a log note, the shown one as the note has it, and
+    /// its default contents under [`log::DEFAULTS`]. Sessions with no
+    /// name and no text but the default contents are left out, but for
+    /// the live one. A file note keeps none.
     pub fn log_sessions(&self) -> BTreeMap<String, Session> {
         let Some(log) = self.log.as_ref().filter(|l| l.kind == Kind::Log) else {
             return BTreeMap::new();
         };
         let name = self.typed_name().map(|n| n.trim().to_owned());
-        log.sessions
+        let mut sessions = log
+            .sessions
             .iter()
             .map(|(key, session)| match log.shown.as_ref() == Some(key) {
                 true => {
@@ -1201,8 +1215,27 @@ impl Page {
                 }
                 false => (key.clone(), session.clone()),
             })
-            .filter(|(k, s)| log.live.as_ref() == Some(k) || !s.text.is_empty() || s.name.is_some())
-            .collect()
+            .collect::<BTreeMap<_, _>>();
+        let defaults = sessions
+            .get(log::DEFAULTS)
+            .map(|s| s.text.clone())
+            .unwrap_or_default();
+        sessions.retain(|k, s| {
+            k == log::DEFAULTS
+                || log.live.as_ref() == Some(k)
+                || s.name.is_some()
+                || (!s.text.is_empty() && s.text != defaults)
+        });
+        sessions
+    }
+
+    /// A log note's default contents, as the note has them if shown.
+    pub fn log_defaults(&self) -> String {
+        match self.log.as_ref() {
+            Some(log) if log.shown.as_deref() == Some(log::DEFAULTS) => self.body(),
+            Some(log) => log.defaults().to_owned(),
+            None => String::new(),
+        }
     }
 
     /// The live session's text: what its input file should hold.
@@ -1283,7 +1316,12 @@ impl Page {
                     .as_ref()
                     .is_none_or(|e| log.shown.as_ref() == Some(e)));
         log.ended = None;
-        log.sessions.entry(key.clone()).or_default();
+        // The file starts out holding the default contents.
+        let defaults = log.defaults().to_owned();
+        log.sessions.entry(key.clone()).or_insert(Session {
+            name: None,
+            text: defaults,
+        });
         log.live = Some(key.clone());
         if follow {
             self.show_log_session(&key);

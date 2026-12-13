@@ -15,6 +15,9 @@ use crate::dialog;
 use crate::logfiles::{self, Change, OpenError};
 use crate::overlay::{PickItem, Picker};
 
+/// How a log note's default contents are listed among its sessions.
+const DEFAULTS_LABEL: &str = "default contents";
+
 impl App {
     /// Creates the input file of every log note that names one, in the
     /// open file and every linked canvas, starting their sessions, and
@@ -95,9 +98,9 @@ impl App {
         let Some(canvas) = self.path_of_note(id) else {
             return;
         };
-        let Some((input, kind)) = self
+        let Some((input, kind, defaults)) = self
             .page_anywhere_mut(id)
-            .and_then(|(_, p)| p.log().map(|l| (l.input.clone(), l.kind)))
+            .and_then(|(_, p)| p.log().map(|l| (l.input.clone(), l.kind, p.log_defaults())))
         else {
             return;
         };
@@ -105,7 +108,7 @@ impl App {
         if kind == Kind::File {
             return self.open_text_file(id, path);
         }
-        let result = self.log_files.create(id, path);
+        let result = self.log_files.create(id, path, &defaults);
         let Some((_, page)) = self.page_anywhere_mut(id) else {
             return;
         };
@@ -326,7 +329,8 @@ impl App {
         self.use_log_input(id, input, now);
     }
 
-    /// Lists log note `id`'s sessions, newest first, to show one.
+    /// Lists log note `id`'s sessions, newest first, then its default
+    /// contents, to show one.
     fn pick_log_session(&mut self, id: &NodeId, now: Instant) {
         let Some(page) = self.file.document.page(id) else {
             return;
@@ -340,7 +344,10 @@ impl App {
             .into_iter()
             .rev()
             .map(|(key, session)| {
-                let mut label = log::display_time(&key);
+                let mut label = match key.as_str() {
+                    log::DEFAULTS => DEFAULTS_LABEL.to_owned(),
+                    _ => log::display_time(&key),
+                };
                 if let Some(name) = &session.name {
                     label = format!("{label}  {name}");
                 }

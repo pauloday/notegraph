@@ -703,6 +703,29 @@ fn log_notes_round_trip_with_their_sessions_and_links() {
 }
 
 #[test]
+fn a_log_notes_default_contents_round_trip_beside_its_sessions() {
+    let json = r##"{"nodes":[
+        {"id":"l","type":"log","title":"Tests","inputFile":"./t.log","x":0,"y":0,
+         "defaults":"#!/bin/sh\n{ cargo test; exit; } > \"$0\" 2>&1",
+         "sessions":{}}],"edges":[]}"##;
+    let canvas = Canvas::from_json(json).unwrap();
+    let page = canvas.document.page(&NodeId::from("l")).unwrap();
+    assert_eq!(page.log().unwrap().shown.as_deref(), Some(log::DEFAULTS));
+    assert_eq!(page.paragraphs().count(), 2, "shown, with no session yet");
+    let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    let node = &saved["nodes"][0];
+    assert_eq!(
+        node["defaults"],
+        "#!/bin/sh\n{ cargo test; exit; } > \"$0\" 2>&1"
+    );
+    assert_eq!(node["sessions"], json!({}), "not saved as a session");
+    // Without default contents, the field is left out.
+    let json = r#"{"nodes":[{"id":"l","type":"log","title":"T","inputFile":"./t.log","x":0,"y":0,"sessions":{}}],"edges":[]}"#;
+    let saved: Value = serde_json::from_str(&Canvas::from_json(json).unwrap().to_json()).unwrap();
+    assert_eq!(saved["nodes"][0].get("defaults"), None);
+}
+
+#[test]
 fn file_notes_keep_only_their_title_and_file() {
     let json = r#"{"nodes":[{"id":"f","type":"textfile","title":"Todo","inputFile":"./todo.md",
         "x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;

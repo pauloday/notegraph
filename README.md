@@ -171,8 +171,12 @@ focused.
   path after it; `./` is next to the notes file). Whatever writes the
   file fills the note's current session, and editing the note writes the
   file. Deleting or moving the file ends the session and starts a new
-  one; `(n) session:` picks an older session to show. Untitled, a log
-  note goes by `log: ` and its file's name.
+  one; `(n) session:` picks an older session to show, or the note's
+  **default contents**: text written into the file each time notegraph
+  creates it (not when something overwrites it). Keep a script there
+  that writes its output over its own file, run it with `sh FILE`, and
+  the output becomes the session. Untitled, a log note goes by `log: `
+  and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
 - Right-click for the menu: Map, Index (pages by last edit; an untitled note by its first paragraph) and

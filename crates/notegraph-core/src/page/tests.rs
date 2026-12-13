@@ -447,7 +447,7 @@ fn log_page() -> Page {
     Page::from_log(
         NodeId::from("l"),
         "Build".into(),
-        Log::new("./build.log".into(), sessions),
+        Log::new("./build.log".into(), sessions, String::new()),
     )
 }
 
@@ -524,7 +524,7 @@ fn edits_to_a_log_notes_fixed_text_are_undone() {
     assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["old", "lines"]);
     let saved = p.log_sessions();
     assert_eq!(
-        saved.values().next().unwrap().name.as_deref(),
+        saved["2026-01-01T09:00:00Z"].name.as_deref(),
         Some("first!")
     );
 }
@@ -573,20 +573,23 @@ fn sessions_start_feed_and_switch() {
     p.start_log_session("2026-03-01T00:00:00Z".into());
     assert_eq!(p.buffer().line(2), "2026-01-01 09:00:00 UTC");
     let saved = p.log_sessions();
-    assert_eq!(saved.len(), 3, "the live one is kept while empty");
+    assert_eq!(saved.len(), 4, "the live one is kept while empty");
+    assert!(saved.contains_key(log::DEFAULTS));
     assert_eq!(saved["2026-02-01T00:00:00Z"].text, "rebuilt");
 }
 
 #[test]
-fn a_conflict_adds_a_line_and_a_new_log_note_has_no_text_to_edit() {
+fn a_conflict_adds_a_line_and_a_new_log_note_edits_its_default_contents() {
     let mut p = Page::new_log(NodeId::from("n"), "Log".into());
     assert_eq!(
         p.buffer().lines(),
-        ["Log", "(0) session:   input file: ", NO_SESSION_TEXT, ""]
+        ["Log", "(0) session:   input file: ", DEFAULTS_TEXT, ""]
     );
     p.set_cursor(at(3, 0));
     p.insert("x");
-    assert_eq!(p.buffer().line(3), "", "no session to type into");
+    assert_eq!(p.log_defaults(), "x", "the default contents are typed in");
+    p.set_cursor(at(3, 0));
+    p.apply(EditCommand::Delete, 80);
     p.set_log_input("/tmp/in".into());
     p.set_log_conflict(true);
     assert_eq!(p.buffer().line(1), CONFLICT_TEXT);
@@ -752,5 +755,49 @@ fn a_log_notes_header_lines_are_not_link_anchors() {
     assert_eq!(
         p.line_of(p.link_anchor().expect("the session's first line")),
         Some(start)
+    );
+}
+
+#[test]
+fn a_new_session_starts_with_the_default_contents() {
+    let sessions = BTreeMap::from([(
+        "2026-01-01T09:00:00Z".to_owned(),
+        Session {
+            name: None,
+            text: "old".into(),
+        },
+    )]);
+    let mut p = Page::from_log(
+        NodeId::from("l"),
+        "Tests".into(),
+        Log::new("./t.log".into(), sessions, "#!/bin/sh\nexit".into()),
+    );
+    // The defaults are listed beside the sessions, and shown like one.
+    p.show_log_session(log::DEFAULTS);
+    assert_eq!(p.buffer().line(1), "(1) session:   input file: ./t.log");
+    assert_eq!(p.buffer().line(2), DEFAULTS_TEXT);
+    assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["#!/bin/sh", "exit"]);
+    p.set_cursor(at(4, 4));
+    p.insert(" 0");
+    assert_eq!(p.log_defaults(), "#!/bin/sh\nexit 0");
+    // Never live: the file holds the new session, which starts out
+    // holding the defaults as edited.
+    p.start_log_session("2026-02-01T00:00:00Z".into());
+    assert_eq!(p.live_text().as_deref(), Some("#!/bin/sh\nexit 0"));
+    assert_eq!(p.log_defaults(), "#!/bin/sh\nexit 0");
+    assert!(p.set_live_text("ok"), "overwritten with output");
+    assert_eq!(p.log_defaults(), "#!/bin/sh\nexit 0", "defaults unchanged");
+    // A session that never held more than the defaults is not kept.
+    p.end_log_session();
+    p.start_log_session("2026-03-01T00:00:00Z".into());
+    p.end_log_session();
+    let saved = p.log_sessions();
+    assert_eq!(
+        saved.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            log::DEFAULTS,
+            "2026-01-01T09:00:00Z",
+            "2026-02-01T00:00:00Z"
+        ]
     );
 }

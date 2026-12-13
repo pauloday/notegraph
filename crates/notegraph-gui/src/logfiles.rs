@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -73,23 +73,34 @@ impl LogFiles {
         self.files.keys().cloned().collect()
     }
 
-    /// Creates `path` for note `id`, empty, replacing any file it had.
-    /// Returns when it was created: the new session's start.
-    pub fn create(&mut self, id: &NodeId, path: PathBuf) -> Result<SystemTime, OpenError> {
+    /// Creates `path` for note `id`, holding `contents` (the note's
+    /// default contents), replacing any file it had. Returns when it was
+    /// created: the new session's start.
+    pub fn create(
+        &mut self,
+        id: &NodeId,
+        path: PathBuf,
+        contents: &str,
+    ) -> Result<SystemTime, OpenError> {
         self.close(id);
-        let file = match File::create_new(&path) {
+        let mut file = match File::create_new(&path) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 return Err(OpenError::Exists)
             }
             Err(err) => return Err(OpenError::Io(err)),
         };
+        if !contents.is_empty() {
+            file.write_all(contents.as_bytes())
+                .and_then(|()| file.flush())
+                .map_err(OpenError::Io)?;
+        }
         let meta = file.metadata().map_err(OpenError::Io)?;
         let created = meta.created().unwrap_or_else(|_| SystemTime::now());
         let watched = Watched {
             path,
             stamp: Stamp::of(&meta),
-            text: String::new(),
+            text: contents.to_owned(),
             owned: true,
         };
         self.files.insert(id.clone(), watched);
@@ -271,11 +282,11 @@ mod tests {
         let (a, b) = (NodeId::from("a"), NodeId::from("b"));
         let path = dir.join("in.txt");
         let mut files = LogFiles::default();
-        files.create(&a, path.clone()).unwrap();
+        files.create(&a, path.clone(), "").unwrap();
         assert!(path.exists());
         // Another note can't take the same file.
         assert!(matches!(
-            files.create(&b, path.clone()),
+            files.create(&b, path.clone(), ""),
             Err(OpenError::Exists)
         ));
         assert_eq!(files.poll(), []);
@@ -291,10 +302,25 @@ mod tests {
         fs::rename(&path, &moved).unwrap();
         assert_eq!(files.poll(), [Change::Gone(a.clone())]);
         assert!(!files.is_open(&a));
-        files.create(&a, path.clone()).unwrap();
+        files.create(&a, path.clone(), "").unwrap();
         files.close_all();
         assert!(!path.exists());
         assert!(moved.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_created_file_holds_the_default_contents_until_overwritten() {
+        let dir = temp_dir("logdefaults");
+        let id = NodeId::from("a");
+        let path = dir.join("run.log");
+        let mut files = LogFiles::default();
+        files.create(&id, path.clone(), "echo hi").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "echo hi");
+        assert_eq!(files.poll(), [], "its own contents are not news");
+        fs::write(&path, "hi\n").unwrap();
+        assert_eq!(files.poll(), [Change::Written(id.clone(), "hi\n".into())]);
+        files.close_all();
         fs::remove_dir_all(&dir).unwrap();
     }
 
