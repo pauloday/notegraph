@@ -82,6 +82,10 @@ focused.
   "Show scratch pad" in the right-click menu shows it on the map beside
   this file's canvases, like a linked canvas ("Open in new window" too)
   but without linking it; drag its notes into the canvas they belong to.
+  With the setting `scratch_group` on, scratch notes go into a "Scratch"
+  group on the file you opened instead: it is made if missing and grows
+  as notes are added, and you can rename it, resize it and drag notes out
+  like any group. "Show scratch pad" does nothing then.
 
 - The first line of a page is its title; each Enter starts a new paragraph.
   Titles are unique within a file. While you type a title, other notes'
@@ -278,7 +282,9 @@ focused.
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
   and switching it restarts the app on the same file, as it was),
   `scratch_file` (the scratch pad's file: a path, `~/` for your home, from
-  the notes file's folder if relative; empty for the default), eight
+  the notes file's folder if relative; empty for the default),
+  `scratch_group` (off by default; scratch notes go in a group of the
+  file opened instead of the scratch file), eight
   theme colors and six canvas colors (`red` to `purple`), related
   settings side by side in columns. `script.*` lines are script shortcuts
   (`chord | command`, added with the header's "+ Script shortcut" link);

@@ -85,6 +85,7 @@ impl App {
             unlink: false,
             scratch_shown: self.scratch_shown,
             on_scratch: false,
+            scratch_group: self.scratch_in_group(),
         }
     }
 

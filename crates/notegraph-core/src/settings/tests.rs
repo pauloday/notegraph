@@ -928,3 +928,17 @@ fn from_values_takes_scripts_from_the_file_over_the_defaults() {
         .scripts
         .is_empty());
 }
+
+#[test]
+fn scratch_group_is_off_by_default_and_saved_with_the_file() {
+    let text = default_settings(Scope::File);
+    assert!(text.contains("\nscratch_group: false\n"), "{text}");
+    assert!(!parse(&text).scratch_group);
+    let on = text.replace("scratch_group: false", "scratch_group: true");
+    assert!(parse(&on).scratch_group);
+    let mut values = Values::new();
+    store(&on, &mut values, &Values::new());
+    assert_eq!(values.get(SCRATCH_GROUP), Some(&Value::Bool(true)));
+    assert!(Settings::from_values(&values, &Values::new()).scratch_group);
+    assert_eq!(kind_of(SCRATCH_GROUP), Some(Kind::Bool));
+}

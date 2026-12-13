@@ -121,6 +121,9 @@ pub struct Group {
     pub label: Option<String>,
     /// How the box lays its notes out; the default is freeform.
     pub kind: GroupKind,
+    /// The box scratch notes go in, when the `scratch_group` setting is
+    /// on (see [`crate::scratch::add_to_group`]).
+    pub scratch: bool,
 }
 
 impl Group {
@@ -141,6 +144,7 @@ impl Group {
             background: None,
             label: None,
             kind: GroupKind::default(),
+            scratch: false,
         }
     }
 

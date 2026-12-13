@@ -12,12 +12,22 @@
 //! scratch link points into any more is unlinked again
 //! ([`prune_canvases`]).
 //!
+//! With the `scratch_group` setting on, scratch notes go into a group of
+//! the file opened instead ([`add_to_group`]): the group marked
+//! [`Group::scratch`], made when there is none and grown as notes are
+//! added. It is otherwise an ordinary group, renamed, resized or emptied
+//! by hand like any.
+//!
 //! The frontend decides where the file lives and supplies the time and
 //! the local time zone's offset; nothing here touches the disk.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::grid::{self, Cell};
+use std::collections::HashSet;
+
+use crate::cli;
+use crate::document::Document;
+use crate::grid::{self, Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::jsoncanvas::Canvas;
 use crate::multicanvas::{CanvasLink, LinkEdge, LinkEnd};
@@ -110,6 +120,134 @@ pub fn add_note(canvas: &mut Canvas, title: &str, paragraphs: Vec<String>) -> No
     let mut page = Page::from_parts(id.clone(), title.to_owned(), paragraphs);
     page.set_cell(Some(cell));
     canvas.document.add_page(page);
+    id
+}
+
+/// The label the scratch group is made with.
+pub const GROUP_LABEL: &str = "Scratch";
+
+/// The scratch group of `document`: the box scratch notes go in while
+/// the `scratch_group` setting is on, if there is one.
+pub fn group(document: &Document) -> Option<&Group> {
+    document.groups().iter().find(|g| g.scratch)
+}
+
+/// Adds a note titled `title` with `paragraphs` to the scratch group
+/// ([`group`]), returning its id. With no scratch group, one labelled
+/// [`GROUP_LABEL`] is made round the note, in the nearest blank space a
+/// cell right of `near` (else of the grid's top left), as `notegraph
+/// group add` makes one. Otherwise the note takes the group's first free
+/// cell, its rows read left to right; when none is free the group grows,
+/// by a column while narrower than [`MIN_COLUMNS`], else by a row, and if
+/// the grown box would cover other notes or come within a cell of another
+/// group it moves, with its notes, to the nearest blank space.
+pub fn add_to_group(
+    document: &mut Document,
+    title: &str,
+    paragraphs: Vec<String>,
+    near: Option<&NodeId>,
+) -> NodeId {
+    grid::pin(document);
+    let id = NodeId::generate();
+    let mut page = Page::from_parts(id.clone(), title.to_owned(), paragraphs);
+    let Some(scratch) = group(document).cloned() else {
+        let target = near
+            .and_then(|n| document.page(n))
+            .and_then(Page::cell)
+            .map_or(Cell { col: 0, row: 0 }, |c| Cell {
+                col: c.col + 1,
+                row: c.row,
+            });
+        page.set_cell(Some(cli::free_cell_near(document, target)));
+        document.add_page(page);
+        let made = cli::add_group(
+            document,
+            std::slice::from_ref(&id),
+            GROUP_LABEL,
+            None,
+            GroupKind::Freeform,
+            near,
+        )
+        .expect("one note to group");
+        if let Some(g) = document.groups_mut().iter_mut().find(|g| g.id == made) {
+            g.scratch = true;
+        }
+        return id;
+    };
+    let cells = grid::cells(document);
+    let taken: HashSet<Cell> = cells.values().copied().collect();
+    let free = (scratch.from.row..=scratch.to.row)
+        .flat_map(|row| (scratch.from.col..=scratch.to.col).map(move |col| Cell { col, row }))
+        .find(|&c| {
+            !taken.contains(&c) && grid::group_at(document, c).is_some_and(|g| g.id == scratch.id)
+        });
+    if let Some(cell) = free {
+        page.set_cell(Some(cell));
+        document.add_page(page);
+        return id;
+    }
+    let width = scratch.to.col - scratch.from.col + 1;
+    let height = scratch.to.row - scratch.from.row + 1;
+    let (width, height, new) = if width < MIN_COLUMNS {
+        (width + 1, height, Cell { col: width, row: 0 })
+    } else {
+        (
+            width,
+            height + 1,
+            Cell {
+                col: 0,
+                row: height,
+            },
+        )
+    };
+    let members: Vec<NodeId> = cells
+        .iter()
+        .filter(|(_, c)| scratch.contains(**c))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let blocked: HashSet<Cell> = cells
+        .iter()
+        .filter(|(id, _)| !members.contains(id))
+        .map(|(_, c)| *c)
+        .collect();
+    let at = cli::blank_rect(
+        document,
+        width,
+        height,
+        scratch.from,
+        &blocked,
+        Some(&scratch.id),
+    );
+    let delta = Cell {
+        col: at.col - scratch.from.col,
+        row: at.row - scratch.from.row,
+    };
+    for member in &members {
+        let cell = cells[member];
+        if let Some(p) = document.page_mut(member) {
+            p.set_cell(Some(Cell {
+                col: cell.col + delta.col,
+                row: cell.row + delta.row,
+            }));
+        }
+    }
+    if let Some(g) = document
+        .groups_mut()
+        .iter_mut()
+        .find(|g| g.id == scratch.id)
+    {
+        g.from = at;
+        g.to = Cell {
+            col: at.col + width - 1,
+            row: at.row + height - 1,
+        };
+    }
+    page.set_cell(Some(Cell {
+        col: at.col + new.col,
+        row: at.row + new.row,
+    }));
+    document.add_page(page);
+    grid::normalize(document);
     id
 }
 
@@ -356,5 +494,104 @@ mod tests {
         let files: Vec<&str> = canvas.canvases.iter().map(|c| c.file.as_str()).collect();
         assert_eq!(files, ["a.canvas", "c.canvas"], "one linked by hand stays");
         assert!(!prune_canvases(&mut canvas, full), "nothing more to unlink");
+    }
+
+    fn cell(col: i64, row: i64) -> Cell {
+        Cell { col, row }
+    }
+
+    fn cell_of(document: &Document, id: &NodeId) -> Cell {
+        grid::cells(document)[id]
+    }
+
+    #[test]
+    fn the_scratch_group_is_made_beside_the_note_given_and_fills_three_wide() {
+        let mut document = Document::new();
+        let anchor = NodeId::from("anchor");
+        let mut page = Page::from_parts(anchor.clone(), "Anchor".into(), vec![]);
+        page.set_cell(Some(cell(0, 0)));
+        document.add_page(page);
+        let first = add_to_group(&mut document, "", vec!["s".into()], Some(&anchor));
+        let made = group(&document).expect("made").clone();
+        assert_eq!(made.label.as_deref(), Some(GROUP_LABEL));
+        assert_eq!((made.from, made.to), (cell(1, 0), cell(1, 0)));
+        assert_eq!(cell_of(&document, &first), cell(1, 0));
+        let notes: Vec<NodeId> = (0..3)
+            .map(|_| add_to_group(&mut document, "", vec![], Some(&anchor)))
+            .collect();
+        assert_eq!(document.groups().len(), 1, "the one group grows");
+        let grown = group(&document).unwrap();
+        assert_eq!((grown.from, grown.to), (cell(1, 0), cell(3, 1)));
+        let at: Vec<Cell> = notes.iter().map(|n| cell_of(&document, n)).collect();
+        assert_eq!(at, [cell(2, 0), cell(3, 0), cell(1, 1)]);
+        assert_eq!(cell_of(&document, &anchor), cell(0, 0), "others stay");
+    }
+
+    #[test]
+    fn a_gap_left_by_a_note_moved_out_is_filled_first() {
+        let mut document = Document::new();
+        let notes: Vec<NodeId> = (0..3)
+            .map(|_| add_to_group(&mut document, "", vec![], None))
+            .collect();
+        let box_ = group(&document).unwrap().clone();
+        assert_eq!(box_.to.col - box_.from.col, 2);
+        grid::move_note(&mut document, &notes[1], cell(0, 5));
+        let box_ = group(&document).unwrap().clone();
+        let again = add_to_group(&mut document, "", vec![], None);
+        assert_eq!(
+            cell_of(&document, &again),
+            Cell {
+                col: box_.from.col + 1,
+                row: box_.from.row
+            }
+        );
+        assert_eq!(group(&document).unwrap().to, box_.to, "not grown");
+    }
+
+    #[test]
+    fn a_group_with_no_room_to_grow_moves_with_its_notes() {
+        let mut document = Document::new();
+        let notes: Vec<NodeId> = (0..3)
+            .map(|_| add_to_group(&mut document, "", vec![], None))
+            .collect();
+        let box_ = group(&document).unwrap().clone();
+        // A note right under the group's box blocks the next row.
+        let below = NodeId::from("below");
+        let mut page = Page::from_parts(below.clone(), "Below".into(), vec![]);
+        page.set_cell(Some(Cell {
+            col: box_.from.col,
+            row: box_.to.row + 1,
+        }));
+        document.add_page(page);
+        let added = add_to_group(&mut document, "", vec![], None);
+        let grown = group(&document).unwrap().clone();
+        assert_eq!(grown.to.row - grown.from.row, 1, "a row taller");
+        assert_eq!(grown.to.col - grown.from.col, 2);
+        assert!(!grown.contains(cell_of(&document, &below)), "left out");
+        for note in notes.iter().chain([&added]) {
+            assert!(grown.contains(cell_of(&document, note)));
+        }
+        let rel = |n: &NodeId| {
+            let c = cell_of(&document, n);
+            (c.col - grown.from.col, c.row - grown.from.row)
+        };
+        assert_eq!(rel(&notes[0]), (0, 0), "kept in place in the box");
+        assert_eq!(rel(&added), (0, 1));
+    }
+
+    #[test]
+    fn the_scratch_mark_is_saved_and_read_back() {
+        let mut canvas = Canvas::new(Document::new());
+        add_to_group(&mut canvas.document, "Idea", vec![], None);
+        let json = canvas.to_json();
+        assert!(json.contains("\"notegraphScratch\": true"), "{json}");
+        let back = Canvas::from_json(&json).unwrap();
+        assert!(group(&back.document).is_some());
+        // A group renamed by hand is still the scratch group.
+        let mut renamed = back.clone();
+        let id = group(&renamed.document).unwrap().id.clone();
+        grid::set_group_label(&mut renamed.document, &id, Some("Inbox".into()));
+        add_to_group(&mut renamed.document, "More", vec![], None);
+        assert_eq!(renamed.document.groups().len(), 1);
     }
 }

@@ -164,7 +164,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     `notegraphKind`, the group's layout kind (`row`, `column` or
     `stack`; absent or unknown: freeform, so files saved before kinds
     existed still load), and `notegraphBorder`, the box's own border
-    theme (absent or unknown: the default, rounded); other
+    theme (absent or unknown: the default, rounded), and
+    `notegraphScratch` (`true`, written only then), the box scratch notes
+    go in while `scratch_group` is on (see *Scratch pad*); other
     fields (the standard image `background`, ...) are kept. Without a `notegraph.grid`, groups are
     kept as they are and not shown. A group is exactly the set of notes
     whose cells its rectangle holds: all group queries and operations go
@@ -807,6 +809,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     is read from the notes file's folder; empty is the default file,
     `scratch.canvas`, which notegraph opens when given none. The command line reads it from the
     default settings.
+  - `scratch_group` (default `false`): scratch notes go in a group of the
+    file opened (its scratch group) instead of the scratch file (see
+    *Scratch pad*). Read from the file opened's settings, like
+    `scratch_file`.
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
@@ -1261,6 +1267,26 @@ prompt, verbatim). This document summarizes the design derived from it.
     file on a new note; `notegraph scratch TEXT` adds a note (the first
     line its title, the stamp last) and saves the file atomically, a
     running notegraph reading it again as any file changed elsewhere.
+    With `scratch_group` on, the scratch file is not used: the scratch
+    key adds the note to the file opened's scratch group instead, the
+    group marked `notegraphScratch` (`scratch::add_to_group`), switching
+    to the file opened if a linked canvas was active. With no such group
+    one labelled "Scratch" is made round the note, in the nearest blank
+    space a cell right of the note it links to (else of the grid's top
+    left), as `notegraph group add` places a group. Otherwise the note
+    takes the group's first free cell, rows read left to right; with none
+    free the group grows, by a column while narrower than three cells,
+    else by a row, and when the grown box would cover another note or come
+    within a cell of another group it moves with its notes to the nearest
+    blank space that fits. That mark is the only tracking: the group is
+    otherwise ordinary, so it can be renamed, recolored, resized and
+    have notes dragged out, and is made again if deleted. The link to
+    what was focused is an ordinary link when that is in the file opened
+    (an inter-canvas link from it otherwise), and a note dropped untouched
+    puts the notes and the group back as they were (the group removed if
+    it was made for that note). "Show scratch pad" is greyed out in the
+    menus and does nothing from its key (it can still hide a scratch pad
+    already shown).
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the

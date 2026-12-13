@@ -47,6 +47,7 @@ pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
 pub const MAX_VISIBLE_SECTIONS: &str = "max_visible_sections";
 pub const SCRATCH_FILE: &str = "scratch_file";
+pub const SCRATCH_GROUP: &str = "scratch_group";
 
 /// The prefix of the keybinding settings: `keys.<action>` holds the
 /// chord that runs `action`, overriding the default the app's command
@@ -683,6 +684,7 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (MAX_VISIBLE_SECTIONS, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
         (SCRATCH_FILE, Kind::Text),
+        (SCRATCH_GROUP, Kind::Bool),
     ];
     let colors = COLORS.iter().map(|key| key.name);
     let colors = colors.chain(CANVAS_COLORS).map(|name| (name, Kind::Color));
@@ -746,8 +748,11 @@ fn groups() -> Vec<Group> {
         (
             "The scratch pad's canvas file, for quick notes from any notes file\n\
              (the scratch key): a path, ~/ for your home; empty for the\n\
-             default, the scratch.canvas notegraph opens when given no file.\n",
-            one(SCRATCH_FILE),
+             default, the scratch.canvas notegraph opens when given no file.\n\
+             Or switch scratch_group on to put scratch notes in a group of the\n\
+             file opened instead, made when missing and grown as notes are\n\
+             added; the scratch file and \"Show scratch pad\" are then unused.\n",
+            vec![vec![Some(SCRATCH_FILE)], vec![Some(SCRATCH_GROUP)]],
         ),
         (COLORS_COMMENT, colors),
     ]
@@ -796,6 +801,7 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         MAX_VISIBLE_SECTIONS => defaults.max_visible_sections.to_string(),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         SCRATCH_FILE => defaults.scratch_file,
+        SCRATCH_GROUP => defaults.scratch_group.to_string(),
         _ => {
             let mut theme = defaults.theme;
             let canvas = canvas_index(name);
@@ -1742,6 +1748,9 @@ pub struct Settings {
     /// The scratch pad's canvas file; empty for the frontend's default
     /// (`scratch.canvas`, the file it opens when given none).
     pub scratch_file: String,
+    /// Put scratch notes in a group of the file opened (its scratch
+    /// group) instead of the scratch file.
+    pub scratch_group: bool,
     /// Key chord overrides (`keys.<action>` settings): the chord that
     /// runs each command instead of its default.
     pub keys: KeyBindings,
@@ -1772,6 +1781,7 @@ impl Default for Settings {
             max_visible_sections: 2,
             gpu_rendering: false,
             scratch_file: String::new(),
+            scratch_group: false,
             keys: KeyBindings::default(),
             scripts: Scripts::default(),
             theme: Theme::default(),
@@ -1836,6 +1846,11 @@ impl Settings {
                     }
                 }
                 SCRATCH_FILE => settings.scratch_file = value.to_owned(),
+                SCRATCH_GROUP => {
+                    if let Ok(on) = value.parse::<bool>() {
+                        settings.scratch_group = on;
+                    }
+                }
                 VIM => {
                     if let Ok(on) = value.parse::<bool>() {
                         settings.vim = on;
