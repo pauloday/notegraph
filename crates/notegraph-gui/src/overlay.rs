@@ -1419,7 +1419,7 @@ impl Menu {
 
     pub fn draw(&self, canvas: &mut Canvas, fonts: &mut Fonts, m: &Metrics, theme: &Theme) {
         let r = self.rect;
-        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        let (x, y, w, h) = r.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2129,7 +2129,7 @@ impl Picker {
         else {
             return;
         };
-        let (x, y, w, h) = (row.x as i32, row.y as i32, row.w as i32, row.h as i32);
+        let (x, y, w, h) = row.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2176,7 +2176,7 @@ impl Picker {
     ) {
         let (field, list) = self.rects(width, height, m);
         // The list first, so the field's border is drawn over its top.
-        let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
+        let (x, y, w, h) = list.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2275,12 +2275,7 @@ impl Picker {
         canvas.reset_clip();
         self.draw_switch(canvas, fonts, m, theme, (width, height));
 
-        let (x, y, w, h) = (
-            field.x as i32,
-            field.y as i32,
-            field.w as i32,
-            field.h as i32,
-        );
+        let (x, y, w, h) = field.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2583,7 +2578,7 @@ impl<T: Clone> ListPicker<T> {
     ) {
         let (field, list) = self.rects(width, height, m);
         // The list first, so the field's border is drawn over its top.
-        let (x, y, w, h) = (list.x as i32, list.y as i32, list.w as i32, list.h as i32);
+        let (x, y, w, h) = list.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2648,12 +2643,7 @@ impl<T: Clone> ListPicker<T> {
         }
         canvas.reset_clip();
 
-        let (x, y, w, h) = (
-            field.x as i32,
-            field.y as i32,
-            field.w as i32,
-            field.h as i32,
-        );
+        let (x, y, w, h) = field.outline();
         canvas.fill_rect(x, y, w, h, theme.background.0);
         canvas.stroke_border(
             (x, y, w, h),
@@ -2798,7 +2788,7 @@ impl Confirm {
     ) {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
-        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        let (x, y, w, h) = r.outline();
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,

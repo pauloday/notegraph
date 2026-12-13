@@ -417,13 +417,33 @@ impl Rect {
         self.x + self.w
     }
 
+    /// Shrunk by `by` on every side.
+    pub fn inset(&self, by: f32) -> Rect {
+        Rect {
+            x: self.x + by,
+            y: self.y + by,
+            w: self.w - 2.0 * by,
+            h: self.h - 2.0 * by,
+        }
+    }
+
+    /// Whether it has no area.
+    pub fn is_empty(&self) -> bool {
+        self.w <= 0.0 || self.h <= 0.0
+    }
+
+    /// Its `(x, y, w, h)` in whole pixels, as [`Canvas`] takes them.
+    pub fn outline(&self) -> (i32, i32, i32, i32) {
+        (self.x as i32, self.y as i32, self.w as i32, self.h as i32)
+    }
+
     pub fn fill(&self, canvas: &mut Canvas, color: Rgb) {
-        let (x, y, w, h) = (self.x as i32, self.y as i32, self.w as i32, self.h as i32);
+        let (x, y, w, h) = self.outline();
         canvas.fill_rect(x, y, w, h, color);
     }
 
     pub fn clip(&self, canvas: &mut Canvas) {
-        let (x, y, w, h) = (self.x as i32, self.y as i32, self.w as i32, self.h as i32);
+        let (x, y, w, h) = self.outline();
         canvas.set_clip(x, y, w, h);
     }
 
@@ -3113,7 +3133,7 @@ pub(crate) fn draw_page(
         return;
     };
     let clip = area.cursor_cell(m, buffer).intersect(&area.clip);
-    if clip.w <= 0.0 || clip.h <= 0.0 {
+    if clip.is_empty() {
         return;
     }
     clip.fill(canvas, fill);
@@ -3468,7 +3488,7 @@ pub(crate) fn draw_scrollbar(
     // Its corners cut back to the track: round, chamfered or
     // not at all (square).
     let radius = (2.0 * border).max(2.0).round() as i32;
-    let thumb = (t.x as i32, t.y as i32, t.w as i32, t.h as i32);
+    let thumb = t.outline();
     for (px, py) in shaped_cut(chrome, thumb, radius) {
         canvas.fill_rect(px, py, 1, 1, theme.background.0);
     }
@@ -4121,7 +4141,7 @@ mod tests {
             for a in &nodes {
                 for b in nodes.iter().filter(|b| b.page != a.page) {
                     let overlap = a.rect.intersect(&b.rect);
-                    assert!(overlap.w <= 0.0 || overlap.h <= 0.0, "{zoom}");
+                    assert!(overlap.is_empty(), "{zoom}");
                 }
             }
             zoom *= 0.9;
@@ -4278,7 +4298,7 @@ mod tests {
                 h: r.h + 2.0 * clear - 2.0,
             };
             let o = n.rect.intersect(&around);
-            assert!(o.w <= 0.0 || o.h <= 0.0, "clear of {:?}", n.rect);
+            assert!(o.is_empty(), "clear of {:?}", n.rect);
         }
     }
 

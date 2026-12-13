@@ -299,7 +299,7 @@ impl Help {
     ) {
         let r = self.frame(width, height, m);
         r.fill(canvas, theme.background.0);
-        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        let (x, y, w, h) = r.outline();
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
@@ -308,12 +308,7 @@ impl Help {
         );
         let pad = m.px(PAD);
         let max = ((r.w - 2.0 * pad) / m.advance()).max(1.0) as usize;
-        let inner = Rect {
-            x: r.x + pad,
-            y: r.y + pad,
-            w: r.w - 2.0 * pad,
-            h: r.h - 2.0 * pad,
-        };
+        let inner = r.inset(pad);
         inner.clip(canvas);
         for (i, (heading, line)) in self
             .rows(width, m)

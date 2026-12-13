@@ -1270,12 +1270,7 @@ impl GraphView {
                 .group_color(g)
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
-            canvas.stroke_border(
-                (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
-                t,
-                gtheme,
-                color,
-            );
+            canvas.stroke_border(rect.outline(), t, gtheme, color);
         }
         // (vertical, line coordinate, from, to, color, style, theme)
         let mut segs: Vec<(bool, i32, i32, i32, u32, BorderStyle, BorderTheme)> = Vec::new();
@@ -1292,7 +1287,7 @@ impl GraphView {
                 .map_or(theme.border.0, |c| c.0);
             let style = BorderStyle::of(g.kind);
             let gtheme = g.border.unwrap_or_default();
-            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            let (x, y, w, h) = rect.outline();
             segs.push((false, y, x, x + w + t, color, style, gtheme));
             segs.push((false, y + h, x, x + w + t, color, style, gtheme));
             segs.push((true, x, y, y + h + t, color, style, gtheme));
@@ -2090,7 +2085,7 @@ impl GraphView {
                 _ => *rect,
             };
             let shown = rect.intersect(&window);
-            if shown.w <= 0.0 || shown.h <= 0.0 {
+            if shown.is_empty() {
                 continue;
             }
             let group = scene.document.group(id);
@@ -2098,7 +2093,7 @@ impl GraphView {
                 .and_then(|g| scene.group_color(g))
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
-            let (x, y, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            let (x, y, w, h) = rect.outline();
             if group_overview {
                 // The group overview shows groups as filled blocks; their
                 // name is the editable label on the block's upper left
@@ -2150,7 +2145,7 @@ impl GraphView {
         for node in &nodes {
             let rect = node.rect;
             let visible = rect.intersect(&window);
-            if visible.w <= 0.0 || visible.h <= 0.0 {
+            if visible.is_empty() {
                 continue;
             }
             let Some(page) = scene.document.page(&node.page) else {
@@ -2166,21 +2161,16 @@ impl GraphView {
                 // selected, its frame dashed as in the overview.
                 rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
                 if edited || chosen {
-                    let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                    let outline = rect.outline();
                     let off = colored.map_or(theme.info.0, |c| c.0);
                     canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
                 }
                 continue;
             }
-            let inner = Rect {
-                x: rect.x + bw,
-                y: rect.y + bw,
-                w: rect.w - 2.0 * bw,
-                h: rect.h - 2.0 * bw,
-            };
+            let inner = rect.inset(bw);
             // Its inside, short of a chamfer's cut corners (which the
             // frame does not cover, unlike an arc's).
-            let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+            let outline = rect.outline();
             let border = page.border().unwrap_or_default();
             match border {
                 BorderTheme::Chamfer => {
@@ -2209,7 +2199,7 @@ impl GraphView {
             // its own, else the default, rounded — square (the
             // plain ring filled before), rounded corners, or
             canvas.stroke_border(
-                (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32),
+                rect.outline(),
                 bw as i32,
                 page.border().unwrap_or_default(),
                 if dimmed { theme.dim.0 } else { frame },
@@ -2243,7 +2233,7 @@ impl GraphView {
                 // Selected in the overview: its whole frame dashed in the
                 // selection between its own color, like its links; a
                 // note with no color, pale itself, between info's.
-                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let outline = rect.outline();
                 let off = colored.map_or(theme.info.0, |c| c.0);
                 canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
             } else if edited {
@@ -2261,7 +2251,7 @@ impl GraphView {
             } else if chosen {
                 // In the selection at full size: the frame dashed in the
                 // selection between its own color, as in the overview.
-                let outline = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
+                let outline = rect.outline();
                 let off = colored.map_or(theme.info.0, |c| c.0);
                 canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
             }
@@ -2270,12 +2260,7 @@ impl GraphView {
         if let Some(band) = editing.band {
             let shown = band.intersect(&window);
             if shown.w > 0.0 && shown.h > 0.0 {
-                let outline = (
-                    shown.x as i32,
-                    shown.y as i32,
-                    shown.w as i32,
-                    shown.h as i32,
-                );
+                let outline = shown.outline();
                 canvas.dashed_rect(
                     outline,
                     bw as i32,
@@ -2376,7 +2361,7 @@ impl GraphView {
         let labels = place_labels(&refs, &placed, &tm, &window, &taken);
         for (pair, badge, text) in &badges {
             let r = badge.rect;
-            if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
+            if r.intersect(&window).is_empty() {
                 continue;
             }
             let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
@@ -2397,7 +2382,7 @@ impl GraphView {
         }
         for ((edge, label), text) in shown.into_iter().zip(labels).zip(&items) {
             let r = label.rect;
-            if r.intersect(&window).w <= 0.0 || r.intersect(&window).h <= 0.0 {
+            if r.intersect(&window).is_empty() {
                 continue;
             }
             let Stroke { color, dashes } = stroke(edge);
@@ -2473,7 +2458,7 @@ impl GraphView {
             }
             let r = tag.rect;
             let shown = r.intersect(&window);
-            if shown.w <= 0.0 || shown.h <= 0.0 {
+            if shown.is_empty() {
                 continue;
             }
             let color = scene
@@ -2483,12 +2468,7 @@ impl GraphView {
                 .and_then(|c| theme.canvas_color(c))
                 .map_or(theme.border.0, |c| c.0);
             r.fill(canvas, color);
-            let inner = Rect {
-                x: r.x + bw,
-                y: r.y + bw,
-                w: r.w - 2.0 * bw,
-                h: r.h - 2.0 * bw,
-            };
+            let inner = r.inset(bw);
             inner.fill(canvas, theme.background.0);
             let grid = m.info_grid();
             let (x, y) = (r.x + m.px(MAP_LABEL_PAD), r.y + m.px(MAP_LABEL_PAD));
@@ -2763,7 +2743,7 @@ fn draw_link_marks(
                 h: (y1 - y0) as f32,
             }
             .intersect(visible);
-            if mark.w <= 0.0 || mark.h <= 0.0 {
+            if mark.is_empty() {
                 continue;
             }
             canvas.fill_rect(
@@ -2982,15 +2962,10 @@ fn draw_label_box(
     let r = *rect;
     r.fill(canvas, color);
     if let Some((on, dash)) = dashes {
-        let frame = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        let frame = r.outline();
         canvas.dashed_rect(frame, bw as i32, dash as i32, on, color);
     }
-    let inner = Rect {
-        x: r.x + bw,
-        y: r.y + bw,
-        w: r.w - 2.0 * bw,
-        h: r.h - 2.0 * bw,
-    };
+    let inner = r.inset(bw);
     inner.fill(canvas, theme.background.0);
     let grid = tm.info_grid();
     let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
@@ -3302,7 +3277,7 @@ fn draw_jut(
     (bw, theme): (f32, BorderTheme),
     frame: Rgb,
 ) {
-    let (nx, ny, nw, nh) = (note.x as i32, note.y as i32, note.w as i32, note.h as i32);
+    let (nx, ny, nw, nh) = note.outline();
     let (tx, tw) = (thumb.x as i32, thumb.w as i32);
     let (mut top, mut bottom) = (thumb.y as i32, thumb.bottom() as i32);
     let x = (note.right() - bw) as i32;
@@ -3534,7 +3509,7 @@ fn draw_curve(
         w: x1 - x0 + 2.0 * width,
         h: y1 - y0 + 2.0 * width,
     };
-    if bounds.intersect(window).w <= 0.0 || bounds.intersect(window).h <= 0.0 {
+    if bounds.intersect(window).is_empty() {
         return;
     }
     // The control polygon is at least as long as the curve: a step of
@@ -4043,7 +4018,7 @@ mod tests {
                 };
                 let o = label.rect.intersect(&around);
                 assert!(
-                    o.w <= 0.0 || o.h <= 0.0,
+                    o.is_empty(),
                     "off the note: {:?} vs {:?}",
                     label.rect,
                     n.rect
@@ -4071,7 +4046,7 @@ mod tests {
         for t in &taken {
             let o = labels[0].rect.intersect(t);
             assert!(
-                o.w <= 0.0 || o.h <= 0.0,
+                o.is_empty(),
                 "clear of the group label: {:?} vs {t:?}",
                 labels[0].rect
             );
