@@ -3274,9 +3274,10 @@ fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb, theme: &Theme
 }
 
 /// How header line `line` of log or file note `page` is drawn: the
-/// conflict in `info`, the time in the info face but `color`; the labels
-/// as links, the name and path after them in `color`, the path in
-/// `important` while its file could not be used.
+/// conflict in `info`, the time in the info face but `color`, then the
+/// `executable?` checkbox in the info face but `dim` and Run as a link;
+/// the labels as links, the name and path after them in `color`, the
+/// path in `important` while its file could not be used.
 fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme) -> LineStyle {
     let length = page.buffer().line_len(line);
     let whole = |color| LineStyle {
@@ -3284,7 +3285,7 @@ fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme)
     };
     match kind {
         LogLine::Conflict => return whole(theme.info.0),
-        LogLine::Time => return whole(color),
+        LogLine::Time => return time_style(page, line, color, theme),
         LogLine::Links | LogLine::Input => {}
     }
     let conflict = page.log().is_some_and(|l| l.conflict);
@@ -3303,6 +3304,28 @@ fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme)
         }
     }
     spans.push(Span::new(from..length, color, Face::Regular));
+    spans.retain(|s| !s.cols.is_empty());
+    LineStyle { spans }
+}
+
+/// How a log note's time line is drawn: the time in the info face and
+/// `color`, the checkbox in the info face and `dim`, Run as a link.
+fn time_style(page: &Page, line: usize, color: Rgb, theme: &Theme) -> LineStyle {
+    let length = page.buffer().line_len(line);
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (cols, link) in page.log_links(line) {
+        spans.push(Span::new(from..cols.start, color, Face::Info));
+        spans.push(match link {
+            LogLink::Run => Span {
+                underline: true,
+                ..Span::new(cols.clone(), theme.info.0, Face::Info)
+            },
+            _ => Span::new(cols.clone(), theme.dim.0, Face::Info),
+        });
+        from = cols.end;
+    }
+    spans.push(Span::new(from..length, color, Face::Info));
     spans.retain(|s| !s.cols.is_empty());
     LineStyle { spans }
 }

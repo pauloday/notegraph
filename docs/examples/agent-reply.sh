@@ -10,8 +10,8 @@ F="${1:?usage: $0 FILE.canvas}"
 # Ask for a profile: a log note whose default contents are a script that
 # replaces its own file with the output. Linked to the user's todo item.
 notegraph log add "$F" --id profile --title "Profile: 2025 import" \
-  --input ./logs/profile.log --near "Speed up CSV import" --defaults-stdin <<'EOF'
-# Run: sh ./logs/profile.log   (replaces this file with the profile)
+  --input ./logs/profile.log --near "Speed up CSV import" --executable --defaults-stdin <<'EOF'
+# Click Run, or: sh ./logs/profile.log   (replaces this file with the profile)
 {
   cd "$(dirname "$0")/.."
   cargo build -q --release
@@ -52,7 +52,7 @@ notegraph note add "$F" --id reply-2 --title "Reply 2: probably the date regex" 
   --color 3 --near "Reply 1: tests first" --open --stdin <<'EOF'
 Probably the same cause, yes: the regex is a fixed cost on every row, which is exactly what linear growth looks like. One profile run will confirm it.
 Why I suspect the regex
-Run the profile: sh ./logs/profile.log
+Run the profile with Run on its note (or sh ./logs/profile.log).
 Ways to fix it, once confirmed
 Which way do you prefer?
 Orange notes are risks to check before changing the parser.

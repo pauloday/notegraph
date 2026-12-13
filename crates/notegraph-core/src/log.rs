@@ -71,6 +71,9 @@ pub struct Log {
     /// Whether the input file could not be used: a log note's already
     /// existed, a file note's does not exist.
     pub conflict: bool,
+    /// Whether a log note's input file is made executable when created,
+    /// so its default contents can be run as a script.
+    pub executable: bool,
 }
 
 impl Log {
@@ -93,6 +96,7 @@ impl Log {
             ended: None,
             shown,
             conflict: false,
+            executable: false,
         }
     }
 

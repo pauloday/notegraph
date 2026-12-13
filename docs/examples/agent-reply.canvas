@@ -43,7 +43,8 @@
    "y": 400,
    "title": "Test run",
    "inputFile": "./logs/tests.log",
-   "defaults": "# Run: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "defaults": "# Click Run, or: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
    "sessions": {
     "2026-12-12T18:02:11Z": {
      "name": "before changes",
@@ -91,7 +92,7 @@
    "x": 1280,
    "y": 0,
    "title": "Reply 2: probably the date regex",
-   "text": "Probably the same cause, yes: the regex is a fixed cost on every row, which is exactly what linear growth looks like. One profile run will confirm it.\nWhy I suspect the regex\nRun the profile: sh ./logs/profile.log\nWays to fix it, once confirmed\nWhich way do you prefer?\nOrange notes are risks to check before changing the parser.",
+   "text": "Probably the same cause, yes: the regex is a fixed cost on every row, which is exactly what linear growth looks like. One profile run will confirm it.\nWhy I suspect the regex\nRun the profile with Run on its note (or sh ./logs/profile.log).\nWays to fix it, once confirmed\nWhich way do you prefer?\nOrange notes are risks to check before changing the parser.",
    "color": "3"
   },
   {
@@ -101,7 +102,8 @@
    "y": 0,
    "title": "Profile: 2025 import",
    "inputFile": "./logs/profile.log",
-   "defaults": "# Run: sh ./logs/profile.log   (replaces this file with the profile)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo build -q --release\n  perf record -q -g -o /tmp/ledger.perf ./target/release/ledger import data/2025.csv\n  perf report -i /tmp/ledger.perf --stdio --no-children --percent-limit 2\n  exit\n} > \"$0\" 2>&1",
+   "defaults": "# Click Run, or: sh ./logs/profile.log   (replaces this file with the profile)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo build -q --release\n  perf record -q -g -o /tmp/ledger.perf ./target/release/ledger import data/2025.csv\n  perf report -i /tmp/ledger.perf --stdio --no-children --percent-limit 2\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
    "sessions": {}
   },
   {

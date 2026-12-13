@@ -32,7 +32,8 @@
    "y": 400,
    "title": "Test run",
    "inputFile": "./logs/tests.log",
-   "defaults": "# Run: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "defaults": "# Click Run, or: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
    "sessions": {
     "2026-12-12T18:02:11Z": {
      "name": "before changes",

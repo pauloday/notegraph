@@ -108,7 +108,10 @@ fn the_agent_guides_example_reads_as_described() {
     // The log note the user ran holds its script and its output; the
     // new one only its script, which it shows until it first runs.
     let tests = page("tests").log().unwrap();
-    assert!(tests.defaults().starts_with("# Run: sh ./logs/tests.log"));
+    assert!(tests
+        .defaults()
+        .starts_with("# Click Run, or: sh ./logs/tests.log"));
+    assert!(page("profile").log_executable(), "with a Run link");
     assert_eq!(tests.runs().count(), 1);
     let profile = page("profile");
     assert_eq!(profile.log().unwrap().shown.as_deref(), Some(log::DEFAULTS));
@@ -734,6 +737,19 @@ fn log_notes_round_trip_with_their_sessions_and_links() {
 }
 
 #[test]
+fn a_log_notes_executable_flag_round_trips() {
+    let json = r#"{"nodes":[{"id":"l","type":"log","title":"T","inputFile":"./t.log","x":0,"y":0,"executable":true,"sessions":{}}],"edges":[]}"#;
+    let canvas = Canvas::from_json(json).unwrap();
+    assert!(canvas
+        .document
+        .page(&NodeId::from("l"))
+        .unwrap()
+        .log_executable());
+    let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    assert_eq!(saved["nodes"][0]["executable"], true);
+}
+
+#[test]
 fn a_log_notes_default_contents_round_trip_beside_its_sessions() {
     let json = r##"{"nodes":[
         {"id":"l","type":"log","title":"Tests","inputFile":"./t.log","x":0,"y":0,
@@ -750,6 +766,7 @@ fn a_log_notes_default_contents_round_trip_beside_its_sessions() {
         "#!/bin/sh\n{ cargo test; exit; } > \"$0\" 2>&1"
     );
     assert_eq!(node["sessions"], json!({}), "not saved as a session");
+    assert_eq!(node.get("executable"), None, "left out while false");
     // Without default contents, the field is left out.
     let json = r#"{"nodes":[{"id":"l","type":"log","title":"T","inputFile":"./t.log","x":0,"y":0,"sessions":{}}],"edges":[]}"#;
     let saved: Value = serde_json::from_str(&Canvas::from_json(json).unwrap().to_json()).unwrap();

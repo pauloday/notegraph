@@ -29,8 +29,13 @@ pub const MISSING_TEXT: &str = "That file does not exist: choose another.";
 /// A log note's time line before its first session.
 pub const NO_SESSION_TEXT: &str = "no session yet: choose an input file";
 /// A log note's time line while it shows its default contents.
-pub const DEFAULTS_TEXT: &str =
-    "default contents: written to the input file whenever notegraph creates it";
+pub const DEFAULTS_TEXT: &str = "default contents: written whenever the file is created";
+/// The checkbox after a log note's time: whether its input file is made
+/// executable, then a link to run it while it is.
+const EXEC_OFF: &str = "[ ] executable?";
+const EXEC_ON: &str = "[x] executable?";
+/// The link that runs an executable log note's input file.
+pub const RUN_LABEL: &str = "Run";
 
 /// A line of a log or file note's header, between its title and its
 /// text.
@@ -54,6 +59,10 @@ pub enum LogLink {
     Session,
     /// Picks the input file.
     Input,
+    /// Toggles whether a log note's input file is executable.
+    Executable,
+    /// Runs a log note's executable input file.
+    Run,
 }
 
 /// The name and path typed on a log note's links line, if its labels
@@ -1063,6 +1072,18 @@ impl Page {
         let input = INPUT_LABEL.chars().count();
         match self.log_line(line) {
             Some(LogLine::Input) => vec![(0..input, LogLink::Input)],
+            Some(LogLine::Time) => {
+                let Some(start) = self.exec_column(line) else {
+                    return Vec::new();
+                };
+                let boxed = start..start + EXEC_OFF.chars().count();
+                let mut links = vec![(boxed.clone(), LogLink::Executable)];
+                if self.log.as_ref().is_some_and(|l| l.executable) {
+                    let run = boxed.end + LINK_GAP.len();
+                    links.push((run..run + RUN_LABEL.len(), LogLink::Run));
+                }
+                links
+            }
             Some(LogLine::Links) => {
                 let text = self.buffer.line(line);
                 let Some((name, _)) = parse_links(text) else {
@@ -1085,6 +1106,31 @@ impl Page {
             .into_iter()
             .find(|(cols, _)| cols.contains(&col))
             .map(|(_, link)| link)
+    }
+
+    /// The column of the time line's checkbox, after the time.
+    fn exec_column(&self, line: usize) -> Option<usize> {
+        let text = self.buffer.line(line);
+        let at = text
+            .rfind(&format!("{LINK_GAP}["))
+            .map(|at| at + LINK_GAP.len())?;
+        Some(text[..at].chars().count())
+    }
+
+    /// Whether a log note's input file is made executable, and can be run.
+    pub fn log_executable(&self) -> bool {
+        self.log
+            .as_ref()
+            .is_some_and(|l| l.kind == Kind::Log && l.executable)
+    }
+
+    /// Sets whether a log note's input file is made executable.
+    pub fn set_log_executable(&mut self, executable: bool) {
+        let Some(log) = self.log.as_mut().filter(|l| l.kind == Kind::Log) else {
+            return;
+        };
+        log.executable = executable;
+        self.refresh_header();
     }
 
     /// `(n) session:`, counting the sessions (not the default contents).
@@ -1122,11 +1168,17 @@ impl Page {
                 "{} {name}{LINK_GAP}{INPUT_LABEL} {path}",
                 self.session_label()
             ),
-            LogLine::Time => match log.and_then(|l| l.shown.as_deref()) {
-                Some(log::DEFAULTS) => DEFAULTS_TEXT.to_owned(),
-                Some(key) => log::display_time(key),
-                None => NO_SESSION_TEXT.to_owned(),
-            },
+            LogLine::Time => {
+                let time = match log.and_then(|l| l.shown.as_deref()) {
+                    Some(log::DEFAULTS) => DEFAULTS_TEXT.to_owned(),
+                    Some(key) => log::display_time(key),
+                    None => NO_SESSION_TEXT.to_owned(),
+                };
+                match self.log_executable() {
+                    true => format!("{time}{LINK_GAP}{EXEC_ON}{LINK_GAP}{RUN_LABEL}"),
+                    false => format!("{time}{LINK_GAP}{EXEC_OFF}"),
+                }
+            }
         }
     }
 

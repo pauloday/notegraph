@@ -191,8 +191,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     skip: `title`, `inputFile` (the path as typed) and `sessions`, an
     object keyed by each session's start time (RFC 3339 in UTC, such as
     `2026-12-08T09:30:00Z`) whose values hold the session's `text` and,
-    once the user gives one, its `name`; and `defaults`, the note's
-    default contents (left out when empty). Sessions with no name and
+    once the user gives one, its `name`; `defaults`, the note's
+    default contents (left out when empty); and `executable: true` when
+    its file is made executable (left out when not). Sessions with no name and
     no text but the default contents are not written (but for the live
     one). Link ends in a log
     note count paragraphs from the first line of the shown session's
@@ -248,7 +249,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     Enter is pressed on the line or the cursor leaves it; the path is
     drawn in `important` while its file already existed;
   - the time the shown session started, in the info face and the text's
-    color (`default contents: …` while they are shown).
+    color (`default contents: …` while they are shown), then, two spaces
+    on, the `[ ] executable?` checkbox in the info face and `dim`, and
+    while it is ticked a `Run` link. Ticked, the note keeps
+    `executable: true`, its input file is created with execute bits
+    (added for whoever may read it; unticking removes them from the file
+    there now). Run runs the file in the background from the notes
+    file's folder, directly if it starts with `#!`, else with `sh`, its
+    output discarded (a script writes its own file). If the live session
+    no longer holds the default contents, Run first ends it and starts a
+    new one from them (removing and recreating the file), so it always
+    runs the script.
   The labels and the time are locked: an edit that would change them,
   or join or split the header's lines, is rolled back before it shows.
   A log note with no session yet shows its default contents, ready to

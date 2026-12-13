@@ -133,9 +133,13 @@ impl App {
         let Some(canvas) = self.path_of_note(id) else {
             return;
         };
-        let Some((input, kind, defaults)) = self
-            .page_anywhere_mut(id)
-            .and_then(|(_, p)| p.log().map(|l| (l.input.clone(), l.kind, p.log_defaults())))
+        let Some((input, kind, defaults, executable)) =
+            self.page_anywhere_mut(id).and_then(|(_, p)| {
+                p.log().map(|l| {
+                    let executable = p.log_executable();
+                    (l.input.clone(), l.kind, p.log_defaults(), executable)
+                })
+            })
         else {
             return;
         };
@@ -143,7 +147,7 @@ impl App {
         if kind == Kind::File {
             return self.open_text_file(id, path);
         }
-        let result = self.log_files.create(id, path, &defaults);
+        let result = self.log_files.create(id, path, &defaults, executable);
         let Some((_, page)) = self.page_anywhere_mut(id) else {
             return;
         };
@@ -411,11 +415,84 @@ impl App {
     }
 
     /// What a header line's link does: the input file's opens the file
-    /// dialog, the session's the session picker.
+    /// dialog, the session's the session picker, the checkbox makes the
+    /// file executable or not, and Run runs it.
     fn open_log_link(&mut self, id: &NodeId, link: LogLink, now: Instant) {
         match link {
             LogLink::Input => self.choose_log_file(id),
             LogLink::Session => self.pick_log_session(id, now),
+            LogLink::Executable => self.toggle_log_executable(id, now),
+            LogLink::Run => self.run_log_file(id, now),
+        }
+    }
+
+    /// Flips whether log note `id`'s input file is executable, on the
+    /// note and on the file it has now.
+    fn toggle_log_executable(&mut self, id: &NodeId, now: Instant) {
+        let Some((canvas, page)) = self.page_anywhere_mut(id) else {
+            return;
+        };
+        let executable = !page.log_executable();
+        page.set_log_executable(executable);
+        if let Err(err) = self.log_files.set_executable(id, executable) {
+            self.set_status(format!("Could not change the file's mode: {err}"));
+        }
+        self.log_note_changed(canvas, now);
+        self.request_redraw();
+    }
+
+    /// Runs log note `id`'s input file, from the notes file's folder,
+    /// in the background: directly if it starts with `#!`, else with
+    /// `sh`. What it prints goes nowhere; a script writes its file. If
+    /// the file no longer holds the default contents (a run replaced
+    /// them with its output), the session ends and a new one starts
+    /// from them first, so Run always runs the script.
+    fn run_log_file(&mut self, id: &NodeId, now: Instant) {
+        let stale = self
+            .page_anywhere_mut(id)
+            .is_some_and(|(_, p)| p.live_text().is_some_and(|t| t != p.log_defaults()));
+        if stale {
+            self.log_files.close(id);
+            if let Some((canvas, page)) = self.page_anywhere_mut(id) {
+                page.end_log_session();
+                self.start_log_file(id);
+                self.log_note_changed(canvas, now);
+            }
+        }
+        // Absolute, since the command runs from another folder.
+        let Some(path) = self
+            .log_files
+            .path(id)
+            .and_then(|p| std::fs::canonicalize(p).ok())
+        else {
+            self.set_status("Nothing to run: the input file is not there");
+            return;
+        };
+        let dir = self
+            .path_of_note(id)
+            .and_then(|c| c.parent().map(Path::to_owned));
+        let shebang = std::fs::read(&path).is_ok_and(|b| b.starts_with(b"#!"));
+        let mut command = if shebang {
+            std::process::Command::new(&path)
+        } else {
+            let mut sh = std::process::Command::new("sh");
+            sh.arg(&path);
+            sh
+        };
+        if let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) {
+            command.current_dir(dir);
+        }
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match command.spawn() {
+            Ok(mut child) => {
+                // Reaped when it ends, without holding up the app.
+                std::thread::spawn(move || child.wait());
+                self.set_status(format!("Running {}", path.display()));
+            }
+            Err(err) => self.set_status(format!("Could not run {}: {err}", path.display())),
         }
     }
 

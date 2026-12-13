@@ -459,7 +459,7 @@ fn a_log_note_shows_its_links_and_time_then_its_session() {
         [
             "Build",
             "(1) session: first  input file: ./build.log",
-            "2026-01-01 09:00:00 UTC",
+            "2026-01-01 09:00:00 UTC  [ ] executable?",
             "old",
             "lines"
         ]
@@ -548,7 +548,10 @@ fn sessions_start_feed_and_switch() {
     p.start_log_session("2026-02-01T00:00:00Z".into());
     // The new, empty session is shown and live.
     assert_eq!(p.buffer().line(1), "(2) session:   input file: ./build.log");
-    assert_eq!(p.buffer().line(2), "2026-02-01 00:00:00 UTC");
+    assert_eq!(
+        p.buffer().line(2),
+        "2026-02-01 00:00:00 UTC  [ ] executable?"
+    );
     assert_eq!(p.paragraphs().collect::<Vec<_>>(), [""]);
     assert!(p.set_live_text("built\nok"));
     assert!(!p.set_live_text("built\nok"), "no change");
@@ -571,7 +574,10 @@ fn sessions_start_feed_and_switch() {
     p.end_log_session();
     assert_eq!(p.live_text(), None);
     p.start_log_session("2026-03-01T00:00:00Z".into());
-    assert_eq!(p.buffer().line(2), "2026-01-01 09:00:00 UTC");
+    assert_eq!(
+        p.buffer().line(2),
+        "2026-01-01 09:00:00 UTC  [ ] executable?"
+    );
     let saved = p.log_sessions();
     assert_eq!(saved.len(), 4, "the live one is kept while empty");
     assert!(saved.contains_key(log::DEFAULTS));
@@ -583,7 +589,12 @@ fn a_conflict_adds_a_line_and_a_new_log_note_edits_its_default_contents() {
     let mut p = Page::new_log(NodeId::from("n"), "Log".into());
     assert_eq!(
         p.buffer().lines(),
-        ["Log", "(0) session:   input file: ", DEFAULTS_TEXT, ""]
+        [
+            "Log",
+            "(0) session:   input file: ",
+            &format!("{DEFAULTS_TEXT}  [ ] executable?"),
+            ""
+        ]
     );
     p.set_cursor(at(3, 0));
     p.insert("x");
@@ -775,7 +786,10 @@ fn a_new_session_starts_with_the_default_contents() {
     // The defaults are listed beside the sessions, and shown like one.
     p.show_log_session(log::DEFAULTS);
     assert_eq!(p.buffer().line(1), "(1) session:   input file: ./t.log");
-    assert_eq!(p.buffer().line(2), DEFAULTS_TEXT);
+    assert_eq!(
+        p.buffer().line(2),
+        format!("{DEFAULTS_TEXT}  [ ] executable?")
+    );
     assert_eq!(p.paragraphs().collect::<Vec<_>>(), ["#!/bin/sh", "exit"]);
     p.set_cursor(at(4, 4));
     p.insert(" 0");
@@ -800,4 +814,33 @@ fn a_new_session_starts_with_the_default_contents() {
             "2026-02-01T00:00:00Z"
         ]
     );
+}
+
+#[test]
+fn a_log_note_can_be_made_executable_and_run() {
+    let mut p = log_page();
+    let time = "2026-01-01 09:00:00 UTC";
+    let boxed = time.len() + 2;
+    assert_eq!(p.log_links(2), [(boxed..boxed + 15, LogLink::Executable)]);
+    assert!(!p.log_executable());
+    p.set_log_executable(true);
+    assert_eq!(p.buffer().line(2), format!("{time}  [x] executable?  Run"));
+    let run = boxed + 15 + 2;
+    assert_eq!(p.log_link_at(2, run + 1), Some(LogLink::Run));
+    assert_eq!(p.log_link_at(2, boxed), Some(LogLink::Executable));
+    // The line is locked like the time.
+    let before = p.buffer().lines().to_vec();
+    p.set_cursor(at(2, run));
+    p.insert("x");
+    assert_eq!(p.buffer().lines(), before);
+    // Kept across sessions, and the body starts where it did.
+    p.start_log_session("2026-02-01T00:00:00Z".into());
+    assert!(p.buffer().line(2).ends_with("[x] executable?  Run"));
+    assert_eq!(p.body_start(), 3);
+    p.set_log_executable(false);
+    assert!(p.buffer().line(2).ends_with("[ ] executable?"));
+    // File notes have no time line, so no checkbox.
+    let mut file = Page::new_file(NodeId::from("f"), "F".into());
+    file.set_log_executable(true);
+    assert!(!file.log_executable());
 }

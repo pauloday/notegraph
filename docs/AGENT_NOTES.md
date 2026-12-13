@@ -124,7 +124,7 @@ Link when one idea refers to, depends on, or continues another. Don't link every
 When you need the output of a program on the user's machine (tests, a build, `--help`, a query, a profile), don't ask them to paste it, and don't write files beside the notes file: everything you send lives in the one canvas file. Add a **log note** whose default contents are a script that overwrites its own file with the output:
 
 ```sh
-# Run: sh ./logs/parser-tests.log
+# Click Run, or: sh ./logs/parser-tests.log
 {
   cd ~/src/parser
   cargo test -p parser -- --nocapture
@@ -133,11 +133,11 @@ When you need the output of a program on the user's machine (tests, a build, `--
 ```
 
 1. Give it a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`; if the folder doesn't exist, the app asks the user to create it). Put it beside the note that needs the output and link it from the exact paragraph that asks.
-2. Put the script in its default contents (`notegraph log add ... --defaults-stdin`). The first line says how to run it, since that is what the user sees in the note.
+2. Put the script in its default contents and make it executable (`notegraph log add ... --executable --defaults-stdin`). The note then shows a **Run** link. The first line says how to run it, since that is what the user sees in the note.
 3. Keep the whole script inside `{ ...; exit; } > "$0" 2>&1`, as above. The shell reads the group in full before running it, so overwriting the file it is reading is safe, and `exit` stops it reading on. Don't use `exec > "$0"` or redirect line by line: the shell would read the output back as commands.
 4. In your reply, link the log note from a paragraph that says what the run is for.
 
-When the user opens the notes file, the app creates `./logs/parser-tests.log` holding the script, and the note shows it. The user runs `sh ./logs/parser-tests.log`; the output replaces the script in the file, fills the note's session, and comes back to you in the canvas next turn. To run it again, they remove the file (the app recreates it, script and all, as a new session), so before-and-after runs sit side by side in one note. Sessions that only ever held the script are not kept.
+When the user opens the notes file, the app creates `./logs/parser-tests.log` holding the script, and the note shows it. The user clicks Run (or runs `sh ./logs/parser-tests.log`); the output replaces the script in the file, fills the note's session, and comes back to you in the canvas next turn. Clicking Run again starts a new session from the script and runs it, so before-and-after runs sit side by side in one note. Sessions that only ever held the script are not kept.
 
 Write the script for `sh`, quote paths, and `cd` where it needs to run: it starts in whatever folder the user is in. Never put anything destructive in it, and keep one command per log note unless the outputs only make sense together.
 
@@ -172,7 +172,7 @@ Each command edits the file in place and saves it atomically; anything it doesn'
 | `notegraph note color F NOTE C` | Sets a note's color (`none` clears it). |
 | `notegraph link F --from NOTE [--from-para PARA] --to NOTE [--to-para PARA] [--label L] [--color C]` | Links two paragraphs, or whole notes where a PARA is left out. |
 | `notegraph tag F TAG NOTE...` | Links each NOTE to the tag note TAG, creating it if missing. |
-| `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--id ID] [--near NOTE]` | Adds a log note with those default contents. PATH must not exist. |
+| `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--executable] [--id ID] [--near NOTE]` | Adds a log note with those default contents, its file made executable with a Run link if `--executable`. PATH must not exist. |
 | `notegraph file add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a file note. |
 | `notegraph group add F --label L [--color C] [--kind row\|column\|stack] [--near NOTE] NOTE...` | Gathers the notes into a group: lays them out by their links as if nothing else were on the map, finds the nearest blank space big enough (near NOTE, else where the notes were), moves them there and draws the group round them. Notes may leave other groups. |
 | `notegraph layout F` | Arranges all notes on the grid. Only when the file has no hand placement worth keeping. |
@@ -188,7 +188,7 @@ Rules for the script:
 - Link rules the app enforces, which the CLI reports as errors: no link from a note to itself; at most one link between a paragraph and a given other note; a link between two titles already covers every paragraph of both, so don't add a paragraph link beside it.
 - Keep the script to what it needs. No `echo` progress, no checks that the CLI already does.
 
-Outside the code block, write **nothing but** the one-line command to run it (and the runner command, if you made one). Everything you have to say goes in the notes.
+Outside the code block, write **nothing but** the one-line command to run it. Everything you have to say goes in the notes.
 
 ## 6. The reply note
 
@@ -225,7 +225,7 @@ A user is speeding up the CSV importer of their `ledger` project. [`examples/age
 
 **What the reply adds** (sections 3 to 6):
 
-- `Profile: 2025 import`, a log note whose default contents are a script that runs `perf` and overwrites its own file with the report, linked `for` the open checklist item. It has no session yet; the next file will bring the profile back.
+- `Profile: 2025 import`, an executable log note (so it has a Run link) whose default contents are a script that runs `perf` and overwrites its own file with the report, linked `for` the open checklist item. It has no session yet; the next file will bring the profile back.
 - `Date parsing cost`: the explanation, linked to the file note it is about (`in`), the export it was measured on, and the red question it `answers`.
 - `Faster date parsing?`, a question with one option per paragraph, tagged with a new `Open questions` tag; its hand-parser option links `but` to `Risk: old date formats`. Options are purple and risks orange, and the reply says what orange means.
 - The three are gathered with `group add` into a `Date parsing` column, placed by the app, so the script never deals in coordinates.

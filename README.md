@@ -176,7 +176,10 @@ focused.
   **default contents**: text written into the file each time notegraph
   creates it (not when something overwrites it). Keep a script there
   that writes its output over its own file, run it with `sh FILE`, and
-  the output becomes the session. Untitled, a log note goes by `log: `
+  the output becomes the session. Tick `[ ] executable?` after the time
+  and the file is created executable, with a **Run** link that runs it
+  (starting a new session from the default contents first, if a run
+  already replaced them). Untitled, a log note goes by `log: `
   and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
