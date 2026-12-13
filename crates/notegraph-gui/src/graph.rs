@@ -1952,39 +1952,10 @@ impl GraphView {
         scene: &Scene,
         editing: &Editing,
     ) {
-        let theme = scene.theme;
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
-        // The notes' text, and only that, is drawn at the zoom's size.
-        // The note typed into shows vim's cursor, as the editor.
-        let text_scene = Scene {
-            metrics: &tm,
-            ..scene.clone()
-        };
-        let m = scene.metrics;
-        let window = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: scene.width,
-            h: scene.height,
-        };
         let (mut nodes, groups) = self.layout_with(scene, editing.resizing);
-        // The notes being moved follow the pointer, over the others, the
-        // dragged one last of all: every selected note with it.
-        if let Some((dx, dy)) = editing.moving {
-            for node in &mut nodes {
-                if editing.selected.contains(&node.page) || editing.note == Some(&node.page) {
-                    node.rect.x += dx;
-                    node.rect.y += dy;
-                }
-            }
-            if let Some(note) = editing.note {
-                if let Some(at) = nodes.iter().position(|n| n.page == *note) {
-                    let node = nodes.remove(at);
-                    nodes.push(node);
-                }
-            }
-        }
+        follow_drag(&mut nodes, editing);
         let mut edges = self.edges(scene, &nodes, editing.note);
         // Pinned notes may be drawn in a layer of their own, over every
         // canvas; links and labels keep to every note all the same.
@@ -1997,110 +1968,19 @@ impl GraphView {
             edges.clear();
         }
         let groups = if top { Vec::new() } else { groups };
-        let edited_label = editing.label.as_ref().map(|(link, _)| link.clone());
-        for edge in &mut edges {
-            if let Some((link, buffer)) = editing
-                .label
-                .as_ref()
-                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
-            {
-                debug_assert_eq!(*link, LinkRef::Doc(edge.link));
-                edge.label = buffer.text();
-            }
-        }
-        let link_color = |e: &Edge| {
-            let color = scene.link_color(LinkRef::Doc(e.link))?;
-            theme.canvas_color(color)
-        };
-        let selected = |e: &Edge| editing.note.is_some_and(|n| e.touches(n));
-        // In the group overview, what is the color of the block under it
-        // is drawn dim instead, so it shows.
-        let grounds = match self.stage() {
-            Stage::GroupOverview => block_grounds(scene),
-            _ => HashMap::new(),
-        };
-        let edge_color = |e: &Edge| {
-            let color = if let Some(color) = link_color(e) {
-                color.0
-            } else if e.primary {
-                theme.info.0
-            } else {
-                theme.dim.0
-            };
-            let on = |page: &NodeId| grounds.get(page) == Some(&color);
-            if e.pages.iter().any(on) {
-                theme.dim.0
-            } else {
-                color
-            }
-        };
-        let overview = self.reflowed();
+        show_typed_label(&mut edges, editing);
+        let paint = MapPaint::new(self, scene, editing);
         // The cells a group being drawn would take.
         let grouped = editing
             .grouping
             .flatten()
-            .filter(|_| overview)
+            .filter(|_| self.reflowed())
             .and_then(|r| self.cells_within(scene, &r));
-        let group_overview = self.stage() == Stage::GroupOverview;
-        let bw = frame_width(m);
-        let pad = tm.px(NODE_PAD);
-        let grid_shown = !top
-            && overview
-            && (editing.moving.is_some()
-                || editing.grouping.is_some()
-                || !editing.drop_cells.is_empty());
-        // The cells the drag would land on, highlighted once the notes
-        // and groups are drawn (under the notes, over the group fills).
-        let mut highlight: Vec<LandingCell> = Vec::new();
-        if grid_shown {
-            // A pinned note moves its pin, not into a cell.
-            let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
-            if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
-                // In another canvas the target cells come ready-made.
-                let target = editing
-                    .drop_cells
-                    .first()
-                    .map(|(cell, _)| *cell)
-                    .or_else(|| self.drop_cell(scene, note, offset));
-                if let Some(target) = target {
-                    highlight = Self::landing_cells(scene.document, editing.selected, note, target);
-                }
-            } else if !editing.drop_cells.is_empty() {
-                highlight = editing.drop_cells.clone();
-            } else if let Some((first, last)) = grouped {
-                highlight = vec![(first, (0, 0)), (last, (0, 0))];
-            }
-        }
+        let highlight = self.drag_highlight(scene, editing, top, grouped);
         // Groups filled with their own backgrounds.
-        self.draw_group_backdrops(canvas, scene, (&groups, bw), editing.backdrop);
-        for (id, rect) in &groups {
-            // A group dragged in the group overview is drawn where the
-            // pointer has it.
-            let rect = match editing.moving_group {
-                Some((g, offset)) if g == id => Rect {
-                    x: rect.x + offset.0,
-                    y: rect.y + offset.1,
-                    ..*rect
-                },
-                _ => *rect,
-            };
-            let shown = rect.intersect(&window);
-            if shown.is_empty() {
-                continue;
-            }
-            let group = scene.document.group(id);
-            let color = group
-                .and_then(|g| scene.group_color(g))
-                .and_then(|c| theme.canvas_color(c))
-                .map_or(theme.border.0, |c| c.0);
-            let (x, y, w, h) = rect.outline();
-            if group_overview {
-                // The group overview shows groups as filled blocks; their
-                // name is the editable label on the block's upper left
-                // edge, outside it (drawn with the other group tags, at
-                // full size).
-                canvas.fill_rect(x, y, w, h, color);
-            }
+        self.draw_group_backdrops(canvas, scene, (&groups, paint.bw), editing.backdrop);
+        if paint.group_overview {
+            paint.fill_group_blocks(canvas, &groups);
         }
         // The groups' borders, one codepath whether or not the snap grid
         // shows: solid segments in each group's color on its box's edges,
@@ -2112,162 +1992,39 @@ impl GraphView {
             &groups,
             editing.moving_group.map(|(g, _)| g),
             editing.selected,
-            bw,
+            paint.bw,
         );
         // The drag highlight over the groups' backgrounds and borders, so
         // it inverts them too, and under the links and notes: the dragged
         // note sits on top of it.
         self.draw_grid_highlight(canvas, scene, &highlight);
-        let dash = m.px(DASH).max(1.0);
-        // A selected note's links are dashed in the selection between
-        // their own color, like its frame.
-        let stroke = |e: &Edge| Stroke {
-            color: edge_color(e),
-            dashes: selected(e).then_some((theme.selection.0, dash)),
-        };
         // At full size the links between the same two notes share one
         // curve, between the pair's closest paragraph anchors; zoomed
         // out every link keeps its own curve, as before.
         let pairs = (self.stage() == Stage::Full).then(|| pair_curves(&edges));
-        let drawn: Vec<(&[(f32, f32); 4], &Edge)> = match &pairs {
+        let curves: Vec<(&[(f32, f32); 4], &Edge)> = match &pairs {
             Some(pairs) => pairs
                 .iter()
-                .map(|pair| {
-                    let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
-                    (&pair.points, edge)
-                })
+                .map(|pair| (&pair.points, pair_edge(&edges, pair)))
                 .collect(),
             None => edges.iter().map(|e| (&e.points, e)).collect(),
         };
-        for (points, edge) in &drawn {
-            draw_curve(canvas, points, frame_width(m), stroke(edge), &window);
+        for (points, edge) in &curves {
+            draw_curve(canvas, points, paint.bw, paint.stroke(edge), &paint.window);
         }
+        // The notes' text, and only that, is drawn at the zoom's size.
+        let text_scene = Scene {
+            metrics: &tm,
+            ..scene.clone()
+        };
         for node in &nodes {
-            let rect = node.rect;
-            let visible = rect.intersect(&window);
-            if visible.is_empty() {
-                continue;
-            }
-            let Some(page) = scene.document.page(&node.page) else {
-                continue;
-            };
-            let edited = editing.note == Some(&node.page);
-            let chosen = editing.selected.contains(&node.page);
-            let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
-            let frame = colored.map_or(theme.border.0, |c| c.0);
-            let dimmed = matches!(grounds.get(&node.page), Some(ground) if *ground == frame);
-            if group_overview {
-                // A solid box of its color, as in the canvas overview;
-                // selected, its frame dashed as in the overview.
-                rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
-                if edited || chosen {
-                    let outline = rect.outline();
-                    let off = colored.map_or(theme.info.0, |c| c.0);
-                    canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
-                }
-                continue;
-            }
-            let inner = rect.inset(bw);
-            // Its inside, short of a chamfer's cut corners (which the
-            // frame does not cover, unlike an arc's).
-            let outline = rect.outline();
-            let border = page.border().unwrap_or_default();
-            match border {
-                BorderTheme::Chamfer => {
-                    let size = chamfer_size(outline.2, outline.3, bw as i32);
-                    let cut: std::collections::HashSet<_> =
-                        shaped_cut(border, outline, size).into_iter().collect();
-                    let (x0, y0) = (inner.x as i32, inner.y as i32);
-                    let x1 = x0 + inner.w as i32;
-                    // Row by row, from the first pixel past the cut to
-                    // the last before it.
-                    for py in y0..y0 + inner.h as i32 {
-                        let mut from = x0;
-                        while from < x1 && cut.contains(&(from, py)) {
-                            from += 1;
-                        }
-                        let mut to = x1;
-                        while to > from && cut.contains(&(to - 1, py)) {
-                            to -= 1;
-                        }
-                        canvas.fill_rect(from, py, to - from, 1, theme.background.0);
-                    }
-                }
-                _ => inner.fill(canvas, theme.background.0),
-            }
-            // The frame is a ring `bw` thick in the note's border theme:
-            // its own, else the default, rounded — square (the
-            // plain ring filled before), rounded corners, or
-            canvas.stroke_border(
-                rect.outline(),
-                bw as i32,
-                page.border().unwrap_or_default(),
-                if dimmed { theme.dim.0 } else { frame },
-            );
-            let area = TextArea {
-                layout: &node.text,
-                x: rect.x + pad,
-                origin: node.text_top(&tm),
-                clip: inner.intersect(&window),
-            };
-            let typed = edited && editing.typing && !self.reflowed();
-            let cursor = typed && editing.cursor;
-            // The note typed into dims its other paragraphs, as the editor.
-            let current = (typed && scene.dim_others).then(|| page.cursor().line);
-            match hint_page(scene.document, page).filter(|_| self.stage() != Stage::Full) {
-                Some(stand_in) => draw_hint_page(canvas, fonts, &text_scene, &stand_in, &area),
-                None => draw_page(canvas, fonts, &text_scene, page, &area, cursor, current),
-            }
-            let marks = (&rect, &inner);
-            draw_link_marks(
-                canvas,
-                scene,
-                page,
-                &area,
-                marks,
-                (bw, dash),
-                frame,
-                &visible,
-            );
-            if (edited || chosen) && self.reflowed() {
-                // Selected in the overview: its whole frame dashed in the
-                // selection between its own color, like its links; a
-                // note with no color, pale itself, between info's.
-                let outline = rect.outline();
-                let off = colored.map_or(theme.info.0, |c| c.0);
-                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
-            } else if edited {
-                let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
-                if let Some(thumb) = &thumb {
-                    let theme = page.border().unwrap_or_default();
-                    draw_jut(canvas, &rect, thumb, (bw, theme), frame);
-                }
-                let line = page.cursor().line;
-                if let Some(band) = paragraph_band(&area, line, &rect) {
-                    let marks = (bw, dash, theme.selection.0);
-                    let band = (band, one_row(&area, line));
-                    draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
-                }
-            } else if chosen {
-                // In the selection at full size: the frame dashed in the
-                // selection between its own color, as in the overview.
-                let outline = rect.outline();
-                let off = colored.map_or(theme.info.0, |c| c.0);
-                canvas.dashed_rect(outline, bw as i32, dash as i32, theme.selection.0, off);
-            }
+            self.draw_note(canvas, fonts, &paint, &text_scene, node);
         }
         // The rubber-band being dragged, over the notes.
         if let Some(band) = editing.band {
-            let shown = band.intersect(&window);
-            if shown.w > 0.0 && shown.h > 0.0 {
-                let outline = shown.outline();
-                canvas.dashed_rect(
-                    outline,
-                    bw as i32,
-                    dash as i32,
-                    theme.selection.0,
-                    theme.border.0,
-                );
+            let shown = band.intersect(&paint.window);
+            if !shown.is_empty() {
+                paint.dashed_frame(canvas, &shown, scene.theme.border.0);
             }
         }
         // Over the notes too, outlined just outside them.
@@ -2275,155 +2032,173 @@ impl GraphView {
             self.outline_cells(canvas, scene, span);
         }
         // The group overview draws links but not their labels.
-        let labelled: Vec<&Edge> = edges
-            .iter()
-            .filter(|_| !group_overview)
-            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
-            .collect();
-        // The labels keep clear of the groups' labels too, as drawn (the
-        // dragged group's label where it is dragged to), and of the count
-        // badges on shared curves.
-        let mut taken: Vec<Rect> = if top {
-            Vec::new()
-        } else {
-            let typed = editing.group_label.map(|(g, b)| (g, b.text()));
-            let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
-            self.group_tags(scene, typed)
-                .into_iter()
-                .map(|mut tag| {
-                    if let Some((group, offset)) = editing.moving_group {
-                        if group == &tag.group {
-                            tag.rect.x += offset.0;
-                            tag.rect.y += offset.1;
-                        }
-                    }
-                    tag.rect
-                })
-                .collect()
-        };
-        // A shared curve of more than one link carries a count badge over
-        // its middle; the labels keep clear of the badges.
-        let badges: Vec<(&PairCurve, Label, String)> = pairs
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            // Only when the pair's links have more than one distinct
-            // label: identical labels already draw as one "label xN", and
-            // a bare "xN" on an unlabeled curve reads as erroneous.
-            .filter(|pair| pair.links.len() > 1)
-            .filter(|pair| {
-                let mut labels: Vec<&str> = edges
-                    .iter()
-                    .filter(|e| pair.links.contains(&e.link) && !e.label.is_empty())
-                    .map(|e| e.label.as_str())
-                    .collect();
-                labels.sort_unstable();
-                labels.dedup();
-                labels.len() > 1
-            })
-            .map(|pair| {
-                let text = format!("\u{d7}{}", pair.links.len());
-                let badge = curve_label(&pair.points, &text, &placed, &tm);
-                (pair, badge, text)
-            })
-            .collect();
-        taken.extend(badges.iter().map(|(_, badge, _)| badge.rect));
-        // Identical labels on the links of one pair of notes draw as one:
-        // "text xN" (the " xN" dim and italic when drawn).
-        let mut counts: HashMap<(Vec<NodeId>, String), usize> = HashMap::new();
-        for e in &labelled {
-            if e.label.is_empty() {
-                continue;
-            }
-            let mut pages = e.pages.to_vec();
-            pages.sort();
-            *counts.entry((pages, e.label.clone())).or_insert(0) += 1;
-        }
-        let mut drawn: Vec<(Vec<NodeId>, String)> = Vec::new();
-        let mut items: Vec<(&[(f32, f32); 4], String)> = Vec::new();
-        let mut shown: Vec<&Edge> = Vec::new();
-        for e in &labelled {
-            let mut pages = e.pages.to_vec();
-            pages.sort();
-            let key = (pages, e.label.clone());
-            if e.label.is_empty() || counts[&key] == 1 {
-                items.push((&e.points, e.label.clone()));
-                shown.push(e);
-            } else if !drawn.contains(&key) {
-                drawn.push(key.clone());
-                let n = counts[&key];
-                items.push((&e.points, format!("{} x{n}", e.label)));
-                shown.push(e);
-            }
-        }
-        let refs: Vec<(&[(f32, f32); 4], &str)> =
-            items.iter().map(|(p, t)| (*p, t.as_str())).collect();
-        let labels = place_labels(&refs, &placed, &tm, &window, &taken);
-        for (pair, badge, text) in &badges {
-            let r = badge.rect;
-            if r.intersect(&window).is_empty() {
-                continue;
-            }
-            let edge = edges.iter().find(|e| e.link == pair.links[0]).unwrap();
-            let Stroke { color, dashes } = stroke(edge);
-            draw_label_box(
-                canvas,
-                fonts,
-                &tm,
-                theme,
-                &r,
-                &badge.rows,
-                text,
-                color,
-                dashes,
-                bw,
-                None,
-            );
-        }
-        for ((edge, label), text) in shown.into_iter().zip(labels).zip(&items) {
-            let r = label.rect;
-            if r.intersect(&window).is_empty() {
-                continue;
-            }
-            let Stroke { color, dashes } = stroke(edge);
-            // A label no place was clear for is drawn dimmed.
-            let color = if label.dimmed { theme.dim.0 } else { color };
-            // Where the " xN" suffix starts, when the label is shared.
-            let dim_from = (text.1.len() > edge.label.len()).then_some(edge.label.len());
-            draw_label_box(
-                canvas,
-                fonts,
-                &tm,
-                theme,
-                &r,
-                &label.rows,
-                &text.1,
-                color,
-                dashes,
-                bw,
-                dim_from,
-            );
-            let grid = tm.info_grid();
-            let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
-            if let Some((_, buffer)) = editing
-                .label
-                .as_ref()
-                .filter(|(l, _)| *l == LinkRef::Doc(edge.link))
-            {
-                if editing.cursor {
-                    let (row, col) = label.locate(buffer.cursor().col);
-                    let bar = Rect {
-                        x: (x + col as f32 * grid.advance()).round(),
-                        y: y + row as f32 * grid.line_height(),
-                        w: bw,
-                        h: grid.line_height(),
-                    };
-                    bar.fill(canvas, theme.text.0);
-                }
-            }
+        if !paint.group_overview {
+            let taken = if top {
+                Vec::new()
+            } else {
+                self.group_tag_rects(scene, editing)
+            };
+            let pairs = pairs.as_deref().unwrap_or(&[]);
+            paint.draw_link_labels(canvas, fonts, &tm, &edges, pairs, &placed, taken);
         }
         if !top {
             self.draw_group_tags(canvas, fonts, scene, editing);
+        }
+    }
+
+    /// The cells a drag would land on, highlighted with the snap grid
+    /// while a note is moved, dropped into from another canvas, or while
+    /// a group is drawn (its first and last cells, `grouped`).
+    fn drag_highlight(
+        &self,
+        scene: &Scene,
+        editing: &Editing,
+        top: bool,
+        grouped: Option<(Cell, Cell)>,
+    ) -> Vec<LandingCell> {
+        let grid_shown = !top
+            && self.reflowed()
+            && (editing.moving.is_some()
+                || editing.grouping.is_some()
+                || !editing.drop_cells.is_empty());
+        if !grid_shown {
+            return Vec::new();
+        }
+        // A pinned note moves its pin, not into a cell.
+        let unpinned = editing.note.filter(|n| scene.pinned_at(n).is_none());
+        if let (Some(offset), Some(note)) = (editing.moving, unpinned) {
+            // In another canvas the target cells come ready-made.
+            let target = editing
+                .drop_cells
+                .first()
+                .map(|(cell, _)| *cell)
+                .or_else(|| self.drop_cell(scene, note, offset));
+            match target {
+                Some(target) => Self::landing_cells(scene.document, editing.selected, note, target),
+                None => Vec::new(),
+            }
+        } else if !editing.drop_cells.is_empty() {
+            editing.drop_cells.clone()
+        } else if let Some((first, last)) = grouped {
+            vec![(first, (0, 0)), (last, (0, 0))]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The groups' labels as drawn (the dragged group's label where it
+    /// is dragged to), which links' labels keep clear of.
+    fn group_tag_rects(&self, scene: &Scene, editing: &Editing) -> Vec<Rect> {
+        let typed = editing.group_label.map(|(g, b)| (g, b.text()));
+        let typed = typed.as_ref().map(|(g, t)| (*g, t.as_str()));
+        self.group_tags(scene, typed)
+            .into_iter()
+            .map(|mut tag| {
+                if let Some((group, offset)) = editing.moving_group {
+                    if group == &tag.group {
+                        tag.rect.x += offset.0;
+                        tag.rect.y += offset.1;
+                    }
+                }
+                tag.rect
+            })
+            .collect()
+    }
+
+    /// Draws one note: its inside, its frame in its border theme, its
+    /// text, its links' marks and, when it is edited or selected, the
+    /// marks of that. In the group overview a note is a solid block of
+    /// its color instead.
+    fn draw_note(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        paint: &MapPaint,
+        text_scene: &Scene,
+        node: &Node,
+    ) {
+        let (scene, editing, theme) = (paint.scene, paint.editing, paint.scene.theme);
+        let (bw, dash) = (paint.bw, paint.dash);
+        let rect = node.rect;
+        let visible = rect.intersect(&paint.window);
+        if visible.is_empty() {
+            return;
+        }
+        let Some(page) = scene.document.page(&node.page) else {
+            return;
+        };
+        let edited = editing.note == Some(&node.page);
+        let chosen = editing.selected.contains(&node.page);
+        let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
+        let frame = colored.map_or(theme.border.0, |c| c.0);
+        let dimmed = paint.grounds.get(&node.page) == Some(&frame);
+        // Selected: the frame dashed in the selection between its own
+        // color, like its links; a note with no color, pale itself,
+        // between info's.
+        let selection_frame = |canvas: &mut Canvas| {
+            paint.dashed_frame(canvas, &rect, colored.map_or(theme.info.0, |c| c.0));
+        };
+        if paint.group_overview {
+            // A solid box of its color, as in the canvas overview;
+            // selected, its frame dashed as in the overview.
+            rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
+            if edited || chosen {
+                selection_frame(canvas);
+            }
+            return;
+        }
+        let inner = rect.inset(bw);
+        let border = page.border().unwrap_or_default();
+        fill_inside(canvas, &rect, &inner, border, bw, theme.background.0);
+        // The frame is a ring `bw` thick in the note's border theme:
+        // its own, else the default.
+        canvas.stroke_border(
+            rect.outline(),
+            bw as i32,
+            border,
+            if dimmed { theme.dim.0 } else { frame },
+        );
+        let area = TextArea {
+            layout: &node.text,
+            x: rect.x + text_scene.metrics.px(NODE_PAD),
+            origin: node.text_top(text_scene.metrics),
+            clip: inner.intersect(&paint.window),
+        };
+        let typed = edited && editing.typing && !self.reflowed();
+        // The note typed into shows vim's cursor, as the editor, and
+        // dims its other paragraphs.
+        let cursor = typed && editing.cursor;
+        let current = (typed && scene.dim_others).then(|| page.cursor().line);
+        match hint_page(scene.document, page).filter(|_| self.stage() != Stage::Full) {
+            Some(stand_in) => draw_hint_page(canvas, fonts, text_scene, &stand_in, &area),
+            None => draw_page(canvas, fonts, text_scene, page, &area, cursor, current),
+        }
+        draw_link_marks(
+            canvas,
+            scene,
+            page,
+            &area,
+            (&rect, &inner),
+            (bw, dash),
+            frame,
+            &visible,
+        );
+        if (edited || chosen) && self.reflowed() {
+            selection_frame(canvas);
+        } else if edited {
+            let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
+            if let Some(thumb) = &thumb {
+                draw_jut(canvas, &rect, thumb, (bw, border), frame);
+            }
+            let line = page.cursor().line;
+            if let Some(band) = paragraph_band(&area, line, &rect) {
+                let marks = (bw, dash, theme.selection.0);
+                let band = (band, one_row(&area, line));
+                draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
+            }
+        } else if chosen {
+            // In the selection at full size: as in the overview.
+            selection_frame(canvas);
         }
     }
 
@@ -3740,6 +3515,324 @@ fn dot_shape(bits: u64) -> &'static [(i32, i32)] {
 fn luminance(rgb: Rgb) -> f32 {
     let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// What the parts of one map frame are drawn with.
+struct MapPaint<'f> {
+    scene: &'f Scene<'f>,
+    editing: &'f Editing<'f>,
+    window: Rect,
+    /// The thickness of frames and links.
+    bw: f32,
+    /// The length of a dash in dashed frames and links.
+    dash: f32,
+    group_overview: bool,
+    /// In the group overview, the color of the block under each note
+    /// (what is that color is drawn dim instead, so it shows).
+    grounds: HashMap<NodeId, Rgb>,
+}
+
+impl<'f> MapPaint<'f> {
+    fn new(view: &GraphView, scene: &'f Scene<'f>, editing: &'f Editing<'f>) -> Self {
+        let m = scene.metrics;
+        let group_overview = view.stage() == Stage::GroupOverview;
+        MapPaint {
+            scene,
+            editing,
+            window: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: scene.width,
+                h: scene.height,
+            },
+            bw: frame_width(m),
+            dash: m.px(DASH).max(1.0),
+            group_overview,
+            grounds: match group_overview {
+                true => block_grounds(scene),
+                false => HashMap::new(),
+            },
+        }
+    }
+
+    /// A link's color: its own, else info for the main note's links and
+    /// dim for the rest; dim too where it would match a block under it.
+    fn edge_color(&self, e: &Edge) -> Rgb {
+        let theme = self.scene.theme;
+        let own = self
+            .scene
+            .link_color(LinkRef::Doc(e.link))
+            .and_then(|color| theme.canvas_color(color));
+        let color = match own {
+            Some(color) => color.0,
+            None if e.primary => theme.info.0,
+            None => theme.dim.0,
+        };
+        if e.pages
+            .iter()
+            .any(|page| self.grounds.get(page) == Some(&color))
+        {
+            theme.dim.0
+        } else {
+            color
+        }
+    }
+
+    /// How a link is drawn: a selected note's links are dashed in the
+    /// selection between their own color, like its frame.
+    fn stroke(&self, e: &Edge) -> Stroke {
+        let selected = self.editing.note.is_some_and(|n| e.touches(n));
+        Stroke {
+            color: self.edge_color(e),
+            dashes: selected.then_some((self.scene.theme.selection.0, self.dash)),
+        }
+    }
+
+    /// A frame around `rect` dashed in the selection between `off`.
+    fn dashed_frame(&self, canvas: &mut Canvas, rect: &Rect, off: Rgb) {
+        let selection = self.scene.theme.selection.0;
+        canvas.dashed_rect(
+            rect.outline(),
+            self.bw as i32,
+            self.dash as i32,
+            selection,
+            off,
+        );
+    }
+
+    /// The group overview's groups, as filled blocks of their color (a
+    /// dragged one where the pointer has it). Their name is the editable
+    /// label on the block's upper left edge, outside it, drawn with the
+    /// other group tags at full size.
+    fn fill_group_blocks(&self, canvas: &mut Canvas, groups: &[(NodeId, Rect)]) {
+        let (scene, theme) = (self.scene, self.scene.theme);
+        for (id, rect) in groups {
+            let rect = match self.editing.moving_group {
+                Some((g, offset)) if g == id => Rect {
+                    x: rect.x + offset.0,
+                    y: rect.y + offset.1,
+                    ..*rect
+                },
+                _ => *rect,
+            };
+            if rect.intersect(&self.window).is_empty() {
+                continue;
+            }
+            let color = scene
+                .document
+                .group(id)
+                .and_then(|g| scene.group_color(g))
+                .and_then(|c| theme.canvas_color(c))
+                .map_or(theme.border.0, |c| c.0);
+            rect.fill(canvas, color);
+        }
+    }
+
+    /// The links' labels, clear of the notes (`placed`), of `taken` and
+    /// of each other, and the count badges of shared curves (`pairs`).
+    /// Identical labels on the links of one pair of notes draw as one,
+    /// "text xN"; the label typed into shows its cursor.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_link_labels(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        tm: &Metrics,
+        edges: &[Edge],
+        pairs: &[PairCurve],
+        placed: &[Node],
+        mut taken: Vec<Rect>,
+    ) {
+        let (theme, editing, bw) = (self.scene.theme, self.editing, self.bw);
+        let edited_label = editing.label.as_ref().map(|(link, _)| link.clone());
+        let labelled: Vec<&Edge> = edges
+            .iter()
+            .filter(|e| !e.label.is_empty() || Some(LinkRef::Doc(e.link)) == edited_label)
+            .collect();
+        let badges = count_badges(edges, pairs, placed, tm);
+        // The labels keep clear of the badges.
+        taken.extend(badges.iter().map(|(_, badge, _)| badge.rect));
+        let (shown, items) = merge_labels(&labelled);
+        let refs: Vec<(&[(f32, f32); 4], &str)> =
+            items.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let labels = place_labels(&refs, placed, tm, &self.window, &taken);
+        for (pair, badge, text) in &badges {
+            let r = badge.rect;
+            if r.intersect(&self.window).is_empty() {
+                continue;
+            }
+            let Stroke { color, dashes } = self.stroke(pair_edge(edges, pair));
+            let rows = &badge.rows;
+            draw_label_box(
+                canvas, fonts, tm, theme, &r, rows, text, color, dashes, bw, None,
+            );
+        }
+        for ((edge, label), text) in shown.into_iter().zip(labels).zip(&items) {
+            let r = label.rect;
+            if r.intersect(&self.window).is_empty() {
+                continue;
+            }
+            let Stroke { color, dashes } = self.stroke(edge);
+            // A label no place was clear for is drawn dimmed.
+            let color = if label.dimmed { theme.dim.0 } else { color };
+            // Where the " xN" suffix starts, when the label is shared.
+            let dim_from = (text.1.len() > edge.label.len()).then_some(edge.label.len());
+            let rows = &label.rows;
+            draw_label_box(
+                canvas, fonts, tm, theme, &r, rows, &text.1, color, dashes, bw, dim_from,
+            );
+            let typed = editing
+                .label
+                .as_ref()
+                .filter(|(l, _)| *l == LinkRef::Doc(edge.link));
+            if let (Some((_, buffer)), true) = (typed, editing.cursor) {
+                let grid = tm.info_grid();
+                let (x, y) = (r.x + tm.px(MAP_LABEL_PAD), r.y + tm.px(MAP_LABEL_PAD));
+                let (row, col) = label.locate(buffer.cursor().col);
+                let bar = Rect {
+                    x: (x + col as f32 * grid.advance()).round(),
+                    y: y + row as f32 * grid.line_height(),
+                    w: bw,
+                    h: grid.line_height(),
+                };
+                bar.fill(canvas, theme.text.0);
+            }
+        }
+    }
+}
+
+/// Moves the notes being dragged by the drag's offset: every selected
+/// note with the dragged one, which is put last, to be drawn over all.
+fn follow_drag(nodes: &mut Vec<Node>, editing: &Editing) {
+    let Some((dx, dy)) = editing.moving else {
+        return;
+    };
+    for node in nodes.iter_mut() {
+        if editing.selected.contains(&node.page) || editing.note == Some(&node.page) {
+            node.rect.x += dx;
+            node.rect.y += dy;
+        }
+    }
+    if let Some(note) = editing.note {
+        if let Some(at) = nodes.iter().position(|n| n.page == *note) {
+            let node = nodes.remove(at);
+            nodes.push(node);
+        }
+    }
+}
+
+/// Gives the link whose label is typed into the text typed so far.
+fn show_typed_label(edges: &mut [Edge], editing: &Editing) {
+    let Some((link, buffer)) = &editing.label else {
+        return;
+    };
+    for edge in edges {
+        if *link == LinkRef::Doc(edge.link) {
+            edge.label = buffer.text();
+        }
+    }
+}
+
+/// The first of the links that share the curve `pair`.
+fn pair_edge<'e>(edges: &'e [Edge], pair: &PairCurve) -> &'e Edge {
+    edges.iter().find(|e| e.link == pair.links[0]).unwrap()
+}
+
+/// Fills a note's inside, `inner`, short of a chamfer's cut corners
+/// (which the frame does not cover, unlike an arc's).
+fn fill_inside(
+    canvas: &mut Canvas,
+    rect: &Rect,
+    inner: &Rect,
+    border: BorderTheme,
+    bw: f32,
+    color: Rgb,
+) {
+    if border != BorderTheme::Chamfer {
+        inner.fill(canvas, color);
+        return;
+    }
+    let outline = rect.outline();
+    let size = chamfer_size(outline.2, outline.3, bw as i32);
+    let cut: HashSet<_> = shaped_cut(border, outline, size).into_iter().collect();
+    let (x0, y0) = (inner.x as i32, inner.y as i32);
+    let x1 = x0 + inner.w as i32;
+    // Row by row, from the first pixel past the cut to the last before it.
+    for py in y0..y0 + inner.h as i32 {
+        let mut from = x0;
+        while from < x1 && cut.contains(&(from, py)) {
+            from += 1;
+        }
+        let mut to = x1;
+        while to > from && cut.contains(&(to - 1, py)) {
+            to -= 1;
+        }
+        canvas.fill_rect(from, py, to - from, 1, color);
+    }
+}
+
+/// The count badges over the middle of shared curves: only where the
+/// pair's links have more than one distinct label, since identical
+/// labels already draw as one "label xN", and a bare "xN" on an
+/// unlabeled curve reads as erroneous.
+fn count_badges<'p>(
+    edges: &[Edge],
+    pairs: &'p [PairCurve],
+    placed: &[Node],
+    tm: &Metrics,
+) -> Vec<(&'p PairCurve, Label, String)> {
+    pairs
+        .iter()
+        .filter(|pair| pair.links.len() > 1)
+        .filter(|pair| {
+            let mut labels: Vec<&str> = edges
+                .iter()
+                .filter(|e| pair.links.contains(&e.link) && !e.label.is_empty())
+                .map(|e| e.label.as_str())
+                .collect();
+            labels.sort_unstable();
+            labels.dedup();
+            labels.len() > 1
+        })
+        .map(|pair| {
+            let text = format!("\u{d7}{}", pair.links.len());
+            let badge = curve_label(&pair.points, &text, placed, tm);
+            (pair, badge, text)
+        })
+        .collect()
+}
+
+/// The labels to place: one per labelled link, except that identical
+/// labels on the links of one pair of notes draw once, as "text xN"
+/// (the " xN" dim and italic when drawn). Gives the links drawn, and
+/// each one's curve and text.
+#[allow(clippy::type_complexity)]
+fn merge_labels<'e>(labelled: &[&'e Edge]) -> (Vec<&'e Edge>, Vec<(&'e [(f32, f32); 4], String)>) {
+    let key = |e: &Edge| {
+        let mut pages = e.pages.to_vec();
+        pages.sort();
+        (pages, e.label.clone())
+    };
+    let mut counts: HashMap<(Vec<NodeId>, String), usize> = HashMap::new();
+    for e in labelled.iter().filter(|e| !e.label.is_empty()) {
+        *counts.entry(key(e)).or_insert(0) += 1;
+    }
+    let mut drawn: Vec<(Vec<NodeId>, String)> = Vec::new();
+    let mut items = Vec::new();
+    let mut shown = Vec::new();
+    for &e in labelled {
+        let key = key(e);
+        if e.label.is_empty() || counts[&key] == 1 {
+            items.push((&e.points, e.label.clone()));
+            shown.push(e);
+        } else if !drawn.contains(&key) {
+            let n = counts[&key];
+            drawn.push(key);
+            items.push((&e.points, format!("{} x{n}", e.label)));
+            shown.push(e);
+        }
+    }
+    (shown, items)
 }
 
 #[cfg(test)]
