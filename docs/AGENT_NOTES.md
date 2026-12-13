@@ -106,7 +106,7 @@ Don't write structure as prose ("first..., then..., see above"). Put it in the g
 Color a note to say what kind of thing it is, at a glance on the map:
 
 - **Red** (`"1"`) is reserved for the user: a red note or edge asks you for a response. Never make anything red.
-- **Green** (`"4"`) is for notes that were red and have been answered. Only turn a red note green, and only once you have responded to it.
+- **Green** (`"4"`) is for notes that were red and have been answered in this turn. Only turn a red note green, and only once you have responded to it. If a note is green in the uploaded file, remove the coloring unless you respond to it.
 - The rest (orange `"2"`, yellow `"3"`, cyan `"5"`, purple `"6"`, and any `"#rrggbb"`) are free. Give each color you use one meaning (risks orange, sources cyan, options purple), say what it means once in your reply note, and keep to the meanings the file already has. In this repo's worklogs, yellow marks reply notes.
 
 Colors work where position can't: notes the CLI places land wherever there is room, so when related notes can't easily sit together, a shared color ties them together better than a group would.
