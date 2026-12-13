@@ -824,7 +824,10 @@ fn a_log_note_can_be_made_executable_and_run() {
     assert_eq!(p.log_links(2), [(boxed..boxed + 15, LogLink::Executable)]);
     assert!(!p.log_executable());
     p.set_log_executable(true);
-    assert_eq!(p.buffer().line(2), format!("{time}  [x] executable?  Run"));
+    assert_eq!(
+        p.buffer().line(2),
+        format!("{time}  [x] executable?  Run  add shortcut")
+    );
     let run = boxed + 15 + 2;
     assert_eq!(p.log_link_at(2, run + 1), Some(LogLink::Run));
     assert_eq!(p.log_link_at(2, boxed), Some(LogLink::Executable));
@@ -835,7 +838,10 @@ fn a_log_note_can_be_made_executable_and_run() {
     assert_eq!(p.buffer().lines(), before);
     // Kept across sessions, and the body starts where it did.
     p.start_log_session("2026-02-01T00:00:00Z".into());
-    assert!(p.buffer().line(2).ends_with("[x] executable?  Run"));
+    assert!(p
+        .buffer()
+        .line(2)
+        .ends_with("[x] executable?  Run  add shortcut"));
     assert_eq!(p.body_start(), 3);
     p.set_log_executable(false);
     assert!(p.buffer().line(2).ends_with("[ ] executable?"));
@@ -843,4 +849,49 @@ fn a_log_note_can_be_made_executable_and_run() {
     let mut file = Page::new_file(NodeId::from("f"), "F".into());
     file.set_log_executable(true);
     assert!(!file.log_executable());
+}
+
+#[test]
+fn an_executable_log_note_shows_its_shortcuts_as_links() {
+    let mut p = log_page();
+    let time = "2026-01-01 09:00:00 UTC";
+    assert!(!p.set_log_shortcuts(vec!["F5".into()]) || !p.log_executable());
+    assert!(p.buffer().line(2).ends_with("[ ] executable?"), "hidden");
+    p.set_log_executable(true);
+    assert_eq!(
+        p.buffer().line(2),
+        format!("{time}  [x] executable?  Run  F5 delete  add shortcut")
+    );
+    assert!(!p.set_log_shortcuts(vec!["F5".into()]), "unchanged");
+    p.set_log_shortcuts(vec!["F5".into(), "Ctrl+Alt+B".into()]);
+    let line = p.buffer().line(2).to_owned();
+    assert_eq!(
+        line,
+        format!("{time}  [x] executable?  Run  F5 delete  Ctrl+Alt+B delete  add shortcut")
+    );
+    let col = |s: &str| line.find(s).unwrap();
+    assert_eq!(p.log_link_at(2, col("F5")), Some(LogLink::Shortcut(0)));
+    assert_eq!(
+        p.log_link_at(2, col("Ctrl+Alt+B") + 3),
+        Some(LogLink::Shortcut(1))
+    );
+    assert_eq!(
+        p.log_link_at(2, col("F5 delete") + 3),
+        Some(LogLink::DeleteShortcut(0))
+    );
+    assert_eq!(
+        p.log_link_at(2, col("B delete") + 2),
+        Some(LogLink::DeleteShortcut(1))
+    );
+    assert_eq!(
+        p.log_link_at(2, col("add shortcut")),
+        Some(LogLink::AddShortcut)
+    );
+    assert_eq!(p.log_link_at(2, col("  add") + 1), None, "between links");
+    assert_eq!(p.log_shortcuts().len(), 2);
+    // The line stays locked.
+    let before = p.buffer().lines().to_vec();
+    p.set_cursor(at(2, col("add")));
+    p.insert("x");
+    assert_eq!(p.buffer().lines(), before);
 }

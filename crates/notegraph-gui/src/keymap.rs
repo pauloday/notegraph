@@ -4,7 +4,9 @@
 //! [`resolve`]). The help page and the menus' key hints are made from
 //! the resolved keys, so they always say what the keys do.
 
-use notegraph_core::settings::{KeyBindings, ScriptShortcut, Scripts};
+#[cfg(test)]
+use notegraph_core::settings::set_note_shortcut;
+use notegraph_core::settings::{KeyBindings, NoteShortcuts};
 use notegraph_core::{EditCommand, Motion};
 use winit::keyboard::{Key, NamedKey};
 
@@ -415,13 +417,17 @@ pub fn resolve(key: &Key, mods: Mods, keys: &KeyBindings) -> Option<Command> {
         .map(|c| c.action.clone())
 }
 
-/// The script shortcut `key` with `mods` runs, if any: the one whose
-/// chord the key makes. Script shortcuts resolve after the built-in
-/// command keys ([`resolve`]), so a command key always wins over a
-/// script chord, and before plain typing.
-pub fn script_for<'a>(key: &Key, mods: Mods, scripts: &'a Scripts) -> Option<&'a ScriptShortcut> {
+/// The log note a shortcut `key` with `mods` runs, if any: the one
+/// whose chord the key makes. Log note shortcuts resolve after the
+/// built-in command keys ([`resolve`]), so a command key always wins,
+/// and before plain typing.
+pub fn note_shortcut_for<'a>(
+    key: &Key,
+    mods: Mods,
+    shortcuts: &'a NoteShortcuts,
+) -> Option<&'a str> {
     let chord = chord_name(key, mods)?;
-    scripts.get_chord(&chord)
+    shortcuts.note_for(&chord)
 }
 
 /// The command `key` with `mods` runs with no overrides, if any.
@@ -884,38 +890,21 @@ mod tests {
     }
 
     #[test]
-    fn script_shortcuts_resolve_by_chord_after_the_builtin_commands() {
-        let mut scripts = Scripts::default();
-        scripts.set("backup", "Ctrl+Alt+B", "./b.sh").unwrap();
-        scripts.set("run", "F5", "./r.sh").unwrap();
+    fn note_shortcuts_resolve_by_chord() {
+        let mut values = notegraph_core::settings::Values::new();
+        set_note_shortcut(&mut values, "Ctrl+Alt+B", "a", None).unwrap();
+        set_note_shortcut(&mut values, "F5", "b", None).unwrap();
+        let shortcuts = NoteShortcuts::from_values(&values);
         assert_eq!(
-            script_for(&character("b"), CTRL_ALT, &scripts)
-                .unwrap()
-                .name,
-            "backup"
+            note_shortcut_for(&character("b"), CTRL_ALT, &shortcuts),
+            Some("a")
         );
         assert_eq!(
-            script_for(&Key::Named(NamedKey::F5), NONE, &scripts)
-                .unwrap()
-                .command,
-            "./r.sh"
+            note_shortcut_for(&Key::Named(NamedKey::F5), NONE, &shortcuts),
+            Some("b")
         );
-        // A plain character is text, never a script chord.
-        assert_eq!(script_for(&character("b"), NONE, &scripts), None);
-        assert_eq!(script_for(&character("q"), CTRL, &scripts), None);
-        // A script on a command key's chord does not shadow it: the app
-        // resolves the built-in command keys first.
-        let mut scripts = Scripts::default();
-        scripts.set("steal", "Ctrl+N", "./s.sh").unwrap();
-        assert_eq!(
-            resolve(&character("n"), CTRL, &KeyBindings::default()),
-            Some(Command::Menu(MenuAction::NewNote)),
-            "the built-in command still wins"
-        );
-        assert_eq!(
-            script_for(&character("n"), CTRL, &scripts).unwrap().name,
-            "steal",
-            "the chord matches the script, but command_key tries resolve first"
-        );
+        // A plain character is text, never a chord.
+        assert_eq!(note_shortcut_for(&character("b"), NONE, &shortcuts), None);
+        assert_eq!(note_shortcut_for(&character("q"), CTRL, &shortcuts), None);
     }
 }

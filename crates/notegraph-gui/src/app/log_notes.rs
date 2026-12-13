@@ -68,6 +68,7 @@ impl App {
         for id in ids {
             self.start_log_file(&id);
         }
+        self.refresh_note_shortcuts();
     }
 
     /// After canvases were loaded again: starts the log and file notes
@@ -99,6 +100,7 @@ impl App {
         for id in idle {
             self.start_log_file(&id);
         }
+        self.refresh_note_shortcuts();
     }
 
     /// The canvas file whose note `id` is: the open file's path, or a
@@ -416,13 +418,17 @@ impl App {
 
     /// What a header line's link does: the input file's opens the file
     /// dialog, the session's the session picker, the checkbox makes the
-    /// file executable or not, and Run runs it.
+    /// file executable or not, Run runs it, and the shortcut links record
+    /// or delete a shortcut that runs it.
     fn open_log_link(&mut self, id: &NodeId, link: LogLink, now: Instant) {
         match link {
             LogLink::Input => self.choose_log_file(id),
             LogLink::Session => self.pick_log_session(id, now),
             LogLink::Executable => self.toggle_log_executable(id, now),
             LogLink::Run => self.run_log_file(id, now),
+            LogLink::AddShortcut => self.record_note_shortcut(id, None),
+            LogLink::Shortcut(i) => self.record_note_shortcut(id, Some(i)),
+            LogLink::DeleteShortcut(i) => self.delete_note_shortcut(id, i),
         }
     }
 
@@ -447,7 +453,7 @@ impl App {
     /// the file no longer holds the default contents (a run replaced
     /// them with its output), the session ends and a new one starts
     /// from them first, so Run always runs the script.
-    fn run_log_file(&mut self, id: &NodeId, now: Instant) {
+    pub(super) fn run_log_file(&mut self, id: &NodeId, now: Instant) {
         let stale = self
             .page_anywhere_mut(id)
             .is_some_and(|(_, p)| p.live_text().is_some_and(|t| t != p.log_defaults()));

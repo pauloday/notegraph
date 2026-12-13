@@ -768,165 +768,94 @@ fn from_values_takes_key_overrides_from_the_file_over_the_defaults() {
 }
 
 #[test]
-fn script_shortcut_values_parse_and_write_canonically() {
-    let script = ScriptShortcut::parse("backup", "ctrl+alt+b | ./backup.sh").unwrap();
-    assert_eq!(
-        (
-            script.name.as_str(),
-            script.chord.as_str(),
-            script.command.as_str()
-        ),
-        ("backup", "Ctrl+Alt+B", "./backup.sh")
-    );
-    assert_eq!(script.to_value(), "Ctrl+Alt+B | ./backup.sh");
-    assert_eq!(
-        ScriptShortcut::parse("x", "ctrl+k |").map(|s| s.command),
-        None,
-        "no command"
-    );
-    assert_eq!(
-        ScriptShortcut::parse("x", "banana | ls"),
-        None,
-        "not a chord"
-    );
-    assert_eq!(ScriptShortcut::parse("x", "ls"), None, "no |");
-    assert_eq!(
-        ScriptShortcut::parse("x", "ctrl+k | "),
-        None,
-        "blank command"
-    );
-    // The command may hold a | itself.
-    let script = ScriptShortcut::parse("x", "F5 | echo a | b").unwrap();
-    assert_eq!(script.command, "echo a | b");
-    assert_eq!(ScriptShortcut::parse("x", "f5 | ls").unwrap().chord, "F5");
-}
-
-#[test]
-fn scripts_set_remove_rename_and_flag_duplicates() {
-    let mut scripts = Scripts::default();
-    scripts.set("backup", "ctrl+b", "./b.sh").unwrap();
-    assert_eq!(scripts.len(), 1);
-    assert_eq!(scripts.get_chord("Ctrl+B").unwrap().command, "./b.sh");
-    assert_eq!(scripts.get_chord("ctrl+shift+b"), None);
-    assert_eq!(scripts.set("x", "banana", "ls"), Err(ScriptError::BadChord));
-    assert_eq!(scripts.set("x", "F5", "  "), Err(ScriptError::EmptyCommand));
-    assert_eq!(
-        scripts.set("other", "ctrl+b", "ls"),
-        Err(ScriptError::ChordTaken)
-    );
-    assert_eq!(scripts.len(), 1, "nothing added on error");
-    // Setting the same name again replaces it, even on the same chord.
-    scripts.set("backup", "Ctrl+B", "./b2.sh").unwrap();
-    assert_eq!(scripts.len(), 1);
-    assert_eq!(scripts.find("backup").unwrap().command, "./b2.sh");
-    scripts.set("other", "F5", "ls").unwrap();
-    assert_eq!(scripts.rename("other", "run"), Ok(()));
-    assert_eq!(scripts.find("run").unwrap().chord, "F5");
-    assert_eq!(scripts.rename("run", "backup"), Err(ScriptError::NameTaken));
-    assert_eq!(
-        scripts.rename("run", "Bad Name"),
-        Err(ScriptError::NameTaken)
-    );
-    assert_eq!(scripts.rename("missing", "x"), Err(ScriptError::NameTaken));
-    assert!(scripts.remove("run"));
-    assert!(!scripts.remove("run"));
-    assert_eq!(scripts.len(), 1);
-}
-
-#[test]
-fn script_settings_are_recognized_on_lines() {
-    assert_eq!(script_name("script.backup"), Some("backup"));
-    assert_eq!(script_name("script."), None);
-    assert_eq!(script_name("script.A"), None, "the slug is lowercase");
-    assert_eq!(script_name("keys.help"), None);
-    assert_eq!(kind_of("script.backup"), Some(Kind::Script));
-    assert!(Kind::Script.is_typed(), "the value is typed text");
-    let lines = classify(["script.backup: Ctrl+B | ./b.sh", "unknown: 1"]);
+fn run_settings_are_recognized_on_lines() {
+    assert_eq!(run_chord("run.ctrl+alt+b").as_deref(), Some("Ctrl+Alt+B"));
+    assert_eq!(run_chord("run.F5").as_deref(), Some("F5"));
+    assert_eq!(run_chord("run.banana"), None);
+    assert_eq!(run_chord("run."), None);
+    assert_eq!(run_chord("keys.help"), None);
+    assert_eq!(kind_of("run.Ctrl+B"), Some(Kind::NoteShortcut));
+    assert!(!Kind::NoteShortcut.is_typed(), "shown as links");
+    let lines = classify(["run.Ctrl+B: abc123", "script.x: F5 | ls"]);
     let s = &lines[0].settings()[0];
     assert_eq!(
         (s.name, s.kind, s.value),
-        ("script.backup", Kind::Script, "Ctrl+B | ./b.sh")
+        ("run.Ctrl+B", Kind::NoteShortcut, "abc123")
     );
-    assert_eq!(s.known_name(), None);
-    assert_eq!(lines[1], Line::Comment);
+    assert_eq!(lines[1], Line::Comment, "old script shortcuts are gone");
 }
 
 #[test]
-fn script_lines_round_trip_through_the_settings_text_view() {
-    let mut values: Values = serde_json::from_value(serde_json::json!({
-        "script.backup": "ctrl+b | ./b.sh",
-        "script.run": "F5 | ls"
+fn note_shortcuts_are_set_replaced_and_removed_in_the_values() {
+    let mut values = Values::new();
+    assert_eq!(
+        set_note_shortcut(&mut values, "ctrl+alt+b", "a", None),
+        Ok("Ctrl+Alt+B".to_owned())
+    );
+    assert_eq!(values.get("run.Ctrl+Alt+B"), Some(&Value::from("a")));
+    set_note_shortcut(&mut values, "F5", "a", None).unwrap();
+    set_note_shortcut(&mut values, "F6", "b", None).unwrap();
+    let shortcuts = NoteShortcuts::from_values(&values);
+    assert_eq!(shortcuts.note_for("ctrl+alt+b"), Some("a"));
+    assert_eq!(shortcuts.chords_of("a").collect::<Vec<_>>().len(), 2);
+    assert_eq!(
+        set_note_shortcut(&mut values, "F6", "a", None),
+        Err(ShortcutError::ChordTaken("b".to_owned()))
+    );
+    assert_eq!(
+        set_note_shortcut(&mut values, "banana", "a", None),
+        Err(ShortcutError::BadChord)
+    );
+    // Re-recording replaces the old chord.
+    set_note_shortcut(&mut values, "F7", "a", Some("F5")).unwrap();
+    let shortcuts = NoteShortcuts::from_values(&values);
+    assert_eq!(shortcuts.note_for("F5"), None);
+    assert_eq!(shortcuts.note_for("F7"), Some("a"));
+    // Recording a note's own chord again is fine.
+    assert!(set_note_shortcut(&mut values, "F7", "a", Some("F7")).is_ok());
+    assert_eq!(
+        NoteShortcuts::from_values(&values).note_for("F7"),
+        Some("a")
+    );
+    assert!(remove_note_shortcut(&mut values, "f6"));
+    assert!(!remove_note_shortcut(&mut values, "F6"));
+    assert_eq!(remove_note_shortcuts_of(&mut values, "a"), 2);
+    assert!(NoteShortcuts::from_values(&values).is_empty());
+    // Settings read them from the file only.
+    let mut file = Values::new();
+    set_note_shortcut(&mut file, "F5", "a", None).unwrap();
+    let settings = Settings::from_values(&Values::new(), &file);
+    assert!(settings.note_shortcuts.is_empty(), "not from the defaults");
+    let settings = Settings::from_values(&file, &Values::new());
+    assert_eq!(settings.note_shortcuts.note_for("F5"), Some("a"));
+}
+
+#[test]
+fn run_lines_round_trip_through_the_settings_text_view_above_the_keys() {
+    let values: Values = serde_json::from_value(serde_json::json!({
+        "run.F5": "a",
+        "run.Ctrl+B": "b",
+        "script.old": "F6 | ls"
     }))
     .unwrap();
     let keys = [("help", "F1")];
     let text = view_text_with_keys(Scope::File, &values, &Values::new(), &keys);
-    assert!(text.contains("script.backup: Ctrl+B | ./b.sh"), "{text}");
-    assert!(text.contains("script.run: F5 | ls"), "{text}");
-    // Storing the untouched view keeps the entries, canonicalized.
-    let mut stored = Values::new();
+    let run = text.find("run.F5: a").expect(&text);
+    assert!(text.contains("run.Ctrl+B: b"), "{text}");
+    assert!(run < text.find("keys.help").unwrap(), "above the keys");
+    assert!(!text.contains("script.old"), "{text}");
+    let defaults = view_text_with_keys(Scope::Defaults, &Values::new(), &values, &keys);
+    assert!(!defaults.contains("run."), "the defaults hold none");
+    // Storing the untouched view keeps them; other entries stay too.
+    let mut stored = values.clone();
     store_with_keys(&text, &mut stored, &Values::new(), &keys);
-    assert_eq!(
-        stored.get("script.backup"),
-        Some(&Value::from("Ctrl+B | ./b.sh"))
-    );
-    assert_eq!(stored.get("script.run"), Some(&Value::from("F5 | ls")));
-    // Editing a line stores the edit.
-    let changed = text.replace("script.run: F5 | ls", "script.run: F6 | ls -l");
-    store_with_keys(&changed, &mut stored, &Values::new(), &keys);
-    assert_eq!(stored.get("script.run"), Some(&Value::from("F6 | ls -l")));
-    // An invalid value is not stored; an empty one removes the entry.
-    let junk = changed.replace("script.run: F6 | ls -l", "script.run: banana | ls");
-    store_with_keys(&junk, &mut stored, &Values::new(), &keys);
-    assert!(!stored.contains_key("script.run"), "{stored:?}");
-    let empty = changed.replace("script.run: F6 | ls -l", "script.run: ");
-    store_with_keys(&empty, &mut stored, &Values::new(), &keys);
-    assert!(!stored.contains_key("script.run"), "{stored:?}");
-    // A line left out of the text is removed (so reset clears them).
-    let dropped = text.replace("script.run: F5 | ls\n", "");
+    assert_eq!(stored.get("run.F5"), Some(&Value::from("a")));
+    assert_eq!(stored.get("script.old"), Some(&Value::from("F6 | ls")));
+    // A line left out of the text is removed (deleted, or reset).
+    let dropped = text.replace("run.F5: a\n", "");
     store_with_keys(&dropped, &mut stored, &Values::new(), &keys);
-    assert!(!stored.contains_key("script.run"), "{stored:?}");
-    assert_eq!(
-        stored.get("script.backup"),
-        Some(&Value::from("Ctrl+B | ./b.sh")),
-        "the other stays"
-    );
-    // A file's script equal to the user's default is not stored.
-    let defaults: Values =
-        serde_json::from_value(serde_json::json!({"script.run": "F5 | ls"})).unwrap();
-    store_with_keys(&text, &mut values, &defaults, &keys);
-    assert!(!values.contains_key("script.run"), "{values:?}");
-    assert_eq!(
-        values.get("script.backup"),
-        Some(&Value::from("Ctrl+B | ./b.sh"))
-    );
-}
-
-#[test]
-fn from_values_takes_scripts_from_the_file_over_the_defaults() {
-    let defaults: Values =
-        serde_json::from_value(serde_json::json!({"script.run": "F5 | ls"})).unwrap();
-    let file: Values =
-        serde_json::from_value(serde_json::json!({"script.backup": "ctrl+b | ./b.sh"})).unwrap();
-    let settings = Settings::from_values(&file, &defaults);
-    assert_eq!(settings.scripts.len(), 2);
-    assert_eq!(settings.scripts.get_chord("F5").unwrap().name, "run");
-    assert_eq!(settings.scripts.get_chord("Ctrl+B").unwrap().name, "backup");
-    let both: Values =
-        serde_json::from_value(serde_json::json!({"script.run": "F6 | ls -l"})).unwrap();
-    let settings = Settings::from_values(&both, &defaults);
-    assert_eq!(
-        settings.scripts.get_chord("F6").unwrap().command,
-        "ls -l",
-        "the file's own wins"
-    );
-    assert_eq!(settings.scripts.get_chord("F5"), None);
-    // Invalid entries are ignored when read.
-    let junk: Values =
-        serde_json::from_value(serde_json::json!({"script.bad": "banana | ls"})).unwrap();
-    assert!(Scripts::from_values(&junk).is_empty());
-    assert!(Settings::from_values(&junk, &Values::new())
-        .scripts
-        .is_empty());
+    assert!(!stored.contains_key("run.F5"), "{stored:?}");
+    assert_eq!(stored.get("run.Ctrl+B"), Some(&Value::from("b")));
 }
 
 #[test]

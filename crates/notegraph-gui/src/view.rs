@@ -57,6 +57,9 @@ pub(crate) const PADDING: f32 = 16.0;
 const SECTION_PAD: f32 = 8.0;
 const PARAGRAPH_GAP: f32 = 9.0;
 const TITLE_GAP: f32 = 10.0;
+/// Space between a log or file note's header and its text, with a
+/// dashed rule across the middle of it.
+const HEADER_GAP: f32 = 2.0 * PARAGRAPH_GAP;
 /// Drawn for a bulleted list item's `-`, `*` or `+`.
 const BULLET: char = '•';
 /// Table rules, drawn over the pipes and dashes of its text.
@@ -948,6 +951,9 @@ fn note_layout(
         let gap = match line {
             0 if title_only => 0.0,
             0 => TITLE_GAP,
+            _ if summary.is_none() && page.log().is_some() && line + 1 == page.body_start() => {
+                HEADER_GAP
+            }
             _ if table.is_some_and(|t| line + 1 < t.end) => 0.0,
             _ => PARAGRAPH_GAP,
         };
@@ -1175,8 +1181,8 @@ pub struct Scene<'a> {
     pub panel_help: bool,
     /// The active key chord overrides, for the help's key list.
     pub keys: &'a notegraph_core::settings::KeyBindings,
-    /// The script shortcuts, for the help's key list.
-    pub scripts: &'a notegraph_core::settings::Scripts,
+    /// The log note shortcuts, for the help's key list.
+    pub run_keys: &'a crate::help::RunKeys,
     /// How many sections the right panel shows in full; more are shown
     /// as titlebars only.
     pub max_visible_sections: usize,
@@ -2262,7 +2268,7 @@ impl Screen {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
                 let rows =
-                    empty_panel_rows(columns, scene.panel_help, scene.keys, scene.scripts).len();
+                    empty_panel_rows(columns, scene.panel_help, scene.keys, scene.run_keys).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
             _ => sections.iter().map(|s| s.rect.h).sum(),
@@ -2867,7 +2873,7 @@ impl Screen {
             let max = empty_panel_columns(panel, m);
             // All dim and italic, with bold headings, scrolled with the
             // panel.
-            let rows = empty_panel_rows(max, scene.panel_help, scene.keys, scene.scripts);
+            let rows = empty_panel_rows(max, scene.panel_help, scene.keys, scene.run_keys);
             for (i, (heading, text)) in rows.into_iter().enumerate() {
                 let top = panel.y + pad + i as f32 * m.line_height - self.right_scroll;
                 if top + m.line_height < panel.y {
@@ -3118,6 +3124,7 @@ pub(crate) fn draw_page(
         };
         style(line, color, theme.dim.0)
     });
+    draw_header_rule(canvas, scene, page, area);
     if !cursor {
         return;
     }
@@ -3258,6 +3265,41 @@ fn draw_context(
     });
 }
 
+/// A dashed rule between a log or file note's header and its text, in
+/// the middle of the gap below the header, as wide as the text.
+fn draw_header_rule(canvas: &mut Canvas, scene: &Scene, page: &Page, area: &TextArea) {
+    if page.log().is_none() {
+        return;
+    }
+    let lines = &area.layout.lines;
+    let Some(header) = lines.get(page.body_start() - 1) else {
+        return;
+    };
+    let below = lines
+        .get(page.body_start())
+        .map_or(header.bottom + scene.metrics.px(HEADER_GAP), |l| l.top);
+    let m = scene.metrics;
+    let bw = border_width(m);
+    let y = area.origin + (header.bottom + below - bw) / 2.0;
+    let margin = area.x - area.clip.x;
+    let (x0, x1) = (area.x, area.clip.right() - margin);
+    if y + bw < area.clip.y || y > area.clip.y + area.clip.h || x1 <= x0 {
+        return;
+    }
+    area.clip.clip(canvas);
+    let dash = m.px(DASH).max(1.0) as i32;
+    let color = scene.theme.border.0;
+    canvas.dashed_hline(
+        x0 as i32,
+        x1 as i32,
+        y.round() as i32,
+        bw as i32,
+        dash,
+        color,
+    );
+    canvas.reset_clip();
+}
+
 /// How paragraph `line` of `page` is drawn: as a log note's header line,
 /// a table row or with its markdown.
 fn paragraph_style(page: &Page, line: usize, color: Rgb, dim: Rgb, theme: &Theme) -> LineStyle {
@@ -3309,18 +3351,21 @@ fn log_style(page: &Page, line: usize, kind: LogLine, color: Rgb, theme: &Theme)
 }
 
 /// How a log note's time line is drawn: the time in the info face and
-/// `color`, the checkbox in the info face and `dim`, Run as a link.
+/// `color`, the checkbox in the info face and `dim`, Run, the shortcuts
+/// and "add shortcut" as links, each shortcut's "delete" in `important`.
 fn time_style(page: &Page, line: usize, color: Rgb, theme: &Theme) -> LineStyle {
     let length = page.buffer().line_len(line);
     let mut spans = Vec::new();
     let mut from = 0;
     for (cols, link) in page.log_links(line) {
         spans.push(Span::new(from..cols.start, color, Face::Info));
+        let underlined = |color| Span {
+            underline: true,
+            ..Span::new(cols.clone(), color, Face::Info)
+        };
         spans.push(match link {
-            LogLink::Run => Span {
-                underline: true,
-                ..Span::new(cols.clone(), theme.info.0, Face::Info)
-            },
+            LogLink::Run | LogLink::AddShortcut | LogLink::Shortcut(_) => underlined(theme.info.0),
+            LogLink::DeleteShortcut(_) => underlined(theme.important.0),
             _ => Span::new(cols.clone(), theme.dim.0, Face::Info),
         });
         from = cols.end;
@@ -3531,12 +3576,12 @@ fn empty_panel_rows(
     columns: usize,
     help: bool,
     keys: &notegraph_core::settings::KeyBindings,
-    scripts: &notegraph_core::settings::Scripts,
+    runs: &crate::help::RunKeys,
 ) -> Vec<(bool, String)> {
     let hint = ["Notes linked to this", "paragraph appear here.", ""];
     let hint = hint.iter().map(|text| (false, text.to_string()));
     let help = match help {
-        true => crate::help::wrapped(columns, keys, scripts),
+        true => crate::help::wrapped(columns, keys, runs),
         false => vec![(
             false,
             format!(

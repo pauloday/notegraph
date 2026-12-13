@@ -7,8 +7,9 @@ What the mouse and keys do. Remap any command key in Settings: click its
 
 {{command-keys}}
 
-Script shortcuts (Settings, + Script shortcut) run after the command keys
-above; scripts run with your own permissions.
+Log note shortcuts (an executable log note's "add shortcut" link) run
+their note after the command keys above; scripts run with your own
+permissions.
 
 ## Mouse
 

@@ -265,7 +265,15 @@ prompt, verbatim). This document summarizes the design derived from it.
   - the time the shown session started, in the info face and the text's
     color (`default contents: …` while they are shown), then, two spaces
     on, the `[ ] executable?` checkbox in the info face and `dim`, and
-    while it is ticked a `Run` link. Ticked, the note keeps
+    while it is ticked a `Run` link, then each of the note's shortcuts
+    (its chord, a link that records another in its place, and a
+    `delete` link in `important`), then an `add shortcut` link. The
+    recorder is a dialog that takes the next chord pressed (Esc or
+    Cancel stops it); a chord a command key, the menu or another
+    note's shortcut uses is refused in the dialog, which waits for
+    another. The shortcuts are not part of the note: they are the
+    notes file's `run.<chord>` settings (see *Settings*), shown on the
+    header, and deleting the note removes them. Ticked, the note keeps
     `executable: true`, its input file is created with execute bits
     (added for whoever may read it; unticking removes them from the file
     there now). Run runs the file in the background from the notes
@@ -274,6 +282,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     no longer holds the default contents, Run first ends it and starts a
     new one from them (removing and recreating the file), so it always
     runs the script.
+  A dashed rule (`border`, the border width) runs across the gap
+  between a log or file note's header and its text in the editors.
   The labels and the time are locked: an edit that would change them,
   or join or split the header's lines, is rolled back before it shows.
   A log note with no session yet shows its default contents, ready to
@@ -634,13 +644,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     what the keys do. An action with an override no longer answers to
     its default chord. When two actions resolve to the same chord, the
     first in `COMMAND_KEYS` order wins (deterministically) and the app
-    says so in the status line. After all of them, a **script
-    shortcut**'s chord (a `script.<name>` setting, see *Settings*) runs
-    its command through `sh -c` on a background thread, after saving
-    any unsaved edits, with the notes file's path appended as the
-    command's last argument (`sh -c '<command> "$@"' sh <path>`; the
-    path is `$1` for a bare script path), the result on the status
-    line. Scripts run with the user's own permissions.
+    says so in the status line. After all of them, a **log note
+    shortcut**'s chord (a `run.<chord>` setting, see *Settings* and
+    *log note* above) runs its note as the note's Run link does, if it
+    is loaded and executable (else the status line says why). Scripts
+    run with the user's own permissions.
 - **Delete "title"…** asks for confirmation in a centred dialog (the links
   Cancel, and Delete in the important color; Enter confirms, Esc
   cancels). The page and
@@ -837,15 +845,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     becomes the value, Esc cancels, Backspace restores the default (an
     override equal to the default is not stored). Invalid chords are
     ignored. See **Command keys** above.
-  - `script.<name>` (a line per shortcut, after the keys): a script
-    shortcut, `<chord> | <command>`. The header's "+ Script shortcut"
-    link adds one in two steps: press the chord, then type the script's
-    path into the new line (Enter checks it exists and is executable,
-    Esc cancels; clearing a line's value removes the shortcut). The
-    chord is stored in canonical form; invalid chords and empty
-    commands are never stored. A shortcut whose chord a command key
-    also uses never fires: built-in commands resolve first (see
-    **Command keys**). Scripts run with the user's own permissions.
+  - `run.<chord>` (a line per shortcut, above the keys, in a notes
+    file's settings only, never the defaults): a log note shortcut, the
+    value the id of the log note the chord runs. Never typed: the line
+    shows the note's title as a link that closes the settings and opens
+    the note, and a `delete` link that removes the line. Added and
+    changed from the note (see *log note*); the chord is stored in
+    canonical form, and one whose key is `:` cannot be one (the colon
+    ends a setting's name). The former `script.<name>` shortcuts are
+    gone; such entries are kept in the file but do nothing.
   - The former `settings.toml` in `$XDG_CONFIG_HOME/notegraph` is no
     longer read.
 - **Markdown live preview** in every note editor (the main panel, the

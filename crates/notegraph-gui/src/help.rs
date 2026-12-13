@@ -2,11 +2,11 @@
 //! click or a key closes it. The document is `docs/help.md`, in Markdown:
 //! sections of tables with name, shortcut and description columns. The
 //! `{{command-keys}}` placeholder is filled in with the active command
-//! chords and the script shortcuts, so the page always says what the keys
+//! chords and the log note shortcuts, so the page always says what the keys
 //! do now; a shortcut cell naming an action (in backticks) resolves to
 //! its active chord the same way.
 
-use notegraph_core::settings::{KeyBindings, Scripts};
+use notegraph_core::settings::KeyBindings;
 use notegraph_core::Theme;
 
 use crate::canvas::Canvas;
@@ -21,7 +21,10 @@ const MAX_COLUMNS: usize = 76;
 /// The help document, in Markdown. Edit `docs/help.md`.
 const HELP_MD: &str = include_str!("../../../docs/help.md");
 
-/// The placeholder in the document the active command keys and script
+/// The log note shortcuts, as (chord, the note's title).
+pub type RunKeys = [(String, String)];
+
+/// The placeholder in the document the active command keys and log note
 /// shortcuts are put into.
 const KEYS_PLACEHOLDER: &str = "{{command-keys}}";
 
@@ -38,8 +41,8 @@ enum Block {
 /// The help document parsed into blocks, with the `{{command-keys}}`
 /// placeholder replaced by the command keys' table: each command's action
 /// name, its active chord and what it does, then the menu keys and the
-/// script shortcuts.
-fn document(keys: &KeyBindings, scripts: &Scripts) -> Vec<Block> {
+/// log note shortcuts.
+fn document(keys: &KeyBindings, runs: &RunKeys) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut table: Vec<[String; 3]> = Vec::new();
     let mut skip = 0usize; // the table's header and separator rows
@@ -73,7 +76,7 @@ fn document(keys: &KeyBindings, scripts: &Scripts) -> Vec<Block> {
             continue;
         }
         if line == KEYS_PLACEHOLDER {
-            blocks.push(Block::Table(command_keys_table(keys, scripts)));
+            blocks.push(Block::Table(command_keys_table(keys, runs)));
             continue;
         }
         if let Some(heading) = line.strip_prefix('#') {
@@ -89,8 +92,8 @@ fn document(keys: &KeyBindings, scripts: &Scripts) -> Vec<Block> {
 }
 
 /// The command keys' table: each command's action name, its active chord
-/// and what it does, then the menu keys and the script shortcuts.
-fn command_keys_table(keys: &KeyBindings, scripts: &Scripts) -> Vec<[String; 3]> {
+/// and what it does, then the menu keys and the log note shortcuts.
+fn command_keys_table(keys: &KeyBindings, runs: &RunKeys) -> Vec<[String; 3]> {
     let mut rows: Vec<[String; 3]> = COMMAND_KEYS
         .iter()
         .map(|command| {
@@ -106,14 +109,11 @@ fn command_keys_table(keys: &KeyBindings, scripts: &Scripts) -> Vec<[String; 3]>
         MENU_KEYS.to_owned(),
         "the menu for the cursor's place or the selected note.".to_owned(),
     ]);
-    for script in scripts.iter() {
+    for (chord, title) in runs {
         rows.push([
-            "script".to_owned(),
-            script.chord.clone(),
-            format!(
-                "run {} with sh, the notes file's path as its argument.",
-                script.command
-            ),
+            "run".to_owned(),
+            chord.clone(),
+            format!("run the log note \u{201c}{title}\u{201d}."),
         ]);
     }
     rows
@@ -132,10 +132,10 @@ fn resolve_shortcut(cell: &str, keys: &KeyBindings) -> String {
 /// The help document's rows wrapped at `columns`, each with whether it
 /// is a heading. Tables render as three columns — name, shortcut,
 /// description — with a wrapped description hanging under itself.
-pub fn wrapped(columns: usize, keys: &KeyBindings, scripts: &Scripts) -> Vec<(bool, String)> {
+pub fn wrapped(columns: usize, keys: &KeyBindings, runs: &RunKeys) -> Vec<(bool, String)> {
     let columns = columns.max(8);
     let mut rows: Vec<(bool, String)> = Vec::new();
-    for block in document(keys, scripts) {
+    for block in document(keys, runs) {
         match block {
             Block::Heading(heading) => rows.push((true, heading)),
             Block::Line(line) => wrap_text(&mut rows, &line, columns),
@@ -233,12 +233,12 @@ fn wrap_words(rows: &mut Vec<(bool, String)>, prefix: &str, desc: &str, columns:
 }
 
 /// The help page, scrolled `scroll` lines down, listing the keys with
-/// their active chords and the script shortcuts.
+/// their active chords and the log note shortcuts.
 #[derive(Debug, Clone, Default)]
 pub struct Help {
     scroll: usize,
     keys: KeyBindings,
-    scripts: Scripts,
+    runs: Vec<(String, String)>,
 }
 
 impl Help {
@@ -248,16 +248,16 @@ impl Help {
         self
     }
 
-    /// The page with the script shortcuts `scripts`.
-    pub fn with_scripts(mut self, scripts: Scripts) -> Self {
-        self.scripts = scripts;
+    /// The page with the log note shortcuts `runs`.
+    pub fn with_runs(mut self, runs: Vec<(String, String)>) -> Self {
+        self.runs = runs;
         self
     }
 
     /// The rows shown in a page as wide as the window allows.
     fn rows(&self, width: f32, m: &Metrics) -> Vec<(bool, String)> {
         let fit = ((width - 2.0 * m.px(PAD)) / m.advance()).max(1.0) as usize;
-        wrapped(fit.min(MAX_COLUMNS), &self.keys, &self.scripts)
+        wrapped(fit.min(MAX_COLUMNS), &self.keys, &self.runs)
     }
 
     /// The page's box in a `width`×`height` window: centred, as large as
@@ -339,10 +339,10 @@ mod tests {
     fn the_page_fits_its_text_or_the_window_and_scrolls_within_it() {
         let m = crate::view::test_metrics();
         let keys = KeyBindings::default();
-        let scripts = Scripts::default();
+        let runs: [(String, String); 0] = [];
         let help = Help::default();
         let big = help.frame(2000.0, 6000.0, &m);
-        let rows = wrapped(MAX_COLUMNS, &keys, &scripts).len() as f32;
+        let rows = wrapped(MAX_COLUMNS, &keys, &runs).len() as f32;
         assert!((big.h - rows * m.line_height() - 2.0 * m.px(PAD)).abs() < 0.5);
         assert!(big.w <= MAX_COLUMNS as f32 * m.advance() + 2.0 * m.px(PAD) + 0.5);
         let small = help.frame(300.0, 200.0, &m);
@@ -360,8 +360,8 @@ mod tests {
     #[test]
     fn the_document_renders_as_three_column_tables() {
         let keys = KeyBindings::default();
-        let scripts = Scripts::default();
-        let rows = wrapped(MAX_COLUMNS, &keys, &scripts);
+        let runs: [(String, String); 0] = [];
+        let rows = wrapped(MAX_COLUMNS, &keys, &runs);
         assert!(rows.iter().all(|(_, r)| r.chars().count() <= MAX_COLUMNS));
         assert!(
             rows.iter().any(|(h, r)| *h && r == "notegraph help"),
@@ -398,22 +398,21 @@ mod tests {
     fn shortcut_cells_resolve_to_the_active_chords() {
         let mut keys = KeyBindings::default();
         assert!(keys.set("help", "ctrl+h"));
-        let rows = wrapped(MAX_COLUMNS, &keys, &Scripts::default());
+        let rows = wrapped(MAX_COLUMNS, &keys, &[]);
         let page = compact(&rows);
         assert!(page.contains("helpCtrl+Hthishelp"), "{page}");
         assert!(!page.contains("helpF1"), "{page}");
         // An action name in the document's shortcut cell resolves too.
-        let rows = wrapped(MAX_COLUMNS, &KeyBindings::default(), &Scripts::default());
+        let rows = wrapped(MAX_COLUMNS, &KeyBindings::default(), &[]);
         let page = compact(&rows);
         assert!(page.contains("ChecklistCtrl+GEverycheckbox"), "{page}");
     }
 
     #[test]
-    fn the_command_keys_the_menu_keys_and_the_scripts_are_listed() {
+    fn the_command_keys_the_menu_keys_and_the_note_shortcuts_are_listed() {
         let keys = KeyBindings::default();
-        let mut scripts = Scripts::default();
-        scripts.set("backup", "Ctrl+Alt+B", "./b.sh").unwrap();
-        let rows = wrapped(MAX_COLUMNS, &keys, &scripts);
+        let runs = [("Ctrl+Alt+B".to_owned(), "Backup".to_owned())];
+        let rows = wrapped(MAX_COLUMNS, &keys, &runs);
         let page = compact(&rows);
         for command in COMMAND_KEYS {
             let does: String = command
@@ -425,8 +424,8 @@ mod tests {
         }
         let menu_keys: String = MENU_KEYS.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(page.contains(&menu_keys));
-        assert!(page.contains("Ctrl+Alt+B"), "the script's chord");
-        assert!(page.contains("./b.sh"), "the script's command");
+        assert!(page.contains("Ctrl+Alt+B"), "the shortcut's chord");
+        assert!(page.contains("Backup"), "the shortcut's note");
         assert!(page.contains("keys.*"), "mentions remapping");
         assert!(page.contains("yourownpermissions"), "the security note");
     }
@@ -434,9 +433,9 @@ mod tests {
     #[test]
     fn narrow_columns_still_wrap_without_losing_words() {
         let keys = KeyBindings::default();
-        let scripts = Scripts::default();
+        let runs: [(String, String); 0] = [];
         for columns in [MAX_COLUMNS, 40, 30] {
-            let rows = wrapped(columns, &keys, &scripts);
+            let rows = wrapped(columns, &keys, &runs);
             assert!(
                 rows.iter().all(|(_, r)| r.chars().count() <= columns),
                 "{columns}: {rows:?}"
@@ -446,7 +445,7 @@ mod tests {
                     .flat_map(|(_, r)| r.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
                     .collect::<Vec<_>>()
             };
-            let wide = words(&wrapped(MAX_COLUMNS, &keys, &scripts));
+            let wide = words(&wrapped(MAX_COLUMNS, &keys, &runs));
             let narrow = words(&rows);
             // Wrapping only adds the column padding; no word is lost.
             let stripped = |ws: Vec<String>| {

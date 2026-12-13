@@ -17,10 +17,11 @@
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
 //! instead of its default, which the app keeps in its own command key
-//! table. `script.<name>` lines hold script shortcuts ([`Scripts`],
-//! [`ScriptShortcut`]): a chord and a command line, run through
-//! `sh -c` with the canvas's path appended as its last argument when
-//! the chord is pressed, after the built-in command keys.
+//! table. `run.<chord>` lines hold log note shortcuts ([`NoteShortcuts`]):
+//! the chord runs the executable log note whose id is the value, as its
+//! Run link does, after the built-in command keys. They are added and
+//! removed through the note, never typed, and only a notes file holds
+//! them (its notes' ids mean nothing elsewhere).
 
 use std::ops::Range;
 
@@ -54,9 +55,9 @@ pub const SCRATCH_GROUP: &str = "scratch_group";
 /// key table gives it.
 pub const KEYS_PREFIX: &str = "keys.";
 
-/// The prefix of the script shortcut settings: `script.<name>` holds
-/// `<chord> | <command>`, run when the chord is pressed.
-pub const SCRIPTS_PREFIX: &str = "script.";
+/// The prefix of the log note shortcut settings: `run.<chord>` holds
+/// the id of the log note the chord runs.
+pub const RUN_PREFIX: &str = "run.";
 
 /// Spaces between the columns of settings on one line: room for a color
 /// swatch before a setting's name.
@@ -232,10 +233,9 @@ const KEYS_COMMENT: &str = "\
 The keys that run each command anywhere, as chords such as Ctrl+N or F1.\n\
 Click a key, then press the new chord; Esc cancels, Backspace restores the default.\n";
 
-const SCRIPTS_COMMENT: &str = "\
-Script shortcuts, as `chord | command`: the chord runs the command with sh,\n\
-with the notes file's path as its argument, after the command keys above.\n\
-+ Script shortcut adds one (press the chord, then type the script's path).\n\
+const RUN_COMMENT: &str = "\
+Log note shortcuts: each chord runs an executable log note, as its Run link\n\
+does. Add one with the note's \"add shortcut\" link; click a note to open it.\n\
 Scripts run with your own permissions.\n";
 
 const COLORS_COMMENT: &str = "\
@@ -264,8 +264,9 @@ pub enum Kind {
     /// A key chord such as `Ctrl+Shift+P`, set by pressing the keys in
     /// the settings view rather than typed.
     Keybinding,
-    /// A script shortcut's `<chord> | <command>` value, typed as text.
-    Script,
+    /// A log note shortcut's note, shown as links to open the note and
+    /// to delete the shortcut rather than typed.
+    NoteShortcut,
     /// Free text, such as a file path, typed as it is.
     Text,
 }
@@ -277,7 +278,12 @@ impl Kind {
     pub fn is_typed(self) -> bool {
         !matches!(
             self,
-            Kind::Font | Kind::Style | Kind::Bool | Kind::Choice(_) | Kind::Keybinding
+            Kind::Font
+                | Kind::Style
+                | Kind::Bool
+                | Kind::Choice(_)
+                | Kind::Keybinding
+                | Kind::NoteShortcut
         )
     }
 
@@ -306,14 +312,20 @@ pub fn key_action(name: &str) -> Option<&str> {
     valid.then_some(slug)
 }
 
-/// The name a `script.<name>` setting holds, if the name is a valid slug.
-pub fn script_name(name: &str) -> Option<&str> {
-    let slug = name.strip_prefix(SCRIPTS_PREFIX)?;
-    let valid = !slug.is_empty()
-        && slug
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
-    valid.then_some(slug)
+/// The chord a `run.<chord>` setting name holds, in canonical form, if
+/// the name is one. A chord whose key is `:` cannot be one, as the colon
+/// ends a setting's name.
+pub fn run_chord(name: &str) -> Option<String> {
+    let chord = name.strip_prefix(RUN_PREFIX)?;
+    if chord.contains(':') {
+        return None;
+    }
+    Chord::canonical(chord)
+}
+
+/// The name of the setting that holds log note shortcut `chord`.
+pub fn run_setting_name(chord: &str) -> String {
+    format!("{RUN_PREFIX}{chord}")
 }
 
 /// The named keys a chord's key can be besides a single character, in
@@ -496,137 +508,60 @@ pub fn key_chord(values: &Values, action: &str) -> Option<String> {
     Chord::canonical(&value_text(text)?)
 }
 
-/// One script shortcut, from a `script.<name>` setting: the chord that
-/// runs `command`, in canonical form. The value's text is
-/// `<chord> | <command>`.
+/// Why a log note shortcut could not be set.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptShortcut {
-    pub name: String,
-    pub chord: String,
-    pub command: String,
-}
-
-impl ScriptShortcut {
-    /// Parses a `script.<name>` value of `<chord> | <command>`:
-    /// `None` when the chord is not a chord or the command is empty.
-    pub fn parse(name: &str, value: &str) -> Option<Self> {
-        let (chord, command) = value.split_once('|')?;
-        let chord = Chord::canonical(chord)?;
-        let command = command.trim();
-        (!command.is_empty()).then(|| Self {
-            name: name.to_owned(),
-            chord,
-            command: command.to_owned(),
-        })
-    }
-
-    /// The setting value's text: `<chord> | <command>`.
-    pub fn to_value(&self) -> String {
-        format!("{} | {}", self.chord, self.command)
-    }
-}
-
-/// Why a script shortcut could not be set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScriptError {
-    /// The text is not a chord.
+pub enum ShortcutError {
+    /// The text is not a chord, or its key is `:`.
     BadChord,
-    /// The command is empty.
-    EmptyCommand,
-    /// Another shortcut already uses the name.
-    NameTaken,
-    /// Another shortcut already uses the chord.
-    ChordTaken,
+    /// Another log note's shortcut already uses the chord: that note's id.
+    ChordTaken(String),
 }
 
-impl std::fmt::Display for ScriptError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let what = match self {
-            Self::BadChord => "not a chord",
-            Self::EmptyCommand => "no command",
-            Self::NameTaken => "the name is taken",
-            Self::ChordTaken => "the chord is taken",
-        };
-        f.write_str(what)
-    }
-}
-
-/// The script shortcuts of `script.<name>` settings, in the order the
-/// settings object lists them.
+/// The log note shortcuts of a notes file's `run.<chord>` settings: each
+/// chord and the id of the log note it runs, in the order the settings
+/// object lists them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Scripts {
-    list: Vec<ScriptShortcut>,
+pub struct NoteShortcuts {
+    list: Vec<(String, String)>,
 }
 
-impl Scripts {
-    /// The shortcut named `name`, if there is one.
-    pub fn find(&self, name: &str) -> Option<&ScriptShortcut> {
-        self.list.iter().find(|s| s.name == name)
+impl NoteShortcuts {
+    /// The `run.*` settings of `values`, the valid ones only.
+    pub fn from_values(values: &Values) -> Self {
+        let mut shortcuts = Self::default();
+        for (name, value) in values {
+            let (Some(chord), Some(Value::String(note))) = (run_chord(name), Some(value)) else {
+                continue;
+            };
+            let note = note.trim();
+            if !note.is_empty() && shortcuts.note_for(&chord).is_none() {
+                shortcuts.list.push((chord, note.to_owned()));
+            }
+        }
+        shortcuts
     }
 
-    /// The shortcut the chord `chord` runs, if any (compared in
+    /// The id of the note the chord `chord` runs, if any (compared in
     /// canonical form).
-    pub fn get_chord(&self, chord: &str) -> Option<&ScriptShortcut> {
+    pub fn note_for(&self, chord: &str) -> Option<&str> {
         let chord = Chord::canonical(chord)?;
-        self.list.iter().find(|s| s.chord == chord)
+        self.list
+            .iter()
+            .find(|(c, _)| *c == chord)
+            .map(|(_, note)| note.as_str())
     }
 
-    /// Sets the shortcut `name` to `chord` and `command`, replacing the
-    /// one of that name if there is one. Err on a text that is not a
-    /// chord, an empty command, or a chord another shortcut uses.
-    pub fn set(&mut self, name: &str, chord: &str, command: &str) -> Result<(), ScriptError> {
-        let chord = Chord::canonical(chord).ok_or(ScriptError::BadChord)?;
-        let command = command.trim();
-        if command.is_empty() {
-            return Err(ScriptError::EmptyCommand);
-        }
-        if self.list.iter().any(|s| s.name != name && s.chord == chord) {
-            return Err(ScriptError::ChordTaken);
-        }
-        let script = ScriptShortcut {
-            name: name.to_owned(),
-            chord,
-            command: command.to_owned(),
-        };
-        match self.list.iter_mut().find(|s| s.name == name) {
-            Some(entry) => *entry = script,
-            None => self.list.push(script),
-        }
-        Ok(())
+    /// The chords that run note `note`, in order.
+    pub fn chords_of<'a>(&'a self, note: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.list
+            .iter()
+            .filter(move |(_, n)| n == note)
+            .map(|(chord, _)| chord.as_str())
     }
 
-    /// Removes the shortcut `name`. Whether there was one.
-    pub fn remove(&mut self, name: &str) -> bool {
-        let before = self.list.len();
-        self.list.retain(|s| s.name != name);
-        self.list.len() != before
-    }
-
-    /// Renames the shortcut `name` to `new_name`. Err when the new name
-    /// is taken (or not a slug).
-    pub fn rename(&mut self, name: &str, new_name: &str) -> Result<(), ScriptError> {
-        if new_name.is_empty()
-            || !new_name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        {
-            return Err(ScriptError::NameTaken);
-        }
-        if self.list.iter().any(|s| s.name == new_name) {
-            return Err(ScriptError::NameTaken);
-        }
-        let script = self
-            .list
-            .iter_mut()
-            .find(|s| s.name == name)
-            .ok_or(ScriptError::NameTaken)?;
-        script.name = new_name.to_owned();
-        Ok(())
-    }
-
-    /// Every shortcut, in order.
-    pub fn iter(&self) -> impl Iterator<Item = &ScriptShortcut> {
-        self.list.iter()
+    /// Every shortcut, as (chord, note id).
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.list.iter().map(|(c, n)| (c.as_str(), n.as_str()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -636,34 +571,66 @@ impl Scripts {
     pub fn len(&self) -> usize {
         self.list.len()
     }
+}
 
-    /// The `script.*` settings of `values`, the valid ones only.
-    pub fn from_values(values: &Values) -> Self {
-        let mut scripts = Self::default();
-        for (name, value) in values {
-            if let (Some(name), Some(text)) = (script_name(name), value_text(value)) {
-                if let Some(script) = ScriptShortcut::parse(name, &text) {
-                    if scripts.find(&script.name).is_none() {
-                        scripts.list.push(script);
-                    }
-                }
-            }
-        }
-        scripts
-    }
+/// The names in `values` of the settings that hold shortcut `chord`
+/// (any spelling of it).
+fn run_names(values: &Values, chord: &str) -> Vec<String> {
+    values
+        .keys()
+        .filter(|name| run_chord(name).as_deref() == Some(chord))
+        .cloned()
+        .collect()
+}
 
-    /// The shortcuts of `values` over `defaults`: each `script.*` of
-    /// `values` wins over the same-named one of `defaults`.
-    pub fn over(values: &Values, defaults: &Values) -> Self {
-        let mut scripts = Self::from_values(defaults);
-        for script in Self::from_values(values).list {
-            match scripts.list.iter_mut().find(|s| s.name == script.name) {
-                Some(entry) => *entry = script,
-                None => scripts.list.push(script),
-            }
-        }
-        scripts
+/// Makes `chord` run log note `note`, in place of the note's shortcut
+/// `replacing` if given. Returns the chord in canonical form. Err when
+/// the text is not a chord or another note's shortcut uses it.
+pub fn set_note_shortcut(
+    values: &mut Values,
+    chord: &str,
+    note: &str,
+    replacing: Option<&str>,
+) -> Result<String, ShortcutError> {
+    let chord = Chord::canonical(chord)
+        .filter(|c| !c.contains(':'))
+        .ok_or(ShortcutError::BadChord)?;
+    let shortcuts = NoteShortcuts::from_values(values);
+    if let Some(other) = shortcuts.note_for(&chord).filter(|n| *n != note) {
+        return Err(ShortcutError::ChordTaken(other.to_owned()));
     }
+    if let Some(old) = replacing {
+        if shortcuts.note_for(old) == Some(note) {
+            remove_note_shortcut(values, old);
+        }
+    }
+    for name in run_names(values, &chord) {
+        values.remove(&name);
+    }
+    values.insert(run_setting_name(&chord), Value::String(note.to_owned()));
+    Ok(chord)
+}
+
+/// Removes shortcut `chord`. Whether there was one.
+pub fn remove_note_shortcut(values: &mut Values, chord: &str) -> bool {
+    let Some(chord) = Chord::canonical(chord) else {
+        return false;
+    };
+    let names = run_names(values, &chord);
+    for name in &names {
+        values.remove(name);
+    }
+    !names.is_empty()
+}
+
+/// Removes every shortcut of log note `note`, as when it is deleted.
+/// How many there were.
+pub fn remove_note_shortcuts_of(values: &mut Values, note: &str) -> usize {
+    let before = values.len();
+    values.retain(|name, value| {
+        run_chord(name).is_none() || value.as_str().map(str::trim) != Some(note)
+    });
+    before - values.len()
 }
 
 /// Every setting name and its kind.
@@ -762,8 +729,8 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     if key_action(name).is_some() {
         return Some(Kind::Keybinding);
     }
-    if script_name(name).is_some() {
-        return Some(Kind::Script);
+    if run_chord(name).is_some() {
+        return Some(Kind::NoteShortcut);
     }
     known_keys().find(|(n, _)| *n == name).map(|(_, kind)| kind)
 }
@@ -842,13 +809,9 @@ pub fn view_text_with_keys(
         let text = stored(values)
             .or_else(|| stored(defaults))
             .unwrap_or_else(|| default_value(name, keys));
-        // A key chord is shown in its canonical form, a script
-        // shortcut's chord likewise.
+        // A key chord is shown in its canonical form.
         match kind_of(name) {
             Some(Kind::Keybinding) => Chord::canonical(&text).unwrap_or(text),
-            Some(Kind::Script) => ScriptShortcut::parse(name, &text)
-                .map(|script| script.to_value())
-                .unwrap_or(text),
             _ => text,
         }
     };
@@ -862,6 +825,25 @@ pub fn view_text_with_keys(
                 .map(|cell| cell.map_or_else(String::new, |n| format!("{n}: {}", value(n))))
                 .collect();
             lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
+        }
+    }
+    // Log note shortcuts, one line each, above the command keys: every
+    // valid `run.*` of the file's values (never the defaults'), by chord.
+    let mut runs: Vec<(&String, &str)> = match scope {
+        Scope::File => values
+            .iter()
+            .filter(|(name, _)| run_chord(name).is_some())
+            .filter_map(|(name, value)| Some((name, value.as_str()?.trim())))
+            .filter(|(_, note)| !note.is_empty())
+            .collect(),
+        Scope::Defaults => Vec::new(),
+    };
+    runs.sort_unstable();
+    if !runs.is_empty() {
+        lines.push(String::new());
+        lines.extend(RUN_COMMENT.lines().map(str::to_owned));
+        for (name, note) in runs {
+            lines.push(format!("{name}: {note}"));
         }
     }
     if !keys.is_empty() {
@@ -878,23 +860,6 @@ pub fn view_text_with_keys(
                 })
                 .collect();
             lines.push(cells.join(&" ".repeat(COLUMN_GAP)));
-        }
-    }
-    // Script shortcuts, one line each, named by the settings themselves:
-    // every `script.*` of the values or the defaults, in name order.
-    let mut script_names: Vec<&str> = values
-        .keys()
-        .chain(defaults.keys())
-        .filter_map(|name| script_name(name))
-        .collect();
-    script_names.sort_unstable();
-    script_names.dedup();
-    if !script_names.is_empty() {
-        lines.push(String::new());
-        lines.extend(SCRIPTS_COMMENT.lines().map(str::to_owned));
-        for name in script_names {
-            let text = value(&format!("{SCRIPTS_PREFIX}{name}"));
-            lines.push(format!("{SCRIPTS_PREFIX}{name}: {text}"));
         }
     }
     let (mut lines, _) = align(&lines, None);
@@ -975,14 +940,16 @@ pub fn store(text: &str, values: &mut Values, defaults: &Values) {
 /// chord, so an override equal to it is left out.
 pub fn store_with_keys(text: &str, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
     let lines = classify(text.lines());
-    // A script shortcut left out of the text is removed: the text lists
-    // every one of the values and defaults, so resetting clears them.
+    // A log note shortcut left out of the text is removed: the text
+    // lists every one of the values, so deleting its line or resetting
+    // clears it.
     let listed: Vec<&str> = lines
         .iter()
         .flat_map(Line::settings)
-        .filter_map(|s| script_name(s.name))
+        .filter(|s| s.kind == Kind::NoteShortcut)
+        .map(|s| s.name)
         .collect();
-    values.retain(|name, _| script_name(name).is_none_or(|slug| listed.contains(&slug)));
+    values.retain(|name, _| run_chord(name).is_none() || listed.contains(&name.as_str()));
     for line in &lines {
         for s in line.settings() {
             store_one(s, values, defaults, keys);
@@ -991,20 +958,21 @@ pub fn store_with_keys(text: &str, values: &mut Values, defaults: &Values, keys:
 }
 
 fn store_one(s: &SettingLine, values: &mut Values, defaults: &Values, keys: &[(&str, &str)]) {
-    // A key chord is stored in its canonical form, a script shortcut's
-    // chord likewise; an empty script shortcut is removed.
+    // A key chord is stored in its canonical form; a log note shortcut
+    // as its note's id, removed when that is empty.
     let value = match s.kind {
         Kind::Keybinding => Chord::canonical(s.value).unwrap_or_else(|| s.value.to_owned()),
-        Kind::Script => match ScriptShortcut::parse(s.name, s.value) {
-            Some(script) => script.to_value(),
-            None => String::new(),
-        },
+        Kind::NoteShortcut => {
+            let note = s.value.trim();
+            if note.is_empty() {
+                values.remove(s.name);
+            } else {
+                values.insert(s.name.to_owned(), Value::String(note.to_owned()));
+            }
+            return;
+        }
         _ => s.value.to_owned(),
     };
-    if value.is_empty() && s.kind == Kind::Script {
-        values.remove(s.name);
-        return;
-    }
     if value == fallback(s.name, defaults, keys) {
         values.remove(s.name);
     } else {
@@ -1078,8 +1046,8 @@ fn line_settings(line: &str) -> Vec<SettingLine<'_>> {
                 if key_action(name).is_some() {
                     return Some((p, &rest[..name.len()], Kind::Keybinding));
                 }
-                if script_name(name).is_some() {
-                    return Some((p, &rest[..name.len()], Kind::Script));
+                if run_chord(name).is_some() {
+                    return Some((p, &rest[..name.len()], Kind::NoteShortcut));
                 }
                 if canvas_index(name).is_some() {
                     return Some((p, &rest[..name.len()], Kind::Color));
@@ -1754,9 +1722,10 @@ pub struct Settings {
     /// Key chord overrides (`keys.<action>` settings): the chord that
     /// runs each command instead of its default.
     pub keys: KeyBindings,
-    /// Script shortcuts (`script.<name>` settings): the chord that runs
-    /// each command line, after the command keys.
-    pub scripts: Scripts,
+    /// Log note shortcuts (`run.<chord>` settings, the notes file's
+    /// own): the chord that runs each executable log note, after the
+    /// command keys.
+    pub note_shortcuts: NoteShortcuts,
     pub theme: Theme,
 }
 
@@ -1783,7 +1752,7 @@ impl Default for Settings {
             scratch_file: String::new(),
             scratch_group: false,
             keys: KeyBindings::default(),
-            scripts: Scripts::default(),
+            note_shortcuts: NoteShortcuts::default(),
             theme: Theme::default(),
         }
     }
@@ -1797,14 +1766,15 @@ impl Settings {
             &view_text(Scope::File, values, defaults),
             &Settings::default(),
         );
-        // The keys and script lines are not part of that text; take them
-        // from the values directly, the file's over the user's defaults'.
+        // The keys and log note shortcuts are not part of that text; take
+        // them from the values directly, the file's keys over the user's
+        // defaults', the file's shortcuts alone.
         let mut keys = KeyBindings::from_values(defaults);
         for (action, chord) in KeyBindings::from_values(values).iter() {
             keys.set(action, chord);
         }
         settings.keys = keys;
-        settings.scripts = Scripts::over(values, defaults);
+        settings.note_shortcuts = NoteShortcuts::from_values(values);
         settings
     }
 

@@ -196,7 +196,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notegraph_core::settings::Scripts;
+    use notegraph_core::settings::NoteShortcuts;
     use notegraph_core::Document;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -267,8 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn script_shortcut_settings_are_saved_into_the_canvas_file() {
-        let dir = temp_dir("scripts");
+    fn note_shortcut_settings_are_saved_into_the_canvas_file() {
+        let dir = temp_dir("note-shortcuts");
         let path = dir.join("work.canvas");
         let mut document = Document::new();
         let id = document.pages()[0].id().clone();
@@ -276,18 +276,17 @@ mod tests {
         let mut canvas = Canvas::new(document);
         canvas
             .settings
-            .insert("script.backup".into(), "Ctrl+B | ./b.sh".into());
+            .insert("run.Ctrl+B".into(), id.as_str().into());
         save(&path, &canvas).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("\"script.backup\": \"Ctrl+B | ./b.sh\""),
+            text.contains(&format!("\"run.Ctrl+B\": \"{}\"", id.as_str())),
             "the entry is in the file: {text}"
         );
         let loaded = load(&path).unwrap();
-        let scripts = Scripts::from_values(&loaded.settings);
-        assert_eq!(scripts.get_chord("Ctrl+B").unwrap().command, "./b.sh");
-        assert_eq!(scripts.get_chord("Ctrl+B").unwrap().name, "backup");
+        let shortcuts = NoteShortcuts::from_values(&loaded.settings);
+        assert_eq!(shortcuts.note_for("Ctrl+B"), Some(id.as_str()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
