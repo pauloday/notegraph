@@ -25,6 +25,7 @@ mod logfiles;
 mod outline;
 mod overlay;
 mod present;
+mod profile;
 mod settings_view;
 mod storage;
 mod text;
@@ -241,7 +242,10 @@ fn run(path: PathBuf, new_note: bool) -> Result<(), Box<dyn std::error::Error>> 
     if new_note {
         app.start_on_new_note();
     }
-    event_loop.run_app(&mut app)?;
+    let profiling = profile::start();
+    let ran = event_loop.run_app(&mut app);
+    profiling.finish();
+    ran?;
     if let Some(path) = app.restart_path() {
         // The renderer setting changed: start again in place, on the same
         // file. The window is closed and the file saved by now.

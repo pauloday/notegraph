@@ -56,10 +56,11 @@ use crate::keymap::{command_for, shortcut_for, Command, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::logfiles::LogFiles;
 use crate::overlay::{
-    draw_status, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome, ListPicker, Menu,
-    MenuAction, Picker,
+    draw_status, draw_timings, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome,
+    ListPicker, Menu, MenuAction, Picker,
 };
 use crate::present::{ShmFrame, ShmSurface};
+use crate::profile;
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
@@ -718,6 +719,7 @@ impl App {
     fn redraw(&mut self) {
         // The chrome follows the primary note's border, which may have
         // changed (another note opened, or its border chosen).
+        let prepare = profile::span("frame: prepare");
         self.metrics = self.metrics.with_borders(self.chrome_borders());
         self.back_to_map();
         self.catch_up_pan();
@@ -765,7 +767,9 @@ impl App {
             .as_ref()
             .and_then(|r| self.resize_preview(r).map(|size| (&r.page, size)));
         let banner = self.jotting().then_some(scratch::BANNER);
+        prepare.end();
         let Some(gui) = &mut self.gui else { return };
+        let scene_span = profile::span("frame: scene");
         let scene = build_scene(SceneParts {
             file: &self.file,
             settings: &self.settings,
@@ -796,6 +800,7 @@ impl App {
                     .unwrap_or(&self.file.canvas_layout),
             ),
         });
+        scene_span.end();
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
         if !matches!(self.mode, Mode::Graph(_)) {
@@ -804,6 +809,7 @@ impl App {
         }
         let cursor = self.blink.visible();
         let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
+        let buffer_span = profile::span("frame: get buffer");
         let mut frame = match &mut gui.presenter {
             Presenter::Software(surface) => match surface.frame(width.get(), height.get()) {
                 Ok(buffer) => Frame::Software(buffer),
@@ -815,6 +821,7 @@ impl App {
             Frame::Software(buffer) => Canvas::new(buffer, w as usize, h as usize),
             Frame::Gpu(_, recording) => Canvas::record(recording, w as usize, h as usize),
         };
+        buffer_span.end();
         if let Some(view) = match &self.mode {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
@@ -841,7 +848,9 @@ impl App {
                 drop_cells: Vec::new(),
                 layer: None,
             };
+            let map_span = profile::span("frame: map");
             view.draw(&mut canvas, fonts, &scene, &editing);
+            map_span.end();
             fonts.zoom(1.0);
             App::draw_stale_prompts(&mut self.linked_prompts, view, &scene, &mut canvas, fonts);
             // Menus and pickers over it are drawn at full size.
@@ -852,10 +861,12 @@ impl App {
             if !matches!(self.mode, Mode::Settings(_)) {
                 // Pickers and dialogs own the cursor while open.
                 let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
+                let _span = profile::span("frame: editors");
                 self.screen
                     .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
             }
         }
+        let overlay_span = profile::span("frame: overlays");
         match &mut self.mode {
             Mode::Settings(editor) => {
                 editor.draw(
@@ -897,6 +908,11 @@ impl App {
         if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
+        if let Some(lines) = profile::hud_lines() {
+            draw_timings(&mut canvas, fonts, m, theme, &lines, w);
+        }
+        overlay_span.end();
+        let _present = profile::span("frame: present");
         // Asks the compositor to say when it next wants a frame, so redraws
         // keep to the display's pace instead of piling up between them.
         gui.window.pre_present_notify();
@@ -912,17 +928,30 @@ impl App {
     /// Records a change to the document and shows the cursor.
     fn changed(&mut self, now: Instant) {
         self.unsaved_since.get_or_insert(now);
+        let log_files = profile::span("log files");
         self.write_log_files();
+        log_files.end();
         self.after_input(now);
     }
 
     /// Restarts the blink and keeps the cursor in view after input.
     fn after_input(&mut self, now: Instant) {
-        self.settle_log_input(now);
-        self.refresh_completion();
+        let _span = profile::span("after input");
+        {
+            let _span = profile::span("after input: log notes");
+            self.settle_log_input(now);
+        }
+        {
+            let _span = profile::span("after input: completion");
+            self.refresh_completion();
+        }
         self.blink.restart(now);
         self.screen.follow_cursor = true;
-        self.follow_map_cursor();
+        {
+            let _span = profile::span("after input: follow cursor");
+            self.follow_map_cursor();
+        }
+        let _hover = profile::span("after input: hover");
         self.update_hover();
         self.request_redraw();
     }
@@ -966,6 +995,7 @@ impl App {
     /// ([`Self::file_conflict`]), the file is left alone and the open
     /// version goes beside it instead (see [`storage::conflict_path`]).
     fn save(&mut self) {
+        let _span = profile::span("save");
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
         if self.file_conflict || self.watch.poll() {
@@ -3119,6 +3149,14 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let now = Instant::now();
+        let _span = profile::span(match &event {
+            WindowEvent::RedrawRequested => "frame",
+            WindowEvent::KeyboardInput { .. } => "key",
+            WindowEvent::CursorMoved { .. } => "pointer",
+            WindowEvent::MouseWheel { .. } => "wheel",
+            WindowEvent::MouseInput { .. } => "click",
+            _ => "other window event",
+        });
         if !matches!(
             event,
             WindowEvent::CursorMoved { .. } | WindowEvent::RedrawRequested
@@ -3233,6 +3271,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        profile::tick();
+        let _span = profile::span("idle tick");
         if self.restart {
             // `exiting` saves; `main` then starts the app again.
             return event_loop.exit();

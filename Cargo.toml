@@ -13,3 +13,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Release with symbols, for profiling: `--profile profiling` keeps names
+# in `perf` and in the `profiling` feature's flame graphs.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = false

@@ -2873,6 +2873,33 @@ pub fn draw_status(
     );
 }
 
+/// Draws the profiling timings box (see `profile`): `lines` in the
+/// window's top right corner, in the status line's colors. Only shown in
+/// builds with the `profiling` feature.
+pub fn draw_timings(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    m: &Metrics,
+    theme: &Theme,
+    lines: &[String],
+    width: f32,
+) {
+    let Some(longest) = lines.iter().map(|l| l.chars().count()).max() else {
+        return;
+    };
+    let pad = m.px(STATUS_PAD);
+    let margin = m.px(PADDING);
+    let w = (longest + 1) as f32 * m.advance() + 2.0 * pad;
+    let h = lines.len() as f32 * m.line_height() + 2.0 * pad;
+    let (x, y) = ((width - margin - w).max(0.0), margin);
+    canvas.fill_rect(x as i32, y as i32, w as i32, h as i32, theme.text.0);
+    let color = theme.background.0;
+    for (i, line) in lines.iter().enumerate() {
+        let line_y = y + pad + i as f32 * m.line_height();
+        draw_chars(canvas, &mut fonts.regular, m, line, x + pad, line_y, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

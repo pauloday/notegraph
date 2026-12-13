@@ -18,6 +18,40 @@ be done next, including other frontends. Measured December 2026.
 - Frame time: `cargo test --release -p notegraph-gui time_map_frames --
   --ignored --nocapture` draws the map of 500 notes at 1920×1080.
 
+## Profiling CPU time
+
+Build with the `profiling` feature and the `profiling` cargo profile
+(release, with symbols kept):
+
+```bash
+cargo build --profile profiling --features profiling
+NOTEGRAPH_FLAMEGRAPH=/tmp/flame.svg target/profiling/notegraph work.canvas
+```
+
+- **Span timings.** The event loop times each key, pointer move, wheel
+  turn, click and frame, and the steps inside a frame (`frame: map`,
+  `map: backdrop`, `map: notes and links`, `frame: editors`, ...) and
+  after input (`after input: hover`, `after input: completion`, ...).
+  A table of count, mean, worst and total per span goes to stderr every
+  10 seconds while the app is busy, and for the whole run at exit.
+- **Slow events.** A key, frame or other event slower than
+  `NOTEGRAPH_PROFILE_SLOW_MS` (default 16) is printed as it happens,
+  with the steps inside it that took longest.
+- **Timing box.** The window's top right corner shows the last and the
+  worst recent (2 s) time of frames, keys, pointer moves and wheel
+  turns. `NOTEGRAPH_PROFILE_HUD=0` hides it.
+- **Flame graph.** With `NOTEGRAPH_FLAMEGRAPH=FILE.svg`, pprof samples
+  every thread at 999 Hz and writes a flame graph when the window
+  closes. Open it in a browser and click to zoom.
+
+Without the feature, `profile::span` returns a zero-sized value with no
+destructor and pprof is not linked: the release binary is byte-for-byte
+the same size as without the spans. `perf record -g` (or `cargo
+flamegraph --profile profiling`) also works on the `profiling` profile
+without the feature. To add a span, put `let _span =
+profile::span("name");` at the top of the region; names are `&'static
+str`, and a span inside another is reported as one of its steps.
+
 ## Where the memory goes
 
 At 1920×1080 (MB of RSS):

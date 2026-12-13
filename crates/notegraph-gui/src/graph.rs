@@ -34,6 +34,7 @@ use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 use crate::backdrop::Backdrop;
 use crate::canvas::{chamfer_size, corner_radius, shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
+use crate::profile;
 use crate::view::{
     border_width, draw_chars, draw_hint_page, draw_page, hint_page, overview_layout,
     overview_title_layout, page_layout, paragraph_link_color, Fonts, LinkRef, Metrics, Rect, Scene,
@@ -1774,10 +1775,15 @@ impl GraphView {
             w: scene.width,
             h: scene.height,
         };
+        let layout = profile::span("map: canvas layout");
         let map = self.canvas_map(scene);
+        layout.end();
+        let backdrop = profile::span("map: backdrop");
         self.draw_backdrop(canvas, scene, editing.backdrop);
         self.draw_canvas_backdrops(canvas, scene, &map, editing.backdrop);
         self.draw_canvas_borders(canvas, scene, &map);
+        backdrop.end();
+        let _notes = profile::span("map: notes and links");
         if self.stage() == Stage::CanvasOverview {
             self.draw_canvas_overview(canvas, fonts, scene, &map, editing);
             self.draw_canvas_labels(canvas, fonts, scene, &map);
