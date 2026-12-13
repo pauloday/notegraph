@@ -10,15 +10,36 @@
 //!
 //! Backgrounds are drawn in a few theme colors, so a tile keeps a byte a
 //! pixel into its own palette: a quarter of the memory of its pixels.
+//!
+//! The map's own backdrop ([`Backdrop::for_map`]) keeps more than the
+//! tiles in view: up to [`MAP_KEEP_BYTES`] of tiles painted before,
+//! dropping the least recently shown first, so panning or zooming back
+//! over ground already seen paints nothing. A frame paints no more new
+//! tiles itself than fit in [`MAP_PAINT_BUDGET`]; the rest are painted
+//! on background threads, nearest the middle of the window first, and
+//! show the wallpaper's ground color until they arrive, so a fast zoom
+//! or pan never stalls on a costly wallpaper.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::canvas::Canvas;
 
 /// Side of a tile, in physical pixels.
 pub const TILE: usize = 256;
+
+/// Memory the map's backdrop may keep in tiles out of view: about 500
+/// tiles of a few colors, some eleven screens at 1920×1080.
+pub const MAP_KEEP_BYTES: usize = 32 << 20;
+
+/// Time the map's backdrop may spend painting new tiles in one frame,
+/// once it has a first screenful; tiles left over are painted on
+/// background threads.
+pub const MAP_PAINT_BUDGET: Duration = Duration::from_millis(6);
 
 /// A square of background, `size` pixels across.
 #[derive(Debug)]
@@ -28,6 +49,9 @@ pub struct Tile {
     pub id: u64,
     pub size: usize,
     pixels: Pixels,
+    /// The color most of its pixels are: what shows in its place while
+    /// a tile beside it is still to be painted.
+    ground: u32,
 }
 
 /// A tile's pixels, row-major.
@@ -47,10 +71,31 @@ impl Tile {
     /// A tile of `pixels`, `size`×`size` `0RGB` pixels.
     pub fn new(id: u64, size: usize, pixels: &[u32]) -> Self {
         debug_assert_eq!(pixels.len(), size * size);
+        let pixels = index(pixels).unwrap_or_else(|| Pixels::Full(pixels.to_vec()));
+        let ground = match &pixels {
+            Pixels::Indexed { palette, indices } => {
+                let mut counts = [0u32; 256];
+                for &i in indices {
+                    counts[i as usize] += 1;
+                }
+                let most = (0..256).max_by_key(|&i| counts[i]).unwrap_or(0);
+                palette[most]
+            }
+            Pixels::Full(pixels) => pixels.first().copied().unwrap_or(0),
+        };
         Self {
             id,
             size,
-            pixels: index(pixels).unwrap_or_else(|| Pixels::Full(pixels.to_vec())),
+            pixels,
+            ground,
+        }
+    }
+
+    /// Bytes of memory the tile's pixels take.
+    pub fn bytes(&self) -> usize {
+        match &self.pixels {
+            Pixels::Indexed { indices, .. } => indices.len() + 256 * 4,
+            Pixels::Full(pixels) => pixels.len() * 4,
         }
     }
 
@@ -115,21 +160,89 @@ fn index(pixels: &[u32]) -> Option<Pixels> {
 }
 
 /// The tiles drawn so far for one background, `K` its key.
-#[derive(Debug)]
 pub struct Backdrop<K> {
     key: Option<K>,
-    tiles: HashMap<(i64, i64), Rc<Tile>>,
+    tiles: HashMap<(i64, i64), Kept>,
+    /// Counts draws, to tell which tiles were shown longest ago.
+    clock: u64,
+    /// Bytes of the tiles kept.
+    bytes: usize,
+    /// Bytes of tiles out of view that may be kept; 0 keeps only those in
+    /// view and a tile's margin.
+    keep_bytes: usize,
+    /// Time new tiles may take to paint in one draw; `None` paints all.
+    paint_budget: Option<Duration>,
+    /// How long a tile took to paint last time, all threads together.
+    tile_cost: Option<Duration>,
+    /// The color shown where a tile is still to be painted.
+    ground: u32,
+    /// Paints tiles left over from a frame on background threads; made
+    /// the first time one is needed, with `waker` called as each is done.
+    painter: Option<Painter>,
+    waker: Option<Waker>,
+    /// Counts keys, so tiles painted for an old one are thrown away.
+    generation: u64,
+}
+
+/// Called from a background thread when a tile is painted, to ask for a
+/// frame that shows it.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// How a background paints a tile: onto the tile's canvas, with the
+/// canvas origin at the given point in it.
+pub type Paint = Arc<dyn Fn(&mut Canvas, (i32, i32)) + Send + Sync>;
+
+/// A tile kept, and when it was last shown.
+#[derive(Debug)]
+struct Kept {
+    tile: Rc<Tile>,
+    shown: u64,
 }
 
 /// The id the next tile drawn gets: one counter for every backdrop (the
 /// map's and groups'), as the GPU renderer keeps textures by tile id.
 static NEXT_TILE_ID: AtomicU64 = AtomicU64::new(1);
 
+impl<K: std::fmt::Debug> std::fmt::Debug for Backdrop<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Backdrop")
+            .field("key", &self.key)
+            .field("tiles", &self.tiles.len())
+            .field("bytes", &self.bytes)
+            .field("painter", &self.painter)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<K> Default for Backdrop<K> {
     fn default() -> Self {
         Self {
             key: None,
             tiles: HashMap::new(),
+            clock: 0,
+            bytes: 0,
+            keep_bytes: 0,
+            paint_budget: None,
+            tile_cost: None,
+            ground: 0,
+            painter: None,
+            waker: None,
+            generation: 0,
+        }
+    }
+}
+
+impl<K> Backdrop<K> {
+    /// The map's own backdrop: keeps up to [`MAP_KEEP_BYTES`] of tiles out
+    /// of view, and paints at most [`MAP_PAINT_BUDGET`] of new ones a
+    /// frame, the rest on background threads, calling `waker` as each is
+    /// done.
+    pub fn for_map(waker: Option<Waker>) -> Self {
+        Self {
+            keep_bytes: MAP_KEEP_BYTES,
+            paint_budget: Some(MAP_PAINT_BUDGET),
+            waker,
+            ..Self::default()
         }
     }
 }
@@ -150,8 +263,8 @@ impl<K: PartialEq> Backdrop<K> {
         canvas: &mut Canvas,
         key: K,
         origin: (i32, i32),
-        paint: impl Fn(&mut Canvas, (i32, i32)) + Sync,
-    ) {
+        paint: impl Fn(&mut Canvas, (i32, i32)) + Send + Sync + 'static,
+    ) -> bool {
         let (width, height) = canvas.size();
         self.draw_within(
             canvas,
@@ -159,7 +272,7 @@ impl<K: PartialEq> Backdrop<K> {
             origin,
             (0, 0, width as i32, height as i32),
             paint,
-        );
+        )
     }
 
     /// Draws the background `key` names, its canvas origin at screen
@@ -168,24 +281,35 @@ impl<K: PartialEq> Backdrop<K> {
     /// `paint(tile_canvas, origin)` draws the background onto a tile's
     /// canvas with the canvas origin at `origin` in it; it is called only
     /// for tiles not drawn before.
+    ///
+    /// Returns whether every tile was drawn: `false` when the paint
+    /// budget ran out and some show only the ground color, so the caller
+    /// should draw again soon.
     pub fn draw_within(
         &mut self,
         canvas: &mut Canvas,
         key: K,
         origin: (i32, i32),
         (ax, ay, aw, ah): (i32, i32, i32, i32),
-        paint: impl Fn(&mut Canvas, (i32, i32)) + Sync,
-    ) {
+        paint: impl Fn(&mut Canvas, (i32, i32)) + Send + Sync + 'static,
+    ) -> bool {
         if self.key.as_ref() != Some(&key) {
             self.tiles.clear();
+            self.bytes = 0;
+            self.tile_cost = None;
             self.key = Some(key);
+            self.generation += 1;
         }
+        self.clock += 1;
+        self.take_painted();
         let (width, height) = canvas.size();
         let ((vx0, vx1), (vy0, vy1)) = (tile_range(origin.0, width), tile_range(origin.1, height));
-        // Tiles out of view, beyond a tile's margin, are dropped.
-        self.tiles.retain(|&(tx, ty), _| {
+        let near = move |&(tx, ty): &(i64, i64)| {
             (vx0 - 1..=vx1 + 1).contains(&tx) && (vy0 - 1..=vy1 + 1).contains(&ty)
-        });
+        };
+        if self.keep_bytes == 0 {
+            self.evict(near);
+        }
         let span = |from: i32, length: i32, origin: i32, first: i64, last: i64| {
             let size = TILE as i64;
             let start = (i64::from(from) - i64::from(origin)).div_euclid(size);
@@ -195,25 +319,136 @@ impl<K: PartialEq> Backdrop<K> {
         let (x0, x1) = span(ax, aw, origin.0, vx0, vx1);
         let (y0, y1) = span(ay, ah, origin.1, vy0, vy1);
         if aw <= 0 || ah <= 0 || x0 > x1 || y0 > y1 {
-            return;
+            return true;
         }
-        let missing: Vec<(i64, i64)> = (y0..=y1)
+        let mut missing: Vec<(i64, i64)> = (y0..=y1)
             .flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)))
             .filter(|at| !self.tiles.contains_key(at))
             .collect();
-        for (at, mut tile) in paint_tiles(&missing, &paint) {
-            tile.id = NEXT_TILE_ID.fetch_add(1, Ordering::Relaxed);
-            self.tiles.insert(at, Rc::new(tile));
-        }
         let size = TILE as i64;
+        // Nearest the middle of the area first, so the eye's place fills
+        // in before the edges.
+        let middle = (
+            (i64::from(ax) + i64::from(aw) / 2 - i64::from(origin.0)) as f64 / size as f64 - 0.5,
+            (i64::from(ay) + i64::from(ah) / 2 - i64::from(origin.1)) as f64 / size as f64 - 0.5,
+        );
+        let distance = |&(tx, ty): &(i64, i64)| {
+            let (dx, dy) = (tx as f64 - middle.0, ty as f64 - middle.1);
+            dx * dx + dy * dy
+        };
+        missing.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        // Tiles a background thread is painting already are left to it.
+        let busy = self.painter.as_ref().map(Painter::busy).unwrap_or_default();
+        missing.retain(|at| !busy.contains(at));
+        let now = self.paintable(missing.len());
+        let started = Instant::now();
+        let painted = paint_tiles(&missing[..now], &paint);
+        if now > 0 {
+            self.tile_cost = Some(started.elapsed() / now as u32);
+        }
+        for (at, tile) in painted {
+            self.keep(at, tile);
+        }
+        if now < missing.len() || self.painter.is_some() {
+            let generation = self.generation;
+            let waker = self.waker.clone();
+            let painter = self.painter.get_or_insert_with(|| Painter::new(waker));
+            painter.request(generation, Arc::new(paint), &missing[now..]);
+        }
         for ty in y0..=y1 {
             for tx in x0..=x1 {
-                let tile = &self.tiles[&(tx, ty)];
-                let x = origin.0 as i64 + tx * size;
-                let y = origin.1 as i64 + ty * size;
-                canvas.draw_tile(x as i32, y as i32, tile);
+                let x = (origin.0 as i64 + tx * size) as i32;
+                let y = (origin.1 as i64 + ty * size) as i32;
+                match self.tiles.get_mut(&(tx, ty)) {
+                    Some(kept) => {
+                        kept.shown = self.clock;
+                        canvas.draw_tile(x, y, &kept.tile);
+                    }
+                    None => canvas.fill_rect(x, y, TILE as i32, TILE as i32, self.ground),
+                }
             }
         }
+        if self.keep_bytes > 0 {
+            self.evict(near);
+        }
+        now == missing.len() && busy.is_empty()
+    }
+
+    /// Keeps `tile`, just painted, at `at`.
+    fn keep(&mut self, at: (i64, i64), mut tile: Tile) {
+        tile.id = NEXT_TILE_ID.fetch_add(1, Ordering::Relaxed);
+        self.ground = tile.ground;
+        self.bytes += tile.bytes();
+        let kept = Kept {
+            tile: Rc::new(tile),
+            shown: 0,
+        };
+        if let Some(old) = self.tiles.insert(at, kept) {
+            self.bytes -= old.tile.bytes();
+        }
+    }
+
+    /// Keeps the tiles background threads have painted since the last
+    /// frame, for the current key.
+    fn take_painted(&mut self) {
+        let Some(painter) = &self.painter else {
+            return;
+        };
+        let done: Vec<Painted> = painter.results.try_iter().collect();
+        for painted in done {
+            if painted.generation == self.generation {
+                self.keep(painted.at, painted.tile);
+            }
+        }
+    }
+
+    /// How many of `missing` new tiles to paint now: all of them with no
+    /// budget, or for a first screenful; else as many as the budget
+    /// allows at the last cost of a tile, which may be none: the rest
+    /// are painted in the background.
+    fn paintable(&self, missing: usize) -> usize {
+        let (Some(budget), Some(cost)) = (self.paint_budget, self.tile_cost) else {
+            return missing;
+        };
+        if self.tiles.is_empty() {
+            return missing;
+        }
+        let affordable = (budget.as_secs_f64() / cost.as_secs_f64().max(1e-6)) as usize;
+        missing.min(affordable)
+    }
+
+    /// Drops tiles not `near` the view: all of them, or with a
+    /// `keep_bytes` allowance, those shown longest ago until the rest fit
+    /// in it.
+    fn evict(&mut self, near: impl Fn(&(i64, i64)) -> bool) {
+        if self.keep_bytes == 0 {
+            self.tiles.retain(|at, _| near(at));
+            self.bytes = self.tiles.values().map(|k| k.tile.bytes()).sum();
+            return;
+        }
+        if self.bytes <= self.keep_bytes {
+            return;
+        }
+        let mut far: Vec<((i64, i64), u64)> = self
+            .tiles
+            .iter()
+            .filter(|(at, _)| !near(at))
+            .map(|(at, kept)| (*at, kept.shown))
+            .collect();
+        far.sort_unstable_by_key(|&(_, shown)| shown);
+        for (at, _) in far {
+            if self.bytes <= self.keep_bytes {
+                break;
+            }
+            if let Some(kept) = self.tiles.remove(&at) {
+                self.bytes -= kept.tile.bytes();
+            }
+        }
+    }
+
+    /// What is called when a background thread has painted a tile.
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
     }
 
     /// How many tiles are kept.
@@ -225,6 +460,131 @@ impl<K: PartialEq> Backdrop<K> {
 
 /// Most threads painting tiles at once.
 const MAX_THREADS: usize = 8;
+
+/// A tile painted on a background thread.
+struct Painted {
+    generation: u64,
+    at: (i64, i64),
+    tile: Tile,
+}
+
+/// What the background threads share: the tiles to paint, nearest
+/// first, how to paint them, and those being painted now.
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<(i64, i64)>,
+    paint: Option<(u64, Paint)>,
+    busy: HashSet<(i64, i64)>,
+    closed: bool,
+}
+
+/// Threads that paint tiles in the background, kept while the map
+/// shows, and stopped when it is dropped.
+struct Painter {
+    shared: Arc<(Mutex<Queue>, Condvar)>,
+    results: Receiver<Painted>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Painter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Painter")
+            .field("workers", &self.workers.len())
+            .finish()
+    }
+}
+
+impl Painter {
+    fn new(waker: Option<Waker>) -> Self {
+        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let (send, results) = mpsc::channel();
+        // One core is left for the frames themselves.
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .saturating_sub(1)
+            .clamp(1, MAX_THREADS);
+        let workers = (0..threads)
+            .map(|_| {
+                let (shared, send, waker) = (shared.clone(), send.clone(), waker.clone());
+                std::thread::spawn(move || paint_queued(&shared, &send, waker.as_ref()))
+            })
+            .collect();
+        Self {
+            shared,
+            results,
+            workers,
+        }
+    }
+
+    /// The tiles being painted now.
+    fn busy(&self) -> HashSet<(i64, i64)> {
+        self.shared.0.lock().expect("painter lock").busy.clone()
+    }
+
+    /// Replaces the queue with `tiles`, nearest first, painted with
+    /// `paint` for key `generation`: tiles asked for before and no
+    /// longer missing are not painted.
+    fn request(&self, generation: u64, paint: Paint, tiles: &[(i64, i64)]) {
+        let (lock, ready) = &*self.shared;
+        let mut queue = lock.lock().expect("painter lock");
+        queue.jobs = tiles.iter().copied().collect();
+        queue.paint = Some((generation, paint));
+        ready.notify_all();
+    }
+}
+
+impl Drop for Painter {
+    fn drop(&mut self) {
+        let (lock, ready) = &*self.shared;
+        lock.lock().expect("painter lock").closed = true;
+        ready.notify_all();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// A background thread's loop: paints queued tiles until the painter
+/// is dropped.
+fn paint_queued(shared: &(Mutex<Queue>, Condvar), send: &Sender<Painted>, waker: Option<&Waker>) {
+    let (lock, ready) = shared;
+    let mut pixels = vec![0; TILE * TILE];
+    loop {
+        let (at, generation, paint) = {
+            let mut queue = lock.lock().expect("painter lock");
+            loop {
+                if queue.closed {
+                    return;
+                }
+                if let (Some(at), Some((generation, paint))) =
+                    (queue.jobs.front().copied(), queue.paint.clone())
+                {
+                    queue.jobs.pop_front();
+                    queue.busy.insert(at);
+                    break (at, generation, paint);
+                }
+                queue = ready.wait(queue).expect("painter lock");
+            }
+        };
+        pixels.fill(0);
+        let size = TILE as i64;
+        let origin = ((-at.0 * size) as i32, (-at.1 * size) as i32);
+        paint(&mut Canvas::new(&mut pixels, TILE, TILE), origin);
+        let tile = Tile::new(0, TILE, &pixels);
+        let sent = send.send(Painted {
+            generation,
+            at,
+            tile,
+        });
+        lock.lock().expect("painter lock").busy.remove(&at);
+        if sent.is_err() {
+            return;
+        }
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+}
 
 /// Paints the tiles at `coords` with `paint`, side by side on as many
 /// threads as there are cores (a fast pan or a new background brings in
@@ -328,11 +688,12 @@ mod tests {
         let (w, h) = (300, 200);
         let mut backdrop = Backdrop::default();
         let mut pixels = vec![0; w * h];
-        let count = std::sync::atomic::AtomicUsize::new(0);
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut draw = |backdrop: &mut Backdrop<u8>, origin, key| {
             let mut canvas = Canvas::new(&mut pixels, w, h);
-            backdrop.draw(&mut canvas, key, origin, |c, o| {
-                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let counted = count.clone();
+            backdrop.draw(&mut canvas, key, origin, move |c, o| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 pattern(c, o);
             });
             count.load(std::sync::atomic::Ordering::Relaxed)
@@ -352,6 +713,76 @@ mod tests {
     }
 
     #[test]
+    fn the_maps_backdrop_keeps_tiles_out_of_view_up_to_its_allowance() {
+        let (w, h) = (300, 200);
+        let mut pixels = vec![0; w * h];
+        let mut backdrop = Backdrop::for_map(None);
+        backdrop.paint_budget = None;
+        let mut draw = |backdrop: &mut Backdrop<u8>, origin| {
+            backdrop.draw(&mut Canvas::new(&mut pixels, w, h), 1, origin, pattern)
+        };
+        draw(&mut backdrop, (0, 0));
+        draw(&mut backdrop, (-100_000, 0));
+        assert_eq!(backdrop.len(), 4, "the first view's tiles are kept");
+        assert!(backdrop.tiles.contains_key(&(0, 0)));
+        // With room for three tiles, the one shown longest ago goes first.
+        let tile = backdrop.tiles[&(0, 0)].tile.bytes();
+        backdrop.keep_bytes = 3 * tile;
+        draw(&mut backdrop, (-100_000, 0));
+        assert_eq!(backdrop.len(), 3);
+        draw(&mut backdrop, (-200_000, 0));
+        assert_eq!(backdrop.len(), 3, "never fewer than those in view");
+        assert!(backdrop.tiles.contains_key(&(781, 0)), "in view");
+        assert!(backdrop.tiles.contains_key(&(782, 0)), "in view");
+        let kept = |at| backdrop.tiles.contains_key(&at);
+        assert!(kept((390, 0)) || kept((391, 0)), "shown last");
+        assert!(!kept((0, 0)) && !kept((1, 0)), "shown longest ago");
+        assert_eq!(backdrop.bytes, 3 * tile);
+    }
+
+    #[test]
+    fn tiles_over_the_paint_budget_are_painted_in_the_background() {
+        let (w, h) = (600, 600);
+        let mut pixels = vec![0; w * h];
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = woken.clone();
+        let waker: Waker = Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let mut backdrop = Backdrop::for_map(Some(waker));
+        backdrop.paint_budget = Some(Duration::ZERO);
+        let slow = |c: &mut Canvas, o: (i32, i32)| {
+            std::thread::sleep(Duration::from_millis(5));
+            pattern(c, o);
+        };
+        let mut draw = |backdrop: &mut Backdrop<u8>, origin| {
+            backdrop.draw(&mut Canvas::new(&mut pixels, w, h), 1, origin, slow)
+        };
+        assert!(
+            draw(&mut backdrop, (0, 0)),
+            "a first screenful is painted whole"
+        );
+        // Far away: nothing kept there, and no time to paint it all now.
+        let complete = draw(&mut backdrop, (-100_000, -100_000));
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        if threads < 16 {
+            assert!(!complete, "the rest shows the ground for now");
+        }
+        let started = Instant::now();
+        while !draw(&mut backdrop, (-100_000, -100_000)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "never filled in"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(woken.load(Ordering::Relaxed) > 0, "a frame was asked for");
+        let mut direct = vec![0; w * h];
+        pattern(&mut Canvas::new(&mut direct, w, h), (-100_000, -100_000));
+        assert!(pixels == direct, "the same as painted in the frame");
+    }
+
+    #[test]
     fn tiles_of_different_backdrops_never_share_an_id() {
         let (w, h) = (600, 300);
         let mut pixels = vec![0; w * h];
@@ -359,7 +790,7 @@ mod tests {
         let mut ids = Vec::new();
         for backdrop in [&mut map, &mut group] {
             backdrop.draw(&mut Canvas::new(&mut pixels, w, h), 1u8, (0, 0), pattern);
-            ids.extend(backdrop.tiles.values().map(|t| t.id));
+            ids.extend(backdrop.tiles.values().map(|k| k.tile.id));
         }
         let count = ids.len();
         ids.sort_unstable();

@@ -960,7 +960,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   panning draws only tiles newly in view, on up to eight threads, each
   painting into one reused buffer and keeping each tile in its palette as
   it goes (so a screenful of new tiles never holds them all at full size).
-  Tiles more than one tile out of view are dropped; tile ids are unique
+  The map's own background keeps up to 32 MB of tiles out of view
+  (about eleven screens at 1080p), dropping the ones shown longest ago
+  first, so panning or zooming back over ground already seen paints
+  nothing. A frame paints itself only the new tiles that fit in 6 ms at
+  the last tile's cost (all of them for a first screenful); the rest are
+  painted on background threads (one fewer than the cores, at most
+  eight), nearest the middle of the window first, and show the
+  wallpaper's most common color until each arrives and asks for a frame,
+  so zooming and panning never wait on a costly wallpaper. Groups' and
+  linked canvases' own backgrounds still paint every tile in the frame
+  and drop tiles more than one tile out of view. Tile ids are unique
   across every backdrop (the map's and groups'), as the GPU renderer
   keeps a texture per id. A tile keeps one byte a pixel into its own palette of
   up to 256 colors (backgrounds use a few theme colors), a quarter of

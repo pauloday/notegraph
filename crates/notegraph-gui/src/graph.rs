@@ -31,7 +31,7 @@ use notegraph_core::settings::{BorderTheme, Wallpaper};
 use notegraph_core::wrap::wrap;
 use notegraph_core::{Color, Cursor, LinkId, NodeId, Page, TextBuffer, Theme};
 
-use crate::backdrop::Backdrop;
+use crate::backdrop::{Backdrop, Waker};
 use crate::canvas::{chamfer_size, corner_radius, shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, TextArea, TextLayout};
 use crate::profile;
@@ -301,13 +301,46 @@ pub struct BackdropKey {
 
 /// The map's background tiles, kept between frames, and those of the
 /// backgrounds groups have of their own.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MapBackdrop {
     map: Backdrop<BackdropKey>,
+    /// Whether the last frame left some of the map's tiles to paint:
+    /// another frame should follow soon to fill them in.
+    pending: bool,
     /// One per background shown inside a group, dropped when none is.
     groups: Vec<Backdrop<BackdropKey>>,
     /// One per background of a linked canvas shown beside the open one.
     canvases: Vec<Backdrop<BackdropKey>>,
+}
+
+impl Default for MapBackdrop {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl MapBackdrop {
+    /// Tiles kept for the map, `waker` called from a background thread
+    /// whenever a tile it painted is ready to show.
+    pub fn new(waker: Option<Waker>) -> Self {
+        Self {
+            map: Backdrop::for_map(waker),
+            pending: false,
+            groups: Vec::new(),
+            canvases: Vec::new(),
+        }
+    }
+
+    /// Drops every tile, and the background threads, keeping the waker.
+    pub fn clear(&mut self) {
+        *self = Self::new(self.map.waker());
+    }
+
+    /// Whether the last frame left background tiles to paint, so another
+    /// should be drawn soon.
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
 }
 
 /// What a click in the canvas view lands on.
@@ -1090,20 +1123,26 @@ impl GraphView {
         scene: &Scene,
         kept: Option<&RefCell<MapBackdrop>>,
     ) {
+        let mut kept = kept.map(RefCell::borrow_mut);
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.pending = false;
+        }
         if let Wallpaper::Solid(fill) = scene.wallpaper {
             return canvas.clear(fill.color(scene.theme).0);
         }
         let mut fresh = Backdrop::default();
-        let mut kept = kept.map(RefCell::borrow_mut);
         let backdrop = kept.as_deref_mut().map_or(&mut fresh, |k| &mut k.map);
         let (w, h) = canvas.size();
-        self.draw_wallpaper(
+        let complete = self.draw_wallpaper(
             canvas,
             scene,
             scene.wallpaper,
             backdrop,
             (0, 0, w as i32, h as i32),
         );
+        if let Some(kept) = kept.as_deref_mut() {
+            kept.pending = !complete;
+        }
     }
 
     /// Fills each group's box in `rects` that has a background of its
@@ -1171,7 +1210,8 @@ impl GraphView {
     }
 
     /// Draws the stipple or texture `wallpaper`, fixed to the canvas,
-    /// over `area` (on screen) from `backdrop`'s tiles.
+    /// over `area` (on screen) from `backdrop`'s tiles. Returns whether
+    /// every tile was drawn (see [`Backdrop::draw_within`]).
     fn draw_wallpaper(
         &self,
         canvas: &mut Canvas,
@@ -1179,16 +1219,17 @@ impl GraphView {
         wallpaper: Wallpaper,
         backdrop: &mut Backdrop<BackdropKey>,
         area: (i32, i32, i32, i32),
-    ) {
-        let (m, theme) = (scene.metrics, scene.theme);
+    ) -> bool {
+        let (m, theme) = (*scene.metrics, *scene.theme);
         let key = self.backdrop_key(scene, wallpaper);
         let origin = (self.origin.0.round() as i32, self.origin.1.round() as i32);
-        // Painted on several threads at once: only plain data is shared.
+        // Painted on other threads, now or in the background: only plain
+        // data is taken.
         let shift = key.shift;
-        let paint = |tile: &mut Canvas, origin: (i32, i32)| {
-            paint_wallpaper_tile(tile, wallpaper, (m, theme), origin, shift);
+        let paint = move |tile: &mut Canvas, origin: (i32, i32)| {
+            paint_wallpaper_tile(tile, wallpaper, (&m, &theme), origin, shift);
         };
-        backdrop.draw_within(canvas, key, origin, area, paint);
+        backdrop.draw_within(canvas, key, origin, area, paint)
     }
 
     /// The groups' borders: each group's box edges in its own color

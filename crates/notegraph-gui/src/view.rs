@@ -8702,14 +8702,15 @@ mod tests {
     }
 
     /// Frame times of the stress script over `frames` frames with
-    /// `wallpaper`, at `size`: (first frame, each later frame).
+    /// `wallpaper`, at `size`: (first frame, each later frame, how many
+    /// frames left background tiles to fill in later).
     fn run_stress(
         doc: &Document,
         root: &NodeId,
         wallpaper: notegraph_core::settings::Wallpaper,
         size: (usize, usize),
         frames: usize,
-    ) -> (f64, Vec<f64>) {
+    ) -> (f64, Vec<f64>, usize) {
         use std::time::Instant;
         let ws = workspace(doc, root);
         let mut fonts = fonts();
@@ -8738,6 +8739,7 @@ mod tests {
         );
         let first = start.elapsed().as_secs_f64() * 1000.0;
         let mut times = Vec::with_capacity(frames);
+        let mut pending = 0;
         for frame in 0..frames {
             let start = Instant::now();
             match stress_step(frame, (w as f32, h as f32)) {
@@ -8751,8 +8753,9 @@ mod tests {
                 &editing,
             );
             times.push(start.elapsed().as_secs_f64() * 1000.0);
+            pending += usize::from(cache.borrow().pending());
         }
-        (first, times)
+        (first, times, pending)
     }
 
     #[test]
@@ -8790,7 +8793,7 @@ mod tests {
         // panning never panics, whatever the wallpaper.
         let (doc, root) = stress_document(12);
         for wallpaper in notegraph_core::settings::Wallpaper::ALL {
-            let (_, times) = run_stress(&doc, &root, wallpaper, (320, 240), 8);
+            let (_, times, _) = run_stress(&doc, &root, wallpaper, (320, 240), 8);
             assert_eq!(times.len(), 8);
         }
     }
@@ -8823,7 +8826,7 @@ mod tests {
             {
                 continue;
             }
-            let (first, mut times) = run_stress(&doc, &root, wallpaper, size, frames);
+            let (first, mut times, pending) = run_stress(&doc, &root, wallpaper, size, frames);
             let mean_of = |zooming: bool| {
                 let picked: Vec<f64> = (0..times.len())
                     .filter(|&i| {
@@ -8839,7 +8842,7 @@ mod tests {
             let p95 = times[times.len() * 95 / 100];
             let worst = *times.last().unwrap();
             let slow = times.iter().filter(|t| **t > 16.7).count();
-            rows.push((name, first, mean, pan, zoom, p95, worst, slow));
+            rows.push((name, first, mean, pan, zoom, p95, worst, slow, pending));
         }
         rows.sort_by(|a, b| b.2.total_cmp(&a.2));
         println!(
@@ -8847,12 +8850,12 @@ mod tests {
             frames, size.0, size.1
         );
         println!(
-            "{:<14} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
-            "wallpaper", "first", "mean", "pan", "zoom", "p95", "worst", ">16.7ms"
+            "{:<14} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+            "wallpaper", "first", "mean", "pan", "zoom", "p95", "worst", ">16.7ms", "fill-in"
         );
-        for (name, first, mean, pan, zoom, p95, worst, slow) in rows {
+        for (name, first, mean, pan, zoom, p95, worst, slow, pending) in rows {
             println!(
-                "{name:<14} {first:>8.1} {mean:>8.1} {pan:>8.1} {zoom:>8.1} {p95:>8.1} {worst:>8.1} {slow:>8}"
+                "{name:<14} {first:>8.1} {mean:>8.1} {pan:>8.1} {zoom:>8.1} {p95:>8.1} {worst:>8.1} {slow:>8} {pending:>8}"
             );
         }
     }

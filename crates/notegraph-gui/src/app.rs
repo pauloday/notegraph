@@ -99,6 +99,9 @@ pub enum UserEvent {
     LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
+    /// A background thread painted a tile of the map's background: draw
+    /// a frame to show it.
+    TilesPainted,
     /// A script shortcut finished running: its name, and why it failed
     /// if it did.
     ScriptFinished {
@@ -489,6 +492,7 @@ impl App {
         }
         let workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let gpu_at_start = settings.gpu_rendering;
+        let backdrop = MapBackdrop::new(Some(tiles_waker(&proxy)));
         let mut app = Self {
             gui: None,
             proxy,
@@ -541,7 +545,7 @@ impl App {
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
-            backdrop: RefCell::default(),
+            backdrop: RefCell::new(backdrop),
             drag: None,
             last_click: None,
             blink: Blink::new(Instant::now()),
@@ -851,13 +855,17 @@ impl App {
             let map_span = profile::span("frame: map");
             view.draw(&mut canvas, fonts, &scene, &editing);
             map_span.end();
+            if self.backdrop.borrow().pending() {
+                // Background tiles left to paint: they fill in next frame.
+                gui.window.request_redraw();
+            }
             fonts.zoom(1.0);
             App::draw_stale_prompts(&mut self.linked_prompts, view, &scene, &mut canvas, fonts);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
         } else {
             // The texture's memory goes with the map.
-            self.backdrop.take();
+            self.backdrop.borrow_mut().clear();
             if !matches!(self.mode, Mode::Settings(_)) {
                 // Pickers and dialogs own the cursor while open.
                 let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
@@ -2840,6 +2848,15 @@ struct SceneParts<'a> {
 }
 
 /// The rectangle with corners `a` and `b`.
+/// Asks the event loop for a frame when a background thread has painted
+/// a tile of the map's background.
+fn tiles_waker(proxy: &EventLoopProxy<UserEvent>) -> crate::backdrop::Waker {
+    let proxy = proxy.clone();
+    std::sync::Arc::new(move || {
+        let _ = proxy.send_event(UserEvent::TilesPainted);
+    })
+}
+
 fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
     Rect {
         x: a.0.min(b.0),
@@ -3140,6 +3157,7 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
+            UserEvent::TilesPainted => self.request_redraw(),
             UserEvent::ScriptFinished { name, result } => match result {
                 Ok(()) => self.set_status(format!("{name} ran")),
                 Err(why) => self.set_status(format!("Script {name} failed: {why}")),
