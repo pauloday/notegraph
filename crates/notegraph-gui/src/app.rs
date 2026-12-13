@@ -28,7 +28,7 @@ use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{FocusMode, Pin, Session};
-use notegraph_core::settings::{Values, Wallpaper};
+use notegraph_core::settings::{BorderTheme, BorderThemes, Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
@@ -567,7 +567,7 @@ impl App {
         self.fonts.set_size(size * scale, info_size * scale);
         self.metrics = Metrics::new(&mut self.fonts, scale)
             .with_border(self.settings.border_width)
-            .with_borders(self.settings.borders);
+            .with_borders(self.chrome_borders());
     }
 
     /// Switches to new settings. A font that is not installed (yet: it
@@ -678,7 +678,27 @@ impl App {
         self.set_status(message);
     }
 
+    /// The chrome's border theme: the primary note's own, rounded if it
+    /// has none or no note is open. The chrome has no fancy frame of its
+    /// own yet: a fancy note's chrome is square, as its border is.
+    fn chrome_borders(&self) -> BorderThemes {
+        let chrome = match self
+            .workspace
+            .primary()
+            .and_then(|id| self.file.document.page(id))
+            .and_then(|page| page.border())
+            .unwrap_or_default()
+        {
+            BorderTheme::Fancy => BorderTheme::Square,
+            theme => theme,
+        };
+        BorderThemes { chrome }
+    }
+
     fn redraw(&mut self) {
+        // The chrome follows the primary note's border, which may have
+        // changed (another note opened, or its border chosen).
+        self.metrics = self.metrics.with_borders(self.chrome_borders());
         self.back_to_map();
         self.catch_up_pan();
         self.catch_up_hover();

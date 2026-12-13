@@ -343,7 +343,7 @@ impl Metrics {
         }
     }
 
-    /// These metrics with the chrome's border theme (`chrome_border`);
+    /// These metrics with the chrome's border theme (the primary note's);
     /// notes and groups take theirs from their node's own field.
     pub fn with_borders(self, borders: notegraph_core::settings::BorderThemes) -> Self {
         Self { borders, ..self }

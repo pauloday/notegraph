@@ -297,9 +297,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   without a seam or a doubled line: stacked headers, a header and the
   gutter, the top bar and the gutter, a thumb and the gutter (a tab). Its corners are rounded (6 pixels):
   outer corners are cut back to an arc and inner corners filled to one,
-  in whole pixels of the theme's colors — or square, when `chrome_border`
-  is `square`. Scrollbar thumbs follow `chrome_border` too: square, with
-  corners cut back to the track. A thumb within a corner's reach
+  in whole pixels of the theme's colors — or square, when the primary
+  note's border (its `notegraphBorder`) is `square` or `fancy`.
+  Scrollbar thumbs follow it too: square, with corners cut back to the
+  track. A thumb within a corner's reach
   of its track's end is drawn reaching it, and a section stack that
   nearly fills the panel starts at its top, so no sliver of background
   is left too thin to outline. Menus, pickers and dialogs are framed in
@@ -708,14 +709,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `border_width` (1–8 pixels, default 2): thickness of the outline and
     of the dashed lines beside a gutter mark, and of menu, picker and
     dialog frames.
-  - `chrome_border` (one of `rounded` (the default) or `square`; click a
-    value to pick the next): the border style of the chrome (panels,
-    menus, dialogs, scrollbars). The map's notes and groups take theirs
-    from their own `notegraphBorder` node field, rounded by default
-    (`fancy`, an ornate frame, is theirs alone). `rounded` cuts
-    corners back to arcs, `square` keeps them sharp;
-    line and adds finials on the corners; scrollbar thumbs match (square,
-    rounded, or capped ends). See *Canvas view* and *Editor*.
+  - There is no border style setting: the map's notes and groups take
+    theirs from their own `notegraphBorder` node field, rounded by
+    default, and the chrome (panels, menus, dialogs, scrollbars) takes
+    the primary note's — rounded or square, and square for a fancy note.
+    `rounded` cuts corners back to arcs, `square` keeps them sharp;
+    scrollbar thumbs match. See *Canvas view* and *Editor*.
   - `note_width` and `note_height` (10–100 percent of the window,
     default 30 and 80): the map's notes at full size, their width and
     the most they are tall before they scroll. See *Map*.
@@ -1340,8 +1339,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     moves its text: a 14-pixel-wide thumb in the frame color jutting
     from the note's right edge into the empty space beside it, with no
     track or tray drawn, travelling up and down that strip as the note
-    scrolls. Note and thumb are one shape: no border runs between them.
-    The thumb is part
+    scrolls. Note and thumb are one shape: no border runs between them,
+    and the thumb's outer corners match the note's — cut round to the
+    note's radius on a rounded note, where the note's own corner beside
+    the thumb is filled in so the outline carries on to the thumb's
+    corner; square otherwise. The thumb is part
     of the note's edge, so a link whose end is beside it leaves from
     the thumb's side instead, moving out and back as the thumb passes.
     Dragging the thumb scrolls the note; a click in the strip above or

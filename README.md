@@ -219,9 +219,6 @@ not arranged yet.
   opens), `weave`, `bubbles`, `arcs`, `granite`, `static` or the old
   `stipple`, or a plain color by name or `#rrggbb`; click it to pick
   one, or use "Background…" in the map's right-click menu), `border_width`,
-  `chrome_border` (the border style of panels, menus, dialogs and
-  scrollbars: `rounded`, the default, or `square`; click a value to
-  switch it; notes and groups take theirs from their right-click menu),
   `note_width` and `note_height` (the map's notes, in percent of the
   window),
   `gpu_rendering` (off by default; draws with OpenGL instead of the CPU,
