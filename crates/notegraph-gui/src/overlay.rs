@@ -524,16 +524,24 @@ pub struct ColorChoices {
     /// The menu was opened on the scratch pad: its map commands offer
     /// "Open in new window" and "Hide scratch pad", never "Unlink".
     pub on_scratch: bool,
+    /// Scratch notes go in a group of the file opened (the
+    /// `scratch_group` setting): "Show scratch pad" is greyed out.
+    pub scratch_group: bool,
 }
 
-/// The row showing or hiding the scratch pad on the map.
-fn scratch_row(shown: bool) -> Entry {
+/// The row showing or hiding the scratch pad on the map; showing it is
+/// greyed out while scratch notes go in a group (`in_group`).
+fn scratch_row(shown: bool, in_group: bool) -> Entry {
     let label = if shown {
         "Hide scratch pad"
     } else {
         "Show scratch pad"
     };
-    Entry::Items(vec![command(label, MenuAction::ToggleScratchPad, true)])
+    Entry::Items(vec![command(
+        label,
+        MenuAction::ToggleScratchPad,
+        shown || !in_group,
+    )])
 }
 
 impl ColorChoices {
@@ -625,7 +633,7 @@ impl Menu {
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             canvas_row(),
-            scratch_row(spec.colors.scratch_shown),
+            scratch_row(spec.colors.scratch_shown, spec.colors.scratch_group),
             Entry::Separator,
             Entry::Items(vec![
                 command("To note (linked)", MenuAction::ExtractParagraphLinked, true),
@@ -1221,7 +1229,7 @@ impl Menu {
         if colors.on_scratch {
             background.extend([
                 item("Open in new window", MenuAction::OpenCanvasWindow),
-                scratch_row(true),
+                scratch_row(true, colors.scratch_group),
             ]);
         } else if colors.unlink {
             background.extend([
@@ -1230,7 +1238,7 @@ impl Menu {
             ]);
         }
         if !colors.on_scratch {
-            background.push(scratch_row(colors.scratch_shown));
+            background.push(scratch_row(colors.scratch_shown, colors.scratch_group));
         }
         background.extend([
             item("Open…", MenuAction::Open),

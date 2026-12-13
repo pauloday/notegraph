@@ -54,7 +54,9 @@
 //! `notegraphBorder` (string: `rounded`, `square` or `chamfer`; the old
 //! `fancy` reads as `chamfer`) is its own
 //! border theme, over the default (rounded); absent or unknown reads as
-//! unset. This module is the one mapping layer between those node
+//! unset. A group's `notegraphScratch` (`true`, written only then) marks
+//! the box scratch notes go in when the `scratch_group` setting is on.
+//! This module is the one mapping layer between those node
 //! fields and [`grid::Group`]'s, on top of the group queries in
 //! [`crate::grid`] (`notes_in_group`, `group_at`, `groups_of`,
 //! `set_group_label`, `set_group_color`).
@@ -114,7 +116,7 @@ const PAGE_FIELDS: [&str; 15] = [
     "notegraphBorder",
 ];
 /// Fields notegraph writes on group nodes; other fields are passed through.
-const GROUP_FIELDS: [&str; 11] = [
+const GROUP_FIELDS: [&str; 12] = [
     "id",
     "type",
     "x",
@@ -126,6 +128,7 @@ const GROUP_FIELDS: [&str; 11] = [
     "notegraphBackground",
     "notegraphKind",
     "notegraphBorder",
+    "notegraphScratch",
 ];
 /// Fields notegraph writes on link edges; other fields are passed through.
 const LINK_FIELDS: [&str; 6] = [
@@ -413,6 +416,9 @@ impl Canvas {
         if let Some(border) = group.border {
             node.insert("notegraphBorder".into(), json!(border.name()));
         }
+        if group.scratch {
+            node.insert("notegraphScratch".into(), json!(true));
+        }
         Value::Object(node)
     }
 
@@ -667,6 +673,10 @@ fn parse_group(node: &Value, (width, height): (f64, f64)) -> Option<(Group, Map<
         .get("notegraphBorder")
         .and_then(Value::as_str)
         .and_then(BorderTheme::parse);
+    group.scratch = fields
+        .get("notegraphScratch")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let extra = fields
         .iter()
         .filter(|(key, _)| !GROUP_FIELDS.contains(&key.as_str()))

@@ -419,6 +419,28 @@ fn the_scratch_pad_shows_and_hides_from_the_menus_and_is_never_unlinked() {
     assert_eq!(label(&menu).as_deref(), Some("Hide scratch pad"));
     let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
     assert_eq!(label(&editor).as_deref(), Some("Show scratch pad"));
+    // With scratch notes going in a group, showing it is greyed out.
+    let enabled = |menu: &Menu| {
+        menu.commands()
+            .find(|(_, i, _)| i.action == MenuAction::ToggleScratchPad)
+            .map(|(_, i, _)| i.enabled)
+    };
+    let grouped = ColorChoices {
+        scratch_group: true,
+        ..ColorChoices::default()
+    };
+    assert_eq!(enabled(&hidden), Some(true));
+    assert_eq!(enabled(&map(&grouped)), Some(false));
+    let shown_grouped = ColorChoices {
+        scratch_shown: true,
+        scratch_group: true,
+        ..ColorChoices::default()
+    };
+    assert_eq!(
+        enabled(&map(&shown_grouped)),
+        Some(true),
+        "hiding still works"
+    );
 }
 
 #[test]
@@ -1045,6 +1067,7 @@ fn color_rows_recolor_the_note_and_link_the_menu_was_opened_on() {
         unlink: false,
         scratch_shown: false,
         on_scratch: false,
+        scratch_group: false,
     };
     let colored = MenuSpec { colors, ..spec() };
     let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);

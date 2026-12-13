@@ -1,11 +1,14 @@
 //! The scratch pad in the app: jotting a scratch note from wherever the
 //! keyboard is (the scratch key), going back with Esc, and showing the
 //! scratch file on the map as a linked canvas the open file does not
-//! link (see `notegraph_core::scratch`).
+//! link (see `notegraph_core::scratch`). With the `scratch_group`
+//! setting on, scratch notes go in the file opened's scratch group
+//! instead, and the scratch file is not used.
 
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+use notegraph_core::grid::{self, Places};
 use notegraph_core::multicanvas::LinkEnd;
 use notegraph_core::scratch as core;
 use notegraph_core::vim::Mode as VimMode;
@@ -45,6 +48,10 @@ pub(super) struct Capture {
     loaded: bool,
     /// The map, if the note was jotted from it, with its selection.
     map: Option<MapState>,
+    /// The note went in the scratch group: where the notes and groups
+    /// were before, and whether the group was made for it, to put back
+    /// if the note is dropped.
+    group: Option<(Places, bool)>,
     focus: Focus,
     expanded: Option<Expanded>,
     vim: VimMode,
@@ -60,20 +67,31 @@ struct MapState {
 }
 
 impl App {
+    /// The file opened's settings and its path, in full.
+    fn root_settings(&self) -> (Settings, String) {
+        let (values, path) = if self.active.as_str().is_empty() {
+            (&self.file.settings, self.full_path.clone())
+        } else {
+            match self.others.iter().find(|o| o.id.as_str() == ROOT) {
+                Some(root) => (&root.canvas.settings, root.path.clone()),
+                None => (&self.file.settings, self.full_path.clone()),
+            }
+        };
+        (Settings::from_values(values, &self.defaults), path)
+    }
+
     /// The scratch file the file opened names (its `scratch_file`
     /// setting, else the default), in full.
     pub(super) fn scratch_path(&self) -> String {
-        let (values, path) = if self.active.as_str().is_empty() {
-            (&self.file.settings, self.path.clone())
-        } else {
-            match self.others.iter().find(|o| o.id.as_str() == ROOT) {
-                Some(root) => (&root.canvas.settings, PathBuf::from(&root.path)),
-                None => (&self.file.settings, self.path.clone()),
-            }
-        };
-        let settings = Settings::from_values(values, &self.defaults);
-        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let (settings, path) = self.root_settings();
+        let dir = Path::new(&path).parent().unwrap_or_else(|| Path::new("."));
         full_path(&storage::scratch_path(&settings.scratch_file, dir))
+    }
+
+    /// Whether scratch notes go in the file opened's scratch group (its
+    /// `scratch_group` setting) rather than the scratch file.
+    pub(super) fn scratch_in_group(&self) -> bool {
+        self.root_settings().0.scratch_group
     }
 
     /// Whether a scratch note is being jotted in the active file now: the
@@ -125,7 +143,11 @@ impl App {
             return self.set_status("Already jotting a scratch note: Esc goes back");
         }
         let source = self.scratch_source();
-        let path = self.scratch_path();
+        let in_group = self.scratch_in_group();
+        let path = match in_group {
+            true => self.root_settings().1,
+            false => self.scratch_path(),
+        };
         // From the map (its key moves it aside, as menus do), the map is
         // kept to go back to.
         let view = match std::mem::replace(&mut self.mode, Mode::Normal) {
@@ -153,6 +175,7 @@ impl App {
             was,
             loaded: false,
             map,
+            group: None,
             focus: self.focus.clone(),
             expanded: self.expanded.clone(),
             vim: self.vim.mode(),
@@ -171,8 +194,28 @@ impl App {
             self.switch_to(&canvas, now);
             capture.canvas = Some(canvas);
         }
-        let note = core::add_note(&mut self.file, "", vec![capture.stamp.clone()]);
-        if let Some(source) = source {
+        let note = if in_group {
+            let document = &mut self.file.document;
+            let places = grid::places(document);
+            let made = core::group(document).is_none();
+            let near = source.as_ref().filter(|s| s.file == path).map(|s| &s.note);
+            let note = core::add_to_group(document, "", vec![capture.stamp.clone()], near);
+            capture.group = Some((places, made));
+            note
+        } else {
+            core::add_note(&mut self.file, "", vec![capture.stamp.clone()])
+        };
+        if let Some(source) = source.as_ref().filter(|s| s.file == path && in_group) {
+            // A note of the same file: an ordinary link.
+            let para = source.line.checked_sub(1);
+            let _ = notegraph_core::cli::link(
+                &mut self.file.document,
+                (&note, None),
+                (&source.note, para),
+                "",
+                None,
+            );
+        } else if let Some(source) = source {
             let dir = Path::new(&path).parent().unwrap_or_else(|| Path::new("/"));
             let named = Path::new(&source.file).strip_prefix(dir).map_or_else(
                 |_| source.file.clone(),
@@ -209,6 +252,16 @@ impl App {
                 .is_none_or(|p| core::is_untouched(p, &capture.stamp));
             if untouched {
                 core::discard_note(&mut self.file, &capture.note);
+                if let Some((places, made)) = &capture.group {
+                    // The group goes back as it was, or away if made for it.
+                    let document = &mut self.file.document;
+                    if *made {
+                        if let Some(id) = core::group(document).map(|g| g.id.clone()) {
+                            document.remove_group(&id);
+                        }
+                    }
+                    grid::restore(document, places);
+                }
                 if self.file.document.pages().is_empty() {
                     self.file.document = Document::new();
                 }
@@ -285,6 +338,9 @@ impl App {
     /// Shows the scratch file on the map beside the open file's canvases,
     /// as a linked canvas the open file does not link, or hides it.
     pub(super) fn toggle_scratch_pad(&mut self, now: Instant) {
+        if !self.scratch_shown && self.scratch_in_group() {
+            return self.set_status("Scratch notes go in the Scratch group (scratch_group is on)");
+        }
         self.switch_to_root(now);
         if self.scratch_shown {
             self.scratch_shown = false;
@@ -310,7 +366,7 @@ impl App {
     /// Adds the scratch file to the loaded canvases while it is shown and
     /// is neither the file opened nor linked from it.
     pub(super) fn load_scratch_shown(&mut self) {
-        if !self.scratch_shown {
+        if !self.scratch_shown || self.scratch_in_group() {
             return;
         }
         let path = self.scratch_path();

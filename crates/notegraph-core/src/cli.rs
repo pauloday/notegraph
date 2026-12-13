@@ -393,7 +393,7 @@ fn place(canvas: &mut Canvas, mut page: Page, near: Option<NodeId>) -> NodeId {
 
 /// The free cell nearest `target` (no note in it, outside every group),
 /// preferring cells to its right and below on a tie.
-fn free_cell_near(document: &Document, target: Cell) -> Cell {
+pub(crate) fn free_cell_near(document: &Document, target: Cell) -> Cell {
     let taken: HashSet<Cell> = grid::cells(document).into_values().collect();
     let free = |c: Cell| !taken.contains(&c) && grid::group_at(document, c).is_none();
     for cell in nearest(target) {
@@ -689,6 +689,40 @@ fn shape(document: &Document, notes: &[NodeId], kind: GroupKind) -> Vec<(NodeId,
         .collect()
 }
 
+/// The top left cell, nearest `target` (right and down first on a tie),
+/// of a `width` by `height` rectangle holding no cell of `blocked` and
+/// with a cell's clearance from every group but `own`.
+pub(crate) fn blank_rect(
+    document: &Document,
+    width: i64,
+    height: i64,
+    target: Cell,
+    blocked: &HashSet<Cell>,
+    own: Option<&NodeId>,
+) -> Cell {
+    let fits = |at: Cell| {
+        let inside = (0..width).all(|dc| {
+            (0..height).all(|dr| {
+                !blocked.contains(&Cell {
+                    col: at.col + dc,
+                    row: at.row + dr,
+                })
+            })
+        });
+        let clear = document.groups().iter().all(|g| {
+            Some(&g.id) == own
+                || g.to.col < at.col - 1
+                || g.from.col > at.col + width
+                || g.to.row < at.row - 1
+                || g.from.row > at.row + height
+        });
+        inside && clear
+    };
+    nearest(target)
+        .find(|&c| fits(c))
+        .expect("the grid is finite")
+}
+
 /// Gathers `notes` into a new group labelled `label`: lays them out by
 /// themselves (as the automatic layout would, or in a row or column),
 /// finds the nearest blank rectangle for them (a
@@ -736,26 +770,7 @@ pub fn add_group(
         .map(|(_, c)| *c)
         .chain(near.and_then(|n| cells.get(n).copied()))
         .collect();
-    let fits = |at: Cell| {
-        let inside = (0..width).all(|dc| {
-            (0..height).all(|dr| {
-                !blocked.contains(&Cell {
-                    col: at.col + dc,
-                    row: at.row + dr,
-                })
-            })
-        });
-        let clear = document.groups().iter().all(|g| {
-            g.to.col < at.col - 1
-                || g.from.col > at.col + width
-                || g.to.row < at.row - 1
-                || g.from.row > at.row + height
-        });
-        inside && clear
-    };
-    let at = nearest(target)
-        .find(|&c| fits(c))
-        .expect("the grid is finite");
+    let at = blank_rect(document, width, height, target, &blocked, None);
     for (id, cell) in &shape {
         if let Some(page) = document.page_mut(id) {
             page.set_cell(Some(Cell {
