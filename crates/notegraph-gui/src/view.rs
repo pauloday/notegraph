@@ -105,11 +105,7 @@ const NOT_LINKED: &str = "not linked";
 const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
-const PIN_COLUMNS: usize = EDIT.len() + LINK_GAP.len() + PIN.len() + 1;
-/// The link beside pin that opens a section's note in the main panel.
-const EDIT: &str = "edit";
-/// The space between the edit and pin links.
-const LINK_GAP: &str = "   ";
+const PIN_COLUMNS: usize = PIN.len() + 1;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -1088,12 +1084,6 @@ pub enum Hit {
     Scrollbar(Panel, BarPart),
     /// The pin link in section `index`'s header: expands it, pinned.
     Pin(usize),
-    /// The edit link in section `index`'s header: opens its note in the
-    /// main panel.
-    Edit(usize),
-    /// The top bar's edit link: opens the expanded note in the main
-    /// panel.
-    EditExpanded,
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
@@ -1201,6 +1191,10 @@ pub struct Scene<'a> {
     /// Other notes' titles offered below the focused note's title while
     /// it is typed (see [`TitleCompletion`]).
     pub completion: Option<&'a TitleCompletion>,
+    /// A title for the bar across the top while no section is expanded,
+    /// such as "Scratch pad" while a scratch note is jotted; `None` for
+    /// no bar.
+    pub banner: Option<&'a str>,
 }
 
 /// A note's or link's color as previewed: `color` (a canvas preset, or
@@ -1402,8 +1396,15 @@ impl Scene<'_> {
         shown
     }
 
+    /// Whether there is a right panel: with other notes in the file, or
+    /// a link to a note of another (as a lone scratch note has).
     fn has_right_panel(&self) -> bool {
         self.document.pages().len() > 1
+            || self.primary().is_some_and(|p| {
+                !self
+                    .cross_connections(p.id(), self.current_line())
+                    .is_empty()
+            })
     }
 
     /// The text of `link`'s label, as being edited if it is.
@@ -1439,6 +1440,7 @@ impl Scene<'_> {
                 bar_height(label_box(&buffer, self.top_label_columns(), m).2, m)
             }
             (Some(_), None) => bar_height(0.0, m),
+            (None, _) if self.banner.is_some() => bar_height(0.0, m),
             _ => 0.0,
         };
         let columns = match self.expanded {
@@ -2901,14 +2903,12 @@ impl Screen {
                 let header = section.header;
                 let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(PIN);
                 let top = header.y + (header.h - m.line_height) / 2.0;
-                let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
-                for (text, x, hit) in [(PIN, x, Hit::Pin(i)), (EDIT, edit_x, Hit::Edit(i))] {
-                    let hovered = *hover == hit;
-                    let color = theme.info.0;
-                    let rect = draw_link(canvas, &mut fonts.info, m, text, x, top, color, hovered);
-                    if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
-                        pins.push((hit, visible));
-                    }
+                let hit = Hit::Pin(i);
+                let hovered = *hover == hit;
+                let color = theme.info.0;
+                let rect = draw_link(canvas, &mut fonts.info, m, PIN, x, top, color, hovered);
+                if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
+                    pins.push((hit, visible));
                 }
             }
             canvas.reset_clip();
@@ -3397,6 +3397,15 @@ fn draw_top_bar(
 ) -> Vec<(Hit, Rect)> {
     let (m, theme) = (scene.metrics, scene.theme);
     top.fill(canvas, theme.surface.0);
+    if let (None, Some(text)) = (scene.expanded, scene.banner) {
+        // A title alone: nothing to pin.
+        let x = (top.w - fonts.info.width(text)) / 2.0;
+        let y = top.y + (top.h - m.line_height) / 2.0;
+        top.clip(canvas);
+        draw_link(canvas, &mut fonts.info, m, text, x, y, theme.info.0, false);
+        canvas.reset_clip();
+        return Vec::new();
+    }
     if scene.expanded_link().is_none() {
         let text = NOT_LINKED;
         let x = (top.w - fonts.info.width(text)) / 2.0;
@@ -3409,17 +3418,21 @@ fn draw_top_bar(
     let text = if pinned { UNPIN } else { PIN };
     let x = top.right() - m.px(PADDING) - fonts.info.width(text);
     let y = top.y + (top.h - m.line_height) / 2.0;
-    let edit_x = x - fonts.info.width(LINK_GAP) - fonts.info.width(EDIT);
     top.clip(canvas);
-    let mut links = Vec::new();
-    for (text, x, hit) in [(text, x, Hit::TogglePin), (EDIT, edit_x, Hit::EditExpanded)] {
-        let hovered = *hover == hit;
-        let color = theme.info.0;
-        let rect = draw_link(canvas, &mut fonts.info, m, text, x, y, color, hovered);
-        links.push((hit, rect));
-    }
+    let hit = Hit::TogglePin;
+    let hovered = *hover == hit;
+    let rect = draw_link(
+        canvas,
+        &mut fonts.info,
+        m,
+        text,
+        x,
+        y,
+        theme.info.0,
+        hovered,
+    );
     canvas.reset_clip();
-    links
+    vec![(hit, rect)]
 }
 
 /// A blocky scrollbar: a background track and a surface thumb, in the
@@ -3607,6 +3620,7 @@ mod tests {
             canvas_slots: &[],
             completion: None,
             current_path: "/test.canvas",
+            banner: None,
             link_edges: &[],
             vim: None,
             wallpaper: notegraph_core::settings::Wallpaper::Stipple,
@@ -6631,7 +6645,7 @@ mod tests {
         use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
         let (doc, ws, m, theme, mut others, edges, other_root) = cross_label_scene();
         let other_far = others[0].canvas.document.pages()[1].id().clone();
-        // The same edge kept in both files shows one section, and an
+        // The same edge kept in both files (as older files did) shows one section, and an
         // edge between the current line's note and another file's shows
         // too; one at another line, or wholly in the other file, does not.
         others[0].canvas.link_edges.push(edges[0].clone());
@@ -6677,6 +6691,49 @@ mod tests {
         assert_eq!(cross.len(), 1, "only the edge on the cursor's line");
         assert_eq!(cross[0].link, Some(LinkRef::Edge("x1".into())));
         assert_eq!(cross[0].line, 0);
+    }
+
+    #[test]
+    fn a_lone_note_linked_to_another_file_has_the_right_panel() {
+        use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+        let mut doc = Document::new();
+        let note = doc.pages()[0].id().clone();
+        doc.page_mut(&note)
+            .unwrap()
+            .insert("Idea\n12-12-2026 15:22");
+        let ws = workspace(&doc, &note);
+        let m = test_metrics();
+        let theme = Theme::default();
+        let others = [linked_canvas("2")];
+        let other_root = others[0].canvas.document.pages()[0].id().clone();
+        let edges = [LinkEdge {
+            id: "x1".into(),
+            from: LinkEnd {
+                file: "/test.canvas".into(),
+                note: note.clone(),
+                line: 0,
+            },
+            to: LinkEnd {
+                file: "/notes/other.canvas".into(),
+                note: other_root.clone(),
+                line: 1,
+            },
+            label: String::new(),
+        }];
+        let alone = scene(&doc, &ws, &m, &theme);
+        assert!(
+            alone.layout().right.is_none(),
+            "one note, no links: no panel"
+        );
+        let scene = Scene {
+            canvases: &others,
+            link_edges: &edges,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        assert!(scene.layout().right.is_some());
+        let shown = scene.shown();
+        assert_eq!(shown.len(), 1);
+        assert_eq!((&shown[0].page, shown[0].line), (&other_root, 1));
     }
 
     #[test]
@@ -7363,11 +7420,7 @@ mod tests {
         assert!(sections[0].expanded && sections[0].rect.y < sections[1].rect.y);
         assert!(sections[1].header.h > 0.0, "the other's header, below");
         let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
-        assert_eq!(
-            pins,
-            [Hit::TogglePin, Hit::EditExpanded],
-            "only the top bar's"
-        );
+        assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
     }
 
     #[test]
@@ -7842,7 +7895,7 @@ mod tests {
     }
 
     #[test]
-    fn headers_and_the_top_bar_have_pin_and_edit_links() {
+    fn headers_and_the_top_bar_have_a_pin_link_only() {
         let (doc, root, child) = linked_document(&["first"]);
         let ws = workspace(&doc, &root);
         let mut fonts = fonts();
@@ -7858,15 +7911,11 @@ mod tests {
         assert!(any_in(&pixels, scene.width, rect, theme.info.0), "drawn");
         let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
         assert_eq!(screen.hit(&scene, x, y), Hit::Pin(0));
-        let (hit, edit) = screen.pins[1].clone();
-        assert_eq!(hit, Hit::Edit(0));
-        assert!(edit.right() < rect.x, "edit before pin");
-        let gap = rect.x - edit.right();
-        let space = fonts.info.width(" ");
-        // Three spaces, less the slop around each link's clickable area.
-        assert!(gap >= 2.0 * space, "three spaces apart: {gap}");
-        let (x, y) = (edit.x + 1.0, edit.y + edit.h / 2.0);
-        assert_eq!(screen.hit(&scene, x, y), Hit::Edit(0));
+        assert_eq!(
+            screen.pins.len(),
+            1,
+            "no edit link: double-click opens the note"
+        );
 
         let open = |pinned| Expanded {
             pinned,
@@ -7879,9 +7928,8 @@ mod tests {
             render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
             let top = scene.layout().top.unwrap();
             let n = screen.pins.len();
-            let (hit, rect) = screen.pins[n - 2].clone();
+            let (hit, rect) = screen.pins[n - 1].clone();
             assert_eq!(hit, Hit::TogglePin);
-            assert_eq!(screen.pins[n - 1].0, Hit::EditExpanded);
             assert!(top.contains(rect.x, rect.y) && rect.right() <= top.right());
             widths.push(rect.w);
         }
@@ -8592,6 +8640,222 @@ mod tests {
                 recording.ops.len(),
                 recording.atlas_height,
                 recording.tiles.len(),
+            );
+        }
+    }
+
+    /// One step of the zoom-and-pan stress script: what a user flinging
+    /// the map around does in one frame.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum StressStep {
+        /// Pan by this many pixels.
+        Pan(f32, f32),
+        /// Zoom by this factor about this screen point.
+        Zoom(f32, (f32, f32)),
+    }
+
+    /// The stress script's step for `frame`, repeating every 160 frames:
+    /// a quick diagonal pan, zooming in, zooming all the way out (through
+    /// the overview), a pan in the overview, then zooming back in and
+    /// panning the other way. The zoom points move about the window so
+    /// newly shown areas keep changing.
+    fn stress_step(frame: usize, (w, h): (f32, f32)) -> StressStep {
+        let i = frame % 160;
+        let point = |k: usize| {
+            let k = k as f32;
+            (
+                w * (0.2 + 0.6 * ((k * 0.37).sin() * 0.5 + 0.5)),
+                h * (0.2 + 0.6 * ((k * 0.23).cos() * 0.5 + 0.5)),
+            )
+        };
+        match i {
+            0..=29 => StressStep::Pan(60.0, 30.0),
+            30..=49 => StressStep::Zoom(1.15, point(i)),
+            50..=89 => StressStep::Zoom(1.0 / 1.15, point(i)),
+            90..=109 => StressStep::Pan(-80.0, 50.0),
+            110..=139 => StressStep::Zoom(1.15, point(i)),
+            _ => StressStep::Pan(-60.0, -40.0),
+        }
+    }
+
+    /// A map of `notes` notes of a few wrapped paragraphs, linked as a
+    /// bushy tree, for the stress tests.
+    fn stress_document(notes: usize) -> (Document, NodeId) {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root");
+        let text = "A paragraph of a few words, long enough to wrap once or twice.";
+        let mut ids = vec![root.clone()];
+        for i in 1..notes {
+            let parent = ids[(i - 1) / 3].clone();
+            let page = doc.page_mut(&parent).unwrap();
+            page.apply(EditCommand::Newline, 90);
+            page.insert(text);
+            let line = page.paragraphs().count() - 1;
+            let child = doc.create_linked_page(&parent, line).unwrap();
+            doc.page_mut(&child)
+                .unwrap()
+                .insert(&format!("Note {i}\n{text}\n{text}"));
+            ids.push(child);
+        }
+        (doc, root)
+    }
+
+    /// Frame times of the stress script over `frames` frames with
+    /// `wallpaper`, at `size`: (first frame, each later frame, how many
+    /// frames left background tiles to fill in later).
+    fn run_stress(
+        doc: &Document,
+        root: &NodeId,
+        wallpaper: notegraph_core::settings::Wallpaper,
+        size: (usize, usize),
+        frames: usize,
+    ) -> (f64, Vec<f64>, usize) {
+        use std::time::Instant;
+        let ws = workspace(doc, root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let (w, h) = size;
+        let scene = Scene {
+            width: w as f32,
+            height: h as f32,
+            wallpaper,
+            ..scene(doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        let cache = std::cell::RefCell::new(crate::graph::MapBackdrop::default());
+        let editing = Editing {
+            backdrop: Some(&cache),
+            ..Editing::default()
+        };
+        let mut pixels = vec![0; w * h];
+        let start = Instant::now();
+        view.draw(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut fonts,
+            &scene,
+            &editing,
+        );
+        let first = start.elapsed().as_secs_f64() * 1000.0;
+        let mut times = Vec::with_capacity(frames);
+        let mut pending = 0;
+        for frame in 0..frames {
+            let start = Instant::now();
+            match stress_step(frame, (w as f32, h as f32)) {
+                StressStep::Pan(dx, dy) => view.pan(&scene, dx, dy),
+                StressStep::Zoom(factor, at) => view.zoom_at(&scene, factor, at),
+            }
+            view.draw(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut fonts,
+                &scene,
+                &editing,
+            );
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            pending += usize::from(cache.borrow().pending());
+        }
+        (first, times, pending)
+    }
+
+    #[test]
+    fn the_stress_script_zooms_through_the_overview_and_back() {
+        let (doc, root) = stress_document(30);
+        let ws = workspace(&doc, &root);
+        let mut fonts = fonts();
+        let m = Metrics::new(&mut fonts, 1.0);
+        let theme = Theme::default();
+        let scene = Scene {
+            width: 800.0,
+            height: 600.0,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let mut view = GraphView::new(&scene);
+        let (mut lowest, mut highest) = (view.zoom, view.zoom);
+        for frame in 0..160 {
+            match stress_step(frame, (800.0, 600.0)) {
+                StressStep::Pan(dx, dy) => view.pan(&scene, dx, dy),
+                StressStep::Zoom(factor, at) => view.zoom_at(&scene, factor, at),
+            }
+            lowest = lowest.min(view.zoom);
+            highest = highest.max(view.zoom);
+        }
+        assert!(
+            lowest < crate::graph::FULL_ZOOM,
+            "reaches the overview: {lowest}"
+        );
+        assert!(highest >= 0.99, "and full size: {highest}");
+    }
+
+    #[test]
+    fn the_stress_script_draws_with_every_kind_of_wallpaper() {
+        // A few frames each at a small size: drawing while zooming and
+        // panning never panics, whatever the wallpaper.
+        let (doc, root) = stress_document(12);
+        for wallpaper in notegraph_core::settings::Wallpaper::ALL {
+            let (_, times, _) = run_stress(&doc, &root, wallpaper, (320, 240), 8);
+            assert_eq!(times.len(), 8);
+        }
+    }
+
+    /// Ranks every wallpaper by frame time while the map is zoomed in and
+    /// out and panned quickly ([`stress_step`]), slowest first. Run with
+    /// `cargo test --release -p notegraph-gui bench_wallpaper_zoom_pan --
+    /// --ignored --nocapture`; `BENCH_FRAMES` (default 320) sets the
+    /// frames each, `BENCH_SIZE` (default 1920x1080) the window, and
+    /// `BENCH_WALLPAPERS` (comma-separated names) limits the wallpapers.
+    #[test]
+    #[ignore = "a benchmark"]
+    fn bench_wallpaper_zoom_pan() {
+        use notegraph_core::settings::Wallpaper;
+        let frames = std::env::var("BENCH_FRAMES").map_or(320, |f| f.parse().unwrap());
+        let size = std::env::var("BENCH_SIZE").map_or((1920, 1080), |s| {
+            let (w, h) = s.split_once('x').expect("BENCH_SIZE is WxH");
+            (w.parse().unwrap(), h.parse().unwrap())
+        });
+        let only = std::env::var("BENCH_WALLPAPERS").ok();
+        let (doc, root) = stress_document(120);
+        let mut rows = Vec::new();
+        // A plain color first, as the baseline every texture adds to.
+        let plain = Wallpaper::Solid(notegraph_core::settings::Fill::Named("surface"));
+        for wallpaper in std::iter::once(plain).chain(Wallpaper::ALL) {
+            let name = wallpaper.name();
+            if only
+                .as_deref()
+                .is_some_and(|only| !only.split(',').any(|n| n.trim() == name))
+            {
+                continue;
+            }
+            let (first, mut times, pending) = run_stress(&doc, &root, wallpaper, size, frames);
+            let mean_of = |zooming: bool| {
+                let picked: Vec<f64> = (0..times.len())
+                    .filter(|&i| {
+                        matches!(stress_step(i, (1.0, 1.0)), StressStep::Zoom(..)) == zooming
+                    })
+                    .map(|i| times[i])
+                    .collect();
+                picked.iter().sum::<f64>() / picked.len().max(1) as f64
+            };
+            let (pan, zoom) = (mean_of(false), mean_of(true));
+            let mean = times.iter().sum::<f64>() / times.len() as f64;
+            times.sort_by(f64::total_cmp);
+            let p95 = times[times.len() * 95 / 100];
+            let worst = *times.last().unwrap();
+            let slow = times.iter().filter(|t| **t > 16.7).count();
+            rows.push((name, first, mean, pan, zoom, p95, worst, slow, pending));
+        }
+        rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+        println!(
+            "{} frames each at {}x{}, slowest mean first; over 16.7 ms is a missed 60 Hz frame",
+            frames, size.0, size.1
+        );
+        println!(
+            "{:<14} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+            "wallpaper", "first", "mean", "pan", "zoom", "p95", "worst", ">16.7ms", "fill-in"
+        );
+        for (name, first, mean, pan, zoom, p95, worst, slow, pending) in rows {
+            println!(
+                "{name:<14} {first:>8.1} {mean:>8.1} {pan:>8.1} {zoom:>8.1} {p95:>8.1} {worst:>8.1} {slow:>8} {pending:>8}"
             );
         }
     }

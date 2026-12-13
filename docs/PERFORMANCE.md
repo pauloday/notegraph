@@ -18,6 +18,77 @@ be done next, including other frontends. Measured December 2026.
 - Frame time: `cargo test --release -p notegraph-gui time_map_frames --
   --ignored --nocapture` draws the map of 500 notes at 1920×1080.
 
+## Profiling CPU time
+
+Build with the `profiling` feature and the `profiling` cargo profile
+(release, with symbols kept):
+
+```bash
+cargo build --profile profiling --features profiling
+NOTEGRAPH_FLAMEGRAPH=/tmp/flame.svg target/profiling/notegraph work.canvas
+```
+
+- **Span timings.** The event loop times each key, pointer move, wheel
+  turn, click and frame, and the steps inside a frame (`frame: map`,
+  `map: backdrop`, `map: notes and links`, `frame: editors`, ...) and
+  after input (`after input: hover`, `after input: completion`, ...).
+  A table of count, mean, worst and total per span goes to stderr every
+  10 seconds while the app is busy, and for the whole run at exit.
+- **Slow events.** A key, frame or other event slower than
+  `NOTEGRAPH_PROFILE_SLOW_MS` (default 16) is printed as it happens,
+  with the steps inside it that took longest.
+- **Timing box.** The window's top right corner shows the last and the
+  worst recent (2 s) time of frames, keys, pointer moves and wheel
+  turns. `NOTEGRAPH_PROFILE_HUD=0` hides it.
+- **Flame graph.** With `NOTEGRAPH_FLAMEGRAPH=FILE.svg`, pprof samples
+  every thread at 999 Hz and writes a flame graph when the window
+  closes. Open it in a browser and click to zoom.
+
+Without the feature, `profile::span` returns a zero-sized value with no
+destructor and pprof is not linked: the release binary is byte-for-byte
+the same size as without the spans. `perf record -g` (or `cargo
+flamegraph --profile profiling`) also works on the `profiling` profile
+without the feature. To add a span, put `let _span =
+profile::span("name");` at the top of the region; names are `&'static
+str`, and a span inside another is reported as one of its steps.
+
+### Wallpapers under a zoom-and-pan stress script
+
+`cargo test --release -p notegraph-gui bench_wallpaper_zoom_pan --
+--ignored --nocapture` flings a 120-note map around for each wallpaper:
+quick pans, zooming in, zooming out through the overview and back,
+with the zoom point moving about the window (`stress_step` in
+`view.rs`). It prints each wallpaper's first frame, mean, mean while
+panning and while zooming, 95th percentile and worst frame, and how
+many frames missed 60 Hz, slowest first. `BENCH_FRAMES`, `BENCH_SIZE`
+(`WxH`) and `BENCH_WALLPAPERS` (comma-separated names) narrow it.
+`the_stress_script_draws_with_every_kind_of_wallpaper` runs a few
+frames of it for every wallpaper in the normal test run.
+
+December 2026, 1920×1080, 160 frames, 4 cores (ms). Before: every
+missing tile painted in the frame, and tiles more than one out of view
+dropped. After: the 32 MB tile cache and background painting described
+in *Map background* in `DESIGN.md`. *Fill-in* counts frames that showed
+some tiles still in the ground color.
+
+| Wallpaper | Mean before | Worst before | Mean after | Worst after | Fill-in after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fireball | 29.4 | 282 | 4.6 | 33 | 132 |
+| marble | 22.6 | 188 | 4.1 | 21 | 119 |
+| lyapunov | 22.3 | 192 | 4.3 | 28 | 134 |
+| agate | 21.9 | 196 | 4.6 | 20 | 118 |
+| warp | 21.7 | 216 | 4.1 | 27 | 128 |
+| turing | 21.5 | 204 | 4.1 | 28 | 133 |
+| fizz | 19.8 | 190 | 4.1 | 20 | 115 |
+| stipple | 5.3 | 15 | 4.7 | 14 | 3 |
+| plain color (surface) | 4.3 | 9 | 3.4 | 7 | 0 |
+
+The script never lets up, so the costliest wallpapers spend most of it
+partly in the ground color: their background threads paint about 150
+tiles a second on three cores, and a zoom step can bring in a whole
+screen (40 tiles). In use, a pause of a fraction of a second fills it
+in, and ground seen before shows at once from the cache.
+
 ## Where the memory goes
 
 At 1920×1080 (MB of RSS):
@@ -45,7 +116,10 @@ largest part, and they scale with the window: at 3840×2160 one is
   and a back buffer of the full window, both `0RGB` (4 bytes a pixel).
   `present.rs` keeps one, and a second only while frames need it.
 - **Map background tiles.** 256×256 tiles kept while the map shows, one
-  byte a pixel into a palette: ~40 tiles, ~2.6 MB, at 1080p.
+  byte a pixel into a palette: ~40 tiles, ~2.6 MB, at 1080p for those in
+  view. Tiles out of view are kept too, up to 32 MB (`MAP_KEEP_MB` in
+  `backdrop.rs`), so after a lot of panning and zooming the map can hold
+  that much more; it is all freed when the map closes.
 - **Heap otherwise.** The document, layouts and glyph caches: ~0.5 MB for
   40 notes, ~1.5 MB for 500.
 - **Shared libraries.** libc and libm (~1.8 MB) as for any program; then

@@ -13,6 +13,7 @@ mod links;
 mod log_notes;
 mod map_keys;
 mod map_undo;
+mod scratch;
 mod session;
 mod settings_mode;
 mod title_complete;
@@ -55,10 +56,11 @@ use crate::keymap::{command_for, shortcut_for, Command, Mods, Shortcut};
 use crate::link::LinkFont;
 use crate::logfiles::LogFiles;
 use crate::overlay::{
-    draw_status, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome, ListPicker, Menu,
-    MenuAction, Picker,
+    draw_status, draw_timings, Choice, Click, Confirm, ConfirmButton, ListKey, ListOutcome,
+    ListPicker, Menu, MenuAction, Picker,
 };
 use crate::present::{ShmFrame, ShmSurface};
+use crate::profile;
 use crate::settings_view::SettingsEditor;
 use crate::storage;
 use crate::text::FontError;
@@ -97,6 +99,9 @@ pub enum UserEvent {
     LinkCanvasPath(Result<Option<PathBuf>, String>),
     /// The file dialog for a log note's input file closed, as above.
     LogFileChosen(NodeId, Result<Option<PathBuf>, String>),
+    /// A background thread painted a tile of the map's background: draw
+    /// a frame to show it.
+    TilesPainted,
     /// A script shortcut finished running: its name, and why it failed
     /// if it did.
     ScriptFinished {
@@ -413,6 +418,13 @@ pub struct App {
     switcher_tap: bool,
     /// Other notes' titles offered while the main note's title is typed.
     completion: Option<notegraph_core::completion::TitleCompletion>,
+    /// The scratch note being jotted, and what Esc goes back to.
+    scratch: Option<scratch::Capture>,
+    /// Whether the scratch pad is shown on the map, as a linked canvas
+    /// the open file does not link.
+    scratch_shown: bool,
+    /// Open a new note once the window shows (`notegraph scratch`).
+    new_note_at_start: bool,
 }
 
 /// Whether a click placing the cursor at `cursor` is on the checkbox of
@@ -480,6 +492,7 @@ impl App {
         }
         let workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let gpu_at_start = settings.gpu_rendering;
+        let backdrop = MapBackdrop::new(Some(tiles_waker(&proxy)));
         let mut app = Self {
             gui: None,
             proxy,
@@ -532,13 +545,16 @@ impl App {
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
-            backdrop: RefCell::default(),
+            backdrop: RefCell::new(backdrop),
             drag: None,
             last_click: None,
             blink: Blink::new(Instant::now()),
             modifiers: ModifiersState::empty(),
             switcher_tap: false,
             completion: None,
+            scratch: None,
+            scratch_shown: false,
+            new_note_at_start: false,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,
             status,
@@ -557,9 +573,17 @@ impl App {
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
+        // The scratch pad opened drops the canvases none of its notes
+        // link into any more, before they are loaded.
+        app.prune_scratch();
         app.load_others();
         app.open_log_files();
         Ok(app)
+    }
+
+    /// Opens a new note, ready to type into, once the window shows.
+    pub fn start_on_new_note(&mut self) {
+        self.new_note_at_start = true;
     }
 
     /// Re-derives font sizes from the display scale and the settings.
@@ -647,6 +671,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             completion: self.completion.as_ref(),
+            banner: self.jotting().then_some(scratch::BANNER),
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -698,6 +723,7 @@ impl App {
     fn redraw(&mut self) {
         // The chrome follows the primary note's border, which may have
         // changed (another note opened, or its border chosen).
+        let prepare = profile::span("frame: prepare");
         self.metrics = self.metrics.with_borders(self.chrome_borders());
         self.back_to_map();
         self.catch_up_pan();
@@ -710,6 +736,12 @@ impl App {
         if let Some(session) = self.pending_session.take() {
             // The map is placed by the window's size, known only now.
             self.restore(&session);
+            if std::mem::take(&mut self.new_note_at_start) {
+                if let Mode::Graph(view) = std::mem::replace(&mut self.mode, Mode::Normal) {
+                    self.map = Some(view);
+                }
+                self.run_menu_action(MenuAction::NewNote, None, None, Instant::now());
+            }
         } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
             let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
             let map = match &mut self.mode {
@@ -738,7 +770,10 @@ impl App {
             .resizing
             .as_ref()
             .and_then(|r| self.resize_preview(r).map(|size| (&r.page, size)));
+        let banner = self.jotting().then_some(scratch::BANNER);
+        prepare.end();
         let Some(gui) = &mut self.gui else { return };
+        let scene_span = profile::span("frame: scene");
         let scene = build_scene(SceneParts {
             file: &self.file,
             settings: &self.settings,
@@ -760,6 +795,7 @@ impl App {
             current_path: &self.full_path,
             link_edges: &self.file.link_edges,
             completion: self.completion.as_ref(),
+            banner,
             canvas_slots: canvases::shown_slots(
                 &self.drag,
                 &self.canvas_preview,
@@ -768,6 +804,7 @@ impl App {
                     .unwrap_or(&self.file.canvas_layout),
             ),
         });
+        scene_span.end();
         let (m, theme) = (&self.metrics, &self.settings.theme);
         let fonts = &mut self.fonts;
         if !matches!(self.mode, Mode::Graph(_)) {
@@ -776,6 +813,7 @@ impl App {
         }
         let cursor = self.blink.visible();
         let fail = |err: &dyn Error| eprintln!("notegraph: failed to draw: {err}");
+        let buffer_span = profile::span("frame: get buffer");
         let mut frame = match &mut gui.presenter {
             Presenter::Software(surface) => match surface.frame(width.get(), height.get()) {
                 Ok(buffer) => Frame::Software(buffer),
@@ -787,6 +825,7 @@ impl App {
             Frame::Software(buffer) => Canvas::new(buffer, w as usize, h as usize),
             Frame::Gpu(_, recording) => Canvas::record(recording, w as usize, h as usize),
         };
+        buffer_span.end();
         if let Some(view) = match &self.mode {
             Mode::Graph(view) => Some(view),
             _ => self.map.as_ref(),
@@ -813,21 +852,29 @@ impl App {
                 drop_cells: Vec::new(),
                 layer: None,
             };
+            let map_span = profile::span("frame: map");
             view.draw(&mut canvas, fonts, &scene, &editing);
+            map_span.end();
+            if self.backdrop.borrow().pending() {
+                // Background tiles left to paint: they fill in next frame.
+                gui.window.request_redraw();
+            }
             fonts.zoom(1.0);
             App::draw_stale_prompts(&mut self.linked_prompts, view, &scene, &mut canvas, fonts);
             // Menus and pickers over it are drawn at full size.
             fonts.zoom(1.0);
         } else {
             // The texture's memory goes with the map.
-            self.backdrop.take();
+            self.backdrop.borrow_mut().clear();
             if !matches!(self.mode, Mode::Settings(_)) {
                 // Pickers and dialogs own the cursor while open.
                 let editor_cursor = cursor && matches!(self.mode, Mode::Normal | Mode::Menu { .. });
+                let _span = profile::span("frame: editors");
                 self.screen
                     .draw(&mut canvas, &scene, fonts, editor_cursor, &self.hover);
             }
         }
+        let overlay_span = profile::span("frame: overlays");
         match &mut self.mode {
             Mode::Settings(editor) => {
                 editor.draw(
@@ -869,6 +916,11 @@ impl App {
         if let Some(message) = prompt.as_ref().or(self.status.as_ref().map(|(m, _)| m)) {
             draw_status(&mut canvas, fonts, m, theme, message, (w, h));
         }
+        if let Some(lines) = profile::hud_lines() {
+            draw_timings(&mut canvas, fonts, m, theme, &lines, w);
+        }
+        overlay_span.end();
+        let _present = profile::span("frame: present");
         // Asks the compositor to say when it next wants a frame, so redraws
         // keep to the display's pace instead of piling up between them.
         gui.window.pre_present_notify();
@@ -884,17 +936,30 @@ impl App {
     /// Records a change to the document and shows the cursor.
     fn changed(&mut self, now: Instant) {
         self.unsaved_since.get_or_insert(now);
+        let log_files = profile::span("log files");
         self.write_log_files();
+        log_files.end();
         self.after_input(now);
     }
 
     /// Restarts the blink and keeps the cursor in view after input.
     fn after_input(&mut self, now: Instant) {
-        self.settle_log_input(now);
-        self.refresh_completion();
+        let _span = profile::span("after input");
+        {
+            let _span = profile::span("after input: log notes");
+            self.settle_log_input(now);
+        }
+        {
+            let _span = profile::span("after input: completion");
+            self.refresh_completion();
+        }
         self.blink.restart(now);
         self.screen.follow_cursor = true;
-        self.follow_map_cursor();
+        {
+            let _span = profile::span("after input: follow cursor");
+            self.follow_map_cursor();
+        }
+        let _hover = profile::span("after input: hover");
         self.update_hover();
         self.request_redraw();
     }
@@ -938,13 +1003,14 @@ impl App {
     /// ([`Self::file_conflict`]), the file is left alone and the open
     /// version goes beside it instead (see [`storage::conflict_path`]).
     fn save(&mut self) {
+        let _span = profile::span("save");
         self.file.open = self.workspace.order().to_vec();
         self.file.edited = self.workspace.edited().to_vec();
         if self.file_conflict || self.watch.poll() {
             self.file_conflict = true;
             self.save_beside();
         } else {
-            match storage::save(&self.path, &self.file) {
+            match scratch::save_canvas(&self.path, &mut self.file) {
                 Ok(()) => {
                     self.unsaved_since = None;
                     self.watch.note_current();
@@ -961,7 +1027,7 @@ impl App {
     /// to it, leaving the file as the other program wrote it.
     fn save_beside(&mut self) {
         let beside = storage::conflict_path(&self.path);
-        let message = match storage::save(&beside, &self.file) {
+        let message = match scratch::save_canvas(&beside, &mut self.file) {
             Ok(()) => {
                 self.unsaved_since = None;
                 format!(
@@ -1214,6 +1280,10 @@ impl App {
         }
         if self.label.is_some() {
             self.leave_label();
+        } else if self.jotting() {
+            // Back to where the scratch key was pressed.
+            self.end_scratch(now);
+            return;
         } else if self.expanded.is_some() {
             if !self.pinned() {
                 self.collapse();
@@ -1572,16 +1642,6 @@ impl App {
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
             Hit::TogglePin => self.toggle_pin(now),
-            Hit::Edit(index) => {
-                if let Some(shown) = self.screen.section(&self.scene(), index) {
-                    self.open_shown(&shown, now);
-                }
-            }
-            Hit::EditExpanded => {
-                if let Some(page) = self.expanded.as_ref().map(|e| e.page.clone()) {
-                    self.open_page(&page, now);
-                }
-            }
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Completion(index) => self.complete_title(Some(index), now),
@@ -1618,7 +1678,7 @@ impl App {
             self.leave_label();
             // The note opens in the editor exactly like any other: a
             // linked canvas's too, its file becoming the active one
-            // first, as the section's edit link does.
+            // first.
             let shown = {
                 let scene = self.scene();
                 scene.shown().into_iter().find(|s| s.page == page)
@@ -1915,6 +1975,7 @@ impl App {
     /// Makes `file` the open one, at `path`.
     fn adopt_file(&mut self, file: CanvasFile, path: PathBuf, in_map: bool) {
         self.close_log_files();
+        self.scratch = None;
         self.workspace = Workspace::new(&file.document, &file.open, &file.edited);
         let settings = Settings::from_values(&file.settings, &self.defaults);
         self.file = file;
@@ -1928,6 +1989,7 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        self.prune_scratch();
         self.load_others();
         self.watch = storage::Watch::new(&self.path);
         self.file_conflict = false;
@@ -2781,9 +2843,20 @@ struct SceneParts<'a> {
     current_path: &'a str,
     link_edges: &'a [multicanvas::LinkEdge],
     completion: Option<&'a notegraph_core::completion::TitleCompletion>,
+    /// The bar's title over the main panel, if any (see `Scene::banner`).
+    banner: Option<&'a str>,
 }
 
 /// The rectangle with corners `a` and `b`.
+/// Asks the event loop for a frame when a background thread has painted
+/// a tile of the map's background.
+fn tiles_waker(proxy: &EventLoopProxy<UserEvent>) -> crate::backdrop::Waker {
+    let proxy = proxy.clone();
+    std::sync::Arc::new(move || {
+        let _ = proxy.send_event(UserEvent::TilesPainted);
+    })
+}
+
 fn rect_between(a: (f32, f32), b: (f32, f32)) -> Rect {
     Rect {
         x: a.0.min(b.0),
@@ -2866,6 +2939,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             .filter(|c| c.is_shown() && matches!(parts.mode, Mode::Normal)),
         current_path: parts.current_path,
         link_edges: parts.link_edges,
+        banner: parts.banner,
     }
 }
 
@@ -3083,6 +3157,7 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(message) => self.dialog_failed(&message),
                 }
             }
+            UserEvent::TilesPainted => self.request_redraw(),
             UserEvent::ScriptFinished { name, result } => match result {
                 Ok(()) => self.set_status(format!("{name} ran")),
                 Err(why) => self.set_status(format!("Script {name} failed: {why}")),
@@ -3092,6 +3167,14 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let now = Instant::now();
+        let _span = profile::span(match &event {
+            WindowEvent::RedrawRequested => "frame",
+            WindowEvent::KeyboardInput { .. } => "key",
+            WindowEvent::CursorMoved { .. } => "pointer",
+            WindowEvent::MouseWheel { .. } => "wheel",
+            WindowEvent::MouseInput { .. } => "click",
+            _ => "other window event",
+        });
         if !matches!(
             event,
             WindowEvent::CursorMoved { .. } | WindowEvent::RedrawRequested
@@ -3206,6 +3289,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        profile::tick();
+        let _span = profile::span("idle tick");
         if self.restart {
             // `exiting` saves; `main` then starts the app again.
             return event_loop.exit();
@@ -3298,7 +3383,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let canvas = "/notes dir/my notes.canvas";
+        let canvas = "/notes dir/my work.canvas";
         // A bare path, as the settings view adds it.
         let status = super::script_command(&script.display().to_string(), canvas)
             .status()

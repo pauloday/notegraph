@@ -83,6 +83,12 @@ pub enum MenuAction {
     /// Open this linked canvas's file in another window, leaving it
     /// linked here.
     OpenCanvasWindow,
+    /// Jot a note in the scratch pad, linked to the current note or
+    /// paragraph; Esc goes back.
+    Scratch,
+    /// Show the scratch pad on the map as a linked canvas, or hide it,
+    /// without changing the open file.
+    ToggleScratchPad,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -512,6 +518,22 @@ pub struct ColorChoices {
     /// Add "Open in new window" and "Unlink canvas" items to the map's
     /// commands, for a linked canvas.
     pub unlink: bool,
+    /// Whether the scratch pad is shown on the map: the scratch pad row
+    /// reads "Hide scratch pad", else "Show scratch pad".
+    pub scratch_shown: bool,
+    /// The menu was opened on the scratch pad: its map commands offer
+    /// "Open in new window" and "Hide scratch pad", never "Unlink".
+    pub on_scratch: bool,
+}
+
+/// The row showing or hiding the scratch pad on the map.
+fn scratch_row(shown: bool) -> Entry {
+    let label = if shown {
+        "Hide scratch pad"
+    } else {
+        "Show scratch pad"
+    };
+    Entry::Items(vec![command(label, MenuAction::ToggleScratchPad, true)])
 }
 
 impl ColorChoices {
@@ -603,6 +625,7 @@ impl Menu {
             delete_item(spec.delete.as_deref()),
             Entry::Separator,
             canvas_row(),
+            scratch_row(spec.colors.scratch_shown),
             Entry::Separator,
             Entry::Items(vec![
                 command("To note (linked)", MenuAction::ExtractParagraphLinked, true),
@@ -1195,11 +1218,19 @@ impl Menu {
             }
         }
         background.extend([item("Background…", MenuAction::Background), canvas_row()]);
-        if colors.unlink {
+        if colors.on_scratch {
+            background.extend([
+                item("Open in new window", MenuAction::OpenCanvasWindow),
+                scratch_row(true),
+            ]);
+        } else if colors.unlink {
             background.extend([
                 item("Open in new window", MenuAction::OpenCanvasWindow),
                 item("Unlink canvas", MenuAction::UnlinkCanvas),
             ]);
+        }
+        if !colors.on_scratch {
+            background.push(scratch_row(colors.scratch_shown));
         }
         background.extend([
             item("Open…", MenuAction::Open),
@@ -2842,6 +2873,33 @@ pub fn draw_status(
     );
 }
 
+/// Draws the profiling timings box (see `profile`): `lines` in the
+/// window's top right corner, in the status line's colors. Only shown in
+/// builds with the `profiling` feature.
+pub fn draw_timings(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    m: &Metrics,
+    theme: &Theme,
+    lines: &[String],
+    width: f32,
+) {
+    let Some(longest) = lines.iter().map(|l| l.chars().count()).max() else {
+        return;
+    };
+    let pad = m.px(STATUS_PAD);
+    let margin = m.px(PADDING);
+    let w = (longest + 1) as f32 * m.advance() + 2.0 * pad;
+    let h = lines.len() as f32 * m.line_height() + 2.0 * pad;
+    let (x, y) = ((width - margin - w).max(0.0), margin);
+    canvas.fill_rect(x as i32, y as i32, w as i32, h as i32, theme.text.0);
+    let color = theme.background.0;
+    for (i, line) in lines.iter().enumerate() {
+        let line_y = y + pad + i as f32 * m.line_height();
+        draw_chars(canvas, &mut fonts.regular, m, line, x + pad, line_y, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2904,6 +2962,7 @@ mod tests {
                 MenuAction::DeleteNote,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::ToggleScratchPad,
                 MenuAction::ExtractParagraphLinked,
                 MenuAction::ExtractParagraphUnlinked,
                 MenuAction::NewLinkedNote,
@@ -3157,6 +3216,7 @@ mod tests {
                 MenuAction::Background,
                 MenuAction::NewCanvas,
                 MenuAction::LinkCanvas,
+                MenuAction::ToggleScratchPad,
                 MenuAction::Open,
                 MenuAction::Help,
                 MenuAction::Settings,
@@ -3230,6 +3290,43 @@ mod tests {
     }
 
     #[test]
+    fn the_scratch_pad_shows_and_hides_from_the_menus_and_is_never_unlinked() {
+        let m = metrics();
+        let actions = |menu: &Menu| -> Vec<_> {
+            (0..menu.commands().count())
+                .filter_map(|i| menu.action(i))
+                .collect()
+        };
+        let label = |menu: &Menu| {
+            menu.commands()
+                .find(|(_, i, _)| i.action == MenuAction::ToggleScratchPad)
+                .map(|(_, i, _)| i.label.clone())
+        };
+        let map = |colors: &ColorChoices| {
+            Menu::map(colors, None, None, false, 0.0, 0.0, 800.0, 600.0, &m)
+        };
+        let hidden = map(&ColorChoices::default());
+        assert_eq!(label(&hidden).as_deref(), Some("Show scratch pad"));
+        let shown = ColorChoices {
+            scratch_shown: true,
+            ..ColorChoices::default()
+        };
+        assert_eq!(label(&map(&shown)).as_deref(), Some("Hide scratch pad"));
+        let on = ColorChoices {
+            unlink: true,
+            scratch_shown: true,
+            on_scratch: true,
+            ..ColorChoices::default()
+        };
+        let menu = map(&on);
+        assert!(actions(&menu).contains(&MenuAction::OpenCanvasWindow));
+        assert!(!actions(&menu).contains(&MenuAction::UnlinkCanvas));
+        assert_eq!(label(&menu).as_deref(), Some("Hide scratch pad"));
+        let editor = Menu::new(&spec(), 0.0, 0.0, 800.0, 600.0, &m);
+        assert_eq!(label(&editor).as_deref(), Some("Show scratch pad"));
+    }
+
+    #[test]
     fn the_note_and_group_menus_offer_their_own_border_theme() {
         let m = crate::view::test_metrics();
         let note = MapNote {
@@ -3295,7 +3392,7 @@ mod tests {
             resized: false,
         };
         let sizes = Some((30.0, Some(80.0)));
-        Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 600.0, m)
+        Menu::map(&colors, Some(note), sizes, false, 0.0, 0.0, 800.0, 700.0, m)
     }
 
     #[test]
@@ -3852,6 +3949,8 @@ mod tests {
             group_kind: None,
             group_border: None,
             unlink: false,
+            scratch_shown: false,
+            on_scratch: false,
         };
         let colored = MenuSpec { colors, ..spec() };
         let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);

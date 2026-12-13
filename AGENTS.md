@@ -63,6 +63,7 @@ so nothing else will run them.
 ```bash
 cargo fmt --all
 cargo clippy --all-targets -q -- -D warnings
+cargo clippy --all-targets -q --features profiling -- -D warnings
 cargo test -q
 RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps
 ```
@@ -95,6 +96,7 @@ with a `//!` comment saying what it holds; read it first.
 | Help text | GUI `help.rs` (`SECTIONS`, plus `COMMAND_KEYS`) |
 | Input routing, autosave, the event loop | GUI `app.rs`, split by area into `app/*.rs` |
 | Drawing primitives, fonts, presenting frames | GUI `canvas.rs`, `text.rs`, `fonts.rs`, `present.rs`, `gpu.rs` (opt-in) |
+| CPU profiling (spans, timing box, flame graphs) | GUI `profile.rs`, behind the `profiling` feature; see *Profiling CPU time* in `docs/PERFORMANCE.md` |
 | Settings editor | GUI `settings_view.rs`, `app/settings_mode.rs` |
 | Where files live, atomic saves | GUI `storage.rs` |
 
@@ -133,7 +135,7 @@ It needs `sway`, `grim` and `wtype`.
 
 ```bash
 cargo build --release
-scripts/headless.sh /tmp/t/notes.canvas /tmp/t/shots "sleep 1" "wtype -s 150 i -s 150 hello -k Escape"
+scripts/headless.sh /tmp/t/work.canvas /tmp/t/shots "sleep 1" "wtype -s 150 i -s 150 hello -k Escape"
 ```
 
 Things that will trip you up:

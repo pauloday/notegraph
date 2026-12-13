@@ -111,7 +111,9 @@ prompt, verbatim). This document summarizes the design derived from it.
     each, so the volatile recency lists diff as one line.
   - top-level `canvases`: `{"id", "file"}` entries linking other canvas
     files (paths relative to this file's), shown round it on the map
-    (see *Linked canvases*).
+    (see *Linked canvases*); `"scratch": true` marks one the scratch pad
+    linked for a note's link, unlinked again once none points into it
+    (see *Scratch pad*).
   - top-level `canvasLayout`: `{"canvas", "col", "row"}` entries, each
     canvas's slot in the grid of canvases (`canvas` a linked canvas's
     id, `""` for this file), bottom first, so the last is on top;
@@ -121,9 +123,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     `file` being the full path of the canvas file the note is in (older
     files named it by the canvas link's id in `canvas`, read the same)
     and `line` the paragraph counted from 1 after the title (0: the
-    whole note). Both files keep the link, in their own array so other
-    programs never see it as an ordinary edge: to them a bridged link
-    simply disappeared with the moved note.
+    whole note). Only the file that made the link keeps it (the one its
+    `from` end is in; older files kept a copy in both, read the same), in
+    its own array so other programs never see it as an ordinary edge: to
+    them a bridged link simply disappeared with the moved note. A file
+    opened alone shows the links it keeps to canvases it links; links
+    other files made to it show once those files are loaded too.
   - top-level `notegraph.grid` (`width`, `height`): written once notes
     are arranged by hand on the map. Each page node's `x` and `y` are
     then its grid cell's column and row times these (a node plus 240
@@ -435,8 +440,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     `pin` to pin the open section or `unpin` to close a pinned one.
     Expanding another section keeps the pin; opening another page still
     closes it.
-  - **Edit.** Before each `pin` (or `unpin`), three spaces apart, sits an
-    `edit` link that opens that section's note in the main panel.
+  - **Opening a section's note.** Double-clicking a section opens its
+    note in the main panel (there is no separate `edit` link).
 - **The title stands for the whole note.** Wherever a title is hovered
   or marked in the gutter, the whole note is marked.
 - **Index** (in the right-click menu) lists every other page, most
@@ -489,8 +494,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   notepad shows nothing but the cursor.
 - Up/Down move by wrapped row and keep the screen column.
 - Notes autosave one second after the last change, on Ctrl+S and on exit,
-  to `notegraph [FILE]` or by default
-  `$XDG_DATA_HOME/notegraph/notes.canvas`. Saves are atomic (temp file +
+  to `notegraph [FILE]` or by default the scratch pad,
+  `$XDG_DATA_HOME/notegraph/scratch.canvas`. Saves are atomic (temp file +
   rename). A file that exists but fails to parse is never overwritten: the
   app refuses to start.
 - **Right-click menu** holds the editor's commands: a top row
@@ -571,7 +576,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   paragraph moves into the new note's title, and a linked extraction
   keeps a link on the old key, which follows the removal to the
   neighbouring line), Ctrl+Shift+L a new blank note linked to the
-  current paragraph, Ctrl+Alt+G select every note in the group under the pointer
+  current paragraph, Ctrl+Shift+N a scratch note (see *Scratch pad*),
+  Ctrl+Alt+G select every note in the group under the pointer
   (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
   Menus show a command's key at the right of its row
   (in a row of several, the chosen command's); the same table makes
@@ -754,6 +760,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     again in place on the same file, showing what it showed (see
     `notegraph.state`). If the GPU cannot be used the app
     draws on the CPU and says why in the status line. See "GPU rendering".
+  - `scratch_file` (a path, default empty): the scratch pad's canvas
+    file (see *Scratch pad*). `~/` is the home folder and a relative path
+    is read from the notes file's folder; empty is the default file,
+    `scratch.canvas`, which notegraph opens when given none. The command line reads it from the
+    default settings.
   - Eight theme colors (`#rrggbb` or `#rgb`), each with a swatch before
     its name that shows it as you type (crossed out while invalid):
     `background`, `surface` (gutters, headers, scrollbar thumbs), `text`,
@@ -949,7 +960,17 @@ prompt, verbatim). This document summarizes the design derived from it.
   panning draws only tiles newly in view, on up to eight threads, each
   painting into one reused buffer and keeping each tile in its palette as
   it goes (so a screenful of new tiles never holds them all at full size).
-  Tiles more than one tile out of view are dropped; tile ids are unique
+  The map's own background keeps up to 32 MB of tiles out of view
+  (about eleven screens at 1080p), dropping the ones shown longest ago
+  first, so panning or zooming back over ground already seen paints
+  nothing. A frame paints itself only the new tiles that fit in 6 ms at
+  the last tile's cost (all of them for a first screenful); the rest are
+  painted on background threads (one fewer than the cores, at most
+  eight), nearest the middle of the window first, and show the
+  wallpaper's most common color until each arrives and asks for a frame,
+  so zooming and panning never wait on a costly wallpaper. Groups' and
+  linked canvases' own backgrounds still paint every tile in the frame
+  and drop tiles more than one tile out of view. Tile ids are unique
   across every backdrop (the map's and groups'), as the GPU renderer
   keeps a texture per id. A tile keeps one byte a pixel into its own palette of
   up to 256 colors (backgrounds use a few theme colors), a quarter of
@@ -1049,11 +1070,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     and a note dropped with its top left corner over another canvas
     moves to that file at the cell it was dropped on
     (`multicanvas::move_between`): it keeps its id and fields, and
-    every link of it is removed and recorded in both files'
-    `link_edges`. A note dropped on a taken cell there goes to the first
-    free one below it. An inter-canvas link whose two notes end up in
-    one canvas is an ordinary link again, and a third canvas linked to
-    a moved note has its copy of the link pointed at the new file.
+    every link of it to a note left behind is removed and recorded, from
+    the moved note, in the new file's `link_edges` only. A note dropped
+    on a taken cell there goes to the first free one below it. An
+    inter-canvas link whose two notes end up in one canvas is an
+    ordinary link again, one made from a moved note goes with it to its
+    new file, and a third loaded canvas that made a link to a moved note
+    has its link pointed at the new file.
     Inter-canvas links also appear as sections in the right panel of a
     note they touch, and clicking one makes its canvas the active file
     and opens the note in the editor; their labels are edited like any
@@ -1095,7 +1118,9 @@ prompt, verbatim). This document summarizes the design derived from it.
 
     *Linking across files.* Linking a paragraph to a note (the gutter's
     +) also offers the linked canvases' notes, named with their files;
-    choosing one makes an inter-canvas link, kept in both files.
+    choosing one makes an inter-canvas link, kept only in the file that
+    made it (the active one): the other file, opened alone, does not
+    show it, and shows it again once it links this one.
 
     *Changed elsewhere.* A linked file changed on disk after its notes
     were edited here is not saved over: a box over its canvas on the map
@@ -1152,6 +1177,48 @@ prompt, verbatim). This document summarizes the design derived from it.
     "Open in new window" saves, then opens that canvas's file in a
     window of its own, leaving it linked; "Unlink canvas" unlinks it and
     opens it in a window of its own.
+
+    *Scratch pad.* One canvas file for quick notes, the same whichever
+    notes file is open (`scratch_file`; core `scratch`, GUI
+    `app/scratch.rs`). The scratch key (Ctrl+Shift+N, `keys.scratch`)
+    works wherever command keys do (the editor and the map, never over
+    another overlay): the scratch file becomes the active canvas (loaded
+    for the purpose when the map does not have it) and a new note opens
+    in the main panel, under a bar titled "Scratch pad" (`Scene::banner`),
+    in the scratch grid's next free cell (rows read left to right, at
+    least three cells wide). Its first paragraph is the time stamp,
+    `mm-dd-yyyy HH:MM` in local time (the offset from `date +%z`), and
+    the cursor is on its title in insert mode, so typing naturally leaves
+    the stamp last. It is linked as a whole to what was focused: the
+    whole note when the cursor is on its title or vim is in normal mode
+    (on the map: the selected note, unless typed into in insert mode),
+    else the cursor's paragraph; a selection makes no difference. The
+    link is an inter-canvas link kept in the scratch file only, and the
+    scratch file links that canvas in its own `canvases`, so the scratch
+    file opened alone shows every canvas its notes point into. The note
+    linked shows in the right panel (a lone note with a link to another
+    file has the panel too). Esc (from vim's normal mode) goes back to
+    exactly where the key was pressed (active file, mode, map view and
+    selection, focus, expanded section, vim mode). A note with nothing
+    but the stamp is dropped with its link; the scratch file is saved,
+    unless nothing is left and it did not exist. The canvases the scratch
+    file links for its notes' links are marked `"scratch": true` in its
+    `canvases`; when the scratch file is opened, put away or a scratch
+    note is dropped, those none of its links point into any more are
+    unlinked (`scratch::prune_canvases`). Never on an ordinary save, so a
+    canvas stays on the map while a note is moved in from it; canvases
+    linked by hand are never unlinked. "Show scratch pad" (in the editor's
+    menu and the map's) loads the scratch file beside the file opened's
+    canvases as a linked canvas, without adding it to `canvases` or
+    `canvasLayout`: it takes the next slot of the row, and is
+    arranged in the canvas overview like any canvas, its slot kept while
+    the app runs (also while hidden) but left out of every save
+    (`scratch::save_canvas`); its menu offers "Open in new window" and
+    "Hide scratch pad" instead of "Unlink canvas". Its notes are dragged
+    out like any linked canvas's. `notegraph scratch` opens the scratch
+    file on a new note; `notegraph scratch TEXT` adds a note (the first
+    line its title, the stamp last) and saves the file atomically, a
+    running notegraph reading it again as any file changed elsewhere.
   - *Selecting notes.* Several notes can be selected at once: Shift-click
     adds a note to the selection or removes it, a plain click collapses
     the selection to that note, Shift-drag from empty space selects the

@@ -1640,7 +1640,7 @@ mod tests {
     #[test]
     fn write_atomic_creates_directories_and_leaves_no_temp_file() {
         let dir = temp_dir("write-atomic");
-        let path = dir.join("nested/notes.canvas");
+        let path = dir.join("nested/work.canvas");
         write_atomic(&path, "one").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
         write_atomic(&path, "two, longer").unwrap();
@@ -1649,7 +1649,7 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["notes.canvas"], "the temp file is renamed away");
+        assert_eq!(left, ["work.canvas"], "the temp file is renamed away");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1658,8 +1658,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir("write-atomic-link");
         std::fs::create_dir_all(dir.join("real")).unwrap();
-        let real = dir.join("real/notes.canvas");
-        let link = dir.join("notes.canvas");
+        let real = dir.join("real/work.canvas");
+        let link = dir.join("work.canvas");
         write_atomic(&real, "one").unwrap();
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -1680,7 +1680,7 @@ mod tests {
     #[test]
     fn save_round_trips_and_layout_document_makes_the_file_arranged() {
         let dir = temp_dir("save-layout");
-        let path = dir.join("notes.canvas");
+        let path = dir.join("work.canvas");
         // An unarranged file: no notegraph.grid, so no cells are read.
         let canvas = sample();
         assert!(!crate::grid::arranged(&canvas.document));
