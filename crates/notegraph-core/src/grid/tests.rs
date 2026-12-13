@@ -860,17 +860,19 @@ fn the_automatic_layout_meets_the_benchmark_thresholds() {
         ("chain-16", 8_400.0, 3.1, 0.99),
         ("star-17", 25_000.0, 3.9, 0.85),
         ("dense-40", 94_000.0, 3.6, 0.94),
+        // Remeasured when the worked example was redone (13 notes, 22
+        // links, up from 10 and 14).
         (
             "docs/examples/agent-reply.canvas (as saved)",
-            10_996.0,
-            3.1,
-            0.62,
+            17_124.0,
+            2.4,
+            0.99,
         ),
         (
             "docs/examples/agent-reply.canvas (unarranged)",
-            10_700.0,
-            3.2,
-            0.99,
+            23_791.0,
+            3.1,
+            0.81,
         ),
         ("agent-worklog.canvas (as saved)", 55_798.0, 1.2, 0.83),
         ("agent-worklog.canvas (unarranged)", 63_000.0, 1.8, 0.86),

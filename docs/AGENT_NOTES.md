@@ -212,12 +212,23 @@ Conventions for this repo's worklog canvases (and good defaults elsewhere):
 
 ## 7. Worked example
 
-The user's file had one note, `Kitchen renovation` (the budget, wanting more counter space, a blank paragraph, not being sure about flooring), and the prompt "make a plan". The reply is [`examples/agent-reply.sh`](examples/agent-reply.sh); the file it produces is [`examples/agent-reply.canvas`](examples/agent-reply.canvas).
+A user is speeding up the CSV importer of their `ledger` project. [`examples/agent-input.canvas`](examples/agent-input.canvas) is the file they send for your second turn; [`examples/agent-reply.sh`](examples/agent-reply.sh) is the reply; [`examples/agent-reply.canvas`](examples/agent-reply.canvas) is the file after they run it.
 
-- **`Reply: a plan for the kitchen`**: the outcome in one paragraph, then a paragraph linked to the plan and one linked to the question it needs answered. Added last, with `--open`, so it is the first note the user sees.
-- **`Renovation plan`**, a hub: how to read it, then a paragraph per step, each linked to its step note.
-- **Four step notes**, a sentence each, chained with `then`. Step 1 links to the user's counter-space paragraph (`for`) and step 2 to the budget (`within`) instead of restating them.
-- **`Flooring: tile or vinyl?`**: a question note, an option per paragraph, linked to the user's flooring paragraph (paragraph **3**, because the blank one counts), blocking step 3, and tagged `Open questions`.
-- A **group** round the hub and the steps, added after them: `group add` lays them out together and finds them a place, so the script never deals in coordinates.
+**What the file says** (section 1):
 
-Steps are numbered because the order matters and the user will talk about "step 3". A brainstorm or a research summary would have none of that: the structure follows the content.
+- `Speed up CSV import` is the user's hub: the goal, a paragraph linked to an `Import timings` table, a suspicion (dates parsed with a regex) linked to the `Importer source` file note, and a checklist whose `Profile an import` item is still open.
+- `Reply 1: tests first` is your last turn. It asked them to run the tests through the `Test run` log note; its one session (`before changes`) holds the output, and its default contents still hold the script, ready to run again.
+- Two red notes ask for an answer: `Slowest export` answers your last question (linked to it, `answers`), and `Why is it linear?` asks a new one.
+- A red edge labelled `same cause?` joins that question to the regex suspicion: answer both together.
+- `notegraph.open` and `edited` start with those red notes: that is where the user was.
+
+**What the reply adds** (sections 3 to 6):
+
+- `Profile: 2025 import`, a log note whose default contents are a script that runs `perf` and overwrites its own file with the report, linked `for` the open checklist item. It has no session yet; the next file will bring the profile back.
+- `Date parsing cost`: the explanation, linked to the file note it is about (`in`), the export it was measured on, and the red question it `answers`.
+- `Faster date parsing?`, a question with one option per paragraph, tagged with a new `Open questions` tag; its hand-parser option links `but` to `Risk: old date formats`. Options are purple and risks orange, and the reply says what orange means.
+- The three are gathered with `group add` into a `Date parsing` column, placed by the app, so the script never deals in coordinates.
+- `Reply 2: probably the date regex`, yellow, `--open`, chained `then` to Reply 1. It leads with the answer, linked to both ends of the red edge, then gives one paragraph per thing to look at: the explanation, the command to run, the options, the question, and the color legend.
+- Both red notes turn green.
+
+Nothing in the reply restates what the linked notes say, nothing mentions a paragraph number or an id, and nothing lives outside the canvas: the profile script travels inside the log note.
