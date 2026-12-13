@@ -168,7 +168,8 @@ focused.
   remove the link. Clicking the main panel or Esc collapses the section.
 - Log notes (+Log in the menu) take their text from a file notegraph
   creates: pick the input file with the `input file:` link (or type a
-  path after it; `./` is next to the notes file). Whatever writes the
+  path after it; `./` is next to the notes file). If the file's folder
+  does not exist, notegraph asks before creating it. Whatever writes the
   file fills the note's current session, and editing the note writes the
   file. Deleting or moving the file ends the session and starts a new
   one; `(n) session:` picks an older session to show, or the note's

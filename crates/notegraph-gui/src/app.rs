@@ -20,6 +20,7 @@ mod title_complete;
 mod vim_keys;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::error::Error;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -177,6 +178,11 @@ enum Mode {
     ConfirmFileChanged {
         dialog: Confirm,
     },
+    /// Log notes' input files are in folders that do not exist: create
+    /// them? The notes and folders are [`App::missing_log_folders`].
+    ConfirmMakeFolders {
+        dialog: Confirm,
+    },
     /// Picking a note from a list.
     PickNote {
         picker: Box<Picker>,
@@ -221,6 +227,7 @@ impl Mode {
                 | Mode::ConfirmDelete { .. }
                 | Mode::ConfirmUnlink { .. }
                 | Mode::ConfirmFileChanged { .. }
+                | Mode::ConfirmMakeFolders { .. }
         )
     }
 }
@@ -389,6 +396,12 @@ pub struct App {
     log_files: LogFiles,
     /// When the input files were last looked at.
     log_polled: Option<Instant>,
+    /// Log notes whose input file's folder does not exist, with the
+    /// folder, waiting on the user's answer to create them.
+    missing_log_folders: Vec<(NodeId, PathBuf)>,
+    /// Folders the user chose not to create, not asked about again
+    /// while the app runs.
+    declined_log_folders: HashSet<PathBuf>,
     /// When the document first changed since the last save.
     unsaved_since: Option<Instant>,
     /// The open notes file changed on disk and the user has not chosen
@@ -563,6 +576,8 @@ impl App {
             watched_at: None,
             log_files: LogFiles::default(),
             log_polled: None,
+            missing_log_folders: Vec::new(),
+            declined_log_folders: HashSet::new(),
             unsaved_since: None,
             file_conflict: false,
             hover_stale: false,
@@ -904,6 +919,8 @@ impl App {
                 }
                 self.run_menu_action(MenuAction::NewNote, None, None, Instant::now());
             }
+            // Restoring replaced any question asked while loading.
+            self.ask_make_log_folders();
         } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
             let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
             let map = match &mut self.mode {
@@ -2305,7 +2322,8 @@ impl App {
             Mode::Graph(_) => map_icon,
             Mode::ConfirmDelete { dialog, .. }
             | Mode::ConfirmUnlink { dialog, .. }
-            | Mode::ConfirmFileChanged { dialog } => {
+            | Mode::ConfirmFileChanged { dialog }
+            | Mode::ConfirmMakeFolders { dialog } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
                 button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
@@ -2402,6 +2420,7 @@ impl App {
             | Mode::ConfirmDelete { .. }
             | Mode::ConfirmUnlink { .. }
             | Mode::ConfirmFileChanged { .. }
+            | Mode::ConfirmMakeFolders { .. }
             | Mode::Graph(_) => return,
             // Scrolled above, before the shared picker handling.
             Mode::Checklist(_) => None,
@@ -2460,6 +2479,13 @@ impl App {
                 ),
                 // The dialog is modal: other clicks do nothing.
                 None => self.enter_mode(Mode::ConfirmFileChanged { dialog }),
+            },
+            Mode::ConfirmMakeFolders { dialog } => match dialog.button_at(x, y) {
+                Some(ConfirmButton::Confirm) => self.make_log_folders(now),
+                Some(ConfirmButton::Cancel) | Some(ConfirmButton::Middle) => {
+                    self.decline_log_folders()
+                }
+                None => self.enter_mode(Mode::ConfirmMakeFolders { dialog }),
             },
             Mode::PickNote {
                 mut picker,
@@ -2737,6 +2763,15 @@ impl App {
                     self.reload_file();
                 } else if !escape {
                     self.enter_mode(Mode::ConfirmFileChanged { dialog });
+                }
+            }
+            Mode::ConfirmMakeFolders { dialog } => {
+                if enter {
+                    self.make_log_folders(now);
+                } else if escape {
+                    self.decline_log_folders();
+                } else {
+                    self.enter_mode(Mode::ConfirmMakeFolders { dialog });
                 }
             }
             Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
@@ -3360,7 +3395,8 @@ fn draw_mode(
         Mode::Help(help) => help.draw(canvas, fonts, m, theme, (w, h)),
         Mode::ConfirmDelete { dialog, .. }
         | Mode::ConfirmUnlink { dialog, .. }
-        | Mode::ConfirmFileChanged { dialog } => dialog.draw(canvas, fonts, m, theme, (w, h)),
+        | Mode::ConfirmFileChanged { dialog }
+        | Mode::ConfirmMakeFolders { dialog } => dialog.draw(canvas, fonts, m, theme, (w, h)),
         Mode::Graph(_) | Mode::Normal => {}
     }
 }

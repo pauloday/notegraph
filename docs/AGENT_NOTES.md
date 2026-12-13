@@ -132,7 +132,7 @@ When you need the output of a program on the user's machine (tests, a build, `--
 } > "$0" 2>&1
 ```
 
-1. Give it a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`; the folder must exist). Put it beside the note that needs the output and link it from the exact paragraph that asks.
+1. Give it a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`; if the folder doesn't exist, the app asks the user to create it). Put it beside the note that needs the output and link it from the exact paragraph that asks.
 2. Put the script in its default contents (`notegraph log add ... --defaults-stdin`). The first line says how to run it, since that is what the user sees in the note.
 3. Keep the whole script inside `{ ...; exit; } > "$0" 2>&1`, as above. The shell reads the group in full before running it, so overwriting the file it is reading is safe, and `exit` stops it reading on. Don't use `exec > "$0"` or redirect line by line: the shell would read the output back as commands.
 4. In your reply, link the log note from a paragraph that says what the run is for.

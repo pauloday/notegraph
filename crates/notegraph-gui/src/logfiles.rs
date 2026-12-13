@@ -58,6 +58,8 @@ pub enum Change {
 pub enum OpenError {
     /// The file already existed: it is not notegraph's to take over.
     Exists,
+    /// The folder it goes in does not exist (this one).
+    NoFolder(PathBuf),
     Io(io::Error),
 }
 
@@ -87,6 +89,12 @@ impl LogFiles {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 return Err(OpenError::Exists)
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(match path.parent().filter(|dir| !dir.exists()) {
+                    Some(dir) => OpenError::NoFolder(dir.to_owned()),
+                    None => OpenError::Io(err),
+                });
             }
             Err(err) => return Err(OpenError::Io(err)),
         };
@@ -306,6 +314,24 @@ mod tests {
         files.close_all();
         assert!(!path.exists());
         assert!(moved.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_in_a_missing_folder_reports_the_folder() {
+        let dir = temp_dir("logfolder");
+        let missing = dir.join("logs/deep");
+        let path = missing.join("run.log");
+        let mut files = LogFiles::default();
+        let id = NodeId::from("a");
+        match files.create(&id, path.clone(), "") {
+            Err(OpenError::NoFolder(folder)) => assert_eq!(folder, missing),
+            other => panic!("expected NoFolder, got {other:?}"),
+        }
+        assert!(!files.is_open(&id));
+        fs::create_dir_all(&missing).unwrap();
+        files.create(&id, path.clone(), "").unwrap();
+        files.close_all();
         fs::remove_dir_all(&dir).unwrap();
     }
 

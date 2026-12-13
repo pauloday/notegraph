@@ -221,7 +221,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   closing notegraph removes them, silently ignoring failures (a
   permission changed, say). A file that already exists is never taken
   over: the note shows the conflict until another path is chosen, and
-  two log notes cannot share a file. The files are polled every half
+  two log notes cannot share a file. A file whose folder does not exist
+  is not created at once: a dialog names the missing folders (all that
+  are waiting, once each) and asks to create them; on yes they are made
+  (`create_dir_all`) and the notes start their sessions, on no the notes
+  stay without input files and those folders are not asked about again
+  until the app restarts. The question waits while another dialog or
+  menu is open, and is asked again after the saved session is restored
+  at start. The files are polled every half
   second (their inode, size and modification time; no watcher thread or
   library). In the editor a log note is its title, then a header, then
   the shown session's text, which is edited like any paragraphs. An
