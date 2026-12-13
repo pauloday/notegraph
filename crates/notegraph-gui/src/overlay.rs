@@ -168,9 +168,8 @@ pub const NOTE_HEIGHTS: [u8; 6] = [50, 60, 70, 80, 90, 100];
 /// the one equal to `current` in brackets.
 /// The canvas commands row: a dim `Canvas:` heading, then `New` and
 /// `Link`, sharing the same shape as a size row.
-/// A scrollbar thumb in `color` on a `background` track, shaped by the
-/// chrome's border theme: square, with rounded corners cut back to the
-/// track.
+/// A scrollbar thumb in `color` on a `background` track, shaped by
+/// `chrome` (menus and pickers pass square: they are always square).
 fn draw_thumb(
     canvas: &mut Canvas,
     (x, y, w, h): (i32, i32, i32, i32),
@@ -1394,7 +1393,7 @@ impl Menu {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         canvas.set_clip(x, y, w, h);
@@ -2104,7 +2103,7 @@ impl Picker {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         let top = row.y + (row.h - m.line_height()) / 2.0;
@@ -2151,7 +2150,7 @@ impl Picker {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
@@ -2238,7 +2237,7 @@ impl Picker {
                 (bar_x as i32, thumb_y as i32, bar_w as i32, thumb_h as i32),
                 theme.border.0,
                 theme.background.0,
-                m.borders().chrome,
+                BorderTheme::Square,
                 m,
             );
         }
@@ -2255,7 +2254,7 @@ impl Picker {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         canvas.set_clip(x, y, w, h);
@@ -2558,7 +2557,7 @@ impl<T: Clone> ListPicker<T> {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         canvas.set_clip(x + 1, y + 1, w - 2, h - 2);
@@ -2612,7 +2611,7 @@ impl<T: Clone> ListPicker<T> {
                 (bar_x as i32, thumb_y as i32, bar_w as i32, thumb_h as i32),
                 theme.border.0,
                 theme.background.0,
-                m.borders().chrome,
+                BorderTheme::Square,
                 m,
             );
         }
@@ -2628,7 +2627,7 @@ impl<T: Clone> ListPicker<T> {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         canvas.set_clip(x, y, w, h);
@@ -2772,7 +2771,7 @@ impl Confirm {
         canvas.stroke_border(
             (x, y, w, h),
             border_width(m) as i32,
-            m.borders().chrome,
+            BorderTheme::Square,
             theme.border.0,
         );
         let pad = 2.0 * m.px(PICKER_PAD);
@@ -3103,7 +3102,7 @@ mod tests {
             [
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
-                MenuAction::NoteBorder(BorderTheme::Fancy),
+                MenuAction::NoteBorder(BorderTheme::Chamfer),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,
@@ -3273,7 +3272,7 @@ mod tests {
             panic!("the third row is the border row")
         };
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Border:", "rounded", "[square]", "fancy"]);
+        assert_eq!(labels, ["Border:", "rounded", "[square]", "chamfer"]);
     }
 
     /// The commands `menu` shows, in order.
@@ -3352,7 +3351,7 @@ mod tests {
         menu.move_rows(1);
         assert_eq!(
             menu.hovered(),
-            Some(MenuAction::NoteBorder(BorderTheme::Fancy)),
+            Some(MenuAction::NoteBorder(BorderTheme::Chamfer)),
             "as far along as it goes"
         );
         menu.move_rows(1);
@@ -3477,7 +3476,7 @@ mod tests {
                 MenuAction::NoteColor(Some(6)),
                 MenuAction::NoteBorder(BorderTheme::Rounded),
                 MenuAction::NoteBorder(BorderTheme::Square),
-                MenuAction::NoteBorder(BorderTheme::Fancy),
+                MenuAction::NoteBorder(BorderTheme::Chamfer),
                 MenuAction::Pin,
                 MenuAction::ResizeNote,
                 MenuAction::DeleteNote,

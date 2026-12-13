@@ -9,10 +9,10 @@
 //! editing, [`SettingsText`] lets only the values change, and [`store`]
 //! writes them back.
 //!
-//! A [`BorderTheme`] (rounded, square or fancy) is not a setting: the
+//! A [`BorderTheme`] (rounded, square or chamfer) is not a setting: the
 //! map's notes and groups take theirs from their node's `notegraphBorder`
-//! field, rounded by default, and the chrome (panels, menus, dialogs,
-//! scrollbars) takes the primary note's.
+//! field, rounded by default, and the editor (its panels and scrollbars)
+//! takes the primary note's. Menus, pickers and dialogs are always square.
 //!
 //! Besides the fixed settings, `keys.<action>` lines hold key chord
 //! overrides ([`Chord`], [`KeyBindings`]): the chord that runs a command
@@ -1590,8 +1590,9 @@ impl Fill {
 
 /// How a surface's border is drawn: the shape of its corners and any
 /// ornament on them. The map's notes and groups take theirs from their
-/// node's `notegraphBorder` field, rounded by default; the chrome (panels,
-/// menus, dialogs, scrollbars) takes the primary note's.
+/// node's `notegraphBorder` field, rounded by default; the editor (its
+/// panels and scrollbars) takes the primary note's. Menus, pickers and
+/// dialogs are always square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BorderTheme {
     /// Corners cut back to arcs (the default).
@@ -1599,29 +1600,31 @@ pub enum BorderTheme {
     Rounded,
     /// Plain square corners.
     Square,
-    /// An ornate frame: square corners, each hugged by a solid bracket
-    /// whose arms ease back into the border along a smooth curve, and a
-    /// round tab at each edge's middle — all drawn outside the border,
-    /// never inside it. Notes and groups only.
-    Fancy,
+    /// Corners cut across at 45 degrees (a chamfer). Files written before
+    /// it was named `chamfer` call it `fancy`, which still reads as it.
+    Chamfer,
 }
 
 impl BorderTheme {
     /// Every theme, in [`BorderTheme::NAMES`] order.
-    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Fancy];
+    pub const ALL: [BorderTheme; 3] = [Self::Rounded, Self::Square, Self::Chamfer];
 
     /// The themes' names, as stored in a setting and offered in the
     /// settings view's list.
-    pub const NAMES: &'static [&'static str] = &["rounded", "square", "fancy"];
+    pub const NAMES: &'static [&'static str] = &["rounded", "square", "chamfer"];
 
     /// The theme's name, as stored in a setting.
     pub fn name(self) -> &'static str {
         Self::NAMES[Self::ALL.iter().position(|t| *t == self).unwrap_or(0)]
     }
 
-    /// Parses a theme's name; `None` for anything else.
+    /// Parses a theme's name (or `fancy`, the chamfer's old name); `None`
+    /// for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
+        if text == "fancy" {
+            return Some(Self::Chamfer);
+        }
         Self::NAMES
             .iter()
             .position(|n| *n == text)
@@ -1635,8 +1638,9 @@ impl std::fmt::Display for BorderTheme {
     }
 }
 
-/// The chrome's border theme (panels, menus, dialogs, scrollbars): the
-/// primary note's own, rounded by default.
+/// The editor's border theme (its panels and scrollbars): the primary
+/// note's own, rounded by default. Menus, pickers and dialogs do not take
+/// it: they are always square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BorderThemes {
     pub chrome: BorderTheme,
@@ -2522,6 +2526,12 @@ mod tests {
             assert_eq!(BorderTheme::parse(&theme.to_string()), Some(theme));
         }
         assert_eq!(BorderTheme::parse(" spiffy "), None);
+        assert_eq!(
+            BorderTheme::parse("fancy"),
+            Some(BorderTheme::Chamfer),
+            "the chamfer's old name still reads"
+        );
+        assert_eq!(BorderTheme::Chamfer.name(), "chamfer");
         assert_eq!(BorderTheme::parse(""), None);
         assert_eq!(BorderTheme::NAMES.len(), BorderTheme::ALL.len());
     }

@@ -41,7 +41,7 @@ use notegraph_core::{
 };
 use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
 
-use crate::canvas::{corner_cut, Canvas, Rgb};
+use crate::canvas::{shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
 use crate::fonts;
 use crate::link::{draw_link, LinkFont};
@@ -2538,10 +2538,15 @@ impl Screen {
             w: scene.width,
             h: scene.height,
         };
-        // The chrome's corners are square in the square theme, rounded
-        let radius = match m.borders().chrome {
+        // The chrome's corners follow the primary note's border: round,
+        // square, or chamfered.
+        let chrome = m.borders().chrome;
+        // A chamfer is cut a border's width further, to match a chamfered
+        // note's.
+        let radius = match chrome {
             BorderTheme::Square => 0.0,
-            _ => m.px(CORNER_RADIUS).round(),
+            BorderTheme::Rounded => m.px(CORNER_RADIUS).round(),
+            BorderTheme::Chamfer => m.px(CORNER_RADIUS).round() + border_width(m),
         };
         let (bw, radius) = (border_width(m), radius);
         let gutter = layout.gutter;
@@ -2597,12 +2602,12 @@ impl Screen {
             }
         };
         canvas.reset_clip();
-        Outline::new(&rects, bounds, bw, radius).draw(
-            canvas,
-            theme.surface.0,
-            theme.background.0,
-            color,
-        );
+        let outline = Outline::new(&rects, bounds, bw, radius);
+        let outline = match chrome {
+            BorderTheme::Chamfer => outline.chamfered(),
+            _ => outline,
+        };
+        outline.draw(canvas, theme.surface.0, theme.background.0, color);
     }
 
     /// Focus mode: the text column centred and full height, on nothing
@@ -3447,16 +3452,12 @@ pub(crate) fn draw_scrollbar(
     ] {
         edge.fill(canvas, theme.border.0);
     }
-    match chrome {
-        BorderTheme::Rounded => {
-            let radius = (2.0 * border).max(2.0).round() as i32;
-            for (px, py) in corner_cut(t.x as i32, t.y as i32, t.w as i32, t.h as i32, radius) {
-                canvas.fill_rect(px, py, 1, 1, theme.background.0);
-            }
-        }
-        // Fancy is not offered for the chrome; if a file asks for it,
-        // the fill is square like the border.
-        BorderTheme::Square | BorderTheme::Fancy => {}
+    // Its corners cut back to the track: round, chamfered or
+    // not at all (square).
+    let radius = (2.0 * border).max(2.0).round() as i32;
+    let thumb = (t.x as i32, t.y as i32, t.w as i32, t.h as i32);
+    for (px, py) in shaped_cut(chrome, thumb, radius) {
+        canvas.fill_rect(px, py, 1, 1, theme.background.0);
     }
 }
 

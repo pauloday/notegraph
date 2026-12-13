@@ -59,7 +59,7 @@ inserting, a highlight selecting.
 
 | Name | Setting | Description |
 | ---- | ------- | ----------- |
-| Border style | right-click menu | The border style of a note or group (rounded, square or fancy), from its right-click menu. Panels, dialogs and scrollbars follow the open note's. |
+| Border style | right-click menu | The border style of a note or group (rounded, square or chamfer), from its right-click menu. The editor's panels and scrollbars follow the open note's; menus and dialogs are always square. |
 
 ## Map
 
