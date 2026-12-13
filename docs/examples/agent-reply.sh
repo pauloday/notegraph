@@ -66,6 +66,7 @@ notegraph link "$F" --from reply-2 --from-para 3 --to fix-q
 notegraph link "$F" --from reply-2 --from-para 4 --to "Open questions"
 notegraph link "$F" --from reply-2 --from-para 5 --to risk
 
-# Both red notes are answered.
+# Both red notes are answered; last turn's green one goes back to plain.
 notegraph note color "$F" "Why is it linear?" 4
 notegraph note color "$F" "Slowest export" 4
+notegraph note color "$F" "Do the tests cover dates?" none

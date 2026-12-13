@@ -14,7 +14,7 @@
    "x": 640,
    "y": 0,
    "title": "Reply 1: tests first",
-   "text": "The tests pass, so it is safe to start on speed: the run is in the log note.\nTest run\nWhich export is slowest for you?",
+   "text": "The tests pass, dates included, so it is safe to start on speed: the run is in the log note.\nTest run\nWhich export is slowest for you?",
    "color": "3"
   },
   {
@@ -56,6 +56,15 @@
    "y": 800,
    "title": "Importer source",
    "inputFile": "./src/import.rs"
+  },
+  {
+   "id": "covered",
+   "type": "text",
+   "x": 640,
+   "y": 1200,
+   "title": "Do the tests cover dates?",
+   "text": "Before I change the parser, is date parsing tested?",
+   "color": "4"
   },
   {
    "id": "linear",
@@ -105,6 +114,13 @@
    "id": "u6",
    "fromNode": "linear",
    "toNode": "timings"
+  },
+  {
+   "id": "u8",
+   "fromNode": "reply-1",
+   "toNode": "covered",
+   "fromParagraph": 0,
+   "label": "answers"
   },
   {
    "id": "u7",

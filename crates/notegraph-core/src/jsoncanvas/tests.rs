@@ -64,7 +64,7 @@ fn the_agent_guides_example_reads_as_described() {
         Canvas::from_json(include_str!("../../../../docs/examples/agent-input.canvas")).unwrap();
     let canvas =
         Canvas::from_json(include_str!("../../../../docs/examples/agent-reply.canvas")).unwrap();
-    for (canvas, links) in [(&before, 7), (&canvas, 22)] {
+    for (canvas, links) in [(&before, 8), (&canvas, 23)] {
         assert!(canvas.extra_edges.is_empty(), "every edge is a link");
         assert_eq!(canvas.document.links().len(), links, "none merged");
     }
@@ -101,6 +101,10 @@ fn the_agent_guides_example_reads_as_described() {
         );
         assert_eq!(page(id).color(), Some("4"));
     }
+    // Last turn's green note is plain again.
+    let covered = NodeId::from("covered");
+    assert_eq!(before.document.page(&covered).unwrap().color(), Some("4"));
+    assert_eq!(page("covered").color(), None);
     // The log note the user ran holds its script and its output; the
     // new one only its script, which it shows until it first runs.
     let tests = page("tests").log().unwrap();

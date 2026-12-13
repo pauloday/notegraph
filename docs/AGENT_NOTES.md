@@ -218,6 +218,7 @@ A user is speeding up the CSV importer of their `ledger` project. [`examples/age
 
 - `Speed up CSV import` is the user's hub: the goal, a paragraph linked to an `Import timings` table, a suspicion (dates parsed with a regex) linked to the `Importer source` file note, and a checklist whose `Profile an import` item is still open.
 - `Reply 1: tests first` is your last turn. It asked them to run the tests through the `Test run` log note; its one session (`before changes`) holds the output, and its default contents still hold the script, ready to run again.
+- `Do the tests cover dates?` is green: answered last turn.
 - Two red notes ask for an answer: `Slowest export` answers your last question (linked to it, `answers`), and `Why is it linear?` asks a new one.
 - A red edge labelled `same cause?` joins that question to the regex suspicion: answer both together.
 - `notegraph.open` and `edited` start with those red notes: that is where the user was.
@@ -229,6 +230,6 @@ A user is speeding up the CSV importer of their `ledger` project. [`examples/age
 - `Faster date parsing?`, a question with one option per paragraph, tagged with a new `Open questions` tag; its hand-parser option links `but` to `Risk: old date formats`. Options are purple and risks orange, and the reply says what orange means.
 - The three are gathered with `group add` into a `Date parsing` column, placed by the app, so the script never deals in coordinates.
 - `Reply 2: probably the date regex`, yellow, `--open`, chained `then` to Reply 1. It leads with the answer, linked to both ends of the red edge, then gives one paragraph per thing to look at: the explanation, the command to run, the options, the question, and the color legend.
-- Both red notes turn green.
+- Both red notes turn green, and last turn's green note loses its color.
 
 Nothing in the reply restates what the linked notes say, nothing mentions a paragraph number or an id, and nothing lives outside the canvas: the profile script travels inside the log note.
