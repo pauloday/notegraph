@@ -50,7 +50,7 @@ fn scene<'a>(doc: &'a Document, ws: &'a Workspace, m: &'a Metrics, theme: &'a Th
         panel_help: true,
         // Tests' scenes keep these for the whole run.
         keys: Box::leak(Box::default()),
-        scripts: Box::leak(Box::default()),
+        run_keys: &[],
         max_visible_sections: 3,
         section_stack: &[],
         current_file: "test.canvas",
@@ -4774,7 +4774,7 @@ fn the_help_in_an_empty_right_panel_scrolls() {
     let scene = scene(&doc, &ws, &m, &theme);
     let mut screen = Screen::default();
     let columns = empty_panel_columns(scene.layout().right.unwrap(), &m);
-    let rows = empty_panel_rows(columns, true, scene.keys, scene.scripts);
+    let rows = empty_panel_rows(columns, true, scene.keys, scene.run_keys);
     assert!(rows.iter().any(|(heading, _)| *heading), "bold headings");
     assert!(rows.len() as f32 * m.line_height > scene.height);
     let bar = screen
@@ -4784,12 +4784,12 @@ fn the_help_in_an_empty_right_panel_scrolls() {
     assert_eq!(screen.scroll(&scene, Panel::Right), bar.range, "to the end");
     // Hidden by the setting: the hint and the key for the help,
     // with nothing to scroll.
-    let (keys, scripts) = (scene.keys, scene.scripts);
+    let (keys, runs) = (scene.keys, scene.run_keys);
     let hidden = Scene {
         panel_help: false,
         ..scene
     };
-    let rows = empty_panel_rows(columns, false, keys, scripts);
+    let rows = empty_panel_rows(columns, false, keys, runs);
     assert_eq!(rows.last().unwrap().1, "F1: help");
     assert_eq!(rows.len(), 4);
     let screen = Screen::default();
@@ -5288,5 +5288,30 @@ fn bench_wallpaper_zoom_pan() {
         println!(
             "{name:<14} {first:>8.1} {mean:>8.1} {pan:>8.1} {zoom:>8.1} {p95:>8.1} {worst:>8.1} {slow:>8} {pending:>8}"
         );
+    }
+}
+
+#[test]
+fn a_log_or_file_note_leaves_room_below_its_header_for_a_rule() {
+    let m = test_metrics();
+    for page in [
+        Page::new_log(NodeId::from("l"), "L".into()),
+        Page::new_file(NodeId::from("f"), "F".into()),
+    ] {
+        let body = page.body_start();
+        assert!(page.buffer().line_count() > body, "it has text below");
+        let layout = note_layout(&page, 60, &m, None, None);
+        let gap = layout.lines[body].top - layout.lines[body - 1].bottom;
+        assert_eq!(gap, m.px(HEADER_GAP));
+        // Summaries on the map keep the usual gap.
+        let summary = Summary {
+            rows: usize::MAX,
+            shown: usize::MAX,
+            title: 1.0,
+            title_rows: None,
+        };
+        let layout = note_layout(&page, 60, &m, Some(summary), None);
+        let gap = layout.lines[body].top - layout.lines[body - 1].bottom;
+        assert_eq!(gap, m.px(PARAGRAPH_GAP));
     }
 }

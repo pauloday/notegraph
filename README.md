@@ -199,7 +199,14 @@ focused.
   the output becomes the session. Tick `[ ] executable?` after the time
   and the file is created executable, with a **Run** link that runs it
   (starting a new session from the default contents first, if a run
-  already replaced them). Untitled, a log note goes by `log: `
+  already replaced them). Beside Run, **add shortcut** records a chord
+  (press it; Esc cancels) that runs the note as Run does, from
+  anywhere; each shortcut is shown after Run as a link that records
+  another chord in its place, with a **delete** link. The shortcuts are
+  kept in the notes file's settings (not in the note), listed there
+  above the command keys with a link that opens the note and a delete
+  link, and go when the note is deleted. A dashed rule separates a log
+  or file note's header from its text. Untitled, a log note goes by `log: `
   and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
@@ -243,12 +250,8 @@ focused.
   Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
-  Backspace restores the default). Settings' "+ Script shortcut" link
-  adds a chord that runs a script: press the chord, then type the
-  script's path; the chord (after the command keys above) saves any
-  unsaved edits, then runs the script through `sh -c` in the
-  background with the notes file's path as its last argument (`$1`
-  for a bare script path), and reports on the status line. Scripts run with your own permissions.
+  Backspace restores the default). An executable log note's shortcuts
+  (below) run after the command keys. Scripts run with your own permissions.
 - Vim keys are on by default (setting `vim`): the editors start in
   normal mode, shown by the cursor: an inverted block in normal mode, a bar in insert
   mode and a highlighted block in visual mode. Motions,
@@ -286,8 +289,8 @@ focused.
   `scratch_group` (off by default; scratch notes go in a group of the
   file opened instead of the scratch file), eight
   theme colors and six canvas colors (`red` to `purple`), related
-  settings side by side in columns. `script.*` lines are script shortcuts
-  (`chord | command`, added with the header's "+ Script shortcut" link);
+  settings side by side in columns. `run.*` lines are log note shortcuts
+  (added from the note, not typed);
   the header links also edit your default settings (kept in
   `~/.config/notegraph/defaults.json`, for every notes file), reset to
   defaults (with confirmation), close without saving, or close.

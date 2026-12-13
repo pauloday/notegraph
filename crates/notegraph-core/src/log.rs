@@ -74,6 +74,10 @@ pub struct Log {
     /// Whether a log note's input file is made executable when created,
     /// so its default contents can be run as a script.
     pub executable: bool,
+    /// The chords that run a log note, shown on its header. Not saved
+    /// with the note: the app keeps them in the notes file's settings
+    /// and puts them here.
+    pub shortcuts: Vec<String>,
 }
 
 impl Log {
@@ -97,6 +101,7 @@ impl Log {
             shown,
             conflict: false,
             executable: false,
+            shortcuts: Vec::new(),
         }
     }
 

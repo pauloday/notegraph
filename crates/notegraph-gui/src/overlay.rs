@@ -2736,6 +2736,17 @@ impl Confirm {
         Self::with_middle(lines, confirm_label, None)
     }
 
+    /// A notice that waits for something other than a click, such as a
+    /// key press: its lines and only a Cancel link.
+    pub fn notice(lines: Vec<String>) -> Self {
+        Self::new(lines, "")
+    }
+
+    /// Replaces the lines shown.
+    pub fn set_lines(&mut self, lines: Vec<String>) {
+        self.lines = lines;
+    }
+
     /// A question with a third, middle choice, such as "Keep mine".
     pub fn with_middle(
         lines: Vec<String>,
@@ -2833,6 +2844,9 @@ impl Confirm {
         }
         links.push((ConfirmButton::Cancel, "Cancel", theme.info.0));
         for (button, label, color) in links {
+            if label.is_empty() {
+                continue;
+            }
             let x = right - fonts.info.width(label);
             let hovered = self.hover == Some(button);
             let rect = draw_link(canvas, &mut fonts.info, m, label, x, top, color, hovered);

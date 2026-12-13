@@ -36,6 +36,10 @@ const EXEC_OFF: &str = "[ ] executable?";
 const EXEC_ON: &str = "[x] executable?";
 /// The link that runs an executable log note's input file.
 pub const RUN_LABEL: &str = "Run";
+/// The link that records a new shortcut for an executable log note.
+pub const ADD_SHORTCUT_LABEL: &str = "add shortcut";
+/// The link after each of a log note's shortcuts that deletes it.
+pub const DELETE_SHORTCUT_LABEL: &str = "delete";
 
 /// A line of a log or file note's header, between its title and its
 /// text.
@@ -63,6 +67,13 @@ pub enum LogLink {
     Executable,
     /// Runs a log note's executable input file.
     Run,
+    /// Records a new shortcut that runs the note.
+    AddShortcut,
+    /// The note's shortcut at this index (of `Log::shortcuts`): records
+    /// another chord in its place.
+    Shortcut(usize),
+    /// Deletes the note's shortcut at this index.
+    DeleteShortcut(usize),
 }
 
 /// The name and path typed on a log note's links line, if its labels
@@ -1090,10 +1101,26 @@ impl Page {
                 };
                 let boxed = start..start + EXEC_OFF.chars().count();
                 let mut links = vec![(boxed.clone(), LogLink::Executable)];
-                if self.log.as_ref().is_some_and(|l| l.executable) {
-                    let run = boxed.end + LINK_GAP.len();
-                    links.push((run..run + RUN_LABEL.len(), LogLink::Run));
+                let Some(log) = self.log.as_ref().filter(|l| l.executable) else {
+                    return links;
+                };
+                // Each link after the one before, LINK_GAP apart (a
+                // shortcut's delete link one space after it).
+                let mut at = boxed.end;
+                let mut push = |gap: usize, len: usize, link| {
+                    let start = at + gap;
+                    at = start + len;
+                    (start..at, link)
+                };
+                links.push(push(LINK_GAP.len(), RUN_LABEL.len(), LogLink::Run));
+                for (i, chord) in log.shortcuts.iter().enumerate() {
+                    let len = chord.chars().count();
+                    links.push(push(LINK_GAP.len(), len, LogLink::Shortcut(i)));
+                    let delete = DELETE_SHORTCUT_LABEL.len();
+                    links.push(push(1, delete, LogLink::DeleteShortcut(i)));
                 }
+                let add = ADD_SHORTCUT_LABEL.len();
+                links.push(push(LINK_GAP.len(), add, LogLink::AddShortcut));
                 links
             }
             Some(LogLine::Links) => {
@@ -1134,6 +1161,25 @@ impl Page {
         self.log
             .as_ref()
             .is_some_and(|l| l.kind == Kind::Log && l.executable)
+    }
+
+    /// The chords that run a log note, as shown on its header.
+    pub fn log_shortcuts(&self) -> &[String] {
+        self.log.as_ref().map_or(&[], |l| &l.shortcuts)
+    }
+
+    /// Sets the chords shown on a log note's header (kept by the app,
+    /// not saved with the note). Whether they changed.
+    pub fn set_log_shortcuts(&mut self, shortcuts: Vec<String>) -> bool {
+        let Some(log) = self.log.as_mut().filter(|l| l.kind == Kind::Log) else {
+            return false;
+        };
+        if log.shortcuts == shortcuts {
+            return false;
+        }
+        log.shortcuts = shortcuts;
+        self.refresh_header();
+        true
     }
 
     /// Sets whether a log note's input file is made executable.
@@ -1186,10 +1232,15 @@ impl Page {
                     Some(key) => log::display_time(key),
                     None => NO_SESSION_TEXT.to_owned(),
                 };
-                match self.log_executable() {
-                    true => format!("{time}{LINK_GAP}{EXEC_ON}{LINK_GAP}{RUN_LABEL}"),
-                    false => format!("{time}{LINK_GAP}{EXEC_OFF}"),
+                if !self.log_executable() {
+                    return format!("{time}{LINK_GAP}{EXEC_OFF}");
                 }
+                let mut text = format!("{time}{LINK_GAP}{EXEC_ON}{LINK_GAP}{RUN_LABEL}");
+                for chord in log.map_or(&[][..], |l| &l.shortcuts[..]) {
+                    text.push_str(&format!("{LINK_GAP}{chord} {DELETE_SHORTCUT_LABEL}"));
+                }
+                text.push_str(&format!("{LINK_GAP}{ADD_SHORTCUT_LABEL}"));
+                text
             }
         }
     }

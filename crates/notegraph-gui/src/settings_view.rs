@@ -4,13 +4,13 @@
 //! a swatch at the start of their line. A font value is a link that opens a
 //! font picker, the link style a link that opens a dialog of options, and a
 //! `keys.<action>` value a link that starts capturing a chord: the next key
-//! press sets it, Esc cancels, Backspace restores the default. The header
-//! has links to add a script shortcut, to reset everything to the
-//! defaults, to close without saving and to close.
+//! press sets it, Esc cancels, Backspace restores the default. A log
+//! note shortcut's line shows its note's title as a link that opens the
+//! note, and a link that deletes the shortcut. The header has links to
+//! reset everything to the defaults, to close without saving and to
+//! close.
 
-use notegraph_core::settings::{
-    Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE, SCRIPTS_PREFIX,
-};
+use notegraph_core::settings::{Kind, Line, Scope, FONT_LINK_COLUMNS, INFO_FONT, INFO_STYLE};
 use notegraph_core::{Color, Cursor, EditCommand, SettingsText, TextStyle, Theme, WRAP_COLUMNS};
 
 use crate::canvas::{Canvas, Rgb};
@@ -43,8 +43,10 @@ pub enum SettingsHit {
     /// A `keys.<action>` value, which a click starts capturing a new
     /// chord for.
     KeyLink(&'static str),
-    /// Adds a script shortcut: a two-step capture, chord then command.
-    AddScript,
+    /// A log note shortcut's note, on this line of the text: opens it.
+    OpenNote(usize),
+    /// Deletes the log note shortcut on this line of the text.
+    DeleteShortcut(usize),
     Reset,
     /// Switches between the notes file's settings and the user's
     /// defaults.
@@ -90,20 +92,10 @@ pub struct SettingsEditor {
     /// The `keys.<action>` whose chord is being captured: the next key
     /// press sets it, Esc cancels, Backspace restores the default.
     pub capturing: Option<&'static str>,
-    /// A script shortcut being added (`+ Script shortcut`): first the
-    /// chord is captured, then the command is typed into the new
-    /// `script.<name>` line.
-    pub script_capture: Option<ScriptCapture>,
+    /// The titles of the notes log note shortcuts run, by note id.
+    note_titles: Vec<(String, String)>,
     pub hover: SettingsHit,
     drawn: Drawn,
-}
-
-/// A script shortcut being added: the `script.<name>` line's name, and
-/// the chord once captured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptCapture {
-    pub name: String,
-    pub chord: Option<String>,
 }
 
 impl SettingsEditor {
@@ -118,7 +110,7 @@ impl SettingsEditor {
             confirm: None,
             style_dialog: None,
             capturing: None,
-            script_capture: None,
+            note_titles: Vec::new(),
             hover: SettingsHit::Nothing,
             drawn: Drawn::default(),
         }
@@ -170,36 +162,43 @@ impl SettingsEditor {
         self.follow_cursor = true;
     }
 
-    /// Appends a `script.<name>: <chord> | ` line and puts the cursor
-    /// after the `| `, ready for the command to be typed.
-    pub fn insert_script_line(&mut self, name: &str, chord: &str) {
-        let mut text = self.text.text();
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        let line = format!("{SCRIPTS_PREFIX}{name}: {chord} | ");
-        text.push_str(&line);
-        self.text = SettingsText::new(&text);
-        let line = self.text.buffer().line_count() - 1;
-        let col = self.text.buffer().line_len(line);
-        self.text.move_to(Cursor { line, col }, false);
-        self.follow_cursor = true;
+    /// The editor with the titles of the notes its log note shortcuts
+    /// run, as (note id, title).
+    pub fn with_note_titles(mut self, titles: Vec<(String, String)>) -> Self {
+        self.note_titles = titles;
+        self
     }
 
-    /// Removes the pending `script.<name>` line `insert_script_line`
-    /// added, if it is still the last line.
-    pub fn remove_script_line(&mut self, name: &str) {
-        let line = format!("{SCRIPTS_PREFIX}{name}: ");
-        let text = self.text.text();
-        if !text.ends_with('\n') && text.contains(&line) {
-            let at = text.rfind(&line).unwrap_or(0);
-            let mut kept = text[..at].to_owned();
-            if !kept.ends_with('\n') && !kept.is_empty() {
-                kept.push('\n');
-            }
-            self.text = SettingsText::new(&kept);
-            self.follow_cursor = true;
+    /// The id of the note the log note shortcut on `line` runs.
+    pub fn shortcut_note(&self, line: usize) -> Option<String> {
+        let lines = self.text.lines();
+        let s = lines.get(line)?.settings().first()?;
+        (s.kind == Kind::NoteShortcut).then(|| s.value.trim().to_owned())
+    }
+
+    /// Takes the log note shortcut on `line` out of the text, keeping
+    /// the cursor where it was. Whether there was one.
+    pub fn remove_shortcut_line(&mut self, line: usize) -> bool {
+        if self.shortcut_note(line).is_none() {
+            return false;
         }
+        let mut cursor = self.cursor();
+        let mut lines: Vec<String> = self.text.buffer().lines().to_vec();
+        lines.remove(line);
+        if cursor.line > line {
+            cursor.line -= 1;
+        }
+        self.text = SettingsText::new(&lines.join("\n"));
+        self.text.move_to(cursor, false);
+        true
+    }
+
+    /// The title of note `id`, if it is in a canvas loaded.
+    fn note_title(&self, id: &str) -> Option<&str> {
+        self.note_titles
+            .iter()
+            .find(|(n, _)| n == id)
+            .map(|(_, title)| title.as_str())
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -375,6 +374,7 @@ impl SettingsEditor {
         );
         clip.clip(canvas);
         let mut value_links = Vec::new();
+        let mut note_links = Vec::new();
         let mut whole_lines = Vec::new();
         for line in area.visible() {
             let settings = lines[line.line].settings();
@@ -410,6 +410,9 @@ impl SettingsEditor {
                         value_x,
                         row_top,
                     )),
+                    Kind::NoteShortcut => {
+                        note_links.push((line.line, s.value.trim(), value_x, row_top))
+                    }
                     Kind::Keybinding => {
                         if let Some(action) = crate::keymap::action_of_key_setting(s.name) {
                             value_links.push((
@@ -469,18 +472,48 @@ impl SettingsEditor {
             };
             self.drawn.links.push((hit, rect));
         }
+        // A log note shortcut: its note's title, which opens it, then a
+        // link that deletes the shortcut.
+        for (line, note, x, row_top) in note_links {
+            let (title, color) = match self.note_title(note) {
+                Some(title) => (title.to_owned(), theme.info.0),
+                None => ("a note that is not loaded".to_owned(), theme.dim.0),
+            };
+            let hit = SettingsHit::OpenNote(line);
+            let hovered = self.hover == hit;
+            let title = truncate(&title, FONT_LINK_COLUMNS * 2);
+            let rect = draw_link(
+                canvas,
+                &mut fonts.info,
+                m,
+                &title,
+                x,
+                row_top,
+                color,
+                hovered,
+            );
+            self.drawn.links.push((hit, rect));
+            let hit = SettingsHit::DeleteShortcut(line);
+            let x = rect.right() + 2.0 * m.advance();
+            let hovered = self.hover == hit;
+            let color = theme.important.0;
+            let rect = draw_link(
+                canvas,
+                &mut fonts.info,
+                m,
+                "delete",
+                x,
+                row_top,
+                color,
+                hovered,
+            );
+            self.drawn.links.push((hit, rect));
+        }
         canvas.reset_clip();
-        // While a script's chord is being captured there is nothing to
-        // edit yet; once the line is in, the command is typed into it.
-        let capturing_chord = self
-            .script_capture
-            .as_ref()
-            .is_some_and(|cap| cap.chord.is_none());
         let editing = self.picker.is_none()
             && self.confirm.is_none()
             && self.style_dialog.is_none()
-            && self.capturing.is_none()
-            && !capturing_chord;
+            && self.capturing.is_none();
         if cursor_visible && editing {
             area.draw_cursor(canvas, m, self.text.buffer(), theme.text.0);
         }
@@ -524,7 +557,6 @@ impl SettingsEditor {
                 scope_link(self.scope),
                 theme.info.0,
             ),
-            (SettingsHit::AddScript, "+ Script shortcut", theme.info.0),
         ];
         let mut right = width - pad;
         for (hit, label, color) in links {
@@ -954,39 +986,22 @@ mod tests {
     }
 
     #[test]
-    fn a_script_line_is_added_with_the_cursor_ready_and_removed_again() {
-        let text = default_settings(Scope::File);
-        let mut editor = SettingsEditor::new(&text, Scope::File);
-        editor.script_capture = Some(ScriptCapture {
-            name: "script".into(),
-            chord: None,
-        });
-        // The chord captured: the line appears, cursor after the `| `.
-        editor.script_capture.as_mut().unwrap().chord = Some("Ctrl+B".into());
-        editor.insert_script_line("script", "Ctrl+B");
-        let last = editor.text().lines().last().unwrap().to_owned();
-        assert_eq!(last, "script.script: Ctrl+B | ", "{last}");
-        assert_eq!(
-            editor.value("script.script"),
-            "Ctrl+B |",
-            "the pending value reads as the setting's"
-        );
+    fn a_note_shortcut_line_names_its_note_and_can_be_removed() {
+        let mut values = notegraph_core::settings::Values::new();
+        notegraph_core::settings::set_note_shortcut(&mut values, "F5", "abc", None).unwrap();
+        let text = notegraph_core::settings::view_text(Scope::File, &values, &Default::default());
+        let mut editor = SettingsEditor::new(&text, Scope::File)
+            .with_note_titles(vec![("abc".into(), "Backup".into())]);
+        let line = text.lines().position(|l| l.starts_with("run.F5")).unwrap();
+        assert_eq!(editor.shortcut_note(line).as_deref(), Some("abc"));
+        assert_eq!(editor.shortcut_note(0), None);
+        assert_eq!(editor.note_title("abc"), Some("Backup"));
         let cursor = editor.cursor();
-        assert_eq!(cursor.line, editor.text().lines().count() - 1);
-        assert_eq!(cursor.col, last.chars().count(), "after the | ");
-        // Typing the command lands in the value.
-        editor.insert("./b.sh");
-        assert_eq!(editor.value("script.script"), "Ctrl+B | ./b.sh");
-        // Esc takes the line out again.
-        editor.remove_script_line("script");
-        assert!(
-            !editor.text().contains("script.script"),
-            "{}",
-            editor.text()
-        );
-        assert_eq!(editor.value("script.script"), "", "the entry is gone");
-        assert_eq!(editor.text().lines().count(), text.lines().count());
-        editor.script_capture = None;
+        assert!(editor.remove_shortcut_line(line));
+        assert!(!editor.text().contains("run.F5"), "{}", editor.text());
+        assert_eq!(editor.text().lines().count(), text.lines().count() - 1);
+        assert_eq!(editor.cursor(), cursor, "the cursor stays (it is above)");
+        assert!(!editor.remove_shortcut_line(0), "not a shortcut");
     }
 
     #[test]

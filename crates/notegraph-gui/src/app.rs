@@ -13,6 +13,7 @@ mod links;
 mod log_notes;
 mod map_keys;
 mod map_undo;
+mod note_shortcuts;
 mod scratch;
 mod session;
 mod settings_mode;
@@ -103,12 +104,6 @@ pub enum UserEvent {
     /// A background thread painted a tile of the map's background: draw
     /// a frame to show it.
     TilesPainted,
-    /// A script shortcut finished running: its name, and why it failed
-    /// if it did.
-    ScriptFinished {
-        name: String,
-        result: Result<(), String>,
-    },
 }
 
 /// How frames reach the window.
@@ -183,6 +178,13 @@ enum Mode {
     ConfirmMakeFolders {
         dialog: Confirm,
     },
+    /// Recording a shortcut that runs log note `note`: the next chord
+    /// pressed, in place of its shortcut `replacing` if given.
+    RecordShortcut {
+        dialog: Confirm,
+        note: NodeId,
+        replacing: Option<String>,
+    },
     /// Picking a note from a list.
     PickNote {
         picker: Box<Picker>,
@@ -228,6 +230,7 @@ impl Mode {
                 | Mode::ConfirmUnlink { .. }
                 | Mode::ConfirmFileChanged { .. }
                 | Mode::ConfirmMakeFolders { .. }
+                | Mode::RecordShortcut { .. }
         )
     }
 }
@@ -314,6 +317,10 @@ pub struct App {
     file: CanvasFile,
     workspace: Workspace,
     settings: Settings,
+    /// The log note shortcuts, as (chord, the note's title), for the
+    /// help; kept up to date with the notes' headers (see
+    /// `refresh_note_shortcuts`).
+    run_keys: Vec<(String, String)>,
     /// The user's default settings, for whatever the notes file leaves
     /// out, and where they are kept.
     defaults: Values,
@@ -514,6 +521,7 @@ impl App {
             file,
             workspace,
             settings,
+            run_keys: Vec::new(),
             defaults,
             defaults_path,
             fonts,
@@ -646,6 +654,7 @@ impl App {
             ));
         }
         self.settings = settings;
+        self.refresh_note_shortcuts();
         self.set_scale(self.scale);
         self.screen.follow_cursor = true;
         self.request_redraw();
@@ -668,6 +677,7 @@ impl App {
         build_scene(SceneParts {
             file: &self.file,
             settings: &self.settings,
+            run_keys: &self.run_keys,
             workspace: &self.workspace,
             metrics: &self.metrics,
             size: self.window_size(),
@@ -772,6 +782,7 @@ impl App {
         let scene = build_scene(SceneParts {
             file: &self.file,
             settings: &self.settings,
+            run_keys: &self.run_keys,
             workspace: &self.workspace,
             metrics: &self.metrics,
             size,
@@ -1248,6 +1259,8 @@ impl App {
         if !self.file.document.delete_page(page) {
             return;
         }
+        // Its shortcuts go with it.
+        self.remove_note_shortcuts(page);
         if self.map_note.as_ref() == Some(page) {
             self.map_note = None;
         }
@@ -1894,29 +1907,6 @@ impl App {
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     }
 
-    /// Runs a script shortcut on a background thread (see
-    /// [`script_command`]), the notes file's path its last argument.
-    /// Unsaved edits are saved first, so the script reads what is shown.
-    /// The result is reported on the status line when it finishes (see
-    /// [`UserEvent::ScriptFinished`]).
-    fn run_script(&mut self, script: &notegraph_core::settings::ScriptShortcut) {
-        if self.unsaved_since.is_some() {
-            self.save();
-        }
-        let name = script.name.clone();
-        let mut command = script_command(&script.command, &self.full_path);
-        let proxy = self.proxy.clone();
-        self.set_status(format!("Running {name}…"));
-        std::thread::spawn(move || {
-            let result = match command.status() {
-                Ok(status) if status.success() => Ok(()),
-                Ok(status) => Err(format!("exited with {status}")),
-                Err(err) => Err(err.to_string()),
-            };
-            let _ = proxy.send_event(UserEvent::ScriptFinished { name, result });
-        });
-    }
-
     /// Shows the desktop's file dialog on a background thread.
     fn choose_file(&mut self) {
         if self.dialog_open {
@@ -2323,7 +2313,8 @@ impl App {
             Mode::ConfirmDelete { dialog, .. }
             | Mode::ConfirmUnlink { dialog, .. }
             | Mode::ConfirmFileChanged { dialog }
-            | Mode::ConfirmMakeFolders { dialog } => {
+            | Mode::ConfirmMakeFolders { dialog }
+            | Mode::RecordShortcut { dialog, .. } => {
                 let button = dialog.button_at(x, y);
                 dialog.hover = button;
                 button.map_or(CursorIcon::Default, |_| CursorIcon::Pointer)
@@ -2421,6 +2412,7 @@ impl App {
             | Mode::ConfirmUnlink { .. }
             | Mode::ConfirmFileChanged { .. }
             | Mode::ConfirmMakeFolders { .. }
+            | Mode::RecordShortcut { .. }
             | Mode::Graph(_) => return,
             // Scrolled above, before the shared picker handling.
             Mode::Checklist(_) => None,
@@ -2486,6 +2478,19 @@ impl App {
                     self.decline_log_folders()
                 }
                 None => self.enter_mode(Mode::ConfirmMakeFolders { dialog }),
+            },
+            Mode::RecordShortcut {
+                dialog,
+                note,
+                replacing,
+            } => match dialog.button_at(x, y) {
+                Some(_) => self.set_status("Shortcut not changed"),
+                // The dialog is modal: other clicks do nothing.
+                None => self.enter_mode(Mode::RecordShortcut {
+                    dialog,
+                    note,
+                    replacing,
+                }),
             },
             Mode::PickNote {
                 mut picker,
@@ -2567,13 +2572,13 @@ impl App {
         }
         let Some(command) = crate::keymap::resolve(&event.logical_key, mods, &self.settings.keys)
         else {
-            // After the built-in command keys, a script shortcut's chord
-            // runs its script.
-            let script =
-                crate::keymap::script_for(&event.logical_key, mods, &self.settings.scripts);
-            if let Some(script) = script {
-                let script = script.clone();
-                self.run_script(&script);
+            // After the built-in command keys, a log note shortcut's
+            // chord runs its note.
+            let shortcuts = &self.settings.note_shortcuts;
+            let note = crate::keymap::note_shortcut_for(&event.logical_key, mods, shortcuts);
+            if let Some(note) = note {
+                let note = NodeId::from(note);
+                self.run_note_shortcut(&note, now);
                 return true;
             }
             return false;
@@ -2774,6 +2779,11 @@ impl App {
                     self.enter_mode(Mode::ConfirmMakeFolders { dialog });
                 }
             }
+            Mode::RecordShortcut {
+                dialog,
+                note,
+                replacing,
+            } => self.record_shortcut_key(dialog, note, replacing, event),
             Mode::Menu { menu, page, link } => self.menu_key(menu, page, link, event, now),
             Mode::PickNote {
                 mut picker,
@@ -2837,6 +2847,8 @@ impl App {
 struct SceneParts<'a> {
     file: &'a CanvasFile,
     settings: &'a Settings,
+    /// The log note shortcuts, as (chord, note title), for the help.
+    run_keys: &'a [(String, String)],
     workspace: &'a Workspace,
     metrics: &'a Metrics,
     size: (f32, f32),
@@ -2895,20 +2907,6 @@ fn autosave_at(unsaved_since: Option<Instant>, conflict: bool) -> Option<Instant
         .map(|since| since + AUTOSAVE_DELAY)
 }
 
-/// The process a script shortcut runs: its command line through
-/// `sh -c`, with the notes file's path `canvas` appended as the last
-/// argument. (`sh -c <command> <path>` alone would hand the path to the
-/// shell as `$0`, and the command would get no arguments.)
-fn script_command(command: &str, canvas: &str) -> std::process::Command {
-    let mut process = std::process::Command::new("sh");
-    process
-        .arg("-c")
-        .arg(format!("{command} \"$@\""))
-        .arg("sh")
-        .arg(canvas);
-    process
-}
-
 fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
     let primary = parts.workspace.primary();
     let highlight = match parts.mode {
@@ -2941,7 +2939,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
             .unwrap_or((parts.settings.note_width, parts.settings.note_height)),
         panel_help: parts.settings.panel_help,
         keys: &parts.settings.keys,
-        scripts: &parts.settings.scripts,
+        run_keys: parts.run_keys,
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
         vim: parts.vim,
@@ -3177,10 +3175,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::TilesPainted => self.request_redraw(),
-            UserEvent::ScriptFinished { name, result } => match result {
-                Ok(()) => self.set_status(format!("{name} ran")),
-                Err(why) => self.set_status(format!("Script {name} failed: {why}")),
-            },
         }
     }
 
@@ -3396,7 +3390,8 @@ fn draw_mode(
         Mode::ConfirmDelete { dialog, .. }
         | Mode::ConfirmUnlink { dialog, .. }
         | Mode::ConfirmFileChanged { dialog }
-        | Mode::ConfirmMakeFolders { dialog } => dialog.draw(canvas, fonts, m, theme, (w, h)),
+        | Mode::ConfirmMakeFolders { dialog }
+        | Mode::RecordShortcut { dialog, .. } => dialog.draw(canvas, fonts, m, theme, (w, h)),
         Mode::Graph(_) | Mode::Normal => {}
     }
 }
@@ -3417,48 +3412,6 @@ mod tests {
             None,
             "not over the change on disk, however long it waits"
         );
-    }
-
-    #[test]
-    fn a_script_gets_the_notes_path_as_its_last_argument() {
-        let dir =
-            std::env::temp_dir().join(format!("notegraph-test-script-args-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("args.sh");
-        let out = dir.join("out");
-        std::fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '{}'\n",
-                out.display()
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let canvas = "/notes dir/my work.canvas";
-        // A bare path, as the settings view adds it.
-        let status = super::script_command(&script.display().to_string(), canvas)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert_eq!(
-            std::fs::read_to_string(&out).unwrap(),
-            format!("1|{canvas}|"),
-            "one argument: the path, spaces and all"
-        );
-        // A command line with arguments of its own: the path comes last.
-        let line = format!("{} --flag", script.display());
-        assert!(super::script_command(&line, canvas)
-            .status()
-            .unwrap()
-            .success());
-        assert_eq!(
-            std::fs::read_to_string(&out).unwrap(),
-            format!("2|--flag|{canvas}|")
-        );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
