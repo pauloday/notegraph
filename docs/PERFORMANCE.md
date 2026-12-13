@@ -52,6 +52,33 @@ without the feature. To add a span, put `let _span =
 profile::span("name");` at the top of the region; names are `&'static
 str`, and a span inside another is reported as one of its steps.
 
+### Wallpapers under a zoom-and-pan stress script
+
+`cargo test --release -p notegraph-gui bench_wallpaper_zoom_pan --
+--ignored --nocapture` flings a 120-note map around for each wallpaper:
+quick pans, zooming in, zooming out through the overview and back,
+with the zoom point moving about the window (`stress_step` in
+`view.rs`). It prints each wallpaper's first frame, mean, mean while
+panning and while zooming, 95th percentile and worst frame, and how
+many frames missed 60 Hz, slowest first. `BENCH_FRAMES`, `BENCH_SIZE`
+(`WxH`) and `BENCH_WALLPAPERS` (comma-separated names) narrow it.
+`the_stress_script_draws_with_every_kind_of_wallpaper` runs a few
+frames of it for every wallpaper in the normal test run.
+
+December 2026, 1920×1080, 160 frames, 4 cores (ms):
+
+| Wallpaper | Mean | Pan | Zoom | p95 | Worst |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fireball | 29.4 | 21.5 | 35.5 | 131 | 282 |
+| marble | 22.6 | 17.3 | 26.8 | 95 | 188 |
+| lyapunov | 22.3 | 16.4 | 27.0 | 95 | 192 |
+| agate | 21.9 | 16.8 | 25.9 | 100 | 196 |
+| warp | 21.7 | 15.4 | 26.6 | 82 | 216 |
+| turing | 21.5 | 16.4 | 25.5 | 90 | 204 |
+| fizz | 19.8 | 14.7 | 23.7 | 88 | 190 |
+| stipple | 5.3 | 5.1 | 5.5 | 10 | 15 |
+| plain color (surface) | 4.3 | 4.5 | 4.1 | 7 | 9 |
+
 ## Where the memory goes
 
 At 1920×1080 (MB of RSS):
