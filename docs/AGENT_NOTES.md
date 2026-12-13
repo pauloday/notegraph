@@ -26,7 +26,7 @@ A note is a node with `"type": "text"`:
 - `text` holds the **paragraphs**, separated by `\n`. A paragraph is one idea, however long.
 - Paragraphs are numbered from **0, starting after the title**. A blank paragraph still counts: above, `Not sure about flooring.` is paragraph **3**. You need these numbers to link to paragraphs; **the user never sees them** (nor ids), so never write "paragraph 3" or an id in anything meant for the user.
 - A note with a title and no text is a **tag**: a category other notes link to (`Open questions`, `Done`, `Idea`, a person, an area). To find everything with a tag, follow its links.
-- `color`: `"1"` to `"6"` (red, orange, yellow, green, cyan, purple) or `"#rrggbb"`. Colors are the user's markup: see *What the user is asking* below.
+- `color`: `"1"` to `"6"` (red, orange, yellow, green, cyan, purple) or `"#rrggbb"`. Red and green have fixed meanings (see *Colors* in section 3); the others mean what the file uses them for.
 - Markdown shows in paragraphs: `**bold**`, `*italic*`, headings `# `, list items (one per paragraph), pipe tables (one row per paragraph), and checkboxes `- [ ]` / `- [x]`.
 
 ### Links
@@ -96,9 +96,20 @@ Don't write structure as prose ("first..., then..., see above"). Put it in the g
 | One thing depends on, causes, supports or contradicts another | A link between the exact paragraphs, labelled `needs`, `because`, `evidence`, `but`. |
 | Several options for one question | A question note, an option per paragraph, linked to the paragraph that raised it. |
 | A category across topics (status, area, person) | A **tag**, linked from each note it applies to. |
-| A set of notes is one piece of work | A **group** round them. |
+| A set of notes is one piece of work | A **group** round them (`group add` places them together for you). |
+| A kind of note that recurs across the map (risks, sources, things to try) | A **color**, said once what it means. |
 | A file the user should look at or edit | A **file note**, linked from the paragraph that is about it. |
 | Output of a program you need to see | A **log note** and a command that writes to it (section 4). |
+
+### Colors
+
+Color a note to say what kind of thing it is, at a glance on the map:
+
+- **Red** (`"1"`) is reserved for the user: a red note or edge asks you for a response. Never make anything red.
+- **Green** (`"4"`) is for notes that were red and have been answered. Only turn a red note green, and only once you have responded to it.
+- The rest (orange `"2"`, yellow `"3"`, cyan `"5"`, purple `"6"`, and any `"#rrggbb"`) are free. Give each color you use one meaning (risks orange, sources cyan, options purple), say what it means once in your reply note, and keep to the meanings the file already has. In this repo's worklogs, yellow marks reply notes.
+
+Colors work where position can't: notes the CLI places land wherever there is room, so when related notes can't easily sit together, a shared color ties them together better than a group would.
 
 Common shapes: **steps** are a hub listing them plus a `then` chain between the step notes; a **decision** is a question note with options and `because` links to evidence; **research** is a summary note whose paragraphs expand into notes with sources; a **brainstorm** is a hub and short notes, unordered, maybe tagged.
 
@@ -163,7 +174,7 @@ Each command edits the file in place and saves it atomically; anything it doesn'
 | `notegraph tag F TAG NOTE...` | Links each NOTE to the tag note TAG, creating it if missing. |
 | `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--id ID] [--near NOTE]` | Adds a log note with those default contents. PATH must not exist. |
 | `notegraph file add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a file note. |
-| `notegraph group add F --label L [--color C] [--kind row\|column\|stack] NOTE...` | Groups the notes' cells. |
+| `notegraph group add F --label L [--color C] [--kind row\|column\|stack] [--near NOTE] NOTE...` | Gathers the notes into a group: lays them out by their links as if nothing else were on the map, finds the nearest blank space big enough (near NOTE, else where the notes were), moves them there and draws the group round them. Notes may leave other groups. |
 | `notegraph layout F` | Arranges all notes on the grid. Only when the file has no hand placement worth keeping. |
 
 Rules for the script:
@@ -172,6 +183,7 @@ Rules for the script:
 - **Refer to the user's notes by title** where you can: the script runs right away, so a title is as safe as an id and reads better. Use the id when a title is long or awkward to quote.
 - One paragraph per `--para` or per heredoc line. Never put `\n` inside a paragraph.
 - Quote everything; `$` and backticks in text need a quoted heredoc or single quotes.
+- **You can't know where a note lands**, and must not read the file back to find out. To keep notes together, add them first, then `group add` them; to relate notes wherever they are, use links and colors.
 - **Never** edit the JSON with `jq`, `sed` or Python directly, and don't reword, reorder or delete the user's notes. If something must change that the CLI can't do, say so in your reply note and leave it.
 - Link rules the app enforces, which the CLI reports as errors: no link from a note to itself; at most one link between a paragraph and a given other note; a link between two titles already covers every paragraph of both, so don't add a paragraph link beside it.
 - Keep the script to what it needs. No `echo` progress, no checks that the CLI already does.
@@ -193,7 +205,7 @@ Add **one reply note** per turn. The user reads it first.
 
 Conventions for this repo's worklog canvases (and good defaults elsewhere):
 
-- Reply notes and everything you add use color `"3"`; replies run left to right across the top, with other notes and groups below.
+- Reply notes are yellow (`"3"`); replies run left to right across the top, with other notes and groups below.
 - Each reply sits to the right of the note it answers and links to the user's most recent note.
 - Every red note gets a link from a paragraph of the reply (or a note of its own if it needs one), never just from the reply's title; then set it green (`notegraph note color F NOTE 4`).
 - A colored edge gets an answer covering both its notes and its label, linked to both.
@@ -206,6 +218,6 @@ The user's file had one note, `Kitchen renovation` (the budget, wanting more cou
 - **`Renovation plan`**, a hub: how to read it, then a paragraph per step, each linked to its step note.
 - **Four step notes**, a sentence each, chained with `then`. Step 1 links to the user's counter-space paragraph (`for`) and step 2 to the budget (`within`) instead of restating them.
 - **`Flooring: tile or vinyl?`**: a question note, an option per paragraph, linked to the user's flooring paragraph (paragraph **3**, because the blank one counts), blocking step 3, and tagged `Open questions`.
-- A **group** round the hub and the steps.
+- A **group** round the hub and the steps, added after them: `group add` lays them out together and finds them a place, so the script never deals in coordinates.
 
 Steps are numbered because the order matters and the user will talk about "step 3". A brainstorm or a research summary would have none of that: the structure follows the content.
