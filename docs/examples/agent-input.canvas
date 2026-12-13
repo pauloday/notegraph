@@ -1,0 +1,155 @@
+{
+ "nodes": [
+  {
+   "id": "goal",
+   "type": "text",
+   "x": 0,
+   "y": 0,
+   "title": "Speed up CSV import",
+   "text": "Importing a year of bank exports takes about 40 s. It should take a few.\nTimings so far\nSuspect: dates are parsed with a regex on every row.\n- [x] Run the tests before touching anything\n- [ ] Profile an import"
+  },
+  {
+   "id": "reply-1",
+   "type": "text",
+   "x": 640,
+   "y": 0,
+   "title": "Reply 1: tests first",
+   "text": "The tests pass, dates included, so it is safe to start on speed: the run is in the log note.\nTest run\nWhich export is slowest for you?",
+   "color": "3"
+  },
+  {
+   "id": "timings",
+   "type": "text",
+   "x": 0,
+   "y": 400,
+   "title": "Import timings",
+   "text": "| file | rows | seconds |\n|---|---|---|\n| 2023.csv | 41k | 9.8 |\n| 2024.csv | 52k | 12.6 |\n| 2025.csv | 78k | 18.9 |"
+  },
+  {
+   "id": "tests",
+   "type": "log",
+   "x": 640,
+   "y": 400,
+   "title": "Test run",
+   "inputFile": "./logs/tests.log",
+   "defaults": "# Click Run, or: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
+   "sessions": {
+    "2026-12-12T18:02:11Z": {
+     "name": "before changes",
+     "text": "running 14 tests\n..............\ntest result: ok. 14 passed; 0 failed; 0 ignored; finished in 0.41s"
+    }
+   }
+  },
+  {
+   "id": "slowest",
+   "type": "text",
+   "x": 1280,
+   "y": 400,
+   "title": "Slowest export",
+   "text": "2025.csv, 12 MB. The others are smaller and seem to scale the same way.",
+   "color": "1"
+  },
+  {
+   "id": "importer",
+   "type": "textfile",
+   "x": 0,
+   "y": 800,
+   "title": "Importer source",
+   "inputFile": "./src/import.rs"
+  },
+  {
+   "id": "covered",
+   "type": "text",
+   "x": 640,
+   "y": 1200,
+   "title": "Do the tests cover dates?",
+   "text": "Before I change the parser, is date parsing tested?",
+   "color": "4"
+  },
+  {
+   "id": "linear",
+   "type": "text",
+   "x": 640,
+   "y": 800,
+   "title": "Why is it linear?",
+   "text": "Seconds grow in step with rows, about 0.24 ms a row. Is that the regex, or something else?",
+   "color": "1"
+  }
+ ],
+ "edges": [
+  {
+   "id": "u1",
+   "fromNode": "goal",
+   "toNode": "timings",
+   "fromParagraph": 1
+  },
+  {
+   "id": "u2",
+   "fromNode": "goal",
+   "toNode": "importer",
+   "fromParagraph": 2,
+   "label": "in"
+  },
+  {
+   "id": "u3",
+   "fromNode": "reply-1",
+   "toNode": "goal",
+   "toParagraph": 3,
+   "label": "done"
+  },
+  {
+   "id": "u4",
+   "fromNode": "reply-1",
+   "toNode": "tests",
+   "fromParagraph": 1
+  },
+  {
+   "id": "u5",
+   "fromNode": "slowest",
+   "toNode": "reply-1",
+   "toParagraph": 2,
+   "label": "answers"
+  },
+  {
+   "id": "u6",
+   "fromNode": "linear",
+   "toNode": "timings"
+  },
+  {
+   "id": "u8",
+   "fromNode": "reply-1",
+   "toNode": "covered",
+   "fromParagraph": 0,
+   "label": "answers"
+  },
+  {
+   "id": "u7",
+   "fromNode": "linear",
+   "toNode": "goal",
+   "toParagraph": 2,
+   "label": "same cause?",
+   "color": "1"
+  }
+ ],
+ "notegraph": {
+  "grid": {
+   "width": 640,
+   "height": 400
+  },
+  "open": [
+   "linear",
+   "slowest",
+   "timings",
+   "goal",
+   "reply-1",
+   "tests",
+   "importer"
+  ],
+  "edited": [
+   "linear",
+   "slowest",
+   "goal"
+  ]
+ }
+}

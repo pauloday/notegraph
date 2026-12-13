@@ -191,8 +191,11 @@ prompt, verbatim). This document summarizes the design derived from it.
     skip: `title`, `inputFile` (the path as typed) and `sessions`, an
     object keyed by each session's start time (RFC 3339 in UTC, such as
     `2026-12-08T09:30:00Z`) whose values hold the session's `text` and,
-    once the user gives one, its `name`. Sessions with neither text nor
-    a name are not written (but for the live one). Link ends in a log
+    once the user gives one, its `name`; `defaults`, the note's
+    default contents (left out when empty); and `executable: true` when
+    its file is made executable (left out when not). Sessions with no name and
+    no text but the default contents are not written (but for the live
+    one). Link ends in a log
     note count paragraphs from the first line of the shown session's
     text; its header is the whole note.
   - nodes of `type` `textfile` are file notes (below): only `title` and
@@ -205,12 +208,28 @@ prompt, verbatim). This document summarizes the design derived from it.
   note's **live session**, and editing that text in notegraph writes the
   file, so editing the file in vim is editing the note. Deleting or
   moving the file ends the session; notegraph creates it again at once,
-  starting a new session, keyed by the file's creation time. Opening the
+  starting a new session, keyed by the file's creation time. Each time
+  notegraph creates the file it writes the note's **default contents**
+  into it, so a new session starts out holding them; a program that
+  overwrites the file (rather than removing it) feeds the same session
+  and the defaults are not written again. The default contents are
+  listed in the session picker as `default contents`, after the
+  sessions, and shown and edited like one (never live; editing them
+  does not touch the file). A script kept there can run as
+  `sh FILE` and overwrite the file with its own output, so a notes file
+  can carry the commands whose output it wants. Opening the
   notes file creates every log note's file (a new session each time);
   closing notegraph removes them, silently ignoring failures (a
   permission changed, say). A file that already exists is never taken
   over: the note shows the conflict until another path is chosen, and
-  two log notes cannot share a file. The files are polled every half
+  two log notes cannot share a file. A file whose folder does not exist
+  is not created at once: a dialog names the missing folders (all that
+  are waiting, once each) and asks to create them; on yes they are made
+  (`create_dir_all`) and the notes start their sessions, on no the notes
+  stay without input files and those folders are not asked about again
+  until the app restarts. The question waits while another dialog or
+  menu is open, and is asked again after the saved session is restored
+  at start. The files are polled every half
   second (their inode, size and modification time; no watcher thread or
   library). In the editor a log note is its title, then a header, then
   the shown session's text, which is edited like any paragraphs. An
@@ -222,18 +241,29 @@ prompt, verbatim). This document summarizes the design derived from it.
   - one line of two links, two spaces apart: `(n) session: ` and the
     shown session's name, then `input file: ` and the path, each typed
     after its label. `n` counts the sessions, and the session label
-    opens a picker of them, newest first, the live one marked. The
+    opens a picker of them, newest first, the live one marked, and the
+    default contents last. The
     input label (a click, or Enter on it) opens the desktop's save
     dialog (`kdialog`, else `zenity`); `./` is relative to the notes
     file's folder, `~/` the home folder. A typed path is taken when
     Enter is pressed on the line or the cursor leaves it; the path is
     drawn in `important` while its file already existed;
   - the time the shown session started, in the info face and the text's
-    color.
+    color (`default contents: …` while they are shown), then, two spaces
+    on, the `[ ] executable?` checkbox in the info face and `dim`, and
+    while it is ticked a `Run` link. Ticked, the note keeps
+    `executable: true`, its input file is created with execute bits
+    (added for whoever may read it; unticking removes them from the file
+    there now). Run runs the file in the background from the notes
+    file's folder, directly if it starts with `#!`, else with `sh`, its
+    output discarded (a script writes its own file). If the live session
+    no longer holds the default contents, Run first ends it and starts a
+    new one from them (removing and recreating the file), so it always
+    runs the script.
   The labels and the time are locked: an edit that would change them,
   or join or split the header's lines, is rolled back before it shows.
-  A log note with no session yet has
-  no text to type into. Enter on the title goes to the text.
+  A log note with no session yet shows its default contents, ready to
+  type into. Enter on the title goes to the text.
 - A **file note** (+File) is a log note that keeps no sessions and only
   opens a file that already exists: its text is the file's text, edited
   both ways like a live session, and its header is just the

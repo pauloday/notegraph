@@ -30,7 +30,10 @@
 //! other canvas viewers skip: its `title`, its `inputFile` (string) and
 //! its `sessions` (object): each key the time a session started, as
 //! [`crate::log::timestamp`] writes it, each value an object with the
-//! session's `text` (string) and, once the user names it, its `name`.
+//! session's `text` (string) and, once the user names it, its `name`;
+//! and, when set, its `defaults` (string): the default contents written
+//! into the input file whenever the app creates it, and `executable`
+//! (`true`): the file is made executable, to run from the note.
 //! A file note is a node of `type` `textfile` with its `title` and
 //! `inputFile`: its text is the file's, so nothing more is kept.
 //! Link ends in a log or file note count paragraphs from the first line of its
@@ -93,7 +96,7 @@ const ROW_HEIGHT: i64 = 24;
 const ROW_CHARS: usize = 45;
 
 /// Fields notegraph writes on page nodes; other fields are passed through.
-const PAGE_FIELDS: [&str; 13] = [
+const PAGE_FIELDS: [&str; 15] = [
     "id",
     "type",
     "x",
@@ -105,6 +108,8 @@ const PAGE_FIELDS: [&str; 13] = [
     "color",
     "inputFile",
     "sessions",
+    "defaults",
+    "executable",
     "notegraphDimensions",
     "notegraphBorder",
 ];
@@ -429,6 +434,7 @@ impl Canvas {
                 let sessions: Map<String, Value> = page
                     .log_sessions()
                     .into_iter()
+                    .filter(|(key, _)| key != log::DEFAULTS)
                     .map(|(key, session)| {
                         let mut fields = Map::new();
                         if let Some(name) = session.name {
@@ -439,6 +445,13 @@ impl Canvas {
                     })
                     .collect();
                 node.insert("sessions".into(), Value::Object(sessions));
+                let defaults = page.log_defaults();
+                if !defaults.is_empty() {
+                    node.insert("defaults".into(), json!(defaults));
+                }
+                if log.executable {
+                    node.insert("executable".into(), json!(true));
+                }
             }
             None => {
                 let text: Vec<&str> = page.paragraphs().collect();
@@ -736,6 +749,7 @@ fn parse_log(fields: &Map<String, Value>) -> Log {
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
+        .filter(|(key, _)| key.as_str() != log::DEFAULTS)
         .filter_map(|(key, session)| {
             let session = session.as_object()?;
             let text = session.get("text").and_then(Value::as_str).unwrap_or("");
@@ -749,7 +763,10 @@ fn parse_log(fields: &Map<String, Value>) -> Log {
             ))
         })
         .collect();
-    Log::new(input.to_owned(), sessions)
+    let defaults = fields.get("defaults").and_then(Value::as_str).unwrap_or("");
+    let mut log = Log::new(input.to_owned(), sessions, defaults.to_owned());
+    log.executable = fields.get("executable").and_then(Value::as_bool) == Some(true);
+    log
 }
 
 /// A node's position and size on the canvas.

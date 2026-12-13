@@ -23,8 +23,9 @@ Before doing any work in this repository, read these files in this order:
 
 `docs/PERFORMANCE.md` explains where memory goes and how it is measured:
 read it before any change that could add memory. `README.md` is the
-user-facing description. `docs/AGENT_NOTES.md` describes the file format
-from a notes author's side, with a worked example.
+user-facing description. `docs/AGENT_NOTES.md` tells an LLM how to read
+a notes file and reply with a script of `notegraph` CLI commands, with a
+worked example.
 
 If any of these files conflict with a task you are given, the task wins,
 but update the docs in the same change.

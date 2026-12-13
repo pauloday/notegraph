@@ -1,194 +1,235 @@
 # Working in a notegraph file: instructions for an LLM agent
 
-You will be given a notegraph notes file (JSON Canvas, `.canvas`) and a prompt from the user. Do the work the prompt asks for, and return **the whole file**, with your contribution added as notes linked into what is already there.
-The file is the conversation: the user reads your notes in the app, answers or edits them, and sends the file back.
-Read this whole guide once. The format section is the contract the app enforces; the rest is how to write notes that are useful in it.
+You will be given a notegraph notes file (JSON Canvas, `.canvas`) and, usually, a short prompt. The file is the conversation: the user thinks in it, in branches and side notes rather than one line of text, and marks what they want you to look at. Read it as a graph, do the work it asks for, and **reply with a script** that adds your notes and links to the file through the `notegraph` command line. Do not return JSON.
 
-## 1. The format, as much as you need
+The user runs your script, the app picks up the changes (it reloads a file changed on disk), they read and answer in the app, and they send you the file again.
 
-A file is a JSON object with `nodes`, `edges`, and some top-level fields.
+> **Status:** the editing commands in section 5 are specified in [issue #99](https://github.com/pauloday/notegraph/issues/99) and not yet in a release. Linking to lines of a file note is [issue #100](https://github.com/pauloday/notegraph/issues/100).
 
-### Notes
+Read this whole guide once. Section 1 is how to read the file; sections 2 to 4 are how to think in it; sections 5 and 6 are how to write back.
+
+## 1. Reading the file
+
+A file is a JSON object with `nodes`, `edges`, and some top-level fields. Read it as a graph of notes, not as a list.
+
+### Notes and paragraphs
 
 A note is a node with `"type": "text"`:
 
 ```json
-{"id": "3f9c2a7b1e4d8a60", "type": "text", "x": 0, "y": 0,
+{"id": "3f9c2a7b1e4d8a60", "type": "text", "x": 0, "y": 0, "color": "1",
  "title": "Kitchen renovation",
  "text": "Budget is about $15k.\nWant more counter space.\n\nNot sure about flooring."}
 ```
 
-- `title` is the note's name, plain text (no markdown). Keep it short and specific: it is what the note is called everywhere it is linked.
-- `text` holds the **paragraphs**, separated by `\n`. **A paragraph is one idea.** It is a single line in the file however long it is; the app wraps it. Never hard-wrap a paragraph with `\n`: that splits it into two paragraphs.
-- Paragraphs are numbered from **0, starting after the title**. An empty paragraph (two `\n` in a row) is still a paragraph and still counts. In the note above, `Not sure about flooring.` is paragraph **3**.
-- These numbers exist only in the file, for links: **the user never sees them** (nor ids). Never refer to "paragraph 3" or an id in anything you write for the user; link to the paragraph.
-- `id`: any unique string. For new notes use 16 lowercase hex characters, like the app does. Never change or reuse an existing id.
-- `x`, `y`, `width`, `height`: see *Positions and groups*. `width` and `height` can be left out; the app works them out.
-- `color` (optional): `"1"` to `"6"` (JSON Canvas presets: red, orange, yellow, green, cyan, purple) or `"#rrggbb"`.
-- A note with only a title (`"text": ""`) works as a **tag**: a named category that other notes link to.
-- **Titles are unique within a file**, ignoring case and spaces at either end: before adding a note, look for one with that title and link to it instead (the app opens the existing note when a title is typed that another note has).
-- A note with no text at all (empty title and text) is dropped on save.
-
-Markdown is shown live in paragraphs (not in titles), one paragraph at a
-time:
-
-- `**bold**`, `*italic*`;
-- headings `# ` to `#### ` at the start of a paragraph;
-- list items `- `, `* `, `+ `, `1. `: **one item per paragraph**;
-- pipe tables: a run of paragraphs starting with `|`, **one row per paragraph** (`| a | b |`, then `|---|---|`, then rows).
+- `title` is the note's name, plain text. **Titles are unique** within a file (ignoring case and outer spaces), so a title names a note as surely as its id.
+- `text` holds the **paragraphs**, separated by `\n`. A paragraph is one idea, however long.
+- Paragraphs are numbered from **0, starting after the title**. A blank paragraph still counts: above, `Not sure about flooring.` is paragraph **3**. You need these numbers to link to paragraphs; **the user never sees them** (nor ids), so never write "paragraph 3" or an id in anything meant for the user.
+- A note with a title and no text is a **tag**: a category other notes link to (`Open questions`, `Done`, `Idea`, a person, an area). To find everything with a tag, follow its links.
+- `color`: `"1"` to `"6"` (red, orange, yellow, green, cyan, purple) or `"#rrggbb"`. Red and green have fixed meanings (see *Colors* in section 3); the others mean what the file uses them for.
+- Markdown shows in paragraphs: `**bold**`, `*italic*`, headings `# `, list items (one per paragraph), pipe tables (one row per paragraph), and checkboxes `- [ ]` / `- [x]`.
 
 ### Links
 
-Every edge between two notes is a **link**. A link joins a paragraph (or a whole note) of one note to a paragraph (or a whole note) of another:
+Every edge is a **link** between a paragraph (or a whole note) of one note and a paragraph (or a whole note) of another:
 
 ```json
 {"id": "e7", "fromNode": "plan", "fromParagraph": 3, "toNode": "step-3", "label": "then"}
 ```
 
-- `fromParagraph` / `toParagraph` are paragraph numbers as above. **Leave one out to link the whole note** (its title).
-- Links have **no direction**: `from` and `to` are interchangeable. What a link means is said by the paragraph it starts from and, briefly, by its `label` (one to three words: `then`, `blocked by`, `example`, `answers`). Write the paragraph so its meaning is clear without the label, and choose a label that reads sensibly from either end.
-- `id` is optional on new edges; keep existing ids. `color` is optional.
-- Rules the app enforces when it reads the file (break them and links silently merge or vanish):
-  - No link from a note to itself.
-  - At most **one link between a given paragraph and a given other note**. If one paragraph links to two different paragraphs of the same note, both become a single link to that note's title.
-  - A link to a note's title **covers every paragraph of it**: if note A's title is linked to note B's title, a further link from any paragraph of A to B's title (or the reverse) is redundant and is dropped. Link from the specific paragraph, or link the titles, not both.
-  - No duplicate edges for the same pair of ends.
+- A missing `fromParagraph` / `toParagraph` means the link is to the **whole note** (its title).
+- Links have **no direction**: `from` and `to` mean nothing. The paragraph a link leaves from says why it is there, and the `label` (a word or three: `then`, `because`, `but`, `example`) names the relation.
+- A link is the strongest signal in the file: it says exactly which idea the user connects to which. A question paragraph linked to a paragraph of some code notes is asking about *that* paragraph.
+- An edge's own `color` is markup too, like a note's.
 
-### Positions and groups
+### Log notes and file notes
 
-Positions only matter if the file has a top-level `notegraph.grid`
-(`{"width": W, "height": H}`). Check for it first.
+Two note types show text from a file outside the notes file. Neither has `text`; their `inputFile` is a path on the user's machine (`./` is the notes file's folder, `~/` their home).
 
-- **No grid**: the app lays notes out itself, as a tree along the links, every time it saves. Give new notes any `x`, `y` (e.g. `0`). Do not add a grid unless you add a group.
-- **Grid**: the notes have been arranged by hand on a grid of cells. A note at column `c`, row `r` has `x = c * W`, `y = r * H`. Read the existing notes' cells, put each new note in a free cell near what it is about (usually to the right of the note it grows from, related notes in  the same column), and keep everyone else's cell. If two notes share a cell, the app moves one down. 
-- **Resized notes**: a note node resized by hand carries `"notegraphDimensions": true` and its own `"width"`/`"height"` in canvas units (its cell, from `x`/`y`, is unchanged). The flag means the app's width/height settings do not resize it. Leave the flag off for regular notes, and never give a note dimensions below half its regular size.
-- **Never place a new note inside an existing group**: read the groups' cells too and pick a cell outside all of them, even if that means placing the note unusually far away — a note in a weird spot the user has to move the note from is better than hidden in a group they never notice.
-
-A **group** is a labelled box round a rectangle of grid cells, for a set of notes that belong together on the map (a workstream, a plan and its steps, a topic). Groups need a grid. For cells from column `c0`, row `r0` to column `c1`, row `r1` (inclusive):
+- A **file note** (`"type": "textfile"`) shows a whole file, which the user can edit in place: a `TODO.md`, a config, a source file they are working on. You cannot see its contents: it is not in what you were given, unless the user pasted it in another note or log.
+- A **log note** (`"type": "log"`) shows whatever a program writes to its `inputFile` while the app is open. Each time the file is removed or moved a new **session** starts; the earlier ones are kept in the note, keyed by their start time:
 
 ```json
-{"id": "...", "type": "group", "label": "Renovation plan", "color": "5", "x": c0*W - 120, "y": r0*H - 60, "width": (c1-c0)*W + 640, "height": (r1-r0)*H + H}
+{"id": "51f3a9c0d2e8b746", "type": "log", "title": "Test run", "inputFile": "./test.log",
+ "sessions": {"2026-12-08T09:30:00Z": {"name": "first run", "text": "running 12 tests\n..."}}}
 ```
 
-Groups go **before** the notes in `nodes`. To add the first group to a file without a grid, add `"grid": {"width": 640, "height": 400}` to the `notegraph` object and give **every** note a cell, keeping the left-to-right shape the links already have (a note, then what it links to in the next column). The app recomputes `W` and `H` on its next save; the cells stay.
+A log note may also carry `defaults`, its **default contents**: text the app writes into the input file each time it creates it. They are usually a script that fills the note (see section 4).
 
-A group's members are exactly the notes in its cells: a note whose cell is inside the box is in the group, one outside is not, and a note moved out of the box leaves the group (the app reads membership from the cells, never from a list on the group). If two groups' boxes overlap, a note in both belongs to each, and the one added later is the topmost.
+A log note's sessions **are** in the file: they are how program output comes back to you. Read the latest session as the answer to whatever asked for the run.
 
-A group may also carry `"notegraphKind": "row"`, `"column"` or `"stack"`, a layout hint only: the app then places the group's notes within the box as one row across its top (left-to-right by their cells' columns), one column down its left (top-to-bottom by their rows), or a pile at its top left cell, and draws the box's border in a style of its own for the kind. Leave the field out for the default (freeform: notes at their own cells, solid border) — the app omits it when it is the default, and an unknown value reads as freeform, so old and newer files both load.
+### Positions, groups and other canvases
 
-A note or group node may also carry `"notegraphBorder": "rounded"`, `"square"` or `"chamfer"`: its own border theme, over the default (rounded). `"chamfer"` cuts each corner across at 45 degrees; the old name `"fancy"` still reads as it. Leave the field out for the default — the app omits it when unset, and an unknown value reads as unset.
+- If the file has `notegraph.grid` (`{"width": W, "height": H}`), notes sit on a grid of cells (`x = col * W`, `y = row * H`), placed by hand. Position means something: notes in a column or near each other usually belong together, and the user's newest work is often at the edge.
+- A **group** (`"type": "group"`, with a `label`) is a box round a set of cells: the notes in it are one piece of work. Its optional `notegraphKind` (`row`, `column`, `stack`) is only a layout hint.
+- `notegraph.open` lists the notes most recently open, **most recent first**; `notegraph.edited` the most recently edited. These tell you where the user was working when they sent the file.
+- `canvases`, `canvasLayout` and `link_edges` refer to other canvas files you cannot see. Leave them alone.
 
-### Log notes and file notes: use sparingly
+### What the user is asking
 
-Two other note types show text that lives **in a file outside the notes file**, which the app reads and writes while it runs. They are for:
+The prompt may be empty or a single line; the file says the rest. In order:
 
-- a **long-running reference** the user keeps open beside their notes: a project's `TODO.md`, a build or experiment log, a file another program keeps writing to;
-- a **way to bring outside data in**, when the data keeps changing and should stay in its own file. e.g. tracking multiple sessions of logging data.
+1. **Red notes** (color `"1"`) and **colored edges** are what the user wants answered. A colored edge asks about both its notes and its label together.
+2. The notes first in `notegraph.open` and `notegraph.edited`, and anything new since your last reply note.
+3. Questions in paragraphs, and notes linked to the `Open questions` tag (or the file's own equivalent).
+4. Your previous reply notes, to see what you already said and what the user answered (edits to them, or new notes linked to them).
 
-Most of the time something else is better. To bring in data that won't change, or that you can read yourself, write it into ordinary notes, split into one idea per paragraph and linked like everything else: you can read it, link to its paragraphs, and it travels with the notes file.
-A **file note** is one long note whose text you cannot see (the file is not in what you were given), its paths only work on the user's machine, and other JSON Canvas viewers skip it. It allows the user to edit the contents of a linked file.
-Add one only when the prompt asks for it or the you want to show the user a file to tweak. For example when adjusting a color the user may want to just edit it themselves, so a file link is useful. Anything where the user might go back and forth with you to make minor changes to one specific part of the code.
-It never creates or deletes the file; if it is missing, the note says so.
-It holds only:
-```json
-{"id": "8d0c4e2a9b7f1356", "type": "textfile", "x": 0, "y": 0, "title": "Project todo", "inputFile": "./TODO.md"}
-```
-A **log note** is fed by a file the app **creates** when it opens the notes file and removes when it closes; whatever is written to the file (by a script, `tee`, a tool) becomes the text of the note's current **session**, and each time the file is destroyed/moved it is recreated by notegraph and a new session starts. `inputFile` must name a file that does **not** exist yet, and no two log notes may share one. 
-Log notes may be useful for collecting data from the user. You can add one and add a script/put a command in the note that prints to it. Then the user will run the script with notegraph open and the script output will be in the next turn.
-Older sessions are kept in the note:
-```json
-{"id": "51f3a9c0d2e8b746", "type": "log", "x": 0, "y": 0, "title": "Nightly build", "inputFile": "./build.log", "sessions": {"2026-12-08T09:30:00Z": {"name": "first run", "text": "Compiling...\nDone."}}}
-```
-- `sessions` is keyed by each session's start time (RFC 3339, UTC); each holds its `text` and, optionally, a `name`. When adding a log note, give `"sessions": {}`: the app starts the first one.
-- Neither type has a `text` field. Don't add one, and don't edit an existing log note's sessions unless asked.
-- `inputFile` is the path as the user would type it: `./` is the notes file's folder, `~/` the home folder.
-- Link to these notes **as a whole** (leave the paragraph out): their paragraphs come from a file you can't see and change as it does.
-- An untitled one is shown as `log: ` and its file's name (a file note, just the file's name), but give it a real title.
-
-### Everything else: leave it as it is
-
-Keep `settings`, `notegraph.state`, nodes of other types (log and file notes included), unknown fields and edges you did not write exactly as they are. That includes the top-level `canvases` (other canvas files shown beside this one), `canvasLayout` (where each of them sits) and `link_edges` (links between a note here and a note in another canvas file, which you cannot see).
+Follow the conventions the file already uses (titles, colors, tags, labels, where replies go) over the ones in this guide.
 
 ## 2. How big a note should be
 
-A note is one topic, and a paragraph is one idea. Aim for a title and **one to eight short paragraphs**, each a sentence or five.
-When a note wants more, that is the sign it holds several ideas: split it, and link the pieces (see the next section). Readers see notes side by side and on a map; a note that scrolls is a note nobody re-reads.
-Use paragraphs on purpose. A new paragraph is a new idea, and every paragraph can be linked on its own, so put the thing you might want to point at later in a paragraph of its own. Don't use blank paragraphs for spacing.
-Exceptions, where one long note is right:
-- a **running list** that is maintained over time (a todo list, a log kept by hand, a reading list): one item per paragraph, linked out to detail notes where an item needs more than a line;
-- a **hub** that lists many things, each in one line and linked (see below);
-- a **table**. Even then, keep each paragraph short.
+A note is one topic, and a paragraph is one idea. Aim for a title and **one to eight short paragraphs**, each a sentence or five. When a note wants more, it holds several ideas: split it, and link the pieces. Readers see notes side by side on a map; a note that scrolls is a note nobody re-reads.
+
+Every paragraph can be linked on its own, so put anything you or the user might want to point at later in a paragraph of its own. Don't use blank paragraphs for spacing.
+
+One long note is right for a **running list** (todo, reading list; one item per paragraph, linked out where an item needs more), a **hub** (one line per thing, each linked), and a **table**.
+
 ## 3. Structure ideas with links, notes, tags and groups
-Don't write structure as prose ("first..., then..., see above"), and don't number everything. Express it in the graph, with the tool that fits the relationship:
 
-| Relationship                                                  | Express it as                                                                                                                                   |
-|---------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| These belong together                                         | One note that gathers them: a paragraph each, each linked to its own note when it has more to say (a **hub**).                                  |
-|                                                               |                                                                                                                                                 |
-| One of them comes after another                               | A link between the two, labelled `then` (a **chain**).                                                                                          |
-| An idea needs more room                                       | Its own note, linked from the paragraph that mentions it (**expanding**).                                                                       |
-| One thing depends on, causes, supports or contradicts another | A link between the exact paragraphs, labelled with the relation (`needs`, `because`, `evidence`, `but`).                                        |
-| Several options for one question                              | A question note with an option per paragraph; link the question to the paragraph that raised it. Link the chosen option to whatever it decided. |
-| A category that cuts across topics (status, area, person)     | A **tag**: a title-only note, linked from each note it applies to.                                                                              |
-| A set of notes is one piece of work on the map                | A **group** round their cells.                                                                                                                  |
+Don't write structure as prose ("first..., then..., see above"). Put it in the graph:
 
-Combine these as the content needs. Some common shapes:
-- **Steps to follow**: a hub lists the steps in order, a paragraph each, each linked to its step note; each step note also links to the next. The hub gives the overview and order; the chain lets the reader walk from step to step, forward or back (links go both ways), without returning to the hub. This is a hub plus a chain, not a special list format.
-- **A decision**: a question note, options as paragraphs or notes, because` links to the evidence, the decision linked to what it unblocks.
-- **Research or explanation**: a summary note whose paragraphs are the main points, each expanded into a note with its sources and details, and links between points that support or contradict each other.
-- **Unordered ideas or a brainstorm**: a hub and short notes, maybe tags. No numbers and no chain, because there is no order. Number paragraphs (`1. `) only when the order matters *and* the reader needs to refer to positions; otherwise the order of paragraphs is enough.
-Before adding a link, ask what it tells the reader. Link when one idea refers to, depends on, or continues another; don't link everything that shares a word.
-## 4. Build on what is there
+| Relationship | Express it as |
+|---|---|
+| These belong together | A **hub** note with a paragraph each, each linked to its own note when it has more to say. |
+| One comes after another | A link labelled `then` (a **chain**). |
+| An idea needs more room | Its own note, linked from the paragraph that mentions it. |
+| One thing depends on, causes, supports or contradicts another | A link between the exact paragraphs, labelled `needs`, `because`, `evidence`, `but`. |
+| Several options for one question | A question note, an option per paragraph, linked to the paragraph that raised it. |
+| A category across topics (status, area, person) | A **tag**, linked from each note it applies to. |
+| A set of notes is one piece of work | A **group** round them (`group add` places them together for you). |
+| A kind of note that recurs across the map (risks, sources, things to try) | A **color**, said once what it means. |
+| A file the user should look at or edit | A **file note**, linked from the paragraph that is about it. |
+| Output of a program you need to see | A **log note** and a command that writes to it (section 4). |
 
-- **Reference, don't repeat.** If an idea is already in the file, link to that paragraph (or note) instead of restating it. Link from your paragraph to the exact paragraph you mean; link to the title only when you mean the whole note.
-- **The user's notes are theirs.** Add new notes and link them in; don't reword, reorder or delete the user's notes unless the prompt asks you to.
-- **When you do edit an existing note**, adding paragraphs at the end is safe. Inserting, deleting or moving a paragraph renumbers every paragraph after it: update `fromParagraph` / `toParagraph` on **every edge** that points into that note, or the links will land on the wrong paragraphs.
-- Keep long-running notes (todo lists, logs) up to date in place rather than starting a new one each time: add items at the end, and mark finished ones by linking them to a `Done` tag (or by the convention the file already uses).
-- Follow the conventions already in the file (titles, colors, tags, labels) over the ones suggested here.
+### Colors
 
-## 5. Talking to the user
+Color a note to say what kind of thing it is, at a glance on the map:
 
-**Be concise and direct.** Lead with the answer or the outcome, in plain words. Say each thing once; link to detail instead of summarizing it. No preamble ("Great question", "I have carefully..."), no restating the prompt, no recap of what the linked notes already say, no closing offers. If the honest answer is short, the reply is short. The same goes for every note you write: say what the note is for, then say it.
-Each time you return the file, add **one reply note** for that turn:
-- Title: what you did, in a few words (`Reply: a plan for the kitchen`).
+- **Red** (`"1"`) is reserved for the user: a red note or edge asks you for a response. Never make anything red.
+- **Green** (`"4"`) is for notes that were red and have been answered in this turn. Only turn a red note green, and only once you have responded to it. If a note is green in the uploaded file, remove the coloring unless you respond to it.
+- The rest (orange `"2"`, yellow `"3"`, cyan `"5"`, purple `"6"`, and any `"#rrggbb"`) are free. Give each color you use one meaning (risks orange, sources cyan, options purple), say what it means once in your reply note, and keep to the meanings the file already has. In this repo's worklogs, yellow marks reply notes.
+
+Colors work where position can't: notes the CLI places land wherever there is room, so when related notes can't easily sit together, a shared color ties them together better than a group would.
+
+Common shapes: **steps** are a hub listing them plus a `then` chain between the step notes; a **decision** is a question note with options and `because` links to evidence; **research** is a summary note whose paragraphs expand into notes with sources; a **brainstorm** is a hub and short notes, unordered, maybe tagged.
+
+Link when one idea refers to, depends on, or continues another. Don't link everything that shares a word.
+
+**Reference, don't repeat.** If an idea is already in the file, link to that paragraph instead of restating it. Link to a title only when you mean the whole note.
+
+## 4. Log and file notes: bringing the outside in
+
+### "Run this and show me the output"
+
+When you need the output of a program on the user's machine (tests, a build, `--help`, a query, a profile), don't ask them to paste it, and don't write files beside the notes file: everything you send lives in the one canvas file. Add a **log note** whose default contents are a script that overwrites its own file with the output:
+
+```sh
+# Click Run, or: sh ./logs/parser-tests.log
+{
+  cd ~/src/parser
+  cargo test -p parser -- --nocapture
+  exit
+} > "$0" 2>&1
+```
+
+1. Give it a title that says what it holds (`Test run: parser`) and an `inputFile` that does not exist yet (`./logs/parser-tests.log`; if the folder doesn't exist, the app asks the user to create it). Put it beside the note that needs the output and link it from the exact paragraph that asks.
+2. Put the script in its default contents and make it executable (`notegraph log add ... --executable --defaults-stdin`). The note then shows a **Run** link. The first line says how to run it, since that is what the user sees in the note.
+3. Keep the whole script inside `{ ...; exit; } > "$0" 2>&1`, as above. The shell reads the group in full before running it, so overwriting the file it is reading is safe, and `exit` stops it reading on. Don't use `exec > "$0"` or redirect line by line: the shell would read the output back as commands.
+4. In your reply, link the log note from a paragraph that says what the run is for.
+
+When the user opens the notes file, the app creates `./logs/parser-tests.log` holding the script, and the note shows it. The user clicks Run (or runs `sh ./logs/parser-tests.log`); the output replaces the script in the file, fills the note's session, and comes back to you in the canvas next turn. Clicking Run again starts a new session from the script and runs it, so before-and-after runs sit side by side in one note. Sessions that only ever held the script are not kept.
+
+Write the script for `sh`, quote paths, and `cd` where it needs to run: it starts in whatever folder the user is in. Never put anything destructive in it, and keep one command per log note unless the outputs only make sense together.
+
+### Opening files
+
+When the work is about files on the user's machine (code to review, a config to tweak, a set of related sources), add a **file note** for each, titled by its role (`Parser: tokenizer`, not just `lexer.rs`), linked from the paragraphs that discuss it, and gather them in a hub or group when there are several. Good uses:
+
+- a file the user will **edit themselves** while you go back and forth (a color, a constant, a prompt);
+- a **set of files** the discussion keeps returning to, so they are one click from the notes about them;
+- a long-running reference, like a project's `TODO.md`.
+
+You can't see a file note's contents unless they are in the file another way: if you need them, ask for them with a log note whose script `cat`s the file. Until notes can link to lines of a file ([#100](https://github.com/pauloday/notegraph/issues/100)), link the file note as a whole and name the lines in your paragraph (`lexer.rs` lines 40–55, the `next_token` loop).
+
+For data that won't change, or that you can see yourself, write ordinary notes instead: you can link their paragraphs, and they travel with the file.
+
+## 5. Writing back: a script that calls the CLI
+
+Your reply is **one shell script**, in a single code block, that the user runs as `bash reply.sh FILE.canvas`. (Python calling the same commands through `subprocess` is fine when the work needs real logic; prefer bash.) Start it with:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+F="${1:?usage: $0 FILE.canvas}"
+```
+
+Each command edits the file in place and saves it atomically; anything it doesn't touch stays as it was. **NOTE** is a note's id or exact title. **PARA** is a paragraph number, counted as in section 1.
+
+| Command | Does |
+|---|---|
+| `notegraph note add F --title T [--para TEXT]... [--stdin] [--id ID] [--color C] [--near NOTE] [--open]` | Adds a note and prints its id. `--stdin` reads paragraphs one per line (use a quoted heredoc, `<<'EOF'`). `--near` places it beside NOTE, outside any group. `--open` makes it first in `notegraph.open`. Fails if the title is taken. |
+| `notegraph note append F NOTE [--para TEXT]... [--stdin]` | Adds paragraphs at the end of a note. |
+| `notegraph note color F NOTE C` | Sets a note's color (`none` clears it). |
+| `notegraph link F --from NOTE [--from-para PARA] --to NOTE [--to-para PARA] [--label L] [--color C]` | Links two paragraphs, or whole notes where a PARA is left out. |
+| `notegraph tag F TAG NOTE...` | Links each NOTE to the tag note TAG, creating it if missing. |
+| `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--executable] [--id ID] [--near NOTE]` | Adds a log note with those default contents, its file made executable with a Run link if `--executable`. PATH must not exist. |
+| `notegraph file add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a file note. |
+| `notegraph group add F --label L [--color C] [--kind row\|column\|stack] [--near NOTE] NOTE...` | Gathers the notes into a group: lays them out by their links as if nothing else were on the map, finds the nearest blank space big enough (near NOTE, else where the notes were), moves them there and draws the group round them. Notes may leave other groups. |
+| `notegraph layout F` | Arranges all notes on the grid. Only when the file has no hand placement worth keeping. |
+
+Rules for the script:
+
+- **Choose ids up front** with `--id` (16 lowercase hex characters, or short readable ones like `reply-3`, unused in the file) so later commands can refer to them; or capture the printed id: `q=$(notegraph note add ...)`.
+- **Refer to the user's notes by title** where you can: the script runs right away, so a title is as safe as an id and reads better. Use the id when a title is long or awkward to quote.
+- One paragraph per `--para` or per heredoc line. Never put `\n` inside a paragraph.
+- Quote everything; `$` and backticks in text need a quoted heredoc or single quotes.
+- **You can't know where a note lands**, and must not read the file back to find out. To keep notes together, add them first, then `group add` them; to relate notes wherever they are, use links and colors.
+- **Never** edit the JSON with `jq`, `sed` or Python directly, and don't reword, reorder or delete the user's notes. If something must change that the CLI can't do, say so in your reply note and leave it.
+- Link rules the app enforces, which the CLI reports as errors: no link from a note to itself; at most one link between a paragraph and a given other note; a link between two titles already covers every paragraph of both, so don't add a paragraph link beside it.
+- Keep the script to what it needs. No `echo` progress, no checks that the CLI already does.
+
+Outside the code block, write **nothing but** the one-line command to run it. Everything you have to say goes in the notes.
+
+## 6. The reply note
+
+Add **one reply note** per turn. The user reads it first.
+
+- Title: what you did, in a few words, numbered if the file numbers them (`Reply 4: a plan for the kitchen`).
 - First paragraph: the answer or outcome, in one or two sentences.
-- Then a paragraph per thing worth pointing at, each linked to it: the notes you added, the user's paragraphs you used or changed, and anything that needs their attention.
-- Link it to the previous reply note, if there is one, with `then`, so the conversation reads as a chain. If there is not previous reply link your response to the note the user most recently linked to instead.
-**Questions** for the user each get their own paragraph (in the reply note, or a question note if it needs options or context), linked to the paragraph it is about. If the file has an `Open questions` tag, or you are asking more than one thing, link each question to it. When the user has answered (by editing the note or in the prompt), record the answer next to the question and remove the question's link to the tag.
-Say what you did not do or could not decide, plainly and in one paragraph each. A short reply that links to the work beats a long one that repeats it.
+- Then one paragraph per thing worth pointing at, each linked to it: notes you added, the user's paragraphs you used, log notes to fill, and anything that needs their attention.
+- Link it to the previous reply note with `then`, so replies read as a chain; with no previous reply, link it to the note the user most recently worked on. Make it `--open`.
+- Each **question** for the user gets its own paragraph, linked to what it is about, and tagged `Open questions` when you ask more than one.
+- Say what you did not do or could not decide, in a paragraph each.
 
-Various other conventions:
-- The worklog canvas in this repo asks that every agent reply note use color `"3"`
-- that each reply be numbered ("Reply 4: …")
-- and placed to the right of the note it answers
-- each reply link to the user's most recent note
-- Each reply also chains off the last reply note with a `then` link (always, by default, so the replies read as one chain). Generally logs should be one Q&A chain of nodes left to right across the top of the document with other nodes and groups descending down the page from it.
-- Every note the user has marked red (color `"1"`) gets either a link from a paragraph of the reply to it, or its own note if it is big enough — never just a link from the reply's title to the red note
-- The notes the user has marked red are marked green (color 4) after they are responded to.
-- A colored edge means respond to both of its notes and the edge's label, linking the reply to both.
+**Be concise.** Lead with the answer. No preamble, no restating the prompt, no recap of what linked notes already say, no closing offers. A short reply that links to the work beats a long one that repeats it.
 
-## 6. Before you return the file
+Conventions for this repo's worklog canvases (and good defaults elsewhere):
 
-- It is valid JSON, and it is the whole file: everything you were given plus your changes.
-- Every new id is unique; no existing id changed.
-- Every `fromParagraph` / `toParagraph` counts from 0 after the title, and counts blank paragraphs; no edge points past the last paragraph.
-- No paragraph links to two paragraphs of the same note; no title link duplicates a paragraph link between the same two notes; no note links to itself.
-- No paragraph contains `\n`. No new note is much longer than eight short paragraphs, unless it is a running list, hub or table.
-- Nothing written for the user mentions paragraph numbers or ids, and the reply note leads with the answer, without preamble or recap.
-- Any log or file note you added was asked for or clearly needed, has a title and no `text`, is linked only as a whole, and (a log note) names a file that doesn't exist yet and starts with `"sessions": {}`.
-- If there is a grid: every note, new ones included, has `x = col * W`, `y = row * H` in a cell of its own and outside every group's box, and each group's box matches the formula. If there is no grid and you added no group, you didn't add one.
-- The reply note is first in `notegraph.open`.
-- `settings`, `notegraph.state` and everything you did not write are unchanged.
+- Reply notes are yellow (`"3"`); replies run left to right across the top, with other notes and groups below.
+- Each reply sits to the right of the note it answers and links to the user's most recent note.
+- Every red note gets a link from a paragraph of the reply (or a note of its own if it needs one), never just from the reply's title; then set it green (`notegraph note color F NOTE 4`).
+- A colored edge gets an answer covering both its notes and its label, linked to both.
 
 ## 7. Worked example
 
-[`examples/agent-reply.canvas`](examples/agent-reply.canvas) is a whole returned file. The user's file had one note, `Kitchen renovation` (paragraphs: the budget, wanting more counter space, a blank paragraph, not being sure about flooring), and the prompt "make a plan".
+A user is speeding up the CSV importer of their `ledger` project. [`examples/agent-input.canvas`](examples/agent-input.canvas) is the file they send for your second turn; [`examples/agent-reply.sh`](examples/agent-reply.sh) is the reply; [`examples/agent-reply.canvas`](examples/agent-reply.canvas) is the file after they run it.
 
-What the agent added, and why:
+**What the file says** (section 1):
 
-- **`Reply: a plan for the kitchen`**: the outcome in one paragraph, then one paragraph linked to the plan and one linked to the question it needs answered. It is first in `notegraph.open`.
-- **`Renovation plan`**, a hub: a sentence saying how to read it, then a paragraph per step, each linked to its step note.
-- **Four step notes**, one or two sentences each, chained with `then` links. Step 1 links to the user's counter-space paragraph (`for`) and step 2 to the budget paragraph (`within`), instead of restating them.
-- **`Flooring: tile or vinyl?`**: a question note with one paragraph per option. It links to the user's flooring paragraph, which is paragraph **3** because the blank paragraph counts. Step 3's paragraph links to it as `blocked by`, and it is tagged with the title-only note **`Open questions`**.
-- A **group**, `Renovation plan`, round the hub and steps (cells column 1, row 2 to column 2, row 5). This file had no grid, so the agent added one and gave every note a cell: the user's note and the reply in column 0, the question, the tag and the hub in column 1, the steps down column 2.
-Steps are numbered here because the order matters and the user will talk about "step 3". The same file could hold a brainstorm or a research summary with none of that: the structure follows the content.
+- `Speed up CSV import` is the user's hub: the goal, a paragraph linked to an `Import timings` table, a suspicion (dates parsed with a regex) linked to the `Importer source` file note, and a checklist whose `Profile an import` item is still open.
+- `Reply 1: tests first` is your last turn. It asked them to run the tests through the `Test run` log note; its one session (`before changes`) holds the output, and its default contents still hold the script, ready to run again.
+- `Do the tests cover dates?` is green: answered last turn.
+- Two red notes ask for an answer: `Slowest export` answers your last question (linked to it, `answers`), and `Why is it linear?` asks a new one.
+- A red edge labelled `same cause?` joins that question to the regex suspicion: answer both together.
+- `notegraph.open` and `edited` start with those red notes: that is where the user was.
+
+**What the reply adds** (sections 3 to 6):
+
+- `Profile: 2025 import`, an executable log note (so it has a Run link) whose default contents are a script that runs `perf` and overwrites its own file with the report, linked `for` the open checklist item. It has no session yet; the next file will bring the profile back.
+- `Date parsing cost`: the explanation, linked to the file note it is about (`in`), the export it was measured on, and the red question it `answers`.
+- `Faster date parsing?`, a question with one option per paragraph, tagged with a new `Open questions` tag; its hand-parser option links `but` to `Risk: old date formats`. Options are purple and risks orange, and the reply says what orange means.
+- The three are gathered with `group add` into a `Date parsing` column, placed by the app, so the script never deals in coordinates.
+- `Reply 2: probably the date regex`, yellow, `--open`, chained `then` to Reply 1. It leads with the answer, linked to both ends of the red edge, then gives one paragraph per thing to look at: the explanation, the command to run, the options, the question, and the color legend.
+- Both red notes turn green, and last turn's green note loses its color.
+
+Nothing in the reply restates what the linked notes say, nothing mentions a paragraph number or an id, and nothing lives outside the canvas: the profile script travels inside the log note.

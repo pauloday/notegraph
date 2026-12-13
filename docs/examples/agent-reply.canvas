@@ -1,262 +1,315 @@
 {
-  "edges": [
-    {
-      "color": "3",
-      "fromNode": "reply-1",
-      "fromParagraph": 1,
-      "fromSide": "right",
-      "id": "e1",
-      "toNode": "plan",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "reply-1",
-      "fromParagraph": 2,
-      "fromSide": "right",
-      "id": "e2",
-      "toNode": "floor-q",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "floor-q",
-      "fromSide": "right",
-      "id": "e3",
-      "label": "expands",
-      "toNode": "kitchen",
-      "toParagraph": 3,
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "floor-q",
-      "fromSide": "right",
-      "id": "e4",
-      "toNode": "open-q",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "plan",
-      "fromParagraph": 1,
-      "fromSide": "right",
-      "id": "e5",
-      "toNode": "step-1",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "plan",
-      "fromParagraph": 2,
-      "fromSide": "right",
-      "id": "e6",
-      "toNode": "step-2",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "plan",
-      "fromParagraph": 4,
-      "fromSide": "right",
-      "id": "e8",
-      "toNode": "step-4",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-1",
-      "fromSide": "right",
-      "id": "e9",
-      "label": "then",
-      "toNode": "step-2",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-2",
-      "fromSide": "right",
-      "id": "e10",
-      "label": "then",
-      "toNode": "step-3",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-3",
-      "fromSide": "right",
-      "id": "e11",
-      "label": "then",
-      "toNode": "step-4",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-1",
-      "fromParagraph": 0,
-      "fromSide": "right",
-      "id": "e12",
-      "label": "for",
-      "toNode": "kitchen",
-      "toParagraph": 1,
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-2",
-      "fromParagraph": 0,
-      "fromSide": "right",
-      "id": "e13",
-      "label": "within",
-      "toNode": "kitchen",
-      "toParagraph": 0,
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "step-3",
-      "fromParagraph": 0,
-      "fromSide": "right",
-      "id": "e14",
-      "label": "blocked by",
-      "toNode": "floor-q",
-      "toSide": "left"
-    },
-    {
-      "color": "3",
-      "fromNode": "plan",
-      "fromParagraph": 3,
-      "fromSide": "right",
-      "id": "plan-p4-step-3-p0",
-      "toNode": "step-3",
-      "toSide": "left"
+ "nodes": [
+  {
+   "id": "g-dates",
+   "type": "group",
+   "label": "Date parsing",
+   "color": "6",
+   "notegraphKind": "column",
+   "x": 1800,
+   "y": 740,
+   "width": 640,
+   "height": 1200
+  },
+  {
+   "id": "goal",
+   "type": "text",
+   "x": 0,
+   "y": 0,
+   "title": "Speed up CSV import",
+   "text": "Importing a year of bank exports takes about 40 s. It should take a few.\nTimings so far\nSuspect: dates are parsed with a regex on every row.\n- [x] Run the tests before touching anything\n- [ ] Profile an import"
+  },
+  {
+   "id": "reply-1",
+   "type": "text",
+   "x": 640,
+   "y": 0,
+   "title": "Reply 1: tests first",
+   "text": "The tests pass, dates included, so it is safe to start on speed: the run is in the log note.\nTest run\nWhich export is slowest for you?",
+   "color": "3"
+  },
+  {
+   "id": "timings",
+   "type": "text",
+   "x": 0,
+   "y": 400,
+   "title": "Import timings",
+   "text": "| file | rows | seconds |\n|---|---|---|\n| 2023.csv | 41k | 9.8 |\n| 2024.csv | 52k | 12.6 |\n| 2025.csv | 78k | 18.9 |"
+  },
+  {
+   "id": "tests",
+   "type": "log",
+   "x": 640,
+   "y": 400,
+   "title": "Test run",
+   "inputFile": "./logs/tests.log",
+   "defaults": "# Click Run, or: sh ./logs/tests.log   (replaces this file with the test output)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo test -q -p ledger\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
+   "sessions": {
+    "2026-12-12T18:02:11Z": {
+     "name": "before changes",
+     "text": "running 14 tests\n..............\ntest result: ok. 14 passed; 0 failed; 0 ignored; finished in 0.41s"
     }
-  ],
-  "nodes": [
-    {
-      "color": "3",
-      "height": 1392,
-      "id": "81914099cd14e711",
-      "label": "Renovation Plan...",
-      "type": "group",
-      "width": 1280,
-      "x": 1800,
-      "y": -60
-    },
-    {
-      "color": "4",
-      "height": 180,
-      "id": "kitchen",
-      "text": "Budget is about $15k.\nWant more counter space.\n\nNot sure about flooring.",
-      "title": "Kitchen renovation",
-      "type": "text",
-      "width": 400,
-      "x": 640,
-      "y": 0
-    },
-    {
-      "color": "3",
-      "height": 180,
-      "id": "reply-1",
-      "text": "A four-step plan from your notes. Step 3 waits on one choice from you.\nThe plan\nTile or vinyl for the floor?",
-      "title": "Reply: a plan for the kitchen",
-      "type": "text",
-      "width": 400,
-      "x": 1280,
-      "y": 348
-    },
-    {
-      "color": "3",
-      "height": 180,
-      "id": "floor-q",
-      "text": "Tile lasts longer and suits a wet kitchen, but costs about twice as much fitted.\nVinyl is cheaper and warmer underfoot; good sheet vinyl lasts 15-20 years.",
-      "title": "Flooring: tile or vinyl?",
-      "type": "text",
-      "width": 400,
-      "x": 640,
-      "y": 696
-    },
-    {
-      "color": "3",
-      "height": 84,
-      "id": "open-q",
-      "text": "",
-      "title": "Open questions",
-      "type": "text",
-      "width": 400,
-      "x": 640,
-      "y": 348
-    },
-    {
-      "color": "3",
-      "height": 228,
-      "id": "plan",
-      "text": "Four steps, in order. Each links to its own note, and each step links to the next.\n1. Measure and sketch the layout\n2. Get three quotes\n3. Choose the flooring\n4. Book the work",
-      "title": "Renovation plan",
-      "type": "text",
-      "width": 400,
-      "x": 1920,
-      "y": 348
-    },
-    {
-      "color": "3",
-      "height": 156,
-      "id": "step-1",
-      "text": "Mark where a longer counter or an island could go: the counter space you asked for decides the layout.",
-      "title": "Measure and sketch the layout",
-      "type": "text",
-      "width": 400,
-      "x": 2560,
-      "y": 0
-    },
-    {
-      "color": "3",
-      "height": 132,
-      "id": "step-2",
-      "text": "Send each contractor the sketch and ask for an itemised quote within the budget.",
-      "title": "Get three quotes",
-      "type": "text",
-      "width": 400,
-      "x": 2560,
-      "y": 348
-    },
-    {
-      "color": "3",
-      "height": 108,
-      "id": "step-3",
-      "text": "Waits on the flooring question.",
-      "title": "Choose the flooring",
-      "type": "text",
-      "width": 400,
-      "x": 1920,
-      "y": 696
-    },
-    {
-      "color": "3",
-      "height": 132,
-      "id": "step-4",
-      "text": "Book the contractor whose quote fits, flooring included.",
-      "title": "Book the work",
-      "type": "text",
-      "width": 400,
-      "x": 2560,
-      "y": 1044
-    }
-  ],
-  "notegraph": {
-    "edited": [ "reply-1", "kitchen"],
-    "grid": {
-      "height": 348,
-      "width": 640
-    },
-    "open": [ "plan", "open-q", "floor-q", "step-3", "step-4", "step-1", "kitchen", "step-2", "reply-1"],
-    "state": {
-      "map": {
-        "x": 155.7,
-        "y": 1011.8,
-        "zoom": 0.3759
-      },
-      "view": "map"
-    }
+   }
+  },
+  {
+   "id": "slowest",
+   "type": "text",
+   "x": 1280,
+   "y": 400,
+   "title": "Slowest export",
+   "text": "2025.csv, 12 MB. The others are smaller and seem to scale the same way.",
+   "color": "4"
+  },
+  {
+   "id": "importer",
+   "type": "textfile",
+   "x": 0,
+   "y": 800,
+   "title": "Importer source",
+   "inputFile": "./src/import.rs"
+  },
+  {
+   "id": "covered",
+   "type": "text",
+   "x": 640,
+   "y": 1200,
+   "title": "Do the tests cover dates?",
+   "text": "Before I change the parser, is date parsing tested?"
+  },
+  {
+   "id": "linear",
+   "type": "text",
+   "x": 640,
+   "y": 800,
+   "title": "Why is it linear?",
+   "text": "Seconds grow in step with rows, about 0.24 ms a row. Is that the regex, or something else?",
+   "color": "4"
+  },
+  {
+   "id": "reply-2",
+   "type": "text",
+   "x": 1280,
+   "y": 0,
+   "title": "Reply 2: probably the date regex",
+   "text": "Probably the same cause, yes: the regex is a fixed cost on every row, which is exactly what linear growth looks like. One profile run will confirm it.\nWhy I suspect the regex\nRun the profile with Run on its note (or sh ./logs/profile.log).\nWays to fix it, once confirmed\nWhich way do you prefer?\nOrange notes are risks to check before changing the parser.",
+   "color": "3"
+  },
+  {
+   "id": "profile",
+   "type": "log",
+   "x": 1920,
+   "y": 0,
+   "title": "Profile: 2025 import",
+   "inputFile": "./logs/profile.log",
+   "defaults": "# Click Run, or: sh ./logs/profile.log   (replaces this file with the profile)\n{\n  cd \"$(dirname \"$0\")/..\"\n  cargo build -q --release\n  perf record -q -g -o /tmp/ledger.perf ./target/release/ledger import data/2025.csv\n  perf report -i /tmp/ledger.perf --stdio --no-children --percent-limit 2\n  exit\n} > \"$0\" 2>&1",
+   "executable": true,
+   "sessions": {}
+  },
+  {
+   "id": "cost",
+   "type": "text",
+   "x": 1920,
+   "y": 800,
+   "title": "Date parsing cost",
+   "text": "parse_date builds its regex on every call, so every row pays for compiling it.\nCompiling that pattern costs a couple of hundred microseconds, most of the 0.24 ms a row.\nThat also answers why the time is linear: the cost is per row, not per file."
+  },
+  {
+   "id": "fix-q",
+   "type": "text",
+   "x": 1920,
+   "y": 1200,
+   "title": "Faster date parsing?",
+   "text": "Build the regex once, in a static: the smallest change, same behaviour.\nParse YYYY-MM-DD by hand: fastest, but stricter than the regex.\nBoth: the hand parser first, the regex as a fallback.",
+   "color": "6"
+  },
+  {
+   "id": "risk",
+   "type": "text",
+   "x": 1920,
+   "y": 1600,
+   "title": "Risk: old date formats",
+   "text": "Exports from before 2022 sometimes write dates as DD/MM/YYYY. A hand parser must still read them.",
+   "color": "2"
+  },
+  {
+   "id": "open-q",
+   "type": "text",
+   "x": 1280,
+   "y": 800,
+   "title": "Open questions",
+   "text": ""
   }
+ ],
+ "edges": [
+  {
+   "id": "u1",
+   "fromNode": "goal",
+   "toNode": "timings",
+   "fromParagraph": 1
+  },
+  {
+   "id": "u2",
+   "fromNode": "goal",
+   "toNode": "importer",
+   "fromParagraph": 2,
+   "label": "in"
+  },
+  {
+   "id": "u3",
+   "fromNode": "reply-1",
+   "toNode": "goal",
+   "toParagraph": 3,
+   "label": "done"
+  },
+  {
+   "id": "u4",
+   "fromNode": "reply-1",
+   "toNode": "tests",
+   "fromParagraph": 1
+  },
+  {
+   "id": "u5",
+   "fromNode": "slowest",
+   "toNode": "reply-1",
+   "toParagraph": 2,
+   "label": "answers"
+  },
+  {
+   "id": "u6",
+   "fromNode": "linear",
+   "toNode": "timings"
+  },
+  {
+   "id": "u8",
+   "fromNode": "reply-1",
+   "toNode": "covered",
+   "fromParagraph": 0,
+   "label": "answers"
+  },
+  {
+   "id": "u7",
+   "fromNode": "linear",
+   "toNode": "goal",
+   "toParagraph": 2,
+   "label": "same cause?",
+   "color": "1"
+  },
+  {
+   "id": "a1",
+   "fromNode": "reply-2",
+   "toNode": "reply-1",
+   "label": "then"
+  },
+  {
+   "id": "a2",
+   "fromNode": "reply-2",
+   "toNode": "linear",
+   "fromParagraph": 0
+  },
+  {
+   "id": "a3",
+   "fromNode": "reply-2",
+   "toNode": "goal",
+   "fromParagraph": 0,
+   "toParagraph": 2
+  },
+  {
+   "id": "a4",
+   "fromNode": "reply-2",
+   "toNode": "cost",
+   "fromParagraph": 1
+  },
+  {
+   "id": "a5",
+   "fromNode": "reply-2",
+   "toNode": "profile",
+   "fromParagraph": 2
+  },
+  {
+   "id": "a6",
+   "fromNode": "reply-2",
+   "toNode": "fix-q",
+   "fromParagraph": 3
+  },
+  {
+   "id": "a7",
+   "fromNode": "reply-2",
+   "toNode": "open-q",
+   "fromParagraph": 4
+  },
+  {
+   "id": "a8",
+   "fromNode": "reply-2",
+   "toNode": "risk",
+   "fromParagraph": 5
+  },
+  {
+   "id": "a9",
+   "fromNode": "profile",
+   "toNode": "goal",
+   "toParagraph": 4,
+   "label": "for"
+  },
+  {
+   "id": "a10",
+   "fromNode": "cost",
+   "toNode": "importer",
+   "fromParagraph": 0,
+   "label": "in"
+  },
+  {
+   "id": "a11",
+   "fromNode": "cost",
+   "toNode": "linear",
+   "fromParagraph": 2,
+   "label": "answers"
+  },
+  {
+   "id": "a12",
+   "fromNode": "cost",
+   "toNode": "slowest",
+   "fromParagraph": 1,
+   "label": "measured on"
+  },
+  {
+   "id": "a13",
+   "fromNode": "fix-q",
+   "toNode": "cost",
+   "label": "fixes"
+  },
+  {
+   "id": "a14",
+   "fromNode": "fix-q",
+   "toNode": "risk",
+   "fromParagraph": 1,
+   "label": "but"
+  },
+  {
+   "id": "a15",
+   "fromNode": "fix-q",
+   "toNode": "open-q"
+  }
+ ],
+ "notegraph": {
+  "grid": {
+   "width": 640,
+   "height": 400
+  },
+  "open": [
+   "reply-2",
+   "linear",
+   "slowest",
+   "timings",
+   "goal",
+   "reply-1",
+   "tests",
+   "importer"
+  ],
+  "edited": [
+   "linear",
+   "slowest",
+   "goal"
+  ]
+ }
 }

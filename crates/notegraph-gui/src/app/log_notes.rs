@@ -10,10 +10,48 @@ use notegraph_core::{Cursor, NodeId};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Purpose, UserEvent};
+use super::{App, Mode, Purpose, UserEvent};
 use crate::dialog;
 use crate::logfiles::{self, Change, OpenError};
-use crate::overlay::{PickItem, Picker};
+use crate::overlay::{Confirm, PickItem, Picker};
+
+/// How a log note's default contents are listed among its sessions.
+const DEFAULTS_LABEL: &str = "default contents";
+
+/// The folders of `missing` (notes and the folders their input files
+/// need), each once, in order.
+fn distinct_folders(missing: &[(NodeId, PathBuf)]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for (_, dir) in missing {
+        if !dirs.contains(dir) {
+            dirs.push(dir.clone());
+        }
+    }
+    dirs
+}
+
+/// The question asking to create `dirs`, and its button's label.
+fn folder_question(dirs: &[PathBuf]) -> (Vec<String>, &'static str) {
+    let one = dirs.len() == 1;
+    let mut lines = vec![if one {
+        "A log note's input file is in a folder that does not exist:".to_owned()
+    } else {
+        "Log notes' input files are in folders that do not exist:".to_owned()
+    }];
+    lines.extend(dirs.iter().map(|d| format!("  {}", d.display())));
+    lines.push(String::new());
+    lines.push(if one {
+        "Create it, so the note can start its session?".to_owned()
+    } else {
+        "Create them, so the notes can start their sessions?".to_owned()
+    });
+    let label = if one {
+        "Create folder"
+    } else {
+        "Create folders"
+    };
+    (lines, label)
+}
 
 impl App {
     /// Creates the input file of every log note that names one, in the
@@ -95,9 +133,13 @@ impl App {
         let Some(canvas) = self.path_of_note(id) else {
             return;
         };
-        let Some((input, kind)) = self
-            .page_anywhere_mut(id)
-            .and_then(|(_, p)| p.log().map(|l| (l.input.clone(), l.kind)))
+        let Some((input, kind, defaults, executable)) =
+            self.page_anywhere_mut(id).and_then(|(_, p)| {
+                p.log().map(|l| {
+                    let executable = p.log_executable();
+                    (l.input.clone(), l.kind, p.log_defaults(), executable)
+                })
+            })
         else {
             return;
         };
@@ -105,7 +147,7 @@ impl App {
         if kind == Kind::File {
             return self.open_text_file(id, path);
         }
-        let result = self.log_files.create(id, path);
+        let result = self.log_files.create(id, path, &defaults, executable);
         let Some((_, page)) = self.page_anywhere_mut(id) else {
             return;
         };
@@ -115,12 +157,96 @@ impl App {
                 page.start_log_session(log::timestamp(created));
             }
             Err(OpenError::Exists) => page.set_log_conflict(true),
+            Err(OpenError::NoFolder(dir)) => {
+                page.set_log_conflict(false);
+                self.missing_log_folder(id, dir);
+            }
             Err(OpenError::Io(err)) => {
                 page.set_log_conflict(false);
                 self.set_status(format!("Could not create {input}: {err}"));
             }
         }
         self.request_redraw();
+    }
+
+    /// Log note `id`'s input file goes in `dir`, which does not exist:
+    /// asks whether to create it (with any other folders already
+    /// missing), unless the user already said no to it.
+    fn missing_log_folder(&mut self, id: &NodeId, dir: PathBuf) {
+        if self.declined_log_folders.contains(&dir) {
+            self.set_status(format!(
+                "Not creating {}: the log note there has no input file",
+                dir.display()
+            ));
+            return;
+        }
+        if !self.missing_log_folders.iter().any(|(n, _)| n == id) {
+            self.missing_log_folders.push((id.clone(), dir));
+        }
+        self.ask_make_log_folders();
+    }
+
+    /// The folders waiting to be created, each once, in the order asked.
+    fn missing_folders(&self) -> Vec<PathBuf> {
+        distinct_folders(&self.missing_log_folders)
+    }
+
+    /// Shows (or updates) the question about the missing folders, unless
+    /// another dialog or menu is open: then it waits for the next note
+    /// that needs one, and says so in the status line.
+    pub(super) fn ask_make_log_folders(&mut self) {
+        let dirs = self.missing_folders();
+        if dirs.is_empty() {
+            return;
+        }
+        let free = matches!(
+            self.mode,
+            Mode::Normal | Mode::Graph(_) | Mode::ConfirmMakeFolders { .. }
+        );
+        if !free {
+            self.set_status("A log note's input file is in a folder that does not exist");
+            return;
+        }
+        let (lines, label) = folder_question(&dirs);
+        self.enter_mode(Mode::ConfirmMakeFolders {
+            dialog: Confirm::new(lines, label),
+        });
+        self.request_redraw();
+    }
+
+    /// The user agreed: creates the missing folders and starts the notes
+    /// that waited on them.
+    pub(super) fn make_log_folders(&mut self, now: Instant) {
+        let dirs = self.missing_folders();
+        let waiting = std::mem::take(&mut self.missing_log_folders);
+        let mut failed = None;
+        for dir in &dirs {
+            if let Err(err) = std::fs::create_dir_all(dir) {
+                // Not asked again, so the notes below don't ask at once.
+                self.declined_log_folders.insert(dir.clone());
+                failed = Some(format!("Could not create {}: {err}", dir.display()));
+            }
+        }
+        for (id, _) in &waiting {
+            self.start_log_file(id);
+            if let Some((canvas, _)) = self.page_anywhere_mut(id) {
+                self.log_note_changed(canvas, now);
+            }
+        }
+        match failed {
+            Some(message) => self.set_status(message),
+            None if dirs.len() == 1 => self.set_status(format!("Created {}", dirs[0].display())),
+            None => self.set_status(format!("Created {} folders", dirs.len())),
+        }
+    }
+
+    /// The user said no: the notes stay without input files, and these
+    /// folders are not asked about again while the app runs.
+    pub(super) fn decline_log_folders(&mut self) {
+        for (_, dir) in std::mem::take(&mut self.missing_log_folders) {
+            self.declined_log_folders.insert(dir);
+        }
+        self.set_status("Not created: those log notes have no input file");
     }
 
     /// Opens file note `id`'s file at `path`: its text becomes the
@@ -289,11 +415,84 @@ impl App {
     }
 
     /// What a header line's link does: the input file's opens the file
-    /// dialog, the session's the session picker.
+    /// dialog, the session's the session picker, the checkbox makes the
+    /// file executable or not, and Run runs it.
     fn open_log_link(&mut self, id: &NodeId, link: LogLink, now: Instant) {
         match link {
             LogLink::Input => self.choose_log_file(id),
             LogLink::Session => self.pick_log_session(id, now),
+            LogLink::Executable => self.toggle_log_executable(id, now),
+            LogLink::Run => self.run_log_file(id, now),
+        }
+    }
+
+    /// Flips whether log note `id`'s input file is executable, on the
+    /// note and on the file it has now.
+    fn toggle_log_executable(&mut self, id: &NodeId, now: Instant) {
+        let Some((canvas, page)) = self.page_anywhere_mut(id) else {
+            return;
+        };
+        let executable = !page.log_executable();
+        page.set_log_executable(executable);
+        if let Err(err) = self.log_files.set_executable(id, executable) {
+            self.set_status(format!("Could not change the file's mode: {err}"));
+        }
+        self.log_note_changed(canvas, now);
+        self.request_redraw();
+    }
+
+    /// Runs log note `id`'s input file, from the notes file's folder,
+    /// in the background: directly if it starts with `#!`, else with
+    /// `sh`. What it prints goes nowhere; a script writes its file. If
+    /// the file no longer holds the default contents (a run replaced
+    /// them with its output), the session ends and a new one starts
+    /// from them first, so Run always runs the script.
+    fn run_log_file(&mut self, id: &NodeId, now: Instant) {
+        let stale = self
+            .page_anywhere_mut(id)
+            .is_some_and(|(_, p)| p.live_text().is_some_and(|t| t != p.log_defaults()));
+        if stale {
+            self.log_files.close(id);
+            if let Some((canvas, page)) = self.page_anywhere_mut(id) {
+                page.end_log_session();
+                self.start_log_file(id);
+                self.log_note_changed(canvas, now);
+            }
+        }
+        // Absolute, since the command runs from another folder.
+        let Some(path) = self
+            .log_files
+            .path(id)
+            .and_then(|p| std::fs::canonicalize(p).ok())
+        else {
+            self.set_status("Nothing to run: the input file is not there");
+            return;
+        };
+        let dir = self
+            .path_of_note(id)
+            .and_then(|c| c.parent().map(Path::to_owned));
+        let shebang = std::fs::read(&path).is_ok_and(|b| b.starts_with(b"#!"));
+        let mut command = if shebang {
+            std::process::Command::new(&path)
+        } else {
+            let mut sh = std::process::Command::new("sh");
+            sh.arg(&path);
+            sh
+        };
+        if let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) {
+            command.current_dir(dir);
+        }
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match command.spawn() {
+            Ok(mut child) => {
+                // Reaped when it ends, without holding up the app.
+                std::thread::spawn(move || child.wait());
+                self.set_status(format!("Running {}", path.display()));
+            }
+            Err(err) => self.set_status(format!("Could not run {}: {err}", path.display())),
         }
     }
 
@@ -326,7 +525,8 @@ impl App {
         self.use_log_input(id, input, now);
     }
 
-    /// Lists log note `id`'s sessions, newest first, to show one.
+    /// Lists log note `id`'s sessions, newest first, then its default
+    /// contents, to show one.
     fn pick_log_session(&mut self, id: &NodeId, now: Instant) {
         let Some(page) = self.file.document.page(id) else {
             return;
@@ -340,7 +540,10 @@ impl App {
             .into_iter()
             .rev()
             .map(|(key, session)| {
-                let mut label = log::display_time(&key);
+                let mut label = match key.as_str() {
+                    log::DEFAULTS => DEFAULTS_LABEL.to_owned(),
+                    _ => log::display_time(&key),
+                };
                 if let Some(name) = &session.name {
                     label = format!("{label}  {name}");
                 }
@@ -390,5 +593,30 @@ impl App {
             self.log_polled = Some(now);
             self.poll_log_files(now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_folders_are_asked_about_once_each() {
+        let (a, b, c) = (NodeId::from("a"), NodeId::from("b"), NodeId::from("c"));
+        let logs = PathBuf::from("/notes/logs");
+        let runs = PathBuf::from("/notes/runs");
+        let missing = [(a, logs.clone()), (b, runs.clone()), (c, logs.clone())];
+        let dirs = distinct_folders(&missing);
+        assert_eq!(dirs, [logs.clone(), runs]);
+        let (lines, label) = folder_question(&dirs);
+        assert_eq!(label, "Create folders");
+        assert_eq!(lines[1], "  /notes/logs");
+        assert!(lines.last().unwrap().starts_with("Create them"));
+        let (lines, label) = folder_question(&[logs]);
+        assert_eq!(label, "Create folder");
+        assert_eq!(
+            lines[0],
+            "A log note's input file is in a folder that does not exist:"
+        );
     }
 }

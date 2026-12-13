@@ -54,19 +54,23 @@ fn titles<'d>(doc: &'d Document, page: &NodeId, line: usize) -> Vec<(&'d str, us
 }
 
 /// The worked example in `docs/AGENT_NOTES.md` reads as the guide
-/// says: every edge a link between the paragraphs it names, the group
-/// round the plan and its steps, and the tag a title only.
+/// says, before and after the agent's turn: every edge a link between
+/// the paragraphs it names, log notes with their default contents and
+/// sessions, a file note, the tag a title only, red notes answered and
+/// turned green, and the group round exactly the notes it was given.
 #[test]
 fn the_agent_guides_example_reads_as_described() {
-    let json = include_str!("../../../../docs/examples/agent-reply.canvas");
-    let canvas = Canvas::from_json(json).unwrap();
+    let before =
+        Canvas::from_json(include_str!("../../../../docs/examples/agent-input.canvas")).unwrap();
+    let canvas =
+        Canvas::from_json(include_str!("../../../../docs/examples/agent-reply.canvas")).unwrap();
+    for (canvas, links) in [(&before, 8), (&canvas, 23)] {
+        assert!(canvas.extra_edges.is_empty(), "every edge is a link");
+        assert_eq!(canvas.document.links().len(), links, "none merged");
+    }
     let doc = &canvas.document;
-    assert!(canvas.extra_edges.is_empty(), "every edge is a link");
-    assert_eq!(doc.links().len(), 14, "no link merged into another");
-    let text = |id: &str, line: usize| {
-        let page = doc.page(&NodeId::from(id)).unwrap();
-        page.buffer().line(line).to_owned()
-    };
+    let page = |id: &str| doc.page(&NodeId::from(id)).unwrap();
+    let text = |id: &str, line: usize| page(id).buffer().line(line).to_owned();
     let ends = |link: &Link| {
         link.ends
             .clone()
@@ -79,23 +83,53 @@ fn the_agent_guides_example_reads_as_described() {
             (x == a && y == b) || (x == b && y == a)
         })
     };
-    // Paragraph 3 of the user's note, after a blank one, is line 4.
-    assert_eq!(text("kitchen", 4), "Not sure about flooring.");
-    assert!(joined(("floor-q", 0), ("kitchen", 4)));
-    assert_eq!(text("plan", 2), "1. Measure and sketch the layout");
-    assert!(joined(("plan", 2), ("step-1", 0)));
-    assert!(joined(("step-1", 0), ("step-2", 0)), "steps chained");
-    assert!(joined(("step-3", 1), ("floor-q", 0)));
-    assert!(doc.page(&NodeId::from("open-q")).unwrap().is_title_only());
+    // Paragraph 2 of the user's note is line 3; a colored edge asks
+    // about it and the red question, and the reply answers both.
+    assert_eq!(
+        text("goal", 3),
+        "Suspect: dates are parsed with a regex on every row."
+    );
+    assert!(joined(("linear", 0), ("goal", 3)));
+    assert!(joined(("reply-2", 1), ("goal", 3)));
+    assert!(joined(("reply-2", 1), ("linear", 0)));
+    assert!(joined(("reply-2", 0), ("reply-1", 0)), "replies chained");
+    // Red notes the reply answers are green.
+    for id in ["linear", "slowest"] {
+        assert_eq!(
+            before.document.page(&NodeId::from(id)).unwrap().color(),
+            Some("1")
+        );
+        assert_eq!(page(id).color(), Some("4"));
+    }
+    // Last turn's green note is plain again.
+    let covered = NodeId::from("covered");
+    assert_eq!(before.document.page(&covered).unwrap().color(), Some("4"));
+    assert_eq!(page("covered").color(), None);
+    // The log note the user ran holds its script and its output; the
+    // new one only its script, which it shows until it first runs.
+    let tests = page("tests").log().unwrap();
+    assert!(tests
+        .defaults()
+        .starts_with("# Click Run, or: sh ./logs/tests.log"));
+    assert!(page("profile").log_executable(), "with a Run link");
+    assert_eq!(tests.runs().count(), 1);
+    let profile = page("profile");
+    assert_eq!(profile.log().unwrap().shown.as_deref(), Some(log::DEFAULTS));
+    assert!(profile.paragraphs().any(|p| p == "} > \"$0\" 2>&1"));
+    assert!(page("importer").log().unwrap().kind == log::Kind::File);
+    assert!(page("open-q").is_title_only());
     let [group] = doc.groups() else {
         panic!("one group")
     };
-    let cell = |col, row| Cell { col, row };
-    assert_eq!((group.from, group.to), (cell(3, 0), cell(4, 3)));
-    assert_eq!(group.label.as_deref(), Some("Renovation Plan..."));
-    let reply = doc.page(&NodeId::from("reply-1")).unwrap();
-    assert_eq!(reply.cell(), Some(cell(2, 1)));
-    assert_eq!(canvas.open[0].as_str(), "plan");
+    assert_eq!(group.kind, GroupKind::Column);
+    let mut members = grid::notes_in_group(doc, group);
+    members.sort();
+    assert_eq!(
+        members,
+        ["cost", "fix-q", "risk"].map(NodeId::from).to_vec(),
+        "exactly the notes given, no others"
+    );
+    assert_eq!(canvas.open[0].as_str(), "reply-2");
 }
 
 #[test]
@@ -700,6 +734,43 @@ fn log_notes_round_trip_with_their_sessions_and_links() {
         (edge["fromParagraph"].clone(), edge["toParagraph"].clone()),
         (json!(0), json!(0))
     );
+}
+
+#[test]
+fn a_log_notes_executable_flag_round_trips() {
+    let json = r#"{"nodes":[{"id":"l","type":"log","title":"T","inputFile":"./t.log","x":0,"y":0,"executable":true,"sessions":{}}],"edges":[]}"#;
+    let canvas = Canvas::from_json(json).unwrap();
+    assert!(canvas
+        .document
+        .page(&NodeId::from("l"))
+        .unwrap()
+        .log_executable());
+    let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    assert_eq!(saved["nodes"][0]["executable"], true);
+}
+
+#[test]
+fn a_log_notes_default_contents_round_trip_beside_its_sessions() {
+    let json = r##"{"nodes":[
+        {"id":"l","type":"log","title":"Tests","inputFile":"./t.log","x":0,"y":0,
+         "defaults":"#!/bin/sh\n{ cargo test; exit; } > \"$0\" 2>&1",
+         "sessions":{}}],"edges":[]}"##;
+    let canvas = Canvas::from_json(json).unwrap();
+    let page = canvas.document.page(&NodeId::from("l")).unwrap();
+    assert_eq!(page.log().unwrap().shown.as_deref(), Some(log::DEFAULTS));
+    assert_eq!(page.paragraphs().count(), 2, "shown, with no session yet");
+    let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    let node = &saved["nodes"][0];
+    assert_eq!(
+        node["defaults"],
+        "#!/bin/sh\n{ cargo test; exit; } > \"$0\" 2>&1"
+    );
+    assert_eq!(node["sessions"], json!({}), "not saved as a session");
+    assert_eq!(node.get("executable"), None, "left out while false");
+    // Without default contents, the field is left out.
+    let json = r#"{"nodes":[{"id":"l","type":"log","title":"T","inputFile":"./t.log","x":0,"y":0,"sessions":{}}],"edges":[]}"#;
+    let saved: Value = serde_json::from_str(&Canvas::from_json(json).unwrap().to_json()).unwrap();
+    assert_eq!(saved["nodes"][0].get("defaults"), None);
 }
 
 #[test]

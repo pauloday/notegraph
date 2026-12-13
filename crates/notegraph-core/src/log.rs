@@ -6,6 +6,14 @@
 //! moved the session ends, and the app creates the file again, starting
 //! a new session. Every session is kept, under the time it started.
 //!
+//! A log note also has **default contents**: text the app writes into
+//! the input file each time it creates it (when the notes file opens,
+//! and again after the file was removed or moved), but not when
+//! something else overwrites the file. They are kept beside the
+//! sessions, under [`DEFAULTS`], and shown and edited like one, but are
+//! never live: a script kept there can run and overwrite the file with
+//! its output, which becomes the session's text.
+//!
 //! A file note is the same without sessions: the text of a file that
 //! already exists, kept in step with it both ways while it is open.
 //!
@@ -39,6 +47,10 @@ pub enum Kind {
 /// The key of a file note's one session: the file while it is open.
 pub const FILE_SESSION: &str = "file";
 
+/// The key of a log note's default contents among its sessions. It sorts
+/// before every [`timestamp`], so the newest session is still the last.
+pub const DEFAULTS: &str = "";
+
 /// A log or file note's input file and sessions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Log {
@@ -46,7 +58,8 @@ pub struct Log {
     /// The input file as typed: absolute, or starting `./` for one
     /// relative to the canvas file's folder. Empty until one is chosen.
     pub input: String,
-    /// Sessions by start time, a [`timestamp`]: oldest first.
+    /// Sessions by start time, a [`timestamp`]: oldest first. A log
+    /// note's default contents come first, under [`DEFAULTS`].
     pub sessions: BTreeMap<String, Session>,
     /// The session the input file feeds, while it exists.
     pub live: Option<String>,
@@ -58,11 +71,22 @@ pub struct Log {
     /// Whether the input file could not be used: a log note's already
     /// existed, a file note's does not exist.
     pub conflict: bool,
+    /// Whether a log note's input file is made executable when created,
+    /// so its default contents can be run as a script.
+    pub executable: bool,
 }
 
 impl Log {
-    /// A log with `input` and `sessions`, showing the newest one.
-    pub fn new(input: String, sessions: BTreeMap<String, Session>) -> Self {
+    /// A log with `input`, `sessions` and default contents `defaults`,
+    /// showing the newest session (the default contents, if it has none).
+    pub fn new(input: String, mut sessions: BTreeMap<String, Session>, defaults: String) -> Self {
+        sessions.insert(
+            DEFAULTS.to_owned(),
+            Session {
+                name: None,
+                text: defaults,
+            },
+        );
         let shown = sessions.keys().next_back().cloned();
         Self {
             kind: Kind::Log,
@@ -72,7 +96,19 @@ impl Log {
             ended: None,
             shown,
             conflict: false,
+            executable: false,
         }
+    }
+
+    /// The default contents: what the input file holds when notegraph
+    /// creates it. Empty for a file note.
+    pub fn defaults(&self) -> &str {
+        self.sessions.get(DEFAULTS).map_or("", |s| s.text.as_str())
+    }
+
+    /// The sessions that ran, without the default contents.
+    pub fn runs(&self) -> impl Iterator<Item = (&String, &Session)> {
+        self.sessions.iter().filter(|(k, _)| *k != DEFAULTS)
     }
 }
 
@@ -176,9 +212,18 @@ mod tests {
             ("2026-01-02T00:00:00Z".to_owned(), Session::default()),
             ("2025-12-31T00:00:00Z".to_owned(), Session::default()),
         ]);
-        let log = Log::new("./in.txt".into(), sessions);
+        let log = Log::new("./in.txt".into(), sessions, "echo hi".into());
         assert_eq!(log.shown.as_deref(), Some("2026-01-02T00:00:00Z"));
         assert_eq!(log.live, None);
+        assert_eq!(log.defaults(), "echo hi");
+        assert_eq!(log.runs().count(), 2);
+    }
+
+    #[test]
+    fn a_log_without_sessions_shows_its_default_contents() {
+        let log = Log::new("./in.txt".into(), BTreeMap::new(), String::new());
+        assert_eq!(log.shown.as_deref(), Some(DEFAULTS));
+        assert_eq!(log.runs().count(), 0);
     }
 
     #[test]

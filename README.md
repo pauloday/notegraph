@@ -168,11 +168,19 @@ focused.
   remove the link. Clicking the main panel or Esc collapses the section.
 - Log notes (+Log in the menu) take their text from a file notegraph
   creates: pick the input file with the `input file:` link (or type a
-  path after it; `./` is next to the notes file). Whatever writes the
+  path after it; `./` is next to the notes file). If the file's folder
+  does not exist, notegraph asks before creating it. Whatever writes the
   file fills the note's current session, and editing the note writes the
   file. Deleting or moving the file ends the session and starts a new
-  one; `(n) session:` picks an older session to show. Untitled, a log
-  note goes by `log: ` and its file's name.
+  one; `(n) session:` picks an older session to show, or the note's
+  **default contents**: text written into the file each time notegraph
+  creates it (not when something overwrites it). Keep a script there
+  that writes its output over its own file, run it with `sh FILE`, and
+  the output becomes the session. Tick `[ ] executable?` after the time
+  and the file is created executable, with a **Run** link that runs it
+  (starting a new session from the default contents first, if a run
+  already replaced them). Untitled, a log note goes by `log: `
+  and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
 - Right-click for the menu: Map, Index (pages by last edit; an untitled note by its first paragraph) and
