@@ -209,6 +209,7 @@ pub(super) fn canvas_scene<'a>(
         current_file: file,
         canvases: &[],
         canvas_slots: &[],
+        completion: None,
         link_edges: &[],
         recolor: None,
         group_background: None,

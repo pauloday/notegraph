@@ -3773,6 +3773,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             link_edges: &[],
             scripts: Box::leak(Box::default()),
@@ -4054,6 +4055,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             link_edges: &[],
             scripts: Box::leak(Box::default()),
@@ -4265,6 +4267,7 @@ mod tests {
             current_path: "",
             link_edges: &[],
             canvas_slots: &[],
+            completion: None,
         }
     }
 
@@ -4313,6 +4316,7 @@ mod tests {
             current_file: "test.canvas",
             canvases: &[],
             canvas_slots: &[],
+            completion: None,
             current_path: "/test.canvas",
             link_edges: &[],
             scripts: Box::leak(Box::default()),

@@ -259,6 +259,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   `notegraph_core::page::Page::paragraph_range`.
 - A page that is only a title works like a tag (what earlier versions
   called a subject): it is listed first among a paragraph's links.
+- **Titles are unique within a file** (ignoring case and spaces at
+  either end; untitled notes aside): typing a title another note has
+  leads to that note (see *Title completion*), so a tag is one note
+  however many notes link to it. A file written elsewhere with two
+  notes of one title still loads; nothing is merged on load.
 - Node `x`/`y` coordinates are computed on every save: pages form a
   left-to-right tree along links (linked pages one column to the
   right, starting level with their source), unlinked pages start new trees
@@ -454,6 +459,26 @@ prompt, verbatim). This document summarizes the design derived from it.
   whole chosen page (or keeps its link if it already has one into it),
   and that section opens expanded, as above: a click in the gutter beside
   one of its paragraphs moves the link there.
+- **Title completion** (core `completion`, GUI `app/title_complete.rs`).
+  While the focused editor's cursor is in its note's title and typing
+  goes there (insert mode with vim keys), the titles of other notes that
+  hold what is typed, in any case (`Document::titles_holding`: the same
+  title, then those starting with it, then the rest; at most 8), are
+  shown below the title, one row each in the info face and `dim`, over
+  the text there. Nothing is chosen at first. Tab fills the first (or
+  the chosen) title in; Down and Up choose one (Up from the first
+  chooses none again), shown in `text`; a click on one fills it in, and
+  hovering underlines it. Enter adds a newline as usual, ignoring the
+  list, unless a title was chosen with the keys: then it fills that in.
+  Without vim keys, Esc hides the list until the title changes.
+  Enter on a title another note already has (`Document::page_titled`)
+  opens that note: a title-only note (a tag, such as a new linked note
+  given a tag's title) folds into it (`Document::merge_into`: its links
+  move to the existing note's title, keeping labels and colors, and it is
+  deleted), and the existing note takes its place in the main panel or
+  as the expanded section on the moved link. A note with text keeps its
+  title and Enter does nothing but say on the status line that the
+  title is taken. Typing on the map has no completion.
 - **Empty notes are not kept.** A page with no text is
   deleted (with any link to it) when another page replaces it in the
   editor, and is never written to the file.
