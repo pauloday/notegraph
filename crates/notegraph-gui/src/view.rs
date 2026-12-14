@@ -102,6 +102,8 @@ const MIN_COLUMNS: usize = 8;
 /// Wrap width of the text column in focus mode: a comfortable measure,
 /// narrower if the window is too small.
 const FOCUS_COLUMNS: usize = 70;
+/// The glyph beside each linked paragraph of the main note, in the gutter.
+const LINK_GLYPH: char = '›';
 /// What the top bar says when the expanded note's link was removed.
 const NOT_LINKED: &str = "not linked";
 /// The links that pin a section open, and close a pinned one.
@@ -2214,6 +2216,33 @@ impl Screen {
         marks
     }
 
+    /// The link glyphs in the gutter: one [`LINK_GLYPH`] on the first row
+    /// of each linked paragraph of the main note (its title for a link to
+    /// the whole note), in its link's color (info when it has none), with
+    /// the top of its row. None where a mark's button is drawn instead.
+    fn link_glyphs(&self, scene: &Scene, marks: &[Mark]) -> Vec<(f32, Rgb)> {
+        let Some(page) = scene.primary() else {
+            return Vec::new();
+        };
+        let covered = |row: f32| {
+            marks.iter().any(|k| {
+                k.side != Some(Side::Section)
+                    && k.button.is_some()
+                    && row >= k.top
+                    && row < k.bottom
+            })
+        };
+        let linked = scene.document.linked_lines(page.id());
+        self.bands(scene, Pane::Primary)
+            .into_iter()
+            .filter(|b| linked.contains(&b.line) && !covered(b.row))
+            .map(|b| {
+                let color = paragraph_link_color(scene, page.id(), b.line);
+                (b.row, color.unwrap_or(scene.theme.info.0))
+            })
+            .collect()
+    }
+
     /// The scrollbar of `panel`, if it is shown: only when there is
     /// something to scroll to.
     pub fn scrollbar(&self, scene: &Scene, panel: Panel) -> Option<Scrollbar> {
@@ -2658,6 +2687,7 @@ impl Screen {
         let cursor = focused && cursor_visible;
         let current = (scene.dim_others && focused).then(|| page.cursor().line);
         draw_page(canvas, fonts, scene, page, &area, cursor, current);
+        draw_title_swatch(canvas, scene, page, &area);
     }
 
     /// Where the title completion's options are: one row of the info
@@ -2747,6 +2777,7 @@ impl Screen {
             // Only the panel being typed in is dimmed.
             let current = (scene.dim_others && focused).then(|| page.cursor().line);
             draw_page(canvas, fonts, scene, page, &area, cursor, current);
+            draw_title_swatch(canvas, scene, page, &area);
         }
     }
 
@@ -2781,6 +2812,20 @@ impl Screen {
             }
         }
         gutter.clip(canvas);
+        // Beside the main note's linked paragraphs, a glyph in the link's
+        // color, on the main side once a section is expanded.
+        let side = scene.expanded.map(|_| Side::Main);
+        let part = gutter_part(gutter, side, m);
+        let x = (part.x + (part.w - m.advance) / 2.0).round();
+        // A font without the glyph gets a plain `>`.
+        let glyph = match fonts.title().glyph(LINK_GLYPH).bitmap.is_some() {
+            true => LINK_GLYPH,
+            false => '>',
+        };
+        let glyph = glyph.to_string();
+        for (row, color) in self.link_glyphs(scene, marks) {
+            draw_chars(canvas, fonts.title(), m, &glyph, x, row, color);
+        }
         for mark in marks {
             if let Some((text, row)) = mark.button {
                 let part = gutter_part(gutter, mark.side, m);
@@ -2947,6 +2992,7 @@ impl Screen {
                     let cursor = focused && cursor_visible;
                     let current = (scene.dim_others && focused).then(|| page.cursor().line);
                     draw_page(canvas, fonts, scene, page, &area, cursor, current);
+                    draw_title_swatch(canvas, scene, page, &area);
                 }
             } else if section.body.h > 0.0 {
                 draw_context(canvas, fonts, scene, page, section, panel);
@@ -3263,6 +3309,46 @@ fn draw_context(
         };
         paragraph_style(page, line, color, theme.dim.0, theme)
     });
+}
+
+/// Where the note color swatch goes after `page`'s title in an editor:
+/// a square half a row high, one space after the title's last character
+/// (or after an untitled note's hint), centred on its row; and the
+/// note's color. `None` for a note without a color, or when the swatch
+/// would not fit before the editor's right edge.
+fn title_swatch(scene: &Scene, page: &Page, area: &TextArea) -> Option<(Rect, Rgb)> {
+    let color = note_color(scene, page)?;
+    let title = area.layout.lines.first().filter(|l| l.line == 0)?;
+    let metrics = title.metrics(scene.metrics);
+    let typed = page.buffer().line(0).chars().count();
+    let (row, vcol) = match scene.document.title_hint(page) {
+        Some(hint) if typed == 0 => (0, Page::indent(0) + hint.chars().count()),
+        _ => title.locate(typed),
+    };
+    let size = (metrics.line_height() / 2.0).round().max(2.0);
+    let x = (area.x + (vcol + 1) as f32 * metrics.advance()).round();
+    let top = area.row_top(title, row, scene.metrics);
+    let y = (top + (metrics.line_height() - size) / 2.0).round();
+    let rect = Rect {
+        x,
+        y,
+        w: size,
+        h: size,
+    };
+    (rect.right() <= area.clip.right()).then_some((rect, color))
+}
+
+/// Draws the note color swatch after the title of the note in an editor
+/// (see [`title_swatch`]), outlined in the border color.
+fn draw_title_swatch(canvas: &mut Canvas, scene: &Scene, page: &Page, area: &TextArea) {
+    let Some((rect, color)) = title_swatch(scene, page, area) else {
+        return;
+    };
+    let bw = border_width(scene.metrics);
+    area.clip.clip(canvas);
+    rect.fill(canvas, scene.theme.border.0);
+    rect.inset(bw).fill(canvas, color);
+    canvas.reset_clip();
 }
 
 /// A dashed rule between a log or file note's header and its text, in

@@ -183,7 +183,9 @@ focused.
   box after the title. Click a section to edit it in place: its label
   moves to a bar at the top, and the gutter's border on each side marks
   its end of the link. Paragraphs of the main note that have links get a
-  solid blue border beside the gutter. Click beside a paragraph on either side to move that end
+  `›` in the gutter and dashes on its border, both in the link's color
+  (info blue if it has none), and a colored note shows a small swatch of
+  its color after its title. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Log notes (+Log in the menu) take their text from a file notegraph

@@ -412,6 +412,18 @@ prompt, verbatim). This document summarizes the design derived from it.
   On either side, a link to a title runs beside the whole note, bridging
   blank lines in it but stopping at its last line of text.
 
+  In the gutter itself, beside the first row of each main paragraph with
+  links (the title's, for a link to the whole note), a `›` (`>` if the
+  font lacks it) in its link's color, `info` if it has none, so linked
+  paragraphs and their colors show at a glance; on the main half while a
+  section is expanded. A hover button drawn there replaces it.
+
+  A colored note shows its color in every editor (main, expanded
+  section, focus mode): a square half a row high, one space after the
+  title (or an untitled note's hint), filled with the note's color and
+  outlined in `border`; left out when it would not fit. No new theme
+  colors: the info color and the six canvas presets, as before.
+
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
   that paragraph (see *Add link* below). While a link from a paragraph is

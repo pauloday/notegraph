@@ -5315,3 +5315,68 @@ fn a_log_or_file_note_leaves_room_below_its_header_for_a_rule() {
         assert_eq!(gap, m.px(PARAGRAPH_GAP));
     }
 }
+
+#[test]
+fn linked_paragraphs_get_a_glyph_in_the_gutter_in_their_links_color() {
+    let (mut doc, root, _) = linked_document(&["first", "second"]);
+    let ws = workspace(&doc, &root);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let screen = Screen::default();
+    let row_of = |scene: &Scene, line: usize| {
+        let bands = screen.bands(scene, Pane::Primary);
+        bands.iter().find(|b| b.line == line).unwrap().row
+    };
+    {
+        let scene = scene(&doc, &ws, &m, &theme);
+        let glyphs = screen.link_glyphs(&scene, &[]);
+        assert_eq!(
+            glyphs,
+            [(row_of(&scene, 1), theme.info.0)],
+            "info, no color"
+        );
+        // A hovered paragraph shows its button instead.
+        let marks = screen.marks(
+            &scene,
+            &Hit::Band {
+                side: Side::Main,
+                line: 1,
+            },
+        );
+        assert!(screen.link_glyphs(&scene, &marks).is_empty());
+    }
+    let link = doc.links()[0].id;
+    doc.set_link_color(link, Some("1".into()));
+    let scene = scene(&doc, &ws, &m, &theme);
+    let glyphs = screen.link_glyphs(&scene, &[]);
+    assert_eq!(glyphs, [(row_of(&scene, 1), theme.canvas[0].0)]);
+}
+
+#[test]
+fn a_colored_note_shows_a_swatch_after_its_title_in_the_editor() {
+    let (mut doc, root, _) = linked_document(&["first"]);
+    let ws = workspace(&doc, &root);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let screen = Screen::default();
+    {
+        let scene = scene(&doc, &ws, &m, &theme);
+        let (frame, page, text) = screen.editor(&scene, Pane::Primary).unwrap();
+        let area = screen.area(&frame, page, &text);
+        assert_eq!(
+            title_swatch(&scene, page, &area),
+            None,
+            "no color, no swatch"
+        );
+    }
+    doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+    let scene = scene(&doc, &ws, &m, &theme);
+    let (frame, page, text) = screen.editor(&scene, Pane::Primary).unwrap();
+    let area = screen.area(&frame, page, &text);
+    let (rect, color) = title_swatch(&scene, page, &area).unwrap();
+    assert_eq!(color, theme.canvas[1].0);
+    // "# Root" then a space: seven columns in.
+    let metrics = text.lines[0].metrics(&m);
+    assert_eq!(rect.x, (area.x + 7.0 * metrics.advance()).round());
+    assert_eq!(rect.w, rect.h);
+    let top = area.row_top(&text.lines[0], 0, &m);
+    assert!(rect.y > top && rect.bottom() < top + metrics.line_height());
+}
