@@ -315,6 +315,127 @@ fn log_and_file_add_make_notes_fed_from_files() {
 }
 
 #[test]
+fn link_names_a_range_of_a_file_notes_lines() {
+    let f = Fixture::new("lines", ARRANGED);
+    f.ok(&[
+        "file",
+        "add",
+        "FILE",
+        "--title",
+        "Lexer",
+        "--input",
+        "./lexer.rs",
+        "--id",
+        "lx",
+    ]);
+    f.ok(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--from-para",
+        "1",
+        "--to",
+        "Lexer",
+        "--to-lines",
+        "40-55",
+        "--label",
+        "see",
+    ]);
+    let canvas = f.canvas();
+    let [link] = canvas.document.links() else {
+        panic!("one link")
+    };
+    assert_eq!(link.lines_on(&NodeId::from("lx")), Lines::new(40, 55));
+    assert_eq!(link.lines_on(&NodeId::from("a")), None);
+    assert_eq!(
+        canvas.document.line_of(&link.ends[1]),
+        Some(0),
+        "to the note"
+    );
+    let saved: serde_json::Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    let edge = &saved["edges"][0];
+    assert_eq!(edge["toLines"], serde_json::json!([40, 55]));
+    assert_eq!(edge.get("toParagraph"), None);
+    // The same range again is fine; another from the same paragraph is not.
+    f.ok(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--from-para",
+        "1",
+        "--to",
+        "lx",
+        "--to-lines",
+        "40-55",
+    ]);
+    let err = |args: &[&str]| f.run(args, "").unwrap_err();
+    assert!(err(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--from-para",
+        "1",
+        "--to",
+        "lx",
+        "--to-lines",
+        "60",
+    ])
+    .contains("one range"));
+    // Another paragraph can link another range.
+    f.ok(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--from-para",
+        "2",
+        "--to",
+        "lx",
+        "--to-lines",
+        "60",
+    ]);
+    assert_eq!(f.canvas().document.links().len(), 2);
+    assert!(err(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--to",
+        "b",
+        "--to-lines",
+        "1-2",
+    ])
+    .contains("not a file note"));
+    assert!(err(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--to",
+        "lx",
+        "--to-lines",
+        "0-3",
+    ])
+    .contains("lines from 1"));
+    assert!(err(&[
+        "link",
+        "FILE",
+        "--from",
+        "a",
+        "--from-para",
+        "0",
+        "--from-lines",
+        "1",
+        "--to",
+        "lx",
+    ])
+    .contains("can't both"));
+}
+
+#[test]
 fn group_add_lays_its_notes_out_alone_in_free_space() {
     // A row of four notes; the group's notes are scattered among them.
     let f = Fixture::new(

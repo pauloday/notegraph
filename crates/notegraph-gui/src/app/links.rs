@@ -738,7 +738,11 @@ impl App {
             if end.page == primary {
                 expanded.main_line = line;
             } else if end.page == expanded.page {
-                expanded.line = line;
+                // A link to a file note's lines is shown from the first.
+                expanded.line = match (link.lines_on(&end.page), document.page(&end.page)) {
+                    (Some(lines), Some(page)) => lines.in_page(page).0,
+                    _ => line,
+                };
             }
         }
     }

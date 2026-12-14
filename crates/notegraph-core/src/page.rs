@@ -991,7 +991,8 @@ impl Page {
         }
     }
 
-    fn is_file_note(&self) -> bool {
+    /// Whether this is a file note.
+    pub fn is_file_note(&self) -> bool {
         self.log.as_ref().is_some_and(|l| l.kind == Kind::File)
     }
 

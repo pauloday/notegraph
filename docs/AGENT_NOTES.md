@@ -4,8 +4,6 @@ You will be given a notegraph notes file (JSON Canvas, `.canvas`) and, usually, 
 
 The user runs your script, the app picks up the changes (it reloads a file changed on disk), they read and answer in the app, and they send you the file again.
 
-> Linking to lines of a file note is not supported yet: see [issue #100](https://github.com/pauloday/notegraph/issues/100).
-
 Read this whole guide once. Section 1 is how to read the file; sections 2 to 4 are how to think in it; sections 5 and 6 are how to write back.
 
 ## 1. Reading the file
@@ -38,6 +36,7 @@ Every edge is a **link** between a paragraph (or a whole note) of one note and a
 ```
 
 - A missing `fromParagraph` / `toParagraph` means the link is to the **whole note** (its title).
+- At a file note, `fromLines` / `toLines` (`[40, 55]`) name **lines of the file**, numbered from 1 as editors show them, inclusive: the link points at those lines.
 - Links have **no direction**: `from` and `to` mean nothing. The paragraph a link leaves from says why it is there, and the `label` (a word or three: `then`, `because`, `but`, `example`) names the relation.
 - A link is the strongest signal in the file: it says exactly which idea the user connects to which. A question paragraph linked to a paragraph of some code notes is asking about *that* paragraph.
 - An edge's own `color` is markup too, like a note's.
@@ -149,7 +148,9 @@ When the work is about files on the user's machine (code to review, a config to 
 - a **set of files** the discussion keeps returning to, so they are one click from the notes about them;
 - a long-running reference, like a project's `TODO.md`.
 
-You can't see a file note's contents unless they are in the file another way: if you need them, ask for them with a log note whose script `cat`s the file. Until notes can link to lines of a file ([#100](https://github.com/pauloday/notegraph/issues/100)), link the file note as a whole and name the lines in your paragraph (`lexer.rs` lines 40–55, the `next_token` loop).
+You can't see a file note's contents unless they are in the file another way: if you need them, ask for them with a log note whose script `cat`s the file.
+
+**Point at lines**, not just the file: when a paragraph is about part of a file, link it to those lines with `--to-lines 40-55` (as editors number them, from 1). Following the link shows the file at those lines, highlighted, and its section reads `lexer.rs:40-55`. Each paragraph links one range of a given file note, so give each range you discuss its own paragraph. Line numbers don't follow edits to the file, so say in the paragraph what the lines are (`the next_token loop`) too.
 
 For data that won't change, or that you can see yourself, write ordinary notes instead: you can link their paragraphs, and they travel with the file.
 
@@ -170,7 +171,7 @@ Each command edits the file in place and saves it atomically; anything it doesn'
 | `notegraph note add F --title T [--para TEXT]... [--stdin] [--id ID] [--color C] [--near NOTE] [--open]` | Adds a note and prints its id. `--stdin` reads paragraphs one per line (use a quoted heredoc, `<<'EOF'`). `--near` places it beside NOTE, outside any group. `--open` makes it first in `notegraph.open`. Fails if the title is taken. |
 | `notegraph note append F NOTE [--para TEXT]... [--stdin]` | Adds paragraphs at the end of a note. |
 | `notegraph note color F NOTE C` | Sets a note's color (`none` clears it). |
-| `notegraph link F --from NOTE [--from-para PARA] --to NOTE [--to-para PARA] [--label L] [--color C]` | Links two paragraphs, or whole notes where a PARA is left out. |
+| `notegraph link F --from NOTE [--from-para PARA \| --from-lines A-B] --to NOTE [--to-para PARA \| --to-lines A-B] [--label L] [--color C]` | Links two paragraphs, or whole notes where a PARA is left out. `--to-lines 40-55` (or `--from-lines`) links lines of a file note's file instead. |
 | `notegraph tag F TAG NOTE...` | Links each NOTE to the tag note TAG, creating it if missing. |
 | `notegraph log add F --title T --input PATH [--defaults TEXT \| --defaults-stdin] [--executable] [--id ID] [--near NOTE]` | Adds a log note with those default contents, its file made executable with a Run link if `--executable`. PATH must not exist. |
 | `notegraph file add F --title T --input PATH [--id ID] [--near NOTE]` | Adds a file note. |

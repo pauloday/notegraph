@@ -789,6 +789,37 @@ fn file_notes_keep_only_their_title_and_file() {
     assert_eq!((node.get("text"), node.get("sessions")), (None, None));
 }
 
+#[test]
+fn links_to_a_file_notes_lines_load_and_save() {
+    let json = r#"{"nodes":[
+        {"id":"f","type":"textfile","title":"Lexer","inputFile":"./lexer.rs","x":0,"y":0},
+        {"id":"n","type":"text","title":"Review","text":"this loop","x":500,"y":0}],
+      "edges":[
+        {"id":"e1","fromNode":"n","fromParagraph":0,"toNode":"f","toLines":[55,40],"label":"here"},
+        {"id":"e2","fromNode":"n","toNode":"f","fromLines":[1,2]}]}"#;
+    let canvas = Canvas::from_json(json).unwrap();
+    // e2's lines are on a note that is not a file note: it links the
+    // notes as a whole, beside e1.
+    let [link, whole] = canvas.document.links() else {
+        panic!("two links")
+    };
+    let f = NodeId::from("f");
+    assert_eq!(whole.lines, [None, None]);
+    assert_eq!(link.lines_on(&f), crate::document::Lines::new(40, 55));
+    assert_eq!(canvas.document.line_of(&link.ends[1]), Some(0));
+    let saved: Value = serde_json::from_str(&canvas.to_json()).unwrap();
+    let edges = saved["edges"].as_array().unwrap();
+    let e1 = edges.iter().find(|e| e["id"] == "e1").unwrap();
+    assert_eq!(e1["toLines"], json!([40, 55]));
+    assert_eq!(
+        (e1["fromParagraph"].clone(), e1.get("toParagraph")),
+        (json!(0), None)
+    );
+    // The edge whose lines don't apply is kept as it was.
+    let e2 = edges.iter().find(|e| e["id"] == "e2").unwrap();
+    assert_eq!(e2["fromLines"], json!([1, 2]));
+}
+
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("notegraph-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

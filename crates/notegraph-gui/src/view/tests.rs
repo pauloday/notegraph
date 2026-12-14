@@ -5315,3 +5315,59 @@ fn a_log_or_file_note_leaves_room_below_its_header_for_a_rule() {
         assert_eq!(gap, m.px(PARAGRAPH_GAP));
     }
 }
+
+#[test]
+fn a_link_to_a_file_notes_lines_shows_and_marks_those_lines() {
+    let (mut doc, root, _) = linked_document(&["first"]);
+    let file = doc.create_file_page();
+    {
+        let page = doc.page_mut(&file).unwrap();
+        page.set_log_input("./lexer.rs".into());
+        page.start_log_session(notegraph_core::log::FILE_SESSION.into());
+        let text: Vec<String> = (1..=30).map(|n| format!("line {n}")).collect();
+        page.set_live_text(&text.join("\n"));
+    }
+    let link = doc.add_link((&root, 1), (&file, 0), "").unwrap();
+    let lines = Lines::new(10, 12);
+    assert!(doc.set_link_lines(link, &file, lines));
+    let start = doc.page(&file).unwrap().body_start();
+    let ws = workspace(&doc, &root);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let scene = scene(&doc, &ws, &m, &theme);
+    let screen = Screen::default();
+    let shown = scene.shown();
+    let at = shown.iter().find(|s| s.page == file).unwrap();
+    assert_eq!(at.line, start + 9, "from line 10 of the file");
+    let page = doc.page(&file).unwrap();
+    assert_eq!(
+        scene.linked_span(at.link.as_ref(), page, at.line),
+        (start + 9, start + 11)
+    );
+    // The header names the lines after the file's name.
+    let header = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 600.0,
+        h: 20.0,
+    };
+    let (title, untitled) = header_title(page, lines, header, 0.0, &m);
+    assert_eq!((title.as_str(), untitled), ("lexer.rs:10-12", true));
+    // The section's gutter dashes cover the three lines together.
+    let layout = scene.layout();
+    let sections = screen.sections(&scene, &layout);
+    let index = sections.iter().position(|s| s.shown.page == file).unwrap();
+    let section = &sections[index];
+    let (text, _, origin) = Screen::context(&scene, page, section);
+    let row = |line: usize| {
+        let l = &text.lines[line];
+        (origin + l.top, origin + l.bottom)
+    };
+    let (top, bottom) = (row(start + 9).0, row(start + 11).1);
+    let spans = screen.section_edge_spans(&scene, &layout);
+    assert!(
+        spans
+            .iter()
+            .any(|s| s.kind == EdgeKind::Linked && s.top <= top + 0.5 && s.bottom >= bottom - 0.5),
+        "one dashed stretch beside lines 10 to 12: {spans:?}"
+    );
+}

@@ -60,8 +60,9 @@ note), append to them, link paragraphs (refusing links the app would
 merge), tag notes, add log and file notes, and gather notes into a group,
 which lays them out by their links and finds them free space so scripts
 never deal in coordinates. A note is named by its id or title, a paragraph
-by its number from 0 after the title; `notegraph --help` lists every
-option.
+by its number from 0 after the title, and lines of a file note's file as
+editors number them (`link --to-lines 40-55`); `notegraph --help` lists
+every option.
 
 `notegraph scratch` opens the scratch pad (below) on a new note, and
 `notegraph scratch TEXT` adds TEXT to it as a note without opening a
@@ -210,6 +211,9 @@ focused.
   and its file's name.
 - File notes (+File) show and edit a text file that already exists, both
   ways, without sessions; notegraph never creates or removes the file.
+  A link can point at a range of the file's lines (`toLines` in the
+  file, `--to-lines` on the command line): its section reads
+  `lexer.rs:40-55` and opens on those lines, highlighted.
 - Right-click for the menu: Map, Index (pages by last edit; an untitled note by its first paragraph) and
   Checklist in its
   top row, then a section of +Note, +Log and +File splitting the menu's

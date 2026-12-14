@@ -6,7 +6,8 @@
 //! Every command reads the file, makes its change and writes the file
 //! back atomically; anything it does not touch stays as it was. A note
 //! is named by its id or its title (titles are unique), a paragraph by
-//! its number from 0 after the title, as the file counts them.
+//! its number from 0 after the title, as the file counts them, and a
+//! range of a file note's lines as editors number them (`40-55`).
 //!
 //! Notes go in a free cell (near another note if asked) when the file's
 //! notes are arranged by hand, and are left to the automatic layout when
@@ -20,7 +21,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::document::Document;
+use crate::document::{Document, Lines, LinkId};
 use crate::grid::{self, Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::jsoncanvas::Canvas;
@@ -33,8 +34,8 @@ pub const USAGE: &str =
                           [--color C] [--near NOTE] [--open]
        notegraph note append FILE NOTE [--para TEXT]... [--stdin]
        notegraph note color FILE NOTE COLOR
-       notegraph link FILE --from NOTE [--from-para N] --to NOTE [--to-para N]
-                      [--label LABEL] [--color C]
+       notegraph link FILE --from NOTE [--from-para N | --from-lines A-B]
+                      --to NOTE [--to-para N | --to-lines A-B] [--label LABEL] [--color C]
        notegraph tag FILE TAG NOTE...
        notegraph log add FILE --title TITLE --input PATH [--defaults TEXT | --defaults-stdin]
                          [--executable] [--id ID] [--near NOTE]
@@ -116,14 +117,21 @@ pub fn run(args: &[String], stdin: &mut dyn FnMut() -> String) -> Result<String,
             let to = find(&canvas.document, args.required("to")?)?;
             let from_para = args.number("from-para")?;
             let to_para = args.number("to-para")?;
+            let from_lines = args.lines("from-lines", from_para)?;
+            let to_lines = args.lines("to-lines", to_para)?;
             let color = args.value("color").map(parse_color).transpose()?.flatten();
-            link(
+            let id = link(
                 &mut canvas.document,
                 (&from, from_para),
                 (&to, to_para),
                 args.value("label").unwrap_or(""),
                 color,
             )?;
+            for (page, lines) in [(&from, from_lines), (&to, to_lines)] {
+                if let Some(lines) = lines {
+                    set_lines(&mut canvas.document, id, page, lines)?;
+                }
+            }
             String::new()
         }
         "tag" => {
@@ -256,6 +264,21 @@ impl Args {
 
     fn flag(&self, name: &str) -> bool {
         self.flags.contains(name)
+    }
+
+    /// The line range of option `name` (`40-55`), refused beside a
+    /// paragraph number `para` for the same end.
+    fn lines(&self, name: &str, para: Option<usize>) -> Result<Option<Lines>, String> {
+        let Some(value) = self.value(name) else {
+            return Ok(None);
+        };
+        if para.is_some() {
+            let end = name.trim_end_matches("-lines");
+            return Err(format!("--{name} and --{end}-para can't both be given"));
+        }
+        Lines::parse(value)
+            .map(Some)
+            .ok_or_else(|| format!("--{name} takes lines from 1 like 40-55, not “{value}”"))
     }
 
     fn number(&self, name: &str) -> Result<Option<usize>, String> {
@@ -509,11 +532,13 @@ fn resolve(input: &str, canvas_path: &Path) -> PathBuf {
 }
 
 /// The paragraphs (lines) each paragraph-or-title end of `page` links
-/// to on note `other`.
+/// to on note `other`; links naming lines of `page`'s file note left out,
+/// as the app leaves them out of that rule.
 fn linked_lines(document: &Document, page: &NodeId, line: usize, other: &NodeId) -> Vec<usize> {
     document
         .links()
         .iter()
+        .filter(|link| link.lines_on(page).is_none())
         .filter_map(|link| {
             let [a, b] = &link.ends;
             let (mine, theirs) = match (a.page == *page, b.page == *page) {
@@ -537,7 +562,8 @@ fn end_line(document: &Document, page: &NodeId, para: Option<usize>) -> Result<u
     };
     if note.log().is_some() {
         return Err(format!(
-            "“{}” is a log or file note: link it as a whole",
+            "“{}” is a log or file note: link it as a whole \
+             (or a file note's lines, with --from-lines or --to-lines)",
             note.shown_title()
         ));
     }
@@ -552,16 +578,45 @@ fn end_line(document: &Document, page: &NodeId, para: Option<usize>) -> Result<u
     Ok(note.line_of_paragraph(para))
 }
 
+/// Makes `page`'s end of link `id` name `lines` of the file note, or
+/// fails if `page` is not a file note or that end already names others.
+fn set_lines(
+    document: &mut Document,
+    id: LinkId,
+    page: &NodeId,
+    lines: Lines,
+) -> Result<(), String> {
+    let note = document.page(page).expect("found");
+    let title = note.shown_title().into_owned();
+    if !note.is_file_note() {
+        return Err(format!(
+            "“{title}” is not a file note: only a file note's lines can be linked"
+        ));
+    }
+    let old = document.link(id).and_then(|l| l.lines_on(page));
+    if old.is_some_and(|old| old != lines) {
+        return Err(format!(
+            "that paragraph already links to lines {} of “{title}”: \
+             a paragraph links to one range of each file note",
+            old.expect("checked")
+        ));
+    }
+    if !document.set_link_lines(id, page, Some(lines)) {
+        return Err(format!("could not link lines {lines} of “{title}”"));
+    }
+    Ok(())
+}
+
 /// Links paragraph (or title, for `None`) `a` to `b`, or fails with why
 /// the app would merge or drop it. Linking what is already linked just
-/// sets a missing label.
+/// sets a missing label. Returns the link.
 pub fn link(
     document: &mut Document,
     a: (&NodeId, Option<usize>),
     b: (&NodeId, Option<usize>),
     label: &str,
     color: Option<String>,
-) -> Result<(), String> {
+) -> Result<LinkId, String> {
     if a.0 == b.0 {
         return Err("a note can't link to itself".into());
     }
@@ -603,7 +658,7 @@ pub fn link(
     if color.is_some() {
         document.set_link_color(id, color);
     }
-    Ok(())
+    Ok(id)
 }
 
 /// Links each of `notes` to the title-only note `tag`, adding it (near

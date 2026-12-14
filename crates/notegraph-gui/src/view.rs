@@ -39,7 +39,7 @@ use notegraph_core::{
     settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
     WRAP_COLUMNS,
 };
-use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
+use notegraph_core::{wrap::wrap, Connection, Cursor, Lines, LinkId, TextBuffer};
 
 use crate::canvas::{shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
@@ -648,6 +648,28 @@ fn text_spans(
     for &(_, _, b) in own {
         bottom = bottom.max(b);
     }
+    let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
+    if bottom > top {
+        vec![(top, bottom)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The stretch of the gutter beside paragraphs `first` to `last`: one
+/// paragraph's [`text_spans`], or a file note's linked lines together.
+fn span_spans(
+    page: Option<&Page>,
+    rows: &[(usize, f32, f32)],
+    (first, last): (usize, usize),
+    visible: Rect,
+) -> Vec<(f32, f32)> {
+    if first == last {
+        return text_spans(page, rows, first, visible);
+    }
+    let own = rows.iter().filter(|r| (first..=last).contains(&r.0));
+    let top = own.clone().map(|r| r.1).fold(f32::INFINITY, f32::min);
+    let bottom = own.map(|r| r.2).fold(f32::NEG_INFINITY, f32::max);
     let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
     if bottom > top {
         vec![(top, bottom)]
@@ -1285,6 +1307,20 @@ impl Scene<'_> {
         }
     }
 
+    /// The file lines `link`'s end on file note `page` names, if any.
+    pub fn link_lines(&self, link: Option<&LinkRef>, page: &NodeId) -> Option<Lines> {
+        self.document.link(link?.doc()?)?.lines_on(page)
+    }
+
+    /// The buffer lines (first, last) of `page` that `link`'s end there
+    /// names: a file note's range of lines, else `line` alone.
+    pub fn linked_span(&self, link: Option<&LinkRef>, page: &Page, line: usize) -> (usize, usize) {
+        match self.link_lines(link, page.id()) {
+            Some(lines) => lines.in_page(page),
+            None => (line, line),
+        }
+    }
+
     /// The page `id` in the open file or in a linked canvas.
     pub fn page_any(&self, id: &NodeId) -> Option<&Page> {
         self.document.page(id).or_else(|| {
@@ -1376,10 +1412,17 @@ impl Scene<'_> {
         let mut shown: Vec<Shown> = self
             .connections()
             .into_iter()
-            .map(|c| Shown {
-                link: Some(LinkRef::Doc(c.link)),
-                page: c.page,
-                line: c.line,
+            .map(|c| {
+                // A link to a file note's lines shows from the first.
+                let line = match (c.lines, self.document.page(&c.page)) {
+                    (Some(lines), Some(page)) => lines.in_page(page).0,
+                    _ => c.line,
+                };
+                Shown {
+                    link: Some(LinkRef::Doc(c.link)),
+                    page: c.page,
+                    line,
+                }
             })
             .collect();
         if let Some(page) = self.primary() {
@@ -1957,12 +2000,16 @@ impl Screen {
         let pad = m.px(SECTION_PAD);
         let text = page_layout(page, columns(body, pad, m), m);
         let view = body.h - 2.0 * pad;
-        let line = section.shown.line.max(1).min(text.lines.len() - 1);
-        let linked = &text.lines[line];
-        // Centre the linked paragraph; never show the title (the header
-        // does).
+        let shown = &section.shown;
+        let (from, to) = scene.linked_span(shown.link.as_ref(), page, shown.line);
+        let at = |line: usize| line.max(1).min(text.lines.len() - 1);
+        let (linked, last) = (&text.lines[at(from)], &text.lines[at(to)]);
+        // Centre the linked paragraph (a file note's linked lines, or
+        // their start if they don't fit); never show the title (the
+        // header does).
         let first = text.lines.get(1).map_or(0.0, |l| l.top);
-        let centred = (linked.top + linked.bottom) / 2.0 - view / 2.0;
+        let bottom = last.bottom.min(linked.top + view);
+        let centred = (linked.top + bottom) / 2.0 - view / 2.0;
         let offset = centred.min(text.height - view).max(first);
         (text, body.x + pad, body.y + pad - offset)
     }
@@ -2034,8 +2081,12 @@ impl Screen {
                 .map(|(color, frame)| EdgeSpan::note((frame.clip.y, frame.clip.bottom()), color))
                 .into_iter()
                 .collect();
+            let doc_link = scene.expanded_link().map(LinkRef::Doc);
+            let span = page.map_or((expanded.line, expanded.line), |p| {
+                scene.linked_span(doc_link.as_ref(), p, expanded.line)
+            });
             spans.extend(
-                text_spans(page, &rows, expanded.line, visible)
+                span_spans(page, &rows, span, visible)
                     .into_iter()
                     .map(|s| EdgeSpan::linked(s).colored(link)),
             );
@@ -2061,8 +2112,10 @@ impl Screen {
                 let rect = section.body.intersect(&panel);
                 spans.push(EdgeSpan::note((rect.y, rect.bottom()), color));
             }
+            let shown = &section.shown;
+            let span = scene.linked_span(shown.link.as_ref(), page, shown.line);
             let link = link_color(scene, section.shown.link);
-            let found = text_spans(Some(page), &rows, section.shown.line, visible);
+            let found = span_spans(Some(page), &rows, span, visible);
             spans.extend(found.into_iter().map(|s| EdgeSpan::linked(s).colored(link)));
         }
         spans
@@ -2106,7 +2159,8 @@ impl Screen {
             let header = section.header;
             let buffer = scene.label_buffer(link.clone());
             let (text, w, h) = label_box(&buffer, header_label_columns(header.w, m), m);
-            let (title, _) = header_title(page, header, w, m);
+            let lines = scene.link_lines(Some(&link), page.id());
+            let (title, _) = header_title(page, lines, header, w, m);
             let title_w = (title.chars().count() + 1) as f32 * m.advance;
             boxes.push(LabelBox {
                 link,
@@ -2921,7 +2975,17 @@ impl Screen {
                     .iter()
                     .find(|l| Some(&l.link) == section.shown.link.as_ref() && l.rect.y >= r.y)
                     .map_or(0.0, |l| l.rect.w);
-                draw_section_header(canvas, fonts, m, theme, page, section.header, label_w);
+                let lines = scene.link_lines(section.shown.link.as_ref(), page.id());
+                draw_section_header(
+                    canvas,
+                    fonts,
+                    m,
+                    theme,
+                    page,
+                    lines,
+                    section.header,
+                    label_w,
+                );
             }
             // While one section is expanded, the others' headers have no
             // pin.
@@ -3195,22 +3259,31 @@ fn header_inset(m: &Metrics) -> f32 {
 }
 
 /// A collapsed section's header title, cut to leave room for a label box
-/// `label_w` wide after it; and whether the note is untitled.
-fn header_title(page: &Page, header: Rect, label_w: f32, m: &Metrics) -> (String, bool) {
+/// `label_w` wide after it, and followed by the file `lines` its link
+/// names (`main.rs:40-55`); and whether the note is untitled.
+fn header_title(
+    page: &Page,
+    lines: Option<Lines>,
+    header: Rect,
+    label_w: f32,
+    m: &Metrics,
+) -> (String, bool) {
     let pad = m.px(SECTION_PAD);
     let gap = if label_w > 0.0 { m.advance } else { 0.0 };
     let pin = PIN_COLUMNS as f32 * m.advance;
     let room = header.w - header_inset(m) - pad - label_w - gap - pin;
-    let max = (room / m.advance).max(1.0) as usize;
-    if let Some(hint) = page.title_hint() {
-        return (truncate(&hint, max), true);
-    }
-    let title = page.title().trim();
-    if title.is_empty() {
+    let suffix = lines.map(|l| format!(":{l}")).unwrap_or_default();
+    let max = ((room / m.advance).max(1.0) as usize)
+        .saturating_sub(suffix.chars().count())
+        .max(1);
+    let (title, untitled) = if let Some(hint) = page.title_hint() {
+        (truncate(&hint, max), true)
+    } else if page.title().trim().is_empty() {
         (truncate("Untitled", max), true)
     } else {
         (truncate(page.title(), max), false)
-    }
+    };
+    (title + &suffix, untitled)
 }
 
 /// A collapsed section's header: the page title, with room after it for
@@ -3222,12 +3295,13 @@ fn draw_section_header(
     m: &Metrics,
     theme: &Theme,
     page: &Page,
+    lines: Option<Lines>,
     header: Rect,
     label_w: f32,
 ) {
     header.fill(canvas, theme.surface.0);
     let top = header.y + (header.h - m.line_height) / 2.0;
-    let (title, untitled) = header_title(page, header, label_w, m);
+    let (title, untitled) = header_title(page, lines, header, label_w, m);
     let color = if untitled { theme.dim.0 } else { theme.text.0 };
     let x = header.x + header_inset(m);
     draw_chars(canvas, fonts.title(), m, &title, x, top, color);
@@ -3252,13 +3326,14 @@ fn draw_context(
         origin,
         clip: body,
     };
-    let linked_line = section.shown.line;
+    let shown = &section.shown;
+    let (from, to) = scene.linked_span(shown.link.as_ref(), page, shown.line);
     // Context drawn without selection: it is not being edited.
     let unselected = TextBuffer::from_lines(page.buffer().lines().to_vec());
     area.draw_text(canvas, fonts, m, &unselected, theme.selection.0, |line| {
         let color = match line {
             0 => return LineStyle::default(),
-            l if l == linked_line || linked_line == 0 => theme.text.0,
+            l if (from..=to).contains(&l) || from == 0 => theme.text.0,
             _ => theme.dim.0,
         };
         paragraph_style(page, line, color, theme.dim.0, theme)

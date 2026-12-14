@@ -7,6 +7,11 @@
 //! - edge `fromParagraph` / `toParagraph` (number): the zero-based
 //!   paragraph of `fromNode` / `toNode` the link joins; absent means the
 //!   whole node (its title). The standard edge `label` is the link label.
+//! - edge `fromLines` / `toLines` (array of two numbers, `[first, last]`):
+//!   on an end at a file note, the range of the file's lines it names,
+//!   counted from 1 as editors do, inclusive; the end is otherwise the
+//!   whole note, and any paragraph beside it is ignored. Kept unchanged on
+//!   an end at any other note (see [`crate::document::Lines`]).
 //!   Links have no direction: `from` and `to` are just its two ends;
 //! - top-level `notegraph.open` (array of node ids): most recently opened
 //!   first; `notegraph.edited`: most recently edited first;
@@ -77,7 +82,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::document::{Document, End, Link, LinkId};
+use crate::document::{Document, End, Lines, Link, LinkId};
 use crate::grid::{self, Cell, Group, GroupKind};
 use crate::id::NodeId;
 use crate::log::{self, Kind, Log, Session as LogSession};
@@ -139,6 +144,9 @@ const LINK_FIELDS: [&str; 6] = [
     "label",
     "color",
 ];
+/// The fields naming each end's file lines, in the order of a link's
+/// ends; kept with the other fields where they don't apply.
+const LINES_FIELDS: [&str; 2] = ["fromLines", "toLines"];
 
 /// A loaded canvas: the document plus everything notegraph does not model.
 #[derive(Debug, Clone, Default)]
@@ -525,6 +533,11 @@ impl Canvas {
         if let Some(color) = &link.color {
             edge.insert("color".into(), json!(color));
         }
+        for (field, lines) in LINES_FIELDS.iter().zip(link.lines) {
+            if let Some(lines) = lines {
+                edge.insert((*field).into(), json!([lines.first, lines.last]));
+            }
+        }
         Some(Value::Object(edge))
     }
 
@@ -534,10 +547,27 @@ impl Canvas {
         let Some(fields) = edge.as_object() else {
             return false;
         };
-        let end = |node: &str, paragraph: &str| -> Option<(NodeId, usize)> {
+        // An end's file lines, where its node is a file note.
+        let lines = |node: &str, field: &str| -> Option<Lines> {
+            let page = NodeId::from(fields.get(node)?.as_str()?);
+            if !self.document.page(&page)?.is_file_note() {
+                return None;
+            }
+            let pair = fields.get(field)?.as_array()?;
+            let [first, last] = pair.as_slice() else {
+                return None;
+            };
+            Lines::new(first.as_u64()? as usize, last.as_u64()? as usize)
+        };
+        let ranges = [
+            lines("fromNode", LINES_FIELDS[0]),
+            lines("toNode", LINES_FIELDS[1]),
+        ];
+        let end = |node: &str, paragraph: &str, whole: bool| -> Option<(NodeId, usize)> {
             let page = NodeId::from(fields.get(node)?.as_str()?);
             let p = self.document.page(&page)?;
             let line = match fields.get(paragraph) {
+                _ if whole => 0,
                 None => 0,
                 Some(index) => p.line_of_paragraph(index.as_u64()? as usize),
             };
@@ -545,8 +575,8 @@ impl Canvas {
             (line < lines).then_some((page, line))
         };
         let (Some(a), Some(b)) = (
-            end("fromNode", "fromParagraph"),
-            end("toNode", "toParagraph"),
+            end("fromNode", "fromParagraph", ranges[0].is_some()),
+            end("toNode", "toParagraph", ranges[1].is_some()),
         ) else {
             return false;
         };
@@ -563,9 +593,17 @@ impl Canvas {
             .and_then(Value::as_str)
             .map(str::to_owned);
         self.document.set_link_color(id, color);
+        let pages = [&a.0, &b.0];
+        let mut used = Vec::new();
+        for ((field, range), page) in LINES_FIELDS.iter().zip(ranges).zip(pages) {
+            if range.is_some() && self.document.set_link_lines(id, page, range) {
+                used.push(*field);
+            }
+        }
         let extra = fields
             .iter()
             .filter(|(key, _)| !LINK_FIELDS.contains(&key.as_str()))
+            .filter(|(key, _)| !used.contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         self.extra_link_fields.insert(id, extra);

@@ -214,6 +214,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     text; its header is the whole note.
   - nodes of `type` `textfile` are file notes (below): only `title` and
     `inputFile`; the text stays in the file.
+  - edge `fromLines` / `toLines` (`[first, last]`): on an end at a file
+    note, a range of the file's lines, counted from 1 as editors do,
+    inclusive (`notegraph_core::Lines`). The end is the whole note for
+    the linking rules (a paragraph beside it is ignored), and the range
+    stays on the numbers when the file changes. A file note's title is
+    not held to "one paragraph of each note" by links naming its lines, so
+    several paragraphs of one note can each link their own lines of a
+    file; one paragraph names one range of each file note. On an end at
+    any other note the field is kept unchanged and does nothing.
   Other nodes, edges and fields from other apps are preserved on save. Text
   nodes without `title` load as untitled pages.
 - A **log note** (`notegraph_core::log`) is fed from outside, a session
@@ -299,6 +308,14 @@ prompt, verbatim). This document summarizes the design derived from it.
   back would lose), the note shows `That file does not exist: choose
   another.` and its text is locked until another path is chosen.
   An untitled file note goes by its file's name.
+  A link to a range of its lines (see `toLines` above; made with the
+  CLI's `--to-lines`) shows in the right panel as a section headed with
+  the note's name and the lines (`lexer.rs:40-55`), centred on those
+  lines with the rest dimmed and the lines dashed together beside the
+  gutter in the link's color; expanded, the cursor starts on the range's
+  first line and the dashes stay beside the range. With the file note
+  open in the main editor, or on the map, the range's lines are marked
+  as linked rather than the whole note.
 - A **page** is a text node. Its first paragraph is the **title** (shown in
   the editor with an uneditable `# ` prefix).
 - A **paragraph** is a block of text separated by Enter. A **link**

@@ -53,7 +53,7 @@ pub mod workspace;
 pub mod wrap;
 
 pub use buffer::{Cursor, EditCommand, Motion, ParagraphKey, TextBuffer};
-pub use document::{Connection, Document, End, Link, LinkId};
+pub use document::{Connection, Document, End, Lines, Link, LinkId};
 pub use id::NodeId;
 pub use jsoncanvas::Canvas;
 pub use page::{Page, TITLE_PREFIX, WRAP_COLUMNS};

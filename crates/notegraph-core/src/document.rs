@@ -3,6 +3,10 @@
 //! A link joins two paragraphs of different pages and has no direction. A
 //! link to a page's title (line 0) is a link to the whole page. Links can
 //! carry a short text label.
+//!
+//! A link end on a file note's title may also name a range of the
+//! file's lines ([`Lines`]): the link is still to the whole note, for
+//! the linking rules, but following it shows those lines.
 
 use crate::buffer::ParagraphKey;
 use crate::grid::{Group, GroupKind};
@@ -19,6 +23,56 @@ pub struct End {
     pub key: ParagraphKey,
 }
 
+/// A range of a file note's lines, as editors number them: from 1,
+/// `first` to `last` inclusive. It stays on the numbers when the file
+/// changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Lines {
+    pub first: usize,
+    pub last: usize,
+}
+
+impl Lines {
+    /// The range `first` to `last` (in either order); `None` if either is
+    /// 0, as lines count from 1.
+    pub fn new(first: usize, last: usize) -> Option<Self> {
+        let (first, last) = (first.min(last), first.max(last));
+        (first > 0).then_some(Self { first, last })
+    }
+
+    /// Reads `40-55`, `40..55`, `40:55` or a single line `40`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (a, b) = match text.split_once(['-', ':']) {
+            Some((a, b)) => (a, b),
+            None => match text.split_once("..") {
+                Some((a, b)) => (a, b),
+                None => (text, text),
+            },
+        };
+        Self::new(a.trim().parse().ok()?, b.trim().parse().ok()?)
+    }
+
+    /// The buffer lines the range covers in `page`, whose text starts at
+    /// [`Page::body_start`]: clamped to the lines the page has.
+    pub fn in_page(self, page: &Page) -> (usize, usize) {
+        let start = page.body_start();
+        let end = page.buffer().line_count().saturating_sub(1).max(start);
+        let at = |n: usize| (start + n - 1).min(end);
+        (at(self.first), at(self.last))
+    }
+}
+
+impl std::fmt::Display for Lines {
+    /// `40-55`, or `40` for one line.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.first == self.last {
+            true => write!(f, "{}", self.first),
+            false => write!(f, "{}-{}", self.first, self.last),
+        }
+    }
+}
+
 /// Names a link for as long as the document is loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LinkId(u32);
@@ -31,6 +85,17 @@ pub struct Link {
     /// The link's color, as a canvas file gives it: a preset `"1"` to
     /// `"6"` or `#rrggbb`.
     pub color: Option<String>,
+    /// The file lines each end names, beside `ends`: only on an end at a
+    /// file note's title (see [`Lines`]).
+    pub lines: [Option<Lines>; 2],
+}
+
+impl Link {
+    /// The lines the end on `page` names, if it names some.
+    pub fn lines_on(&self, page: &NodeId) -> Option<Lines> {
+        let i = self.ends.iter().position(|e| e.page == *page)?;
+        self.lines[i]
+    }
 }
 
 /// A link seen from one paragraph: the paragraph at its other end.
@@ -39,6 +104,8 @@ pub struct Connection {
     pub link: LinkId,
     pub page: NodeId,
     pub line: usize,
+    /// The file lines the other end names, on a file note.
+    pub lines: Option<Lines>,
 }
 
 /// A checkbox paragraph of a note: where it is and what it says.
@@ -344,6 +411,9 @@ impl Document {
     /// is already linked to a different paragraph of `b`'s page, both are
     /// replaced by one link to that page's title (and the same the other
     /// way round). The new link keeps `label`, or else a replaced link's.
+    /// A file note's title is not held to that by links naming its lines
+    /// (see [`Lines`]): several paragraphs of one note can each link their
+    /// own lines of it.
     pub fn add_link(
         &mut self,
         a: (&NodeId, usize),
@@ -399,17 +469,45 @@ impl Document {
             ends,
             label,
             color: None,
+            lines: [None; 2],
         });
         Some(id)
     }
 
     /// Links from paragraph `from` to a paragraph of `to`'s page other
-    /// than `to` itself: what linking `from` to `to` would duplicate.
+    /// than `to` itself: what linking `from` to `to` would duplicate. A
+    /// link naming lines of `from`'s file note is no rival: each names its
+    /// own lines, as a paragraph would.
     fn rivals(&self, from: (&NodeId, usize), to: (&NodeId, usize)) -> Vec<Connection> {
         self.connections_at(from.0, from.1)
             .into_iter()
             .filter(|c| c.page == *to.0 && c.line != to.1)
+            .filter(|c| {
+                self.link(c.link)
+                    .is_none_or(|l| l.lines_on(from.0).is_none())
+            })
             .collect()
+    }
+
+    /// Makes the end of link `id` on `page` name `lines` of it, or the
+    /// whole note (`None`). Only an end at a file note's title can name
+    /// lines. Returns whether it was set.
+    pub fn set_link_lines(&mut self, id: LinkId, page: &NodeId, lines: Option<Lines>) -> bool {
+        let is_file = self.page(page).is_some_and(Page::is_file_note);
+        let Some(link) = self.links.iter().find(|l| l.id == id) else {
+            return false;
+        };
+        let Some(i) = link.ends.iter().position(|e| e.page == *page) else {
+            return false;
+        };
+        let at_title = self.line_of(&link.ends[i]) == Some(0);
+        if lines.is_some() && !(is_file && at_title) {
+            return false;
+        }
+        if let Some(link) = self.links.iter_mut().find(|l| l.id == id) {
+            link.lines[i] = lines;
+        }
+        true
     }
 
     /// Removes link `id`, returning it.
@@ -476,6 +574,7 @@ impl Document {
                 ],
                 label: String::new(),
                 color: None,
+                lines: [None; 2],
             });
         }
         Some(target)
@@ -488,16 +587,18 @@ impl Document {
             .filter_map(|l| {
                 let [x, y] = &l.ends;
                 let other = if self.resolves_to(x, page, line) {
-                    y
+                    1
                 } else if self.resolves_to(y, page, line) {
-                    x
+                    0
                 } else {
                     return None;
                 };
+                let end = &l.ends[other];
                 Some(Connection {
                     link: l.id,
-                    page: other.page.clone(),
-                    line: self.line_of(other)?,
+                    page: end.page.clone(),
+                    line: self.line_of(end)?,
+                    lines: l.lines[other],
                 })
             })
             .collect()
@@ -530,13 +631,21 @@ impl Document {
 
     /// The lines of `page` with a link, in order, each once.
     pub fn linked_lines(&self, page: &NodeId) -> Vec<usize> {
-        let mut lines: Vec<usize> = self
-            .links
-            .iter()
-            .flat_map(|l| &l.ends)
-            .filter(|end| end.page == *page)
-            .filter_map(|end| self.line_of(end))
-            .collect();
+        let mut lines: Vec<usize> = Vec::new();
+        for link in &self.links {
+            for (end, range) in link.ends.iter().zip(link.lines) {
+                if end.page != *page {
+                    continue;
+                }
+                match (range, self.page(page)) {
+                    (Some(range), Some(p)) => {
+                        let (first, last) = range.in_page(p);
+                        lines.extend(first..=last);
+                    }
+                    _ => lines.extend(self.line_of(end)),
+                }
+            }
+        }
         lines.sort_unstable();
         lines.dedup();
         lines
@@ -1113,5 +1222,44 @@ mod tests {
         assert_eq!(doc.shown_title(doc.page(&a).unwrap()), "log: one/build.log");
         assert_eq!(doc.shown_title(doc.page(&b).unwrap()), "log: two/build.log");
         assert_eq!(doc.shown_title(doc.page(&c).unwrap()), "todo.md");
+    }
+
+    #[test]
+    fn lines_parse_ranges_as_editors_number_them() {
+        assert_eq!(Lines::parse("40-55"), Lines::new(40, 55));
+        assert_eq!(Lines::parse(" 55..40 "), Lines::new(40, 55));
+        assert_eq!(Lines::parse("40:55"), Lines::new(40, 55));
+        assert_eq!(Lines::parse("7"), Lines::new(7, 7));
+        assert_eq!(Lines::parse("0-3"), None);
+        assert_eq!(Lines::parse("a-b"), None);
+        assert_eq!(Lines::new(40, 55).unwrap().to_string(), "40-55");
+        assert_eq!(Lines::new(7, 7).unwrap().to_string(), "7");
+    }
+
+    #[test]
+    fn a_link_names_lines_of_a_file_note_only() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Review\nthis loop");
+        let file = doc.create_file_page();
+        let link = doc.add_link((&root, 1), (&file, 0), "").unwrap();
+        let lines = Lines::new(2, 3);
+        assert!(!doc.set_link_lines(link, &root, lines), "not a file note");
+        assert!(doc.set_link_lines(link, &file, lines));
+        let [c] = &doc.connections(&root, 1)[..] else {
+            panic!("one connection")
+        };
+        assert_eq!((c.line, c.lines), (0, lines));
+        // The file's text below its header: the range marks lines 2 and 3.
+        let page = doc.page_mut(&file).unwrap();
+        let start = page.body_start();
+        page.start_log_session(crate::log::FILE_SESSION.into());
+        page.set_live_text("a\nb\nc\nd");
+        let page = doc.page(&file).unwrap();
+        assert_eq!(lines.unwrap().in_page(page), (start + 1, start + 2));
+        assert_eq!(doc.linked_lines(&file), vec![start + 1, start + 2]);
+        // Past the end of the file, the range stops at its last line.
+        let far = Lines::new(3, 99).unwrap();
+        assert_eq!(far.in_page(page), (start + 2, start + 3));
     }
 }
