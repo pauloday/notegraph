@@ -4127,7 +4127,7 @@ fn the_gutter_is_bordered_where_it_meets_the_background() {
         "the header joins it"
     );
     // Below it, beside the section's linked text, the edge is the plain
-    // border: the outline is never colored.
+    // border: no link dashes (and this note has no color).
     let below = header.bottom() + 5.0;
     let beside = Rect {
         h: 2.0 * DASH,
@@ -5006,7 +5006,7 @@ fn focus_mode_shows_only_the_focused_note_and_context_goes_back() {
 }
 
 #[test]
-fn the_outline_takes_each_notes_color_and_nothing_else() {
+fn the_outline_takes_each_notes_color_all_round_and_nothing_else() {
     let (mut doc, root, child) = linked_document(&["first"]);
     doc.page_mut(&child).unwrap().set_color(Some("5".into()));
     doc.page_mut(&root).unwrap().set_color(Some("2".into()));
@@ -5037,6 +5037,19 @@ fn the_outline_takes_each_notes_color_and_nothing_else() {
     assert!(
         any_in(&pixels, scene.width, right, theme.canvas[4].0),
         "the section's"
+    );
+    // Its top too: its header's edge above its body.
+    let header = screen.sections(&scene, &layout)[0].header;
+    let bw = border_width(&m);
+    let across = Rect {
+        x: header.x + 40.0,
+        y: header.bottom() - bw,
+        w: 20.0,
+        h: 2.0 * bw,
+    };
+    assert!(
+        any_in(&pixels, scene.width, across, theme.canvas[4].0),
+        "above its body"
     );
     let column = Rect {
         x: gutter.x - 2.0,

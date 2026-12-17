@@ -2398,10 +2398,11 @@ impl Screen {
             BorderTheme::Chamfer => m.px(CORNER_RADIUS).round() + border_width(m),
         };
         let bw = border_width(m);
-        // Beside each editor the outline takes its note's color, if it has
-        // one: the main note's down the left of the gutter, each
-        // section's beside its body on the right, short of the corners
-        // where the outline turns across.
+        // Around each editor the outline takes its note's color, if it
+        // has one: all the way round the main note on the left of the
+        // gutter (its sides, and its top and bottom where the surface
+        // edges it), and round each section's body on the right, its
+        // header's edges above and below included.
         let note = |page: &Page| {
             scene
                 .theme
@@ -2417,25 +2418,21 @@ impl Screen {
                 let body = layout
                     .right
                     .map_or(section.body, |r| section.body.intersect(&r));
-                Some((body.y + radius, body.bottom() - radius, note(page)?))
+                (body.h > 0.0).then_some((body.y - bw, body.bottom() + bw, note(page)?))
             })
             .collect();
         let gutter = layout.gutter;
         let mid = gutter.x + gutter.w / 2.0;
-        let left = layout.main_bar.x - reach;
-        let right = layout.right_bar.map_or(gutter.right(), |b| b.right()) + reach;
-        let main = (layout.main.y + radius, layout.main.bottom() - radius);
+        let main = (layout.main.y - bw, layout.main.bottom() + bw);
         let color = |x: i32, y: i32| {
             let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-            let found = if x >= left && x < mid {
+            let found = if x < mid {
                 main_color.filter(|_| y >= main.0 && y < main.1)
-            } else if x >= mid && x < right {
+            } else {
                 sections
                     .iter()
                     .find(|(top, bottom, _)| y >= *top && y < *bottom)
                     .map(|s| s.2)
-            } else {
-                None
             };
             found.unwrap_or(theme.border.0)
         };

@@ -398,10 +398,11 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **The gutter** between the panels is one column wide (room for its
   `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
-  small gap. Beside each editor the outline takes that note's color:
-  the main note's down the left of the gutter, each section's beside its
-  body on the right (short of the corners, where it turns across), and
-  `border` for a note without one and everywhere else. Linked
+  small gap. Around each editor the outline takes that note's color:
+  the main note's on the left of the gutter (its side, and the top bar's
+  edge above it), each section's all round its body on the right (beside
+  it, and its header's edge above and the next header's below, corners
+  included), and `border` for a note without one and everywhere else. Linked
   paragraphs and marks do not color it (which note a section is linked
   from shows in the side panel instead; see *Right panel*).
 
