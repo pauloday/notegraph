@@ -60,8 +60,14 @@ const TITLE_GAP: f32 = 10.0;
 /// Space between a log or file note's header and its text, with a
 /// dashed rule across the middle of it.
 const HEADER_GAP: f32 = 2.0 * PARAGRAPH_GAP;
-/// Drawn for a bulleted list item's `-`, `*` or `+`.
-const BULLET: char = '•';
+/// Drawn for a bulleted list item's `-`, `*` or `+`, by how deeply it
+/// is nested: a dot, a dash, an arrow, then round again.
+const BULLETS: [char; 3] = ['•', '–', '→'];
+
+/// The glyph drawn for a bullet whose marker is at column `col`.
+fn bullet_glyph(col: usize) -> char {
+    BULLETS[markdown::list_depth(col) % BULLETS.len()]
+}
 /// Table rules, drawn over the pipes and dashes of its text.
 const RULE_V: char = '│';
 const RULE_H: char = '─';
@@ -3422,7 +3428,7 @@ fn table_style(text: &str, header: bool, color: Rgb, dim: Rgb) -> LineStyle {
 
 /// How paragraph `text` is drawn with its markdown: text in `color` with
 /// its emphasis and heading style, syntax characters in `dim` (a bullet's
-/// `-`, `*` or `+` as a `•`).
+/// `-`, `*` or `+` as a `•`, `–` or `→` by its depth).
 fn markdown_style(text: &str, color: Rgb, dim: Rgb) -> LineStyle {
     let paragraph = markdown::parse(text);
     let bullet = match paragraph.block {
@@ -3444,7 +3450,7 @@ fn markdown_style(text: &str, color: Rgb, dim: Rgb) -> LineStyle {
             let mut marks: Vec<Span> = Vec::new();
             if let Some(b) = bullet.filter(|b| run.cols.contains(b)) {
                 marks.push(Span {
-                    glyph: Some(BULLET),
+                    glyph: Some(bullet_glyph(b)),
                     ..Span::new(b..b + 1, dim, Face::Regular)
                 });
             }

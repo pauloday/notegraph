@@ -10,7 +10,8 @@
 //!
 //! - headings `# ` to `#### ` (`#####` and deeper are plain text);
 //! - list items: `- `, `* ` or `+ ` bullets and `1. ` or `1) ` numbers,
-//!   after optional leading spaces;
+//!   after optional leading spaces; every [`LIST_INDENT`] of them nests
+//!   the item one level deeper (see [`list_depth`]);
 //! - checkboxes: a list item whose text starts `[ ] ` (open) or `[x] `
 //!   (done; `[X]` too) is a task, its box part of the marker;
 //! - emphasis anywhere: `**bold**` or `__bold__`, `*italic*` or
@@ -56,6 +57,23 @@ impl Style {
             underline,
         }
     }
+}
+
+/// The spaces one level of list nesting adds before an item's marker.
+pub const LIST_INDENT: usize = 2;
+
+/// How deeply a list item whose marker is at column `col` is nested:
+/// 0 at the left edge, one more for every [`LIST_INDENT`] spaces.
+pub fn list_depth(col: usize) -> usize {
+    col / LIST_INDENT
+}
+
+/// Whether paragraph `text` is a list item (bulleted or numbered).
+pub fn is_list_item(text: &str) -> bool {
+    matches!(
+        block(&text.chars().collect::<Vec<_>>()).0,
+        Block::Bullet { .. } | Block::Numbered
+    )
 }
 
 /// What kind of block a paragraph is.
@@ -389,6 +407,11 @@ mod tests {
         assert_eq!(parse("  * nested").block, Block::Bullet { bullet: 2 });
         assert_eq!(parse("  * nested").hang, 4);
         assert_eq!(parse("+ plus").block, Block::Bullet { bullet: 0 });
+        assert_eq!(list_depth(0), 0);
+        assert_eq!(list_depth(2), 1);
+        assert_eq!(list_depth(5), 2);
+        assert!(is_list_item("  - a") && is_list_item("3) b"));
+        assert!(!is_list_item("# a") && !is_list_item("plain") && !is_list_item("-no"));
         let numbered = parse("12. twelfth");
         assert_eq!((numbered.block, numbered.hang), (Block::Numbered, 4));
         assert_eq!(parse("3) third").block, Block::Numbered);

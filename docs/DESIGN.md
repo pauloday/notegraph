@@ -880,8 +880,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     the font data (`FontArc`) and are cached per size until the next
     resize or zoom.
   - List items, after optional leading spaces:
-    - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
+    - `- `, `* ` and `+ ` bullets, the marker drawn dim by the item's
+      depth (`markdown::list_depth`, one level per two leading spaces):
+      `•`, `–`, `→`, then round again;
     - `1. ` and `1) ` numbers.
+
+    Tab in a list item (in either vim mode) nests it one level
+    deeper by adding two spaces before its marker; Shift+Tab takes up to
+    two away. With a selection, every list item it touches moves and the
+    selection stays on the same text (`Page::indent_list`). In a table
+    row, Tab and Shift+Tab still move between cells; elsewhere they do
+    nothing.
 
     Wrapped rows of a heading or list item hang under its text. Enter
     after a list item's marker starts the next item with the same marker

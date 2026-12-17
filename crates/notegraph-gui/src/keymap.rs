@@ -34,7 +34,8 @@ impl Mods {
 /// `text` is the text the key produced (already composed for dead keys).
 /// Shift turns movement into selection; Ctrl moves by words, or to the
 /// start or end of the page with Home and End. Ctrl+Z undoes; Ctrl+Y and
-/// Ctrl+Shift+Z redo. Tab and Shift+Tab move between table cells.
+/// Ctrl+Shift+Z redo. Tab and Shift+Tab move between table cells,
+/// or nest list items deeper and shallower.
 /// Ctrl+Enter ticks a checkbox; Ctrl+Shift+Enter sorts the checkbox list
 /// around the cursor, completed last, then first.
 pub fn command_for(key: &Key, text: Option<&str>, mods: Mods) -> Option<EditCommand> {

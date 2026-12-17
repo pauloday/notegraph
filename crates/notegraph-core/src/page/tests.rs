@@ -895,3 +895,70 @@ fn an_executable_log_note_shows_its_shortcuts_as_links() {
     p.insert("x");
     assert_eq!(p.buffer().lines(), before);
 }
+
+#[test]
+fn tab_nests_a_list_item_and_shift_tab_unnests_it() {
+    let mut p = page("T", &["- milk", "- eggs", "plain"]);
+    p.set_cursor(at(2, 4));
+    p.apply(EditCommand::NextCell, 80);
+    assert_eq!(p.buffer().line(2), "  - eggs");
+    assert_eq!(p.cursor(), at(2, 6), "the cursor stays on its text");
+    p.apply(EditCommand::NextCell, 80);
+    assert_eq!(p.buffer().line(2), "    - eggs");
+    // Enter keeps the nesting.
+    p.set_cursor(at(2, 10));
+    p.apply(EditCommand::Newline, 80);
+    assert_eq!(p.buffer().line(3), "    - ");
+    p.set_cursor(at(2, 10));
+    p.apply(EditCommand::PreviousCell, 80);
+    assert_eq!(p.buffer().line(2), "  - eggs");
+    assert_eq!(p.cursor(), at(2, 8));
+    // One undo step each.
+    p.apply(EditCommand::Undo, 80);
+    assert_eq!(p.buffer().line(2), "    - eggs");
+    // At the left edge Shift+Tab does nothing; plain text ignores both.
+    p.set_cursor(at(1, 3));
+    p.apply(EditCommand::PreviousCell, 80);
+    assert_eq!(p.buffer().line(1), "- milk");
+    p.set_cursor(at(4, 2));
+    p.apply(EditCommand::NextCell, 80);
+    assert_eq!(p.buffer().line(4), "plain");
+}
+
+#[test]
+fn shift_tab_takes_away_what_spaces_there_are() {
+    let mut p = page("T", &[" 1. one", "   - [ ] two"]);
+    p.set_cursor(at(1, 1));
+    p.apply(EditCommand::PreviousCell, 80);
+    assert_eq!(p.buffer().line(1), "1. one");
+    assert_eq!(p.cursor(), at(1, 0));
+    p.set_cursor(at(2, 12));
+    p.apply(EditCommand::PreviousCell, 80);
+    assert_eq!(p.buffer().line(2), " - [ ] two");
+    assert_eq!(p.cursor(), at(2, 10));
+}
+
+#[test]
+fn tab_nests_every_selected_list_item() {
+    let mut p = page("T", &["- a", "between", "- b", "- c"]);
+    p.set_cursor(at(1, 1));
+    p.buffer.move_to(at(3, 3), true);
+    p.apply(EditCommand::NextCell, 80);
+    assert_eq!(
+        p.buffer().lines(),
+        ["T", "  - a", "between", "  - b", "- c"]
+    );
+    assert_eq!(p.buffer().selection(), Some((at(1, 3), at(3, 5))));
+    p.apply(EditCommand::PreviousCell, 80);
+    assert_eq!(p.buffer().lines(), ["T", "- a", "between", "- b", "- c"]);
+    assert_eq!(p.buffer().selection(), Some((at(1, 1), at(3, 3))));
+}
+
+#[test]
+fn tab_in_a_table_still_moves_between_cells() {
+    let mut p = page("T", &["| a | b |", "|---|---|", "| 1 | 2 |"]);
+    p.set_cursor(at(1, 2));
+    p.apply(EditCommand::NextCell, 80);
+    assert!(p.buffer().line(1).starts_with('|'));
+    assert_ne!(p.cursor().col, 2);
+}

@@ -353,14 +353,20 @@ impl Page {
             EditCommand::Move(Motion::Down) => self.move_vertical(1, width, false),
             EditCommand::Select(Motion::Up) => self.move_vertical(-1, width, true),
             EditCommand::Select(Motion::Down) => self.move_vertical(1, width, true),
-            EditCommand::NextCell => self.next_cell(),
+            EditCommand::NextCell if self.cell_spot().is_some() => self.next_cell(),
+            EditCommand::NextCell => {
+                self.indent_list(true);
+            }
             EditCommand::ToggleCheck => {
                 self.edit_check(self.cursor().line, true);
             }
             EditCommand::SortChecks => {
                 self.sort_checks();
             }
-            EditCommand::PreviousCell => self.previous_cell(),
+            EditCommand::PreviousCell if self.cell_spot().is_some() => self.previous_cell(),
+            EditCommand::PreviousCell => {
+                self.indent_list(false);
+            }
             EditCommand::Newline if self.cell_spot().is_some_and(|s| s != Spot::Before) => {
                 self.table_newline()
             }
@@ -516,6 +522,68 @@ impl Page {
             }
         });
         self.preferred_column = None;
+    }
+
+    /// Tab (`deeper`) or Shift+Tab in a list: nests the list item under
+    /// the cursor, or every list item the selection touches, one level
+    /// deeper by adding [`markdown::LIST_INDENT`] spaces before its
+    /// marker, or one level shallower by taking up to that many away.
+    /// Other paragraphs in the selection are left alone. The cursor and
+    /// selection stay on the same text. One undo step. Returns whether
+    /// anything changed.
+    fn indent_list(&mut self, deeper: bool) -> bool {
+        let cursor = self.cursor();
+        let selection = self.buffer.selection();
+        let (first, last) = match selection {
+            Some((start, end)) => (start.line, end.line),
+            None => (cursor.line, cursor.line),
+        };
+        let first = first.max(self.body_start());
+        // The columns each changed line's text moves right (or left) by.
+        let shifts: Vec<(usize, isize)> = (first..=last)
+            .filter(|&l| markdown::is_list_item(self.buffer.line(l)))
+            .filter_map(|l| {
+                let text = self.buffer.line(l);
+                let spaces = text.chars().take_while(|&c| c == ' ').count();
+                let shift = if deeper {
+                    markdown::LIST_INDENT as isize
+                } else {
+                    -(spaces.min(markdown::LIST_INDENT) as isize)
+                };
+                (shift != 0).then_some((l, shift))
+            })
+            .collect();
+        if shifts.is_empty() {
+            return false;
+        }
+        let moved = |pos: Cursor| match shifts.iter().find(|(l, _)| *l == pos.line) {
+            Some(&(_, shift)) => Cursor {
+                line: pos.line,
+                col: pos.col.saturating_add_signed(shift),
+            },
+            None => pos,
+        };
+        let anchor = selection.map(|(start, end)| if start == cursor { end } else { start });
+        self.buffer.step(|b| {
+            for &(line, shift) in &shifts {
+                let text = b.line(line);
+                let text = if shift > 0 {
+                    format!("{}{text}", " ".repeat(shift as usize))
+                } else {
+                    text.chars().skip(shift.unsigned_abs()).collect()
+                };
+                b.set_line(line, text);
+            }
+            match anchor {
+                Some(anchor) => {
+                    b.set_cursor(moved(anchor));
+                    b.move_to(moved(cursor), true);
+                }
+                None => b.set_cursor(moved(cursor)),
+            }
+        });
+        self.preferred_column = None;
+        true
     }
 
     /// Enter in a table row: adds a row below. On an empty last row, ends
