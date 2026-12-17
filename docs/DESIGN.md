@@ -196,11 +196,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
     pinned note's top left corner as a fraction of the window), and the
     editor's `focus` (`on`; absent when
-    off — editor-local state, not a `view` of its own), and the right
-    panel's `stacks` (`{"recent": {"open": true, "split": "main"},
-    "linked": {...}, "focus": "recent"}`; `split` is `main` or `even`,
-    `focus` `recent`, `linked` or `null`; absent while they are the
-    defaults — editor-local too, see `notegraph_core::stacks`).
+    off — editor-local state, not a `view` of its own).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -437,44 +433,22 @@ prompt, verbatim). This document summarizes the design derived from it.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
-- **Right panel: two stacks.** The panel holds two stacks of
-  sections, each under a caption on the background naming it and how
-  many notes it holds ("Recent (4)", "Linked (3)"):
-  - the **recent** stack: the notes edited most recently besides the
-    main one, most recent first, at most 5, each without a link and
-    shown from its title. Its first section is always the most recently
-    edited note, so with a main split (below) that note always has the
-    stack's main space;
-  - the **linked** stack: one section per page linked to the main page's
-    current paragraph or to the page as a whole (a whole-page link shows
-    for every paragraph). Order: title-only pages linked to the
-    paragraph, then those linked to the page, then other pages linked to
-    the paragraph, then to the page. Two links that would show the same
-    paragraph share one section, the first in that order.
-
-  A note can be in both stacks. Each caption ends in text links: `hide`
-  (or `show`) hides the stack's sections, leaving its caption; while
-  both stacks show, `focus` gives the stack two thirds of the panel and
-  `share` (on the focused one) splits it evenly; with more than one note,
-  `even` (or `main`) switches how the stack's sections share it. Ctrl+B
-  cycles the viewing modes: both stacks, linked notes only, recent
-  notes only. A stack that hides the expanded section collapses it. The
-  mode is kept in `notegraph.state` (`stacks`). By default both show,
-  each with a main split, and the recent stack is focused, so the most
-  recently edited note is the biggest section in the panel. While either
-  stack holds a note both captions show; with none, the panel shows its
-  hint and help.
-
-  The stacks share the panel as focused or evenly, and what one does
-  not need goes to the other. Within a stack, only
-  `max_visible_sections` show a body (the rest are titlebars only), and
-  of those, with a **main** split the first is the bigger one: the rest
-  share a third of the stack and the first takes what is left; with an
-  **even** split each is as tall as its note (below the title) as the
-  stack allows: space a short section does not need goes to the taller
-  ones. A section is never shorter
-  than its linked paragraph: the panel scrolls instead. The stacks are
-  stacked in the middle of the panel, so a short one sits in its centre.
+- **Right panel.** First a section for the most recently edited note
+  besides the main one (moved to the front when it is already linked to
+  the current paragraph; without a link otherwise, shown from its title),
+  then one section per page linked to the main page's current
+  paragraph or to the page as a whole (a whole-page link shows for every
+  paragraph). Order: title-only pages linked to the paragraph, then those
+  linked to the page, then other pages linked to the paragraph, then to
+  the page. Two links that would show the same paragraph share one
+  section, the first in that order. Of the sections shown in full, the
+  first — the most recently modified note — is the bigger one: the rest
+  share a third of the panel and the first takes what is left. Each is
+  otherwise as tall as its note (below the title) as the panel allows:
+  space a short section does not need goes to the taller ones, so together
+  they fill as much of the panel as they can. A section is never shorter
+  than its linked paragraph: the panel scrolls instead. The sections are
+  stacked in the middle of the panel, so a single one sits in its centre.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
@@ -492,13 +466,12 @@ prompt, verbatim). This document summarizes the design derived from it.
   their headers. A bar appears across the top of the window with the
   link's label box in the middle, over the gutter, bridging the two notes.
   The right panel keeps following the link's main paragraph rather than
-  the main cursor. The expanded section moves to the top of its stack,
-  filling what the captions and the other sections' headers (without
-  their pin links) leave. Expanding a linked section also puts it at the
-  top of an expansion order: while the linked stack holds more sections
-  than `max_visible_sections`, only that many show in full — the rest
-  are titlebars only — ordered most recently expanded first. The recent
-  stack keeps its order by edits.
+  the main cursor. The expanded section moves to the top of the right
+  panel and the other sections' headers to the bottom, without their pin
+  links. Expanding a section also puts it at the top of a stack: while
+  more sections are shown than `max_visible_sections`, only that many
+  show in full — the rest are titlebars only — ordered most recently
+  expanded first, like a stack.
   - Both ends of the link are marked on the outline in dashes
     (see *The gutter*). Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
@@ -803,10 +776,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     the whole help in the right panel while it has no sections; off,
     only its hint and "F1: help".
   - `max_visible_sections` (a number, 1 to 10, default `2`, beside
-    `panel_help`): how many sections each of the right panel's stacks
-    shows in full; when more are shown, the rest are titlebars only, and
-    the linked stack's are ordered by how recently each was expanded
-    from a titlebar to one of the visible ones (most recent first).
+    `panel_help`): how many sections the right panel shows in full; when
+    more are shown, the rest are titlebars only, and the sections are
+    ordered like a stack by how recently each was expanded from a
+    titlebar to one of the visible ones (most recent first).
   - `settings_bg`: the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`) or a plain

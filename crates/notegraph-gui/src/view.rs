@@ -12,13 +12,9 @@
 //!   main paragraph, the main paragraphs with links and each section's
 //!   linked text. Marked paragraphs get dashed selection lines above and below them
 //!   across their editor;
-//! - the **right panel**, with its own scrollbar against the gutter: two
-//!   stacks of sections (see [`notegraph_core::stacks`]), each under a
-//!   caption with links that hide it, focus it or switch its split. The
-//!   recent stack has one section per note edited most recently, shown
-//!   from its title; the linked stack one per note connected to the
-//!   current paragraph or to the whole note, centred on the paragraph at
-//!   the other end. The stacks are centred in the panel.
+//! - the **right panel**, with its own scrollbar against the gutter: one section per note
+//!   connected to the current paragraph or to the whole note, centred on
+//!   the paragraph at the other end, the sections centred in the panel.
 //!   Each header holds the note's title and its link's label. A section
 //!   can be expanded into an editor; the main panel is left as it is, the
 //!   label moves to a bar across the top, and each side of the gutter
@@ -38,7 +34,6 @@ use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
 use notegraph_core::session::FocusMode;
-use notegraph_core::stacks::{Split, Stack, Stacks};
 use notegraph_core::table;
 use notegraph_core::{
     settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
@@ -106,8 +101,6 @@ const EXPANDED_GUTTER_COLUMNS: usize = 3;
 /// Columns of an empty label box, and the most before its text wraps.
 pub const LABEL_MIN_COLUMNS: usize = 20;
 pub const LABEL_MAX_COLUMNS: usize = 40;
-/// The most notes the recent stack holds.
-pub const RECENT_NOTES: usize = 5;
 /// Text rows an expanded section shows at least, before the panel scrolls.
 const MIN_EXPANDED_ROWS: f32 = 6.0;
 /// Narrowest wrap width, for very small windows.
@@ -1123,26 +1116,12 @@ pub enum Hit {
     Scrollbar(Panel, BarPart),
     /// The pin link in section `index`'s header: expands it, pinned.
     Pin(usize),
-    /// A link in a stack's header.
-    Stack(Stack, StackLink),
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
     /// Title completion option `index`, below the focused note's title.
     Completion(usize),
     Nothing,
-}
-
-/// The links in a stack's header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StackLink {
-    /// `hide` or `show`: hides the stack's sections, or shows them.
-    Open,
-    /// `even` or `main`: switches how the stack's sections share it.
-    Split,
-    /// `focus` or `share`: gives the stack the main share of the panel,
-    /// or shares it evenly. Only while both stacks show.
-    Focus,
 }
 
 /// The expanded section: its note and the link it shows. The link may
@@ -1160,8 +1139,6 @@ pub struct Expanded {
     /// Pinned open: clicking the main panel or Esc leaves it open; only
     /// its unpin link closes it.
     pub pinned: bool,
-    /// The stack it was expanded from: a note can be in both.
-    pub stack: Stack,
 }
 
 /// What a section of the right panel shows: paragraph `line` of `page`,
@@ -1172,8 +1149,6 @@ pub struct Shown {
     pub link: Option<LinkRef>,
     pub page: NodeId,
     pub line: usize,
-    /// The stack it is in.
-    pub stack: Stack,
 }
 
 /// The label being edited, which is drawn instead of the stored one.
@@ -1218,11 +1193,8 @@ pub struct Scene<'a> {
     /// as titlebars only.
     pub max_visible_sections: usize,
     /// The sections expanded so far, most recent first: in overflow the
-    /// linked stack orders by this.
+    /// panel orders by this, like a stack.
     pub section_stack: &'a [(NodeId, usize)],
-    /// The right panel's viewing mode: which of its two stacks show, and
-    /// how.
-    pub stacks: Stacks,
     /// The vim mode's letter (N, I or V), which shapes the editors'
     /// cursor; `None` without vim keys.
     pub vim: Option<char>,
@@ -1362,7 +1334,6 @@ impl Scene<'_> {
                         link: Some(LinkRef::Edge(edge.id.clone())),
                         page: there.note.clone(),
                         line: there.line,
-                        stack: Stack::Linked,
                     });
                 }
             }
@@ -1403,66 +1374,55 @@ impl Scene<'_> {
         }
     }
 
-    /// What the right panel's sections show, stack by stack: the
-    /// recent stack's (the notes edited most recently besides the main
-    /// one, most recent first, from their titles), then the linked
-    /// stack's (the connections, the inter-canvas links, then the
-    /// expanded note if it is no longer one of them). A hidden stack's
-    /// sections are left out.
+    /// What the right panel's sections show: the most recently edited
+    /// note (besides the main one) first, then the connections, the
+    /// inter-canvas links, then the expanded note if it is no longer one
+    /// of them.
     pub fn shown(&self) -> Vec<Shown> {
-        let mut shown = Vec::new();
-        for stack in Stack::ALL {
-            if self.stacks.is_open(stack) {
-                shown.extend(self.stack_entries(stack));
-            }
+        let mut shown: Vec<Shown> = self
+            .connections()
+            .into_iter()
+            .map(|c| Shown {
+                link: Some(LinkRef::Doc(c.link)),
+                page: c.page,
+                line: c.line,
+            })
+            .collect();
+        if let Some(page) = self.primary() {
+            shown.extend(self.cross_connections(page.id(), self.current_line()));
         }
-        shown
-    }
-
-    /// The sections `stack` holds, whether it shows or not.
-    pub fn stack_entries(&self, stack: Stack) -> Vec<Shown> {
-        let mut shown: Vec<Shown> = match stack {
-            Stack::Recent => self
-                .workspace
-                .edited()
-                .iter()
-                .filter(|id| {
-                    Some(*id) != self.workspace.primary() && self.document.page(id).is_some()
-                })
-                .take(RECENT_NOTES)
-                .map(|id| Shown {
-                    link: None,
-                    page: id.clone(),
-                    line: 0,
-                    stack,
-                })
-                .collect(),
-            Stack::Linked => {
-                let mut shown: Vec<Shown> = self
-                    .connections()
-                    .into_iter()
-                    .map(|c| Shown {
-                        link: Some(LinkRef::Doc(c.link)),
-                        page: c.page,
-                        line: c.line,
-                        stack,
-                    })
-                    .collect();
-                if let Some(page) = self.primary() {
-                    shown.extend(self.cross_connections(page.id(), self.current_line()));
-                }
-                shown
-            }
-        };
-        if let Some(expanded) = self.expanded.filter(|e| e.stack == stack) {
+        if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
                 shown.push(Shown {
                     link: None,
                     page: expanded.page.clone(),
                     line: expanded.line,
-                    stack,
                 });
+            }
+        }
+        // The most recently edited note besides the main one goes first,
+        // so the panel's bigger section is the most recently modified one:
+        // moved to the front when already listed, else added without a
+        // link, showing from its title.
+        let recent =
+            self.workspace.edited().iter().find(|id| {
+                Some(*id) != self.workspace.primary() && self.document.page(id).is_some()
+            });
+        if let Some(recent) = recent {
+            match shown.iter().position(|s| &s.page == recent) {
+                Some(at) => {
+                    let entry = shown.remove(at);
+                    shown.insert(0, entry);
+                }
+                None => shown.insert(
+                    0,
+                    Shown {
+                        link: None,
+                        page: recent.clone(),
+                        line: 0,
+                    },
+                ),
             }
         }
         shown
@@ -1534,17 +1494,12 @@ impl Scene<'_> {
     pub(crate) fn expanded_section(&self) -> Option<usize> {
         let expanded = self.expanded?;
         let shown = self.shown();
-        let ours = |s: &Shown| s.stack == expanded.stack;
         let by_link = expanded.link.and_then(|link| {
             shown
                 .iter()
-                .position(|s| ours(s) && s.link == Some(LinkRef::Doc(link)))
+                .position(|s| s.link == Some(LinkRef::Doc(link)))
         });
-        by_link.or_else(|| {
-            shown
-                .iter()
-                .position(|s| ours(s) && s.page == expanded.page)
-        })
+        by_link.or_else(|| shown.iter().position(|s| s.page == expanded.page))
     }
 
     /// The page shown in `pane`.
@@ -1584,24 +1539,6 @@ struct SectionBox {
     header: Rect,
     body: Rect,
     expanded: bool,
-}
-
-/// How a stack's sections want to share it: the first `visible` show a
-/// body, each wanting `(least, natural)` header included, and the rest
-/// are titlebars `titlebars` tall together.
-struct StackPlan {
-    visible: usize,
-    wants: Vec<(f32, f32)>,
-    titlebars: f32,
-}
-
-/// A stack's header in the right panel: a caption on the background
-/// with its name and how many notes it holds, then its links.
-#[derive(Debug, Clone)]
-struct StackBox {
-    stack: Stack,
-    count: usize,
-    header: Rect,
 }
 
 /// A link's label box: in its section's header, or in the top bar.
@@ -1783,24 +1720,27 @@ impl Screen {
         (least, natural)
     }
 
-    /// The sections in the right panel, in screen order; see
-    /// [`Screen::panel_boxes`].
+    /// The sections, stacked and centred in the right panel. The expanded
+    /// one goes first and fills what the others' headers, below it, leave.
+    /// In overflow (more sections than `max_visible_sections`), the order
+    /// is the expansion stack and only the first `max_visible_sections`
+    /// show a body; the rest are titlebars only. Of the sections shown in
+    /// full, the first — the most recently modified note — is the bigger
+    /// one.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
-        self.panel_boxes(scene, layout).1
-    }
-
-    /// The order `stack`'s sections show in, as indices into `shown`: the
-    /// recent stack's most recently edited first, so the most recent
-    /// note is its main section; the linked stack's in overflow (more
-    /// sections than may show in full) like a stack, the most recently
-    /// expanded first and the never-expanded ones after, in their
-    /// original order. The expanded section goes first in its stack.
-    fn stack_order(scene: &Scene, shown: &[Shown], stack: Stack) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..shown.len())
-            .filter(|&i| shown[i].stack == stack)
-            .collect();
+        let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
+            return Vec::new();
+        };
+        let m = scene.metrics;
+        let shown = scene.shown();
+        let expanded = scene.expanded_section();
+        // In overflow (more sections than may show in full) the sections
+        // are ordered like a stack: the most recently expanded first,
+        // the never-expanded ones after, in their original order.
         let max = scene.max_visible_sections.max(1);
-        if stack == Stack::Linked && order.len() > max {
+        let overflow = shown.len() > max;
+        let mut order: Vec<usize> = (0..shown.len()).collect();
+        if overflow {
             let mut rest = order.clone();
             let mut stacked = Vec::new();
             for (page, line) in scene.section_stack {
@@ -1814,130 +1754,67 @@ impl Screen {
             stacked.extend(rest);
             order = stacked;
         }
-        if let Some(e) = scene.expanded_section() {
-            if let Some(at) = order.iter().position(|&i| i == e) {
-                let first = order.remove(at);
-                order.insert(0, first);
-            }
-        }
-        order
-    }
-
-    /// The right panel's stacks and sections, top to bottom and centred:
-    /// while either stack holds a note, each has a header, then (unless
-    /// it is hidden) its sections. The expanded section goes first in its stack
-    /// and fills what every header leaves. Otherwise the stacks share the
-    /// panel as [`Stacks::share`] says, and within a stack only the first
-    /// `max_visible_sections` show a body, the rest being titlebars only;
-    /// those shown in full split the stack evenly, or with the first as
-    /// the main one.
-    fn panel_boxes(&self, scene: &Scene, layout: &Layout) -> (Vec<StackBox>, Vec<SectionBox>) {
-        let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
-            return (Vec::new(), Vec::new());
-        };
-        let m = scene.metrics;
-        let headed: Vec<(Stack, usize)> = Stack::ALL
-            .into_iter()
-            .map(|stack| (stack, scene.stack_entries(stack).len()))
-            .collect();
-        if headed.iter().all(|&(_, count)| count == 0) {
-            return (Vec::new(), Vec::new());
-        }
-        let shown = scene.shown();
-        let expanded = scene.expanded_section();
-        let stack_h = bar_height(0.0, m);
-        let orders: Vec<Vec<usize>> = headed
+        let expanded = expanded.and_then(|e| order.iter().position(|&i| i == e));
+        let headers: Vec<f32> = order
             .iter()
-            .map(|&(stack, _)| Self::stack_order(scene, &shown, stack))
+            .enumerate()
+            .map(|(pos, &i)| {
+                if expanded == Some(pos) {
+                    0.0
+                } else {
+                    Self::header_height(scene, &shown[i], panel.w)
+                }
+            })
             .collect();
-        let mut heights: Vec<f32> = vec![0.0; shown.len()];
-        let mut headers: Vec<f32> = vec![0.0; shown.len()];
-        for (i, s) in shown.iter().enumerate() {
-            if expanded != Some(i) {
-                headers[i] = Self::header_height(scene, s, panel.w);
-            }
-        }
-        let chrome = headed.len() as f32 * stack_h;
-        if let Some(e) = expanded {
-            let others: f32 = headers.iter().sum();
-            let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
-            heights.copy_from_slice(&headers);
-            heights[e] = (panel.h - chrome - others).max(least);
-        } else {
-            let max = scene.max_visible_sections.max(1);
-            // Per stack: the sections shown in full, what each wants,
-            // and the height of the titlebars after them.
-            let plans: Vec<StackPlan> = orders
+        let others: f32 = headers.iter().sum();
+        let heights: Vec<f32> = match expanded {
+            Some(e) => headers
                 .iter()
-                .map(|order| {
-                    let visible = order.len().min(max);
-                    let titlebars: f32 = order[visible..].iter().map(|&i| headers[i]).sum();
-                    let wants = order[..visible]
-                        .iter()
-                        .map(|&i| {
-                            let (least, natural) = Self::body_heights(scene, &shown[i], panel);
-                            (headers[i] + least, headers[i] + natural.max(least))
-                        })
-                        .collect();
-                    StackPlan {
-                        visible,
-                        wants,
-                        titlebars,
+                .enumerate()
+                .map(|(pos, &header)| {
+                    if pos == e {
+                        let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
+                        (panel.h - others).max(least)
+                    } else {
+                        header
                     }
                 })
-                .collect();
-            let mut stack_wants = [None, None];
-            for ((&(stack, _), order), plan) in headed.iter().zip(&orders).zip(&plans) {
-                let StackPlan {
-                    visible,
-                    wants,
-                    titlebars,
-                } = plan;
-                if order.is_empty() {
-                    continue;
-                }
-                let least: f32 = wants.iter().map(|w| w.0).sum::<f32>() + titlebars;
-                // A main section takes all its stack is given.
-                let natural = if scene.stacks.get(stack).split == Split::Main && *visible > 1 {
-                    f32::INFINITY
-                } else {
-                    wants.iter().map(|w| w.1).sum::<f32>() + titlebars
-                };
-                stack_wants[stack as usize] = Some((least, natural));
-            }
-            let space = (panel.h - chrome).max(0.0);
-            let shares = scene.stacks.share(stack_wants, space);
-            for ((&(stack, _), order), plan) in headed.iter().zip(&orders).zip(plans) {
-                let StackPlan {
-                    visible,
-                    wants,
-                    titlebars,
-                } = plan;
-                for &i in order {
-                    heights[i] = headers[i];
-                }
-                if visible == 0 {
-                    continue;
-                }
-                let room = (shares[stack as usize] - titlebars).max(0.0);
-                let filled = if scene.stacks.get(stack).split == Split::Main && visible > 1 {
-                    // The first is the main section: the rest share a
-                    // third and the first takes all that is left.
+                .collect(),
+            None => {
+                // In overflow only the first `max` sections show a body;
+                // the rest are titlebars only (their header height).
+                let visible = if overflow { max } else { order.len() };
+                let titlebars: f32 = headers[visible..].iter().sum();
+                let wants: Vec<(f32, f32)> = order[..visible]
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &i)| {
+                        let (least, natural) = Self::body_heights(scene, &shown[i], panel);
+                        (headers[k] + least, headers[k] + natural.max(least))
+                    })
+                    .collect();
+                let space = (panel.h - titlebars).max(0.0);
+                // With more than one section shown in full, the first —
+                // the most recently modified note — is the bigger one: the
+                // rest share a third of the space and the first takes all
+                // that is left, showing more of its note around the linked
+                // paragraph.
+                let filled = if visible > 1 {
                     let mut wants = wants;
-                    wants[0].1 = room;
-                    let mut rest = fill_heights(&wants[1..], room / 3.0);
-                    let mut first = fill_heights(&wants[..1], room - rest.iter().sum::<f32>());
+                    wants[0].1 = space;
+                    let mut rest = fill_heights(&wants[1..], space / 3.0);
+                    let mut first = fill_heights(&wants[..1], space - rest.iter().sum::<f32>());
                     first.append(&mut rest);
                     first
                 } else {
-                    fill_heights(&wants, room)
+                    fill_heights(&wants, space)
                 };
-                for (&i, h) in order.iter().zip(filled) {
-                    heights[i] = h;
-                }
+                let mut heights = headers.clone();
+                heights[..visible].copy_from_slice(&filled);
+                heights
             }
-        }
-        let total: f32 = chrome + orders.iter().flatten().map(|&i| heights[i]).sum::<f32>();
+        };
+        let total: f32 = heights.iter().sum();
         // Centred, unless that would leave a gap above too thin to
         // outline: then from the top.
         let free = (panel.h - total).max(0.0);
@@ -1947,22 +1824,19 @@ impl Screen {
             (free / 2.0).round()
         };
         let mut y = panel.y + above - self.right_scroll;
-        let mut stacks = Vec::new();
-        let mut sections = Vec::new();
-        for (&(stack, count), order) in headed.iter().zip(&orders) {
-            stacks.push(StackBox {
-                stack,
-                count,
-                header: Rect {
-                    x: full.x,
-                    y: y.round(),
-                    w: full.w,
-                    h: stack_h,
-                },
-            });
-            y += stack_h;
-            for &i in order {
-                let (h, header) = (heights[i], headers[i]);
+        let mut boxes: Vec<_> = order
+            .iter()
+            .enumerate()
+            .map(|(pos, &i)| (pos, i, heights[pos], headers[pos]))
+            .collect();
+        // The expanded section on top, the others' headers below it.
+        if let Some(e) = expanded {
+            let first = boxes.remove(e);
+            boxes.insert(0, first);
+        }
+        boxes
+            .into_iter()
+            .map(|(pos, i, h, header)| {
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -1970,7 +1844,7 @@ impl Screen {
                     h: h.round(),
                 };
                 y += h;
-                sections.push(SectionBox {
+                SectionBox {
                     index: i,
                     shown: shown[i].clone(),
                     rect,
@@ -1985,11 +1859,10 @@ impl Screen {
                         h: (rect.h - header).max(0.0),
                         ..rect
                     },
-                    expanded: expanded == Some(i),
-                });
-            }
-        }
-        (stacks, sections)
+                    expanded: expanded == Some(pos),
+                }
+            })
+            .collect()
     }
 
     fn frame(&self, scene: &Scene, pane: Pane) -> Option<Frame> {
@@ -2395,8 +2268,8 @@ impl Screen {
     /// The height of the right panel's contents: its sections, or the
     /// hint and help shown without any.
     fn sections_height(&self, scene: &Scene, layout: &Layout) -> f32 {
-        let (stacks, sections) = self.panel_boxes(scene, layout);
-        match (stacks.is_empty(), layout.right) {
+        let sections = self.sections(scene, layout);
+        match (sections.is_empty(), layout.right) {
             (true, Some(right)) => {
                 let m = scene.metrics;
                 let columns = empty_panel_columns(right, m);
@@ -2404,10 +2277,7 @@ impl Screen {
                     empty_panel_rows(columns, scene.panel_help, scene.keys, scene.run_keys).len();
                 rows as f32 * m.line_height + 2.0 * m.px(PADDING)
             }
-            _ => {
-                let headers: f32 = stacks.iter().map(|s| s.header.h).sum();
-                headers + sections.iter().map(|s| s.rect.h).sum::<f32>()
-            }
+            _ => sections.iter().map(|s| s.rect.h).sum(),
         }
     }
 
@@ -3002,8 +2872,8 @@ impl Screen {
     ) -> Vec<(Hit, Rect)> {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut pins = Vec::new();
-        let (stacks, sections) = self.panel_boxes(scene, layout);
-        if stacks.is_empty() {
+        let sections = self.sections(scene, layout);
+        if sections.is_empty() {
             panel.clip(canvas);
             let pad = m.px(PADDING);
             let max = empty_panel_columns(panel, m);
@@ -3039,14 +2909,6 @@ impl Screen {
         }
         let labels = self.labels(scene, layout);
         let full = layout.right_full().unwrap_or(panel);
-        for stack in &stacks {
-            if stack.header.bottom() < panel.y || stack.header.y > panel.bottom() {
-                continue;
-            }
-            full.clip(canvas);
-            pins.extend(draw_stack_header(canvas, fonts, scene, stack, full, hover));
-            canvas.reset_clip();
-        }
         for section in &sections {
             let i = section.index;
             let Some(page) = scene.page_any(&section.shown.page) else {
@@ -3375,88 +3237,6 @@ fn draw_section_header(
     let color = if untitled { theme.dim.0 } else { theme.text.0 };
     let x = header.x + header_inset(m);
     draw_chars(canvas, fonts.title(), m, &title, x, top, color);
-}
-
-/// A stack's header: its name and how many notes it holds, then its
-/// links from the right end leftwards: `hide` (or `show`), then while it
-/// shows `focus` (or `share`) if the other stack shows too, and `even`
-/// (or `main`) if it holds more than one note. Returns the links' hit
-/// rectangles, clipped to `full`.
-fn draw_stack_header(
-    canvas: &mut Canvas,
-    fonts: &mut Fonts,
-    scene: &Scene,
-    stack: &StackBox,
-    full: Rect,
-    hover: &Hit,
-) -> Vec<(Hit, Rect)> {
-    let (m, theme) = (scene.metrics, scene.theme);
-    // A caption on the background, not part of the surface: the
-    // sections' headers below it are outlined on their own.
-    let header = stack.header;
-    header.fill(canvas, theme.background.0);
-    let top = header.y + (header.h - m.line_height) / 2.0;
-    let mut x = header.right() - m.px(SECTION_PAD);
-    let mut hits = Vec::new();
-    for (link, text) in stack_links(&scene.stacks, stack.stack, stack.count) {
-        x -= fonts.info.width(text);
-        let hit = Hit::Stack(stack.stack, link);
-        let hovered = *hover == hit;
-        let rect = draw_link(
-            canvas,
-            &mut fonts.info,
-            m,
-            text,
-            x,
-            top,
-            theme.info.0,
-            hovered,
-        );
-        if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
-            hits.push((hit, visible));
-        }
-        x -= m.advance;
-    }
-    let name = match stack.stack {
-        Stack::Recent => "Recent",
-        Stack::Linked => "Linked",
-    };
-    let title = format!("{name} ({})", stack.count);
-    let room = ((x - header.x - header_inset(m)) / m.advance).max(1.0) as usize;
-    let x = header.x + header_inset(m);
-    draw_chars(
-        canvas,
-        fonts.title(),
-        m,
-        &truncate(&title, room),
-        x,
-        top,
-        theme.dim.0,
-    );
-    hits
-}
-
-/// The links in `stack`'s header, right to left, with their text: see
-/// [`draw_stack_header`].
-pub fn stack_links(stacks: &Stacks, stack: Stack, count: usize) -> Vec<(StackLink, &'static str)> {
-    let state = stacks.get(stack);
-    let mut links = vec![(StackLink::Open, if state.open { "hide" } else { "show" })];
-    if state.open && stacks.is_open(stack.other()) {
-        let text = if stacks.focus == Some(stack) {
-            "share"
-        } else {
-            "focus"
-        };
-        links.push((StackLink::Focus, text));
-    }
-    if state.open && count > 1 {
-        let text = match state.split {
-            Split::Main => "even",
-            Split::Even => "main",
-        };
-        links.push((StackLink::Split, text));
-    }
-    links
 }
 
 /// The linked paragraph of a collapsed section with as much of its page

@@ -23,7 +23,6 @@
 //! - [`vim`]: vim-style modal editing and search.
 //! - [`map_keys`]: vim-style keys for getting about the map.
 //! - [`session`]: what the app showed when it closed, kept in the file.
-//! - [`stacks`]: the editor's side panel as a recent and a linked stack.
 //! - [`scratch`]: the scratch pad, one canvas file for quick notes.
 //! - [`cli`]: the command line's editing commands (notes, links, tags,
 //!   log and file notes, groups), for scripts.
@@ -47,7 +46,6 @@ pub mod page;
 pub mod scratch;
 pub mod session;
 pub mod settings;
-pub mod stacks;
 pub mod table;
 pub mod viewport;
 pub mod vim;

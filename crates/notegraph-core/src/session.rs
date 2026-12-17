@@ -19,7 +19,6 @@ use serde_json::{json, Map, Value};
 use crate::buffer::Cursor;
 use crate::id::NodeId;
 use crate::settings::Scope;
-use crate::stacks::Stacks;
 
 /// Which screen was showing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,9 +150,6 @@ pub struct Session {
     pub pins: Vec<Pin>,
     /// The editor's focus mode, while it is on.
     pub focus: FocusMode,
-    /// The side panel's viewing mode: which of its stacks show, and how
-    /// (see [`crate::stacks`]).
-    pub stacks: Stacks,
 }
 
 impl Session {
@@ -220,7 +216,6 @@ impl Session {
             focus: get("focus")
                 .and_then(Value::as_str)
                 .map_or(FocusMode::Off, FocusMode::from_name),
-            stacks: get("stacks").map_or_else(Stacks::default, Stacks::from_value),
         }
     }
 
@@ -276,9 +271,6 @@ impl Session {
         if let Some(focus) = self.focus.name() {
             out.insert("focus".into(), focus.into());
         }
-        if self.stacks != Stacks::default() {
-            out.insert("stacks".into(), self.stacks.to_value());
-        }
         Value::Object(out)
     }
 }
@@ -323,10 +315,6 @@ mod tests {
                 at: (0.25, 0.5),
             }],
             focus: FocusMode::On,
-            stacks: Stacks {
-                focus: None,
-                ..Stacks::default()
-            },
         }
     }
 

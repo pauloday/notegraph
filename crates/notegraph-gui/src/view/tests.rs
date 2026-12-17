@@ -3,7 +3,6 @@ use crate::graph::{
     label_box, min_zoom, Editing, GraphView, Stage, FULL_ZOOM, GROUP_OVERVIEW_ZOOM, OVERVIEW_ZOOM,
 };
 use notegraph_core::settings::Wallpaper;
-use notegraph_core::stacks::{Stack, Stacks};
 use notegraph_core::{EditCommand, Motion};
 
 fn fonts() -> Fonts {
@@ -54,7 +53,6 @@ fn scene<'a>(doc: &'a Document, ws: &'a Workspace, m: &'a Metrics, theme: &'a Th
         run_keys: &[],
         max_visible_sections: 3,
         section_stack: &[],
-        stacks: notegraph_core::stacks::Stacks::default(),
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -82,7 +80,6 @@ fn expanded(doc: &Document, child: &NodeId) -> Expanded {
         main_line: 1,
         line: 0,
         pinned: false,
-        stack: Stack::Linked,
     }
 }
 
@@ -2470,18 +2467,9 @@ fn sections_list_the_current_paragraphs_connections_centred() {
     assert_eq!((shown.page, shown.line), (child, 0));
     let layout = scene.layout();
     let panel = layout.right.unwrap();
-    let (stacks, sections) = screen.panel_boxes(&scene, &layout);
-    let section = &sections[0];
-    // The linked stack's header comes first: the two are centred.
-    let counts: Vec<_> = stacks.iter().map(|s| (s.stack, s.count)).collect();
-    assert_eq!(
-        counts,
-        [(Stack::Recent, 0), (Stack::Linked, 1)],
-        "both headed"
-    );
-    assert!(stacks[1].header.bottom() <= section.rect.y);
+    let section = &screen.sections(&scene, &layout)[0];
     let (above, below) = (
-        stacks[0].header.y - panel.y,
+        section.rect.y - panel.y,
         panel.bottom() - section.rect.bottom(),
     );
     assert!(above > 100.0, "a short note does not fill the panel");
@@ -2623,12 +2611,7 @@ fn a_sections_note_color_stays_off_the_outlines_corners() {
     let x1 = section.x as usize + 4 * radius as usize;
     let colored = |y: usize| (x0..x1).any(|x| pixels[y * scene.width as usize + x] == color);
     let middle = (section.y + section.h / 2.0) as usize;
-    // Between the linked text's dashes, wherever they fall.
-    let gap = DASH as usize;
-    assert!(
-        colored(middle) || colored(middle + gap),
-        "the straight edge is colored"
-    );
+    assert!(colored(middle), "the straight edge is colored");
     let top = section.y as usize;
     let ends = (top.saturating_sub(radius as usize * 2)..top + radius as usize)
         .chain((section.bottom() - radius) as usize..(section.bottom() + radius) as usize);
@@ -3771,7 +3754,7 @@ fn in_overflow_only_the_visible_sections_show_bodies_ordered_by_the_stack() {
 }
 
 #[test]
-fn the_recent_stack_lists_recently_edited_notes_above_the_linked_stack() {
+fn the_most_recently_edited_note_is_the_first_section() {
     let (mut doc, root, child) = linked_document(&["first"]);
     // A note that is not connected to the current paragraph.
     let other = doc.create_page();
@@ -3781,160 +3764,65 @@ fn the_recent_stack_lists_recently_edited_notes_above_the_linked_stack() {
     let ws = Workspace::new(
         &doc,
         std::slice::from_ref(&root),
-        &[other.clone(), root.clone(), child.clone()],
+        &[other.clone(), child.clone()],
     );
     let (m, theme) = (test_metrics(), Theme::default());
-    let scene = scene(&doc, &ws, &m, &theme);
-    let shown = scene.shown();
-    let pages: Vec<_> = shown.iter().map(|s| (s.page.clone(), s.stack)).collect();
-    assert_eq!(
-        pages,
-        [
-            (other.clone(), Stack::Recent),
-            (child.clone(), Stack::Recent),
-            (child.clone(), Stack::Linked),
-        ],
-        "recent ones first, most recent first; a note can be in both"
+    let recent_scene = scene(&doc, &ws, &m, &theme);
+    let shown = recent_scene.shown();
+    assert_eq!(shown[0].page, other, "the most recently edited first");
+    assert_eq!(shown[0].link, None, "not connected: no link");
+    assert_eq!(shown[0].line, 0, "shown from its title");
+    assert!(shown.iter().all(|s| s.page != root), "not the main note");
+    // A most recently edited note that is already a connection moves to
+    // the front, keeping its link.
+    let ws = Workspace::new(
+        &doc,
+        std::slice::from_ref(&root),
+        std::slice::from_ref(&child),
     );
-    assert!(shown[..2].iter().all(|s| s.link.is_none() && s.line == 0));
-    assert!(shown[2].link.is_some(), "the linked one keeps its link");
-    let screen = Screen::default();
-    let (stacks, sections) = screen.panel_boxes(&scene, &scene.layout());
-    assert_eq!(
-        stacks
-            .iter()
-            .map(|s| (s.stack, s.count))
-            .collect::<Vec<_>>(),
-        [(Stack::Recent, 2), (Stack::Linked, 1)]
-    );
-    assert!(stacks[0].header.bottom() <= sections[0].rect.y);
-    assert!(sections[1].rect.bottom() <= stacks[1].header.y);
-    assert!(stacks[1].header.bottom() <= sections[2].rect.y);
+    let relinked = scene(&doc, &ws, &m, &theme);
+    let shown = relinked.shown();
+    assert_eq!(shown[0].page, child);
+    assert!(shown[0].link.is_some(), "its link is kept");
 }
 
 #[test]
-fn the_recent_stacks_main_section_is_always_the_most_recent_note() {
+fn of_the_visible_sections_the_first_is_the_bigger_one() {
     let mut doc = Document::new();
     let root = doc.pages()[0].id().clone();
-    doc.page_mut(&root).unwrap().insert("Root\nline");
-    let mut notes = Vec::new();
-    for i in 0..4 {
-        let c = doc.create_page();
+    let page = doc.page_mut(&root).unwrap();
+    page.insert("Root\nshared line");
+    page.set_cursor(Cursor { line: 1, col: 0 });
+    let mut children = Vec::new();
+    for i in 0..3 {
+        let c = doc.create_linked_page(&root, 1).unwrap();
         doc.page_mut(&c)
             .unwrap()
-            .insert(&format!("Note {i}\nbody {i}"));
-        notes.push(c);
+            .insert(&format!("Child {i}\nbody {i}"));
+        children.push(c);
     }
-    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &notes);
+    // The last child was edited most recently: its section comes first.
+    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[children[2].clone()]);
     let (m, theme) = (test_metrics(), Theme::default());
-    // An expansion stack naming another note does not reorder it.
-    let stack = [(notes[2].clone(), 0)];
     let scene = Scene {
         max_visible_sections: 2,
-        section_stack: &stack,
         ..scene(&doc, &ws, &m, &theme)
     };
     let screen = Screen::default();
     let sections = screen.sections(&scene, &scene.layout());
-    assert_eq!(sections[0].shown.page, notes[0]);
+    assert_eq!(sections.len(), 3, "the recent one plus two connections");
+    assert_eq!(sections[0].shown.page, children[2]);
+    assert!(
+        sections[0].body.h > 0.0 && sections[1].body.h > 0.0,
+        "two shown"
+    );
     assert!(
         sections[0].rect.h > sections[1].rect.h,
-        "the main one is the bigger: {} vs {}",
+        "the most recently modified one is the bigger: {} vs {}",
         sections[0].rect.h,
         sections[1].rect.h
     );
-    assert!(sections[1].body.h > 0.0, "two shown in full");
-    assert_eq!(sections[2].body.h, 0.0, "the rest are titlebars");
-    // An even split: the two shown in full are as tall as each other.
-    let mut stacks = Stacks::default();
-    stacks.toggle_split(Stack::Recent);
-    let even = Scene { stacks, ..scene };
-    let sections = screen.sections(&even, &even.layout());
-    assert_eq!(sections[0].rect.h, sections[1].rect.h);
-}
-
-#[test]
-fn the_focused_stack_takes_the_main_share_and_hidden_ones_only_a_header() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    let long = (0..30)
-        .map(|i| format!("paragraph {i}"))
-        .collect::<Vec<_>>();
-    doc.page_mut(&child)
-        .unwrap()
-        .insert(&format!("\n{}", long.join("\n")));
-    let other = doc.create_page();
-    doc.page_mut(&other)
-        .unwrap()
-        .insert(&format!("Other\n{}", long.join("\n")));
-    let ws = Workspace::new(
-        &doc,
-        std::slice::from_ref(&root),
-        std::slice::from_ref(&other),
-    );
-    let (m, theme) = (test_metrics(), Theme::default());
-    let base = scene(&doc, &ws, &m, &theme);
-    let screen = Screen::default();
-    let height = |scene: &Scene, stack: Stack| -> f32 {
-        let (_, sections) = screen.panel_boxes(scene, &scene.layout());
-        sections
-            .iter()
-            .filter(|s| s.shown.stack == stack)
-            .map(|s| s.rect.h)
-            .sum()
-    };
-    // By default the recent stack is focused.
-    assert!(height(&base, Stack::Recent) > 1.5 * height(&base, Stack::Linked));
-    let mut stacks = Stacks::default();
-    stacks.toggle_focus(Stack::Linked);
-    let linked = Scene {
-        stacks,
-        ..base.clone()
-    };
-    assert!(height(&linked, Stack::Linked) > 1.5 * height(&linked, Stack::Recent));
-    // Hidden: its header stays, its sections go.
-    stacks.toggle_open(Stack::Recent);
-    let hidden = Scene { stacks, ..base };
-    let (boxes, sections) = screen.panel_boxes(&hidden, &hidden.layout());
-    assert_eq!(boxes.len(), 2, "both headers");
-    assert!(sections.iter().all(|s| s.shown.stack == Stack::Linked));
-    assert!(hidden.shown().iter().all(|s| s.stack == Stack::Linked));
-}
-
-#[test]
-fn stack_headers_have_links_for_their_viewing_mode() {
-    let mut stacks = Stacks::default();
-    let texts = |stacks: &Stacks, stack, count| {
-        stack_links(stacks, stack, count)
-            .into_iter()
-            .map(|(_, t)| t)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(texts(&stacks, Stack::Recent, 3), ["hide", "share", "even"]);
-    assert_eq!(texts(&stacks, Stack::Linked, 1), ["hide", "focus"]);
-    stacks.toggle_open(Stack::Recent);
-    assert_eq!(texts(&stacks, Stack::Recent, 3), ["show"]);
-    assert_eq!(texts(&stacks, Stack::Linked, 2), ["hide", "even"]);
-}
-
-#[test]
-fn stack_header_links_are_drawn_and_hit() {
-    let (doc, root, child) = linked_document(&["first"]);
-    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[child]);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let scene = scene(&doc, &ws, &m, &theme);
-    let mut screen = Screen::default();
-    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    let (hit, rect) = screen
-        .pins
-        .iter()
-        .find(|(hit, _)| *hit == Hit::Stack(Stack::Linked, StackLink::Open))
-        .cloned()
-        .expect("the linked stack's hide link");
-    assert!(any_in(&pixels, scene.width, rect, theme.info.0), "drawn");
-    let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
-    assert_eq!(screen.hit(&scene, x, y), hit);
+    assert_eq!(sections[2].body.h, 0.0, "the third is a titlebar only");
 }
 
 #[test]
@@ -3956,7 +3844,6 @@ fn an_expanded_section_goes_first_and_the_other_headers_lose_their_pins() {
         main_line: 1,
         line: 0,
         pinned: false,
-        stack: Stack::Linked,
     };
     scene.expanded = Some(&expanded);
     let mut screen = Screen::default();
@@ -3966,12 +3853,7 @@ fn an_expanded_section_goes_first_and_the_other_headers_lose_their_pins() {
     assert_eq!(sections.iter().map(|s| s.index).collect::<Vec<_>>(), [1, 0]);
     assert!(sections[0].expanded && sections[0].rect.y < sections[1].rect.y);
     assert!(sections[1].header.h > 0.0, "the other's header, below");
-    let pins: Vec<_> = screen
-        .pins
-        .iter()
-        .map(|(hit, _)| hit.clone())
-        .filter(|hit| !matches!(hit, Hit::Stack(..)))
-        .collect();
+    let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
     assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
 }
 
@@ -4472,9 +4354,6 @@ fn headers_and_the_top_bar_have_a_pin_link_only() {
     let mut screen = Screen::default();
     let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
     let header = screen.sections(&scene, &scene.layout())[0].header;
-    screen
-        .pins
-        .retain(|(hit, _)| !matches!(hit, Hit::Stack(..)));
     let (hit, rect) = screen.pins[0].clone();
     assert_eq!(hit, Hit::Pin(0));
     assert!(rect.right() <= header.right() && rect.x > header.x + header.w / 2.0);
@@ -4772,7 +4651,6 @@ fn only_the_expanded_label_shows_while_one_is_expanded() {
         main_line: 1,
         line: 0,
         pinned: false,
-        stack: Stack::Linked,
     };
     scene.expanded = Some(&expanded);
     let layout = scene.layout();
@@ -5451,31 +5329,4 @@ fn a_log_or_file_note_leaves_room_below_its_header_for_a_rule() {
         let gap = layout.lines[body].top - layout.lines[body - 1].bottom;
         assert_eq!(gap, m.px(PARAGRAPH_GAP));
     }
-}
-
-#[test]
-fn a_note_in_both_stacks_expands_in_the_one_it_was_expanded_from() {
-    let (doc, root, child) = linked_document(&["first"]);
-    let ws = Workspace::new(
-        &doc,
-        std::slice::from_ref(&root),
-        std::slice::from_ref(&child),
-    );
-    let (m, theme) = (test_metrics(), Theme::default());
-    let mut scene = scene(&doc, &ws, &m, &theme);
-    let from_recent = Expanded {
-        link: None,
-        stack: Stack::Recent,
-        ..expanded(&doc, &child)
-    };
-    scene.expanded = Some(&from_recent);
-    assert_eq!(scene.expanded_section(), Some(0));
-    let from_linked = expanded(&doc, &child);
-    scene.expanded = Some(&from_linked);
-    assert_eq!(scene.expanded_section(), Some(1));
-    let screen = Screen::default();
-    let sections = screen.sections(&scene, &scene.layout());
-    let open: Vec<_> = sections.iter().filter(|s| s.expanded).collect();
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0].shown.stack, Stack::Linked);
 }
