@@ -398,10 +398,12 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **The gutter** between the panels is one column wide (room for its
   `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
-  small gap. The outline is never coloured: it is `border` all the way
-  round, beside linked paragraphs, colored notes and marks alike (which
-  note a section is linked from shows in the side panel instead; see
-  *Right panel*).
+  small gap. Beside each editor the outline takes that note's color:
+  the main note's down the left of the gutter, each section's beside its
+  body on the right (short of the corners, where it turns across), and
+  `border` for a note without one and everywhere else. Linked
+  paragraphs and marks do not color it (which note a section is linked
+  from shows in the side panel instead; see *Right panel*).
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
@@ -423,14 +425,13 @@ prompt, verbatim). This document summarizes the design derived from it.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
-- **Right panel.** One section per note linked to the main note, in
-  the order the links appear in it: those to the whole note (its title)
-  first, then each paragraph's, paragraph by paragraph (within one,
-  title-only pages first, then the rest; a link to another canvas file
-  after the paragraph's own; two links there that would show the same
-  paragraph share one section). The sections linked to the current
-  paragraph, or to the whole note (which is linked from every
-  paragraph), are its *current* sections; the rest are titlebars only.
+- **Right panel.** One section per note linked to the main note: first
+  those linked to the current paragraph, then those linked to the whole
+  note (its title, linked from every paragraph), together its *current*
+  sections; then the rest, titlebars only, paragraph by paragraph.
+  Within a paragraph, title-only pages come first, then the rest; a link
+  to another canvas file comes after the paragraph's own; two links
+  there that would show the same paragraph share one section.
   The panel has two modes:
   - **Context** (the default): the current sections share the panel
     evenly, each centred on its linked paragraph with as much of its
@@ -449,12 +450,19 @@ prompt, verbatim). This document summarizes the design derived from it.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
-- **Labels.** A section's label box follows its title in the header. It
+- **Titlebars.** A section's header (its titlebar) gives its title as
+  much room as it can: the title is cut only to leave a label box room
+  for its `+label` hint and the links their room. A dim ` | ` separates
+  the title from the label box, and the `focus` (or `context`) link from
+  `pin`.
+- **Labels.** A section's label box follows its title and the
+  separator in the header. It
   is `surface` with no frame, and its text is in the info face and size,
   in the text color. While empty and not being edited it shows a `+label`
-  hint in the info face, size and color. It starts 20
-  info columns wide and one line tall, grows to 40 (or half the header,
-  but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
+  hint in the info face, size and color. In a header it is as wide as
+  its text (at least its hint), up to 40 info columns or what the title
+  leaves, then wraps and the header grows with it; in the top bar it
+  starts 20 info columns wide and grows to 40. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
   in a paragraph.
 - Clicking a section **expands** it into an editor for that page with the

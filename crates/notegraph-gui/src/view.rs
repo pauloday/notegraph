@@ -119,8 +119,19 @@ const PIN_COLUMNS: usize = PIN.len() + 1;
 /// The links that focus a section, and go back to context mode.
 const FOCUS: &str = "focus";
 const CONTEXT: &str = "context";
-/// Columns a header keeps free at its right end for its links.
-const LINK_COLUMNS: usize = PIN_COLUMNS + CONTEXT.len() + 1;
+/// Drawn between a titlebar's title and its label, and between its
+/// links.
+const SEPARATOR: &str = " | ";
+/// Columns a header keeps free at its right end for its links: the pin
+/// link, and for a section linked to the current paragraph the focus
+/// (or context) link before it.
+fn header_link_columns(shown: &Shown) -> usize {
+    if shown.current && shown.link.is_some() {
+        PIN_COLUMNS + CONTEXT.len() + SEPARATOR.len()
+    } else {
+        PIN_COLUMNS
+    }
+}
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -705,11 +716,62 @@ fn info_line(m: &Metrics) -> f32 {
     border_width(m)
 }
 
-/// The most columns a label box in a header `width` wide may take: half
-/// of it, leaving the rest to the title.
-fn header_label_columns(width: f32, m: &Metrics) -> usize {
-    let usable = (width - 2.0 * m.px(SECTION_PAD)) / m.info_advance;
-    (usable.max(0.0) / 2.0) as usize
+/// A label box in a titlebar: its layout, width and height, and where
+/// it starts from the header's left edge.
+type HeaderLabel = (TextLayout, f32, f32, f32);
+
+/// A titlebar's parts for `shown` in a header `width` wide: its title
+/// (cut to leave a label box room for its hint, and its links room),
+/// whether the note is untitled, and for a link its label box (layout,
+/// width, height) and where that starts from the header's left edge:
+/// after the title and a separator, taking what the title leaves.
+fn titlebar(
+    scene: &Scene,
+    shown: &Shown,
+    page: &Page,
+    width: f32,
+) -> (String, bool, Option<HeaderLabel>) {
+    let m = scene.metrics;
+    let pad = m.px(SECTION_PAD);
+    let links = header_link_columns(shown) as f32 * m.advance;
+    let sep = SEPARATOR.len() as f32 * m.advance;
+    let least_label = label_width(LABEL_HINT.len() + 1, m);
+    let reserve = match shown.link {
+        Some(_) => sep + least_label,
+        None => 0.0,
+    };
+    let room = width - header_inset(m) - pad - links - reserve;
+    let max = (room / m.advance).max(1.0) as usize;
+    let (title, untitled) = match page.title_hint() {
+        Some(hint) => (truncate(&hint, max), true),
+        None if page.title().trim().is_empty() => (truncate("Untitled", max), true),
+        None => (truncate(page.title(), max), false),
+    };
+    let label = shown.link.clone().map(|link| {
+        let buffer = scene.label_buffer(link);
+        let x = header_inset(m) + title.chars().count() as f32 * m.advance + sep;
+        let fits = width - pad - links - x - 2.0 * m.px(LABEL_PAD);
+        let columns = (fits / m.info_advance).max(1.0) as usize;
+        let (text, w, h) = header_label_box(&buffer, columns, m);
+        (text, w, h, x)
+    });
+    (title, untitled, label)
+}
+
+/// A label box in a titlebar, at most `columns` wide: as wide as its
+/// text (or its hint) and no wider, so the title keeps the room.
+fn header_label_box(buffer: &TextBuffer, columns: usize, m: &Metrics) -> (TextLayout, f32, f32) {
+    let max = columns.clamp(1, LABEL_MAX_COLUMNS);
+    let layout = TextLayout::new(buffer, max, &m.info_grid(), |_| LineSpec::default());
+    let longest = wrap(buffer.line(0), max)
+        .iter()
+        .map(|row| row.len())
+        .max()
+        .unwrap_or(0);
+    let least = (LABEL_HINT.len() + 1).min(max);
+    let columns = (longest + 1).clamp(least, max);
+    let h = (layout.height + 2.0 * m.px(LABEL_PAD)).round();
+    (layout, label_width(columns, m), h)
 }
 
 /// Wrap width in columns for text `pad` pixels inside `rect`: up to
@@ -1283,11 +1345,11 @@ impl Scene<'_> {
     }
 
     /// What the right panel's sections show: every note linked to the
-    /// main note, the links to the whole note first, then each
-    /// paragraph's in paragraph order (each line's own links before its
-    /// inter-canvas ones), then the expanded note if it is no longer one
-    /// of them. Those linked to the current paragraph or the whole note
-    /// are `current`.
+    /// main note — those linked to the current paragraph first, then those
+    /// linked to the whole note, then the rest in paragraph order (each
+    /// line's own links before its inter-canvas ones) — then the expanded
+    /// note if it is no longer one of them. The first two groups are
+    /// `current`.
     pub fn shown(&self) -> Vec<Shown> {
         let Some(page) = self.primary() else {
             return Vec::new();
@@ -1314,8 +1376,15 @@ impl Scene<'_> {
                     ..s
                 }),
         );
-        // Stable: within a line, the document's links stay first.
-        shown.sort_by_key(|s| s.main_line);
+        // The current paragraph's own first, then the whole note's, then
+        // the rest in line order. Stable: within a line, the document's
+        // links stay first.
+        let rank = |s: &Shown| match (s.current, s.main_line) {
+            (true, 0) => (1, 0),
+            (true, _) => (0, 0),
+            (false, at) => (2, at),
+        };
+        shown.sort_by_key(rank);
         if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
@@ -1594,10 +1663,10 @@ impl Screen {
     /// one row, or more for a label that wraps.
     fn header_height(scene: &Scene, shown: &Shown, width: f32) -> f32 {
         let m = scene.metrics;
-        let label_h = shown.link.clone().map_or(0.0, |link| {
-            let buffer = scene.label_buffer(link);
-            label_box(&buffer, header_label_columns(width, m), m).2
-        });
+        let label_h = scene
+            .page_any(&shown.page)
+            .and_then(|page| titlebar(scene, shown, page, width).2)
+            .map_or(0.0, |label| label.2);
         bar_height(label_h, m)
     }
 
@@ -1649,7 +1718,7 @@ impl Screen {
                 if expanded == Some(i) {
                     0.0
                 } else {
-                    Self::header_height(scene, s, panel.w)
+                    Self::header_height(scene, s, full.w)
                 }
             })
             .collect();
@@ -1858,13 +1927,13 @@ impl Screen {
             };
             let header = section.header;
             let buffer = scene.label_buffer(link.clone());
-            let (text, w, h) = label_box(&buffer, header_label_columns(header.w, m), m);
-            let (title, _) = header_title(page, header, w, m);
-            let title_w = (title.chars().count() + 1) as f32 * m.advance;
+            let Some((text, w, h, x)) = titlebar(scene, &section.shown, page, header.w).2 else {
+                continue;
+            };
             boxes.push(LabelBox {
                 link,
                 rect: Rect {
-                    x: (header.x + header_inset(m) + title_w).round(),
+                    x: (header.x + x).round(),
                     y: (header.y + (header.h - h) / 2.0).round(),
                     w,
                     h,
@@ -2292,8 +2361,9 @@ impl Screen {
     }
 
     /// The surface as one shape: the gutter, the top bar, the section
-    /// headers and the scrollbar thumbs, outlined in the border color
-    /// where it meets the background (see [`Outline`]).
+    /// headers and the scrollbar thumbs, outlined where it meets the
+    /// background (see [`Outline`]): in the border color, or beside an
+    /// editor whose note has a color, in that color.
     fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout) {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut rects = vec![layout.gutter];
@@ -2328,15 +2398,54 @@ impl Screen {
             BorderTheme::Chamfer => m.px(CORNER_RADIUS).round() + border_width(m),
         };
         let bw = border_width(m);
+        // Beside each editor the outline takes its note's color, if it has
+        // one: the main note's down the left of the gutter, each
+        // section's beside its body on the right, short of the corners
+        // where the outline turns across.
+        let note = |page: &Page| {
+            scene
+                .theme
+                .canvas_color(scene.page_color(page)?)
+                .map(|c| c.0)
+        };
+        let main_color = scene.primary().and_then(note);
+        let sections: Vec<(f32, f32, Rgb)> = self
+            .sections(scene, layout)
+            .iter()
+            .filter_map(|section| {
+                let page = scene.page_any(&section.shown.page)?;
+                let body = layout
+                    .right
+                    .map_or(section.body, |r| section.body.intersect(&r));
+                Some((body.y + radius, body.bottom() - radius, note(page)?))
+            })
+            .collect();
+        let gutter = layout.gutter;
+        let mid = gutter.x + gutter.w / 2.0;
+        let left = layout.main_bar.x - reach;
+        let right = layout.right_bar.map_or(gutter.right(), |b| b.right()) + reach;
+        let main = (layout.main.y + radius, layout.main.bottom() - radius);
+        let color = |x: i32, y: i32| {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let found = if x >= left && x < mid {
+                main_color.filter(|_| y >= main.0 && y < main.1)
+            } else if x >= mid && x < right {
+                sections
+                    .iter()
+                    .find(|(top, bottom, _)| y >= *top && y < *bottom)
+                    .map(|s| s.2)
+            } else {
+                None
+            };
+            found.unwrap_or(theme.border.0)
+        };
         canvas.reset_clip();
         let outline = Outline::new(&rects, bounds, bw, radius);
         let outline = match chrome {
             BorderTheme::Chamfer => outline.chamfered(),
             _ => outline,
         };
-        outline.draw(canvas, theme.surface.0, theme.background.0, |_, _| {
-            theme.border.0
-        });
+        outline.draw(canvas, theme.surface.0, theme.background.0, color);
     }
 
     /// Focus mode: the text column centred and full height, on nothing
@@ -2602,7 +2711,6 @@ impl Screen {
             canvas.reset_clip();
             return pins;
         }
-        let labels = self.labels(scene, layout);
         let full = layout.right_full().unwrap_or(panel);
         let focused = Self::focused_section(scene, &scene.shown());
         for section in &sections {
@@ -2619,11 +2727,7 @@ impl Screen {
                 r.fill(canvas, theme.selection.0);
             }
             if section.header.h > 0.0 {
-                let label_w = labels
-                    .iter()
-                    .find(|l| Some(&l.link) == section.shown.link.as_ref() && l.rect.y >= r.y)
-                    .map_or(0.0, |l| l.rect.w);
-                draw_section_header(canvas, fonts, m, theme, page, section.header, label_w);
+                draw_section_header(canvas, fonts, scene, &section.shown, page, section.header);
             }
             // While one section is expanded, the others' headers have no
             // pin.
@@ -2643,7 +2747,18 @@ impl Screen {
                 // focused one.
                 if section.shown.current && section.shown.link.is_some() {
                     let text = if focused == Some(i) { CONTEXT } else { FOCUS };
-                    let x = x - m.advance - fonts.info.width(text);
+                    let sep_w = fonts.info.width(SEPARATOR);
+                    let x = x - sep_w;
+                    draw_chars(
+                        canvas,
+                        fonts.face(Face::Info),
+                        m,
+                        SEPARATOR,
+                        x,
+                        top,
+                        theme.dim.0,
+                    );
+                    let x = x - fonts.info.width(text);
                     let hit = Hit::Focus(i);
                     let hovered = *hover == hit;
                     let rect = draw_link(canvas, &mut fonts.info, m, text, x, top, color, hovered);
@@ -2909,43 +3024,35 @@ fn header_inset(m: &Metrics) -> f32 {
     m.px(SCROLLBAR) + m.px(SECTION_PAD)
 }
 
-/// A collapsed section's header title, cut to leave room for a label box
-/// `label_w` wide after it; and whether the note is untitled.
-fn header_title(page: &Page, header: Rect, label_w: f32, m: &Metrics) -> (String, bool) {
-    let pad = m.px(SECTION_PAD);
-    let gap = if label_w > 0.0 { m.advance } else { 0.0 };
-    let pin = LINK_COLUMNS as f32 * m.advance;
-    let room = header.w - header_inset(m) - pad - label_w - gap - pin;
-    let max = (room / m.advance).max(1.0) as usize;
-    if let Some(hint) = page.title_hint() {
-        return (truncate(&hint, max), true);
-    }
-    let title = page.title().trim();
-    if title.is_empty() {
-        (truncate("Untitled", max), true)
-    } else {
-        (truncate(page.title(), max), false)
-    }
-}
-
-/// A collapsed section's header: the page title, with room after it for
-/// the label box (drawn with the other labels).
-#[allow(clippy::too_many_arguments)]
+/// A collapsed section's header: the page title, then for a link a
+/// separator and room for the label box (drawn with the other labels).
 fn draw_section_header(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
-    m: &Metrics,
-    theme: &Theme,
+    scene: &Scene,
+    shown: &Shown,
     page: &Page,
     header: Rect,
-    label_w: f32,
 ) {
+    let (m, theme) = (scene.metrics, scene.theme);
     header.fill(canvas, theme.surface.0);
     let top = header.y + (header.h - m.line_height) / 2.0;
-    let (title, untitled) = header_title(page, header, label_w, m);
+    let (title, untitled, label) = titlebar(scene, shown, page, header.w);
     let color = if untitled { theme.dim.0 } else { theme.text.0 };
     let x = header.x + header_inset(m);
     draw_chars(canvas, fonts.title(), m, &title, x, top, color);
+    if label.is_some() {
+        let x = x + title.chars().count() as f32 * m.advance;
+        draw_chars(
+            canvas,
+            fonts.face(Face::Regular),
+            m,
+            SEPARATOR,
+            x,
+            top,
+            theme.dim.0,
+        );
+    }
 }
 
 /// The linked paragraph of a collapsed section with as much of its page

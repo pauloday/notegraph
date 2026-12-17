@@ -2490,13 +2490,14 @@ fn a_sections_label_box_follows_its_title_in_the_header() {
     assert_eq!(labels.len(), 1);
     let rect = labels[0].rect;
     // Past the scrollbar column the header runs over.
-    let title_end = header.x + SCROLLBAR + SECTION_PAD + "Child ".len() as f32 * 10.0;
-    assert_eq!(rect.x, title_end, "after the title");
+    let title_end = header.x + SCROLLBAR + SECTION_PAD + "Child".len() as f32 * 10.0;
+    let separator = SEPARATOR.len() as f32 * 10.0;
+    assert_eq!(rect.x, title_end + separator, "after the title and a |");
     assert!(rect.y >= header.y && rect.bottom() <= header.bottom());
     assert_eq!(
         rect.w,
-        label_width(LABEL_MIN_COLUMNS, &m),
-        "at least 15 wide"
+        label_width("a reason".len() + 1, &m),
+        "as wide as its text, leaving the title the room"
     );
     let hit = screen.hit(&scene, rect.x + LABEL_PAD + 1.0, rect.y + LABEL_PAD + 1.0);
     assert_eq!(
@@ -4903,7 +4904,7 @@ fn side_panel_document() -> (Document, NodeId, [NodeId; 4]) {
 }
 
 #[test]
-fn every_linked_note_is_listed_whole_note_first_then_by_paragraph() {
+fn the_current_paragraphs_notes_come_first_then_the_whole_notes_then_the_rest() {
     let (doc, root, [whole, a, b, c]) = side_panel_document();
     let ws = workspace(&doc, &root);
     let (m, theme) = (test_metrics(), Theme::default());
@@ -4915,7 +4916,7 @@ fn every_linked_note_is_listed_whole_note_first_then_by_paragraph() {
         .collect();
     assert_eq!(
         shown,
-        [(whole, 0, true), (a, 1, true), (b, 1, true), (c, 2, false)]
+        [(a, 1, true), (b, 1, true), (whole, 0, true), (c, 2, false)]
     );
 }
 
@@ -4950,7 +4951,13 @@ fn context_mode_splits_the_current_paragraphs_notes_evenly() {
     };
     let sections = screen.sections(&scene, &scene.layout());
     let full: Vec<bool> = sections.iter().map(|s| s.body.h > 0.0).collect();
-    assert_eq!(full, [true, false, false, true]);
+    let pages: Vec<_> = sections.iter().map(|s| s.shown.main_line).collect();
+    assert_eq!(
+        pages,
+        [2, 0, 1, 1],
+        "C's paragraph first, then the whole note's"
+    );
+    assert_eq!(full, [true, true, false, false]);
 }
 
 #[test]
@@ -4999,7 +5006,7 @@ fn focus_mode_shows_only_the_focused_note_and_context_goes_back() {
 }
 
 #[test]
-fn the_outline_is_never_colored() {
+fn the_outline_takes_each_notes_color_and_nothing_else() {
     let (mut doc, root, child) = linked_document(&["first"]);
     doc.page_mut(&child).unwrap().set_color(Some("5".into()));
     doc.page_mut(&root).unwrap().set_color(Some("2".into()));
@@ -5010,19 +5017,36 @@ fn the_outline_is_never_colored() {
     let scene = scene(&doc, &ws, &m, &theme);
     let mut screen = Screen::default();
     let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    let gutter = scene.layout().gutter;
-    let colors = [
-        theme.canvas[1].0,
-        theme.canvas[4].0,
-        theme.info.0,
-        theme.selection.0,
-    ];
+    let layout = scene.layout();
+    let gutter = layout.gutter;
+    let mid = gutter.x + gutter.w / 2.0;
+    let body = screen.sections(&scene, &layout)[0].body;
+    let y = body.y + body.h / 2.0;
+    let row = |x0: f32, x1: f32| Rect {
+        x: x0,
+        y,
+        w: x1 - x0,
+        h: 1.0,
+    };
+    let left = row(layout.main_bar.x, mid);
+    let right = row(mid, layout.right.unwrap().x);
+    assert!(
+        any_in(&pixels, scene.width, left, theme.canvas[1].0),
+        "the main note's"
+    );
+    assert!(
+        any_in(&pixels, scene.width, right, theme.canvas[4].0),
+        "the section's"
+    );
     let column = Rect {
         x: gutter.x - 2.0,
         w: gutter.w + 4.0,
         ..gutter
     };
-    for color in colors {
-        assert!(!any_in(&pixels, scene.width, column, color));
+    for color in [theme.info.0, theme.selection.0] {
+        assert!(
+            !any_in(&pixels, scene.width, column, color),
+            "no link dashes"
+        );
     }
 }
