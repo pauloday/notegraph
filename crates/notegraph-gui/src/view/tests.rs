@@ -3989,12 +3989,27 @@ fn markdown_draws_syntax_dim_and_text_styled() {
         bullet.iter().map(|s| s.cols.clone()).collect::<Vec<_>>(),
         [0..2, 2..3, 3..4, 4..8]
     );
-    assert_eq!((bullet[1].glyph, bullet[1].color), (Some(BULLET), dim));
+    assert_eq!((bullet[1].glyph, bullet[1].color), (Some('–'), dim));
     assert_eq!((bullet[3].face, bullet[3].color), (Face::Regular, text));
     let plain = spans("a **b**");
     assert_eq!(plain.len(), 4);
     assert_eq!(plain[2].face, Face::Bold);
     assert!(plain.iter().all(|s| !s.underline && s.glyph.is_none()));
+}
+
+#[test]
+fn a_bullet_is_drawn_by_its_depth() {
+    let glyph = |line: &str| {
+        markdown_style(line, 1, 2)
+            .spans
+            .into_iter()
+            .find_map(|s| s.glyph)
+    };
+    assert_eq!(glyph("- a"), Some('•'));
+    assert_eq!(glyph("  - a"), Some('–'));
+    assert_eq!(glyph("    * a"), Some('→'));
+    assert_eq!(glyph("      + a"), Some('•'), "then round again");
+    assert_eq!(glyph("  1. a"), None, "numbers keep their digits");
 }
 
 #[test]
@@ -4006,7 +4021,7 @@ fn a_task_draws_its_box_open_in_text_and_ticked_dim() {
         open.iter().map(|s| s.cols.clone()).collect::<Vec<_>>(),
         [0..1, 1..2, 2..5, 5..6, 6..10]
     );
-    assert_eq!(open[0].glyph, Some(BULLET));
+    assert_eq!(open[0].glyph, Some('•'));
     assert_eq!((open[2].check, open[2].color), (Some(false), text));
     assert_eq!(open[4].color, text);
     let done = spans("1. [x] eggs");

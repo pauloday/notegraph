@@ -68,10 +68,11 @@ pub enum EditCommand {
     /// Moves the cursor, extending the selection from where it started.
     Select(Motion),
     SelectAll,
-    /// Tab: to the next table cell, adding a row past the last. Plain
-    /// text ignores it.
+    /// Tab: to the next table cell, adding a row past the last; in a
+    /// list item, nests it one level deeper. Plain text ignores it.
     NextCell,
-    /// Shift+Tab: to the previous table cell. Plain text ignores it.
+    /// Shift+Tab: to the previous table cell; in a list item, nests it
+    /// one level shallower. Plain text ignores it.
     PreviousCell,
     /// Reverts the last edit.
     Undo,

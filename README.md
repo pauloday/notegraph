@@ -101,6 +101,9 @@ focused.
   `*italic*`, headings `#` to `####` (the title, `#`, `##` and `###` drawn
   larger), `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.
+- Nested lists: Tab in a list item nests it a level deeper and Shift+Tab
+  brings it back out (with a selection, every list item in it). Bullets
+  are drawn by depth: `•`, then `–`, then `→`, then round again.
 - Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
   press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
   it into a task; with several paragraphs selected, each becomes a task).
