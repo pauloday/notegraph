@@ -33,6 +33,7 @@ use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
 use notegraph_core::session::{FocusMode, Pin, Session};
 use notegraph_core::settings::{BorderThemes, Values, Wallpaper};
+use notegraph_core::stacks::Stacks;
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
@@ -340,6 +341,8 @@ pub struct App {
     /// The sections expanded so far, most recent first: in overflow the
     /// right panel orders by this, like a stack.
     section_stack: Vec<(NodeId, usize)>,
+    /// The right panel's viewing mode: which of its stacks show, and how.
+    stacks: Stacks,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkRef, TextBuffer)>,
@@ -563,6 +566,7 @@ impl App {
             expanded: None,
             focus_mode: FocusMode::Off,
             section_stack: Vec::new(),
+            stacks: Stacks::default(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
@@ -691,6 +695,7 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            stacks: self.stacks,
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -796,6 +801,7 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             section_stack: &self.section_stack,
+            stacks: self.stacks,
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -1655,6 +1661,7 @@ impl App {
             Hit::Band { line, .. } => self.start_add_link(line, now),
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
+            Hit::Stack(stack, link) => self.stack_link(stack, link, now),
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
@@ -2630,6 +2637,12 @@ impl App {
                 }
                 self.run_menu_action(action, None, None, now);
             }
+            Command::PanelView => {
+                // Editor-local, like the focus mode.
+                if matches!(self.mode, Mode::Normal) {
+                    self.next_panel_view(now);
+                }
+            }
             Command::FocusMode => {
                 // Editor-local: only the panels' mode has an editor to
                 // focus; on the map the key does nothing.
@@ -2865,6 +2878,7 @@ struct SceneParts<'a> {
     pins: &'a [Pin],
     /// The sections expanded so far, most recent first.
     section_stack: &'a [(NodeId, usize)],
+    stacks: Stacks,
     /// The open file's own name, for its box in the canvas overview.
     current_file: &'a str,
     /// The canvas files linked to the open one.
@@ -2942,6 +2956,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         run_keys: parts.run_keys,
         max_visible_sections: parts.settings.max_visible_sections,
         section_stack: parts.section_stack,
+        stacks: parts.stacks,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),

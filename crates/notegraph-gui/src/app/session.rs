@@ -55,6 +55,7 @@ impl App {
             },
             pins: self.live_pins(),
             focus: self.focus_mode,
+            stacks: self.stacks,
         }
     }
 
@@ -64,6 +65,7 @@ impl App {
         self.pins = session.pins.clone();
         self.pins = self.live_pins();
         self.focus_mode = session.focus;
+        self.stacks = session.stacks;
         let primary = self.workspace.primary().cloned();
         if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
             if let Some(page) = self.file.document.page_mut(primary) {
@@ -85,6 +87,7 @@ impl App {
                     main_line: e.main_line,
                     line: e.line,
                     pinned: e.pinned,
+                    stack: notegraph_core::stacks::Stack::Linked,
                 });
                 self.sync_expanded();
             }

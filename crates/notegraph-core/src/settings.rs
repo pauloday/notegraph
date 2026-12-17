@@ -681,7 +681,7 @@ fn groups() -> Vec<Group> {
             "Dim the paragraphs of the panel being typed in except the cursor's, edit with\n\
              vim keys (right-click, Help lists them), show the hint and help in\n\
              the right panel while no notes are linked, and show at most this many\n\
-             sections in full there (the rest as titlebars only), 1 to 10;\n\
+             sections in full in each of its stacks (the rest as titlebars only), 1 to 10;\n\
              click a switch to flip it.\n",
             vec![vec![
                 Some(DIM_OTHERS),

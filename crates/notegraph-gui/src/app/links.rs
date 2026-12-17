@@ -18,7 +18,8 @@ use crate::overlay::{
     PickItem, Picker,
 };
 
-use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side};
+use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side, StackLink};
+use notegraph_core::stacks::Stack;
 
 /// The reminder in the empty field of the picker the gutter opens.
 const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
@@ -707,6 +708,7 @@ impl App {
             main_line: from.1,
             line,
             pinned: false,
+            stack: Stack::Linked,
         });
         self.sync_expanded();
         if let Some(p) = self.file.document.page_mut(page) {
@@ -804,6 +806,7 @@ impl App {
             main_line: line,
             line: 0,
             pinned: false,
+            stack: Stack::Linked,
         });
         self.sync_expanded();
         let key = (target.clone(), 0);
@@ -974,6 +977,7 @@ impl App {
             main_line,
             line: shown.line,
             pinned,
+            stack: shown.stack,
         });
         self.focus = Focus::Pane(Pane::Section);
         self.after_input(now);
@@ -994,6 +998,38 @@ impl App {
             Some(expanded) if expanded.pinned => self.collapse(),
             Some(expanded) => expanded.pinned = true,
             None => {}
+        }
+        self.after_input(now);
+    }
+
+    /// A link in a stack's header: hides or shows the stack, switches
+    /// its split, or gives it the main share of the panel.
+    pub(super) fn stack_link(&mut self, stack: Stack, link: StackLink, now: Instant) {
+        match link {
+            StackLink::Open => self.stacks.toggle_open(stack),
+            StackLink::Split => self.stacks.toggle_split(stack),
+            StackLink::Focus => self.stacks.toggle_focus(stack),
+        }
+        self.after_stacks_change(now);
+    }
+
+    /// The next viewing mode of the right panel: both stacks, linked
+    /// notes only, recent notes only.
+    pub(super) fn next_panel_view(&mut self, now: Instant) {
+        self.stacks.next_view();
+        self.set_status(self.stacks.view_name());
+        self.after_stacks_change(now);
+    }
+
+    /// After the stacks change: a section expanded from a stack now
+    /// hidden collapses, pinned or not.
+    fn after_stacks_change(&mut self, now: Instant) {
+        if self
+            .expanded
+            .as_ref()
+            .is_some_and(|e| !self.stacks.is_open(e.stack))
+        {
+            self.collapse();
         }
         self.after_input(now);
     }

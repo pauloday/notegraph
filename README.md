@@ -178,9 +178,14 @@ focused.
   Esc cancels. The title and empty
   paragraphs cannot be linked. Esc on a still-empty page deletes it;
   empty pages are also discarded when you leave them.
-- The right panel lists the pages linked to the current paragraph (or to
+- The right panel has two stacks: **Recent**, the notes you edited
+  last (the most recent one first and biggest), and **Linked**, the
+  pages linked to the current paragraph (or to
   the whole page), each centred on its linked paragraph, with its label
-  box after the title. Click a section to edit it in place: its label
+  box after the title. Each stack's caption has `hide`/`show`,
+  `focus`/`share` (two thirds of the panel, or half) and `even`/`main`
+  (sections split evenly, or the first one big) links; Ctrl+B cycles
+  between both stacks, linked only and recent only. Click a section to edit it in place: its label
   moves to a bar at the top, and the gutter's border on each side marks
   its end of the link. Paragraphs of the main note that have links get a
   solid blue border beside the gutter. Click beside a paragraph on either side to move that end
@@ -247,7 +252,8 @@ focused.
   unlinked, Ctrl+Shift+L a new blank note linked to the current
   paragraph, Ctrl+Shift+N a scratch note (Esc goes back), Ctrl+Alt+G
   selects every note in the group under the pointer,
-  Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);
+  Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back),
+  Ctrl+B the side panel's stacks (both, linked only, recent only);
   menus show each command's key beside it. Any of them can be remapped in Settings
   with a `keys.*` line: click the key, press the new chord (Esc cancels,
   Backspace restores the default). An executable log note's shortcuts

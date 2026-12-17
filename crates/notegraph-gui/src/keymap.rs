@@ -119,6 +119,9 @@ pub enum Command {
     /// Cycle the editor's focus mode: off, framed in the note's color,
     /// framed in the wallpaper.
     FocusMode,
+    /// Cycle the right panel's viewing mode: recent and linked notes,
+    /// linked only, recent only.
+    PanelView,
 }
 
 /// A command with a key of its own, which works wherever the editor or
@@ -224,6 +227,11 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
         action: Command::FocusMode,
         does: "focus mode: framed, then wallpaper, and back",
     },
+    CommandKey {
+        key: "Ctrl+B",
+        action: Command::PanelView,
+        does: "side panel: recent and linked notes, then linked only, then recent only",
+    },
 ];
 
 /// Keys of commands the editors handle themselves, shown in menus beside
@@ -265,7 +273,7 @@ pub fn key_for_keys(action: &MenuAction, keys: &KeyBindings) -> String {
 pub fn key_for_command(command: &Command, keys: &KeyBindings) -> String {
     match command {
         Command::Menu(action) => key_for_keys(action, keys),
-        Command::FocusMode => action_name(command)
+        Command::FocusMode | Command::PanelView => action_name(command)
             .and_then(|name| keys.get(name))
             .map(str::to_owned)
             .unwrap_or_else(|| key_for_command_default(command).to_owned()),
@@ -306,6 +314,7 @@ pub fn action_name(action: &Command) -> Option<&'static str> {
             _ => None,
         },
         Command::FocusMode => Some("focus_mode"),
+        Command::PanelView => Some("panel_view"),
     }
 }
 
@@ -868,6 +877,11 @@ mod tests {
         assert_eq!(resolve(&ctrl_r, CTRL, &keys), None);
         assert_eq!(key_for_command(&Command::FocusMode, &keys), "Ctrl+Alt+F");
         assert!(key_settings().contains(&("focus_mode", "Ctrl+R")));
+        // Ctrl+B cycles the side panel's stacks.
+        let ctrl_b = character("b");
+        let keys = KeyBindings::default();
+        assert_eq!(resolve(&ctrl_b, CTRL, &keys), Some(Command::PanelView));
+        assert_eq!(action_name(&Command::PanelView), Some("panel_view"));
     }
 
     #[test]
