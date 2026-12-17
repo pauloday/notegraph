@@ -8,18 +8,19 @@
 //!   can be read from the top of the window;
 //! - the **gutter**, one column wide (three while a section is
 //!   expanded). Hovering it beside a main paragraph shows a `+` button,
-//!   which adds a link to it. Its outline is coloured beside the selected
-//!   main paragraph, the main paragraphs with links and each section's
-//!   linked text. Marked paragraphs get dashed selection lines above and below them
-//!   across their editor;
-//! - the **right panel**, with its own scrollbar against the gutter: one section per note
-//!   connected to the current paragraph or to the whole note, centred on
-//!   the paragraph at the other end, the sections centred in the panel.
+//!   which adds a link to it. Marked paragraphs get dashed selection
+//!   lines above and below them across their editor;
+//! - the **right panel**, with its own scrollbar against the gutter: one
+//!   section per note linked to the main note, whole-note links first,
+//!   then paragraph by paragraph. In context mode the sections linked to
+//!   the current paragraph share the panel, centred on the paragraph at
+//!   the other end, the rest titlebars only; in focus mode one of them
+//!   alone shows in full.
 //!   Each header holds the note's title and its link's label. A section
 //!   can be expanded into an editor; the main panel is left as it is, the
-//!   label moves to a bar across the top, and each side of the gutter
-//!   marks its end of the link: a click on either side moves that end, or
-//!   on the end itself removes the link.
+//!   label moves to a bar across the top, and a click on either side of
+//!   the gutter moves that end of the link, or on the end itself removes
+//!   it.
 //!
 //! With a single note there is no right panel.
 //!
@@ -39,7 +40,7 @@ use notegraph_core::{
     settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
     WRAP_COLUMNS,
 };
-use notegraph_core::{wrap::wrap, Connection, Cursor, LinkId, TextBuffer};
+use notegraph_core::{wrap::wrap, Cursor, LinkId, TextBuffer};
 
 use crate::canvas::{shaped_cut, Canvas, Rgb};
 use crate::editor::{Face, Inset, LineSpec, LineStyle, Span, TextArea, TextLayout};
@@ -115,6 +116,11 @@ const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
 const PIN_COLUMNS: usize = PIN.len() + 1;
+/// The links that focus a section, and go back to context mode.
+const FOCUS: &str = "focus";
+const CONTEXT: &str = "context";
+/// Columns a header keeps free at its right end for its links.
+const LINK_COLUMNS: usize = PIN_COLUMNS + CONTEXT.len() + 1;
 
 /// The fonts the app draws with: a regular face for text, a bold face for
 /// titles (if installed) and the info face for links, labels and hints.
@@ -630,62 +636,6 @@ fn bar_panels(main_side: bool) -> &'static [Panel] {
     }
 }
 
-/// The span beside the text of `line` among `rows` (line, top, bottom):
-/// its rows, or for the title (line 0) the whole note down to its last
-/// line of text (blank lines in between are bridged, trailing ones left
-/// out), clipped to `visible`.
-fn text_spans(
-    page: Option<&Page>,
-    rows: &[(usize, f32, f32)],
-    line: usize,
-    visible: Rect,
-) -> Vec<(f32, f32)> {
-    let has_text = |line: usize| page.is_some_and(|p| !p.buffer().line(line).trim().is_empty());
-    let mut own = rows.iter().filter(|r| {
-        if line == 0 {
-            has_text(r.0)
-        } else {
-            r.0 == line
-        }
-    });
-    let Some(&(_, top, mut bottom)) = own.next() else {
-        return Vec::new();
-    };
-    for &(_, _, b) in own {
-        bottom = bottom.max(b);
-    }
-    let (top, bottom) = (top.max(visible.y), bottom.min(visible.bottom()));
-    if bottom > top {
-        vec![(top, bottom)]
-    } else {
-        Vec::new()
-    }
-}
-
-/// A layout line on screen: its paragraph, top and bottom.
-type Row = (usize, f32, f32);
-
-/// How a stretch of the gutter's outline is coloured.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EdgeKind {
-    /// The focused main paragraph, or a hovered mark: dashes of selection
-    /// and the note's edge.
-    Selected,
-    /// A paragraph with links, in the main note or a section: dashes of
-    /// its link's color (info if it has none) and the note's edge.
-    Linked,
-    /// A colored note's stretch of the edge: solid in its color.
-    Note,
-}
-
-/// `page`'s canvas color, if it has one.
-fn note_color(scene: &Scene, page: &Page) -> Option<Rgb> {
-    scene
-        .theme
-        .canvas_color(scene.page_color(page)?)
-        .map(|c| c.0)
-}
-
 /// The canvas color of the first colored link at `line` of `page`.
 pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) -> Option<Rgb> {
     scene
@@ -698,62 +648,6 @@ pub(crate) fn paragraph_link_color(scene: &Scene, page: &NodeId, line: usize) ->
 fn link_color(scene: &Scene, link: Option<LinkRef>) -> Option<Rgb> {
     let color = scene.link_color(link?)?;
     scene.theme.canvas_color(color).map(|c| c.0)
-}
-
-/// A coloured stretch of the gutter's outline, from `top` to `bottom`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct EdgeSpan {
-    top: f32,
-    bottom: f32,
-    kind: EdgeKind,
-    /// The color its dashes or line take instead of the kind's own: a
-    /// link's or note's canvas color.
-    color: Option<Rgb>,
-}
-
-impl EdgeSpan {
-    fn selected((top, bottom): (f32, f32)) -> Self {
-        Self {
-            top,
-            bottom,
-            kind: EdgeKind::Selected,
-            color: None,
-        }
-    }
-
-    fn linked((top, bottom): (f32, f32)) -> Self {
-        Self {
-            top,
-            bottom,
-            kind: EdgeKind::Linked,
-            color: None,
-        }
-    }
-
-    /// A stretch of a note colored `color`.
-    fn note((top, bottom): (f32, f32), color: Rgb) -> Self {
-        Self {
-            top,
-            bottom,
-            kind: EdgeKind::Note,
-            color: Some(color),
-        }
-    }
-
-    fn colored(self, color: Option<Rgb>) -> Self {
-        Self { color, ..self }
-    }
-
-    /// Which span shows where spans meet: a hover mark, then a linked
-    /// paragraph, then a linked one in a link's color, then a note.
-    fn rank(&self) -> (u8, bool) {
-        let kind = match self.kind {
-            EdgeKind::Selected => 0,
-            EdgeKind::Linked => 1,
-            EdgeKind::Note => 2,
-        };
-        (kind, self.color.is_some())
-    }
 }
 
 /// Heights for stacked boxes sharing `space`, each wanting `(least,
@@ -1116,6 +1010,10 @@ pub enum Hit {
     Scrollbar(Panel, BarPart),
     /// The pin link in section `index`'s header: expands it, pinned.
     Pin(usize),
+    /// The focus (or context) link in section `index`'s header: shows
+    /// only it in full, or (if it is focused) every section linked to the
+    /// current paragraph.
+    Focus(usize),
     /// The pin (or unpin) link in the top bar: pins the expanded section,
     /// or closes it if it is pinned.
     TogglePin,
@@ -1149,6 +1047,11 @@ pub struct Shown {
     pub link: Option<LinkRef>,
     pub page: NodeId,
     pub line: usize,
+    /// The main note's line the link is at (0 for the whole note).
+    pub main_line: usize,
+    /// Linked to the current paragraph (or to the whole note): shown in
+    /// full in context mode, and its header has a focus link.
+    pub current: bool,
 }
 
 /// The label being edited, which is drawn instead of the stored one.
@@ -1189,12 +1092,11 @@ pub struct Scene<'a> {
     pub keys: &'a notegraph_core::settings::KeyBindings,
     /// The log note shortcuts, for the help's key list.
     pub run_keys: &'a crate::help::RunKeys,
-    /// How many sections the right panel shows in full; more are shown
-    /// as titlebars only.
-    pub max_visible_sections: usize,
-    /// The sections expanded so far, most recent first: in overflow the
-    /// panel orders by this, like a stack.
-    pub section_stack: &'a [(NodeId, usize)],
+    /// The side panel's focused section, by its link: in focus mode it
+    /// alone shows in full. `None` (or a link not at the current
+    /// paragraph) is context mode, where every section linked to the
+    /// current paragraph shows in full.
+    pub side_focus: Option<&'a LinkRef>,
     /// The vim mode's letter (N, I or V), which shapes the editors'
     /// cursor; `None` without vim keys.
     pub vim: Option<char>,
@@ -1313,9 +1215,10 @@ impl Scene<'_> {
             .find(|e| e.id == id)
     }
 
-    /// The inter-canvas links touching paragraph `line` of `page` in this
-    /// file, one section each, as the document's own connections are.
-    pub fn cross_connections(&self, page: &NodeId, line: usize) -> Vec<Shown> {
+    /// Every inter-canvas link of `page` in this file, with the line of
+    /// `page` it is at, one section each, as the document's own
+    /// connections are.
+    pub fn cross_connections(&self, page: &NodeId) -> Vec<(usize, Shown)> {
         let mut seen = std::collections::HashSet::new();
         let lists = std::iter::once(self.link_edges)
             .chain(self.canvases.iter().map(|c| &c.canvas.link_edges[..]));
@@ -1327,14 +1230,18 @@ impl Scene<'_> {
             for (here, there) in [(&edge.from, &edge.to), (&edge.to, &edge.from)] {
                 if here.file == self.current_path
                     && here.note == *page
-                    && (here.line == line || here.line == 0)
                     && there.file != self.current_path
                 {
-                    shown.push(Shown {
-                        link: Some(LinkRef::Edge(edge.id.clone())),
-                        page: there.note.clone(),
-                        line: there.line,
-                    });
+                    shown.push((
+                        here.line,
+                        Shown {
+                            link: Some(LinkRef::Edge(edge.id.clone())),
+                            page: there.note.clone(),
+                            line: there.line,
+                            main_line: here.line,
+                            current: false,
+                        },
+                    ));
                 }
             }
         }
@@ -1367,30 +1274,48 @@ impl Scene<'_> {
     }
 
     /// What the current paragraph is connected to, one section each.
-    pub fn connections(&self) -> Vec<Connection> {
+    #[cfg(test)]
+    pub fn connections(&self) -> Vec<notegraph_core::Connection> {
         match self.primary() {
             Some(page) => self.document.connections(page.id(), self.current_line()),
             None => Vec::new(),
         }
     }
 
-    /// What the right panel's sections show: the most recently edited
-    /// note (besides the main one) first, then the connections, the
-    /// inter-canvas links, then the expanded note if it is no longer one
-    /// of them.
+    /// What the right panel's sections show: every note linked to the
+    /// main note, the links to the whole note first, then each
+    /// paragraph's in paragraph order (each line's own links before its
+    /// inter-canvas ones), then the expanded note if it is no longer one
+    /// of them. Those linked to the current paragraph or the whole note
+    /// are `current`.
     pub fn shown(&self) -> Vec<Shown> {
+        let Some(page) = self.primary() else {
+            return Vec::new();
+        };
+        let line = self.current_line();
+        let is_current = |at: usize| at == 0 || at == line;
         let mut shown: Vec<Shown> = self
-            .connections()
+            .document
+            .all_connections(page.id())
             .into_iter()
-            .map(|c| Shown {
+            .map(|(at, c)| Shown {
                 link: Some(LinkRef::Doc(c.link)),
                 page: c.page,
                 line: c.line,
+                main_line: at,
+                current: is_current(at),
             })
             .collect();
-        if let Some(page) = self.primary() {
-            shown.extend(self.cross_connections(page.id(), self.current_line()));
-        }
+        shown.extend(
+            self.cross_connections(page.id())
+                .into_iter()
+                .map(|(at, s)| Shown {
+                    current: is_current(at),
+                    ..s
+                }),
+        );
+        // Stable: within a line, the document's links stay first.
+        shown.sort_by_key(|s| s.main_line);
         if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
@@ -1398,31 +1323,9 @@ impl Scene<'_> {
                     link: None,
                     page: expanded.page.clone(),
                     line: expanded.line,
+                    main_line: expanded.main_line,
+                    current: true,
                 });
-            }
-        }
-        // The most recently edited note besides the main one goes first,
-        // so the panel's bigger section is the most recently modified one:
-        // moved to the front when already listed, else added without a
-        // link, showing from its title.
-        let recent =
-            self.workspace.edited().iter().find(|id| {
-                Some(*id) != self.workspace.primary() && self.document.page(id).is_some()
-            });
-        if let Some(recent) = recent {
-            match shown.iter().position(|s| &s.page == recent) {
-                Some(at) => {
-                    let entry = shown.remove(at);
-                    shown.insert(0, entry);
-                }
-                None => shown.insert(
-                    0,
-                    Shown {
-                        link: None,
-                        page: recent.clone(),
-                        line: 0,
-                    },
-                ),
             }
         }
         shown
@@ -1432,11 +1335,9 @@ impl Scene<'_> {
     /// a link to a note of another (as a lone scratch note has).
     fn has_right_panel(&self) -> bool {
         self.document.pages().len() > 1
-            || self.primary().is_some_and(|p| {
-                !self
-                    .cross_connections(p.id(), self.current_line())
-                    .is_empty()
-            })
+            || self
+                .primary()
+                .is_some_and(|p| !self.cross_connections(p.id()).is_empty())
     }
 
     /// The text of `link`'s label, as being edited if it is.
@@ -1720,13 +1621,20 @@ impl Screen {
         (least, natural)
     }
 
-    /// The sections, stacked and centred in the right panel. The expanded
-    /// one goes first and fills what the others' headers, below it, leave.
-    /// In overflow (more sections than `max_visible_sections`), the order
-    /// is the expansion stack and only the first `max_visible_sections`
-    /// show a body; the rest are titlebars only. Of the sections shown in
-    /// full, the first — the most recently modified note — is the bigger
-    /// one.
+    /// The section that is focused, if it is linked to the current
+    /// paragraph; else the panel is in context mode.
+    pub(crate) fn focused_section(scene: &Scene, shown: &[Shown]) -> Option<usize> {
+        let focus = scene.side_focus?;
+        shown
+            .iter()
+            .position(|s| s.current && s.link.as_ref() == Some(focus))
+    }
+
+    /// The sections, top to bottom in the right panel, in the order
+    /// [`Scene::shown`] lists them. The expanded one fills what the
+    /// others' headers leave. Otherwise, in context mode the sections
+    /// linked to the current paragraph share what the rest (titlebars
+    /// only) leave evenly; in focus mode the focused one takes it all.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
         let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
             return Vec::new();
@@ -1734,109 +1642,49 @@ impl Screen {
         let m = scene.metrics;
         let shown = scene.shown();
         let expanded = scene.expanded_section();
-        // In overflow (more sections than may show in full) the sections
-        // are ordered like a stack: the most recently expanded first,
-        // the never-expanded ones after, in their original order.
-        let max = scene.max_visible_sections.max(1);
-        let overflow = shown.len() > max;
-        let mut order: Vec<usize> = (0..shown.len()).collect();
-        if overflow {
-            let mut rest = order.clone();
-            let mut stacked = Vec::new();
-            for (page, line) in scene.section_stack {
-                if let Some(at) = rest
-                    .iter()
-                    .position(|&i| shown[i].page == *page && shown[i].line == *line)
-                {
-                    stacked.push(rest.remove(at));
-                }
-            }
-            stacked.extend(rest);
-            order = stacked;
-        }
-        let expanded = expanded.and_then(|e| order.iter().position(|&i| i == e));
-        let headers: Vec<f32> = order
+        let headers: Vec<f32> = shown
             .iter()
             .enumerate()
-            .map(|(pos, &i)| {
-                if expanded == Some(pos) {
+            .map(|(i, s)| {
+                if expanded == Some(i) {
                     0.0
                 } else {
-                    Self::header_height(scene, &shown[i], panel.w)
+                    Self::header_height(scene, s, panel.w)
                 }
             })
             .collect();
-        let others: f32 = headers.iter().sum();
-        let heights: Vec<f32> = match expanded {
-            Some(e) => headers
-                .iter()
-                .enumerate()
-                .map(|(pos, &header)| {
-                    if pos == e {
-                        let least = MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD);
-                        (panel.h - others).max(least)
-                    } else {
-                        header
-                    }
-                })
-                .collect(),
-            None => {
-                // In overflow only the first `max` sections show a body;
-                // the rest are titlebars only (their header height).
-                let visible = if overflow { max } else { order.len() };
-                let titlebars: f32 = headers[visible..].iter().sum();
-                let wants: Vec<(f32, f32)> = order[..visible]
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &i)| {
-                        let (least, natural) = Self::body_heights(scene, &shown[i], panel);
-                        (headers[k] + least, headers[k] + natural.max(least))
-                    })
-                    .collect();
-                let space = (panel.h - titlebars).max(0.0);
-                // With more than one section shown in full, the first —
-                // the most recently modified note — is the bigger one: the
-                // rest share a third of the space and the first takes all
-                // that is left, showing more of its note around the linked
-                // paragraph.
-                let filled = if visible > 1 {
-                    let mut wants = wants;
-                    wants[0].1 = space;
-                    let mut rest = fill_heights(&wants[1..], space / 3.0);
-                    let mut first = fill_heights(&wants[..1], space - rest.iter().sum::<f32>());
-                    first.append(&mut rest);
-                    first
-                } else {
-                    fill_heights(&wants, space)
-                };
-                let mut heights = headers.clone();
-                heights[..visible].copy_from_slice(&filled);
-                heights
-            }
+        let mut heights = headers.clone();
+        let bodies: Vec<usize> = match (expanded, Self::focused_section(scene, &shown)) {
+            (Some(e), _) => vec![e],
+            (None, Some(f)) => vec![f],
+            (None, None) => (0..shown.len()).filter(|&i| shown[i].current).collect(),
         };
-        let total: f32 = heights.iter().sum();
-        // Centred, unless that would leave a gap above too thin to
-        // outline: then from the top.
-        let free = (panel.h - total).max(0.0);
-        let above = if free / 2.0 < outline_reach(m) {
-            0.0
-        } else {
-            (free / 2.0).round()
-        };
-        let mut y = panel.y + above - self.right_scroll;
-        let mut boxes: Vec<_> = order
+        let titlebars: f32 = (0..shown.len())
+            .filter(|i| !bodies.contains(i))
+            .map(|i| headers[i])
+            .sum();
+        let space = (panel.h - titlebars).max(0.0);
+        let wants: Vec<(f32, f32)> = bodies
             .iter()
-            .enumerate()
-            .map(|(pos, &i)| (pos, i, heights[pos], headers[pos]))
+            .map(|&i| {
+                let least = if expanded == Some(i) {
+                    MIN_EXPANDED_ROWS * m.line_height + 2.0 * m.px(SECTION_PAD)
+                } else {
+                    headers[i] + Self::body_heights(scene, &shown[i], panel).0
+                };
+                // An even split of all the space there is.
+                (least, f32::INFINITY)
+            })
             .collect();
-        // The expanded section on top, the others' headers below it.
-        if let Some(e) = expanded {
-            let first = boxes.remove(e);
-            boxes.insert(0, first);
+        for (&i, h) in bodies.iter().zip(fill_heights(&wants, space)) {
+            heights[i] = h;
         }
-        boxes
+        let mut y = panel.y - self.right_scroll;
+        shown
             .into_iter()
-            .map(|(pos, i, h, header)| {
+            .enumerate()
+            .map(|(i, shown)| {
+                let (h, header) = (heights[i], headers[i]);
                 let rect = Rect {
                     x: panel.x,
                     y: y.round(),
@@ -1846,7 +1694,7 @@ impl Screen {
                 y += h;
                 SectionBox {
                     index: i,
-                    shown: shown[i].clone(),
+                    shown,
                     rect,
                     header: Rect {
                         x: full.x,
@@ -1859,7 +1707,7 @@ impl Screen {
                         h: (rect.h - header).max(0.0),
                         ..rect
                     },
-                    expanded: expanded == Some(pos),
+                    expanded: expanded == Some(i),
                 }
             })
             .collect()
@@ -1971,107 +1819,6 @@ impl Screen {
         let centred = (linked.top + linked.bottom) / 2.0 - view / 2.0;
         let offset = centred.min(text.height - view).max(first);
         (text, body.x + pad, body.y + pad - offset)
-    }
-
-    /// The rows of `pane`'s editor on screen: each layout line's paragraph,
-    /// top and bottom, and the part of the window the editor shows.
-    fn editor_rows(&self, scene: &Scene, layout: &Layout, pane: Pane) -> Option<(Vec<Row>, Rect)> {
-        let (frame, page, text) = self.editor(scene, pane)?;
-        let area = self.area(&frame, page, &text);
-        let rows = text
-            .lines
-            .iter()
-            .map(|l| (l.line, area.origin + l.top, area.origin + l.bottom))
-            .collect();
-        let panel = match pane {
-            Pane::Primary => Some(layout.main),
-            Pane::Section => layout.right,
-        };
-        let visible = panel.map_or(frame.clip, |p| frame.clip.intersect(&p));
-        Some((rows, visible))
-    }
-
-    /// The coloured stretches of the outline's left edge of the gutter,
-    /// beside the main note: the selected paragraph (the cursor's, or the
-    /// expanded link's main end) in the selection color, and every other
-    /// paragraph with links dashed.
-    fn main_edge_spans(&self, scene: &Scene, layout: &Layout) -> Vec<EdgeSpan> {
-        let (Some(page), Some((rows, visible))) = (
-            scene.primary(),
-            self.editor_rows(scene, layout, Pane::Primary),
-        ) else {
-            return Vec::new();
-        };
-        let selected = scene.current_line();
-        let mut spans: Vec<EdgeSpan> = note_color(scene, page)
-            .map(|color| EdgeSpan::note((layout.main.y, layout.main.bottom()), color))
-            .into_iter()
-            .collect();
-        // A link to the title is to the whole note: its span covers it.
-        let spans_of = |line: usize| text_spans(Some(page), &rows, line, visible);
-        for line in scene.document.linked_lines(page.id()) {
-            if line != selected {
-                let color = paragraph_link_color(scene, page.id(), line);
-                let found = spans_of(line).into_iter();
-                spans.extend(found.map(|s| EdgeSpan::linked(s).colored(color)));
-            }
-        }
-        spans.extend(spans_of(selected).into_iter().map(EdgeSpan::selected));
-        spans
-    }
-
-    /// The coloured stretches of the outline's right edge of the gutter:
-    /// the linked paragraph of each section, collapsed or expanded, in
-    /// selection dashes.
-    fn section_edge_spans(&self, scene: &Scene, layout: &Layout) -> Vec<EdgeSpan> {
-        if let Some(expanded) = scene.expanded {
-            // An expanded note whose link was removed is linked to nothing.
-            if scene.expanded_link().is_none() {
-                return Vec::new();
-            }
-            let Some((rows, visible)) = self.editor_rows(scene, layout, Pane::Section) else {
-                return Vec::new();
-            };
-            let page = scene.page_in(Pane::Section);
-            let link = link_color(scene, scene.expanded_link().map(LinkRef::Doc));
-            let note = page.and_then(|p| note_color(scene, p));
-            let mut spans: Vec<EdgeSpan> = note
-                .zip(self.frame(scene, Pane::Section))
-                .map(|(color, frame)| EdgeSpan::note((frame.clip.y, frame.clip.bottom()), color))
-                .into_iter()
-                .collect();
-            spans.extend(
-                text_spans(page, &rows, expanded.line, visible)
-                    .into_iter()
-                    .map(|s| EdgeSpan::linked(s).colored(link)),
-            );
-            return spans;
-        }
-        let Some(panel) = layout.right else {
-            return Vec::new();
-        };
-        let mut spans = Vec::new();
-        for section in self.sections(scene, layout) {
-            let Some(page) = scene.page_any(&section.shown.page) else {
-                continue;
-            };
-            let (text, _, origin) = Self::context(scene, page, &section);
-            let rows: Vec<(usize, f32, f32)> = text
-                .lines
-                .iter()
-                .map(|l| (l.line, origin + l.top, origin + l.bottom))
-                .collect();
-            let visible = section.body.intersect(&panel);
-            if let Some(color) = note_color(scene, page) {
-                // Beside its body: the outline turns around its header.
-                let rect = section.body.intersect(&panel);
-                spans.push(EdgeSpan::note((rect.y, rect.bottom()), color));
-            }
-            let link = link_color(scene, section.shown.link);
-            let found = text_spans(Some(page), &rows, section.shown.line, visible);
-            spans.extend(found.into_iter().map(|s| EdgeSpan::linked(s).colored(link)));
-        }
-        spans
     }
 
     /// The label boxes: the expanded link's in the middle of the top bar,
@@ -2540,16 +2287,14 @@ impl Screen {
         self.pins = pins;
         // Labels sit in the surface, so the outline goes over them.
         self.draw_labels(canvas, fonts, scene, &layout, cursor_visible);
-        self.draw_outline(canvas, scene, &layout, &marks);
+        self.draw_outline(canvas, scene, &layout);
         self.follow_cursor = false;
     }
 
     /// The surface as one shape: the gutter, the top bar, the section
-    /// headers and the scrollbar thumbs. It is outlined where it meets
-    /// the background (see [`Outline`]); along a linked end's span the
-    /// outline beside the gutter is the info line, so it wraps around the
-    /// main scrollbar's thumb where that joins the gutter.
-    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout, marks: &[Mark]) {
+    /// headers and the scrollbar thumbs, outlined in the border color
+    /// where it meets the background (see [`Outline`]).
+    fn draw_outline(&self, canvas: &mut Canvas, scene: &Scene, layout: &Layout) {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut rects = vec![layout.gutter];
         rects.extend(layout.top);
@@ -2582,66 +2327,16 @@ impl Screen {
             BorderTheme::Rounded => m.px(CORNER_RADIUS).round(),
             BorderTheme::Chamfer => m.px(CORNER_RADIUS).round() + border_width(m),
         };
-        let (bw, radius) = (border_width(m), radius);
-        let gutter = layout.gutter;
-        let mid = gutter.x + gutter.w / 2.0;
-        // A mark's stretch of either edge it touches is in selection too,
-        // solid.
-        let marked = |side: Side| {
-            marks
-                .iter()
-                .filter(move |k| k.side.is_none_or(|s| s == side))
-                .map(|k| EdgeSpan::selected((k.top, k.bottom)))
-        };
-        let mut left_spans = self.main_edge_spans(scene, layout);
-        left_spans.extend(marked(Side::Main));
-        let mut right_spans = self.section_edge_spans(scene, layout);
-        right_spans.extend(marked(Side::Section));
-        let left = (layout.main_bar.x - reach, left_spans);
-        let right_edge = layout.right_bar.map_or(gutter.right(), |b| b.right());
-        let right = (right_edge + reach, right_spans);
-        let dash = m.px(DASH).max(1.0);
-        let color = |x: i32, y: i32| {
-            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-            let spans = if x < mid && x >= left.0 {
-                &left.1
-            } else if x >= mid && x < right.0 {
-                &right.1
-            } else {
-                return theme.border.0;
-            };
-            // A note's color keeps to the straight edge beside it, short
-            // of the corners where the outline turns across.
-            let inset = |s: &EdgeSpan| match s.kind {
-                EdgeKind::Note => radius,
-                _ => 0.0,
-            };
-            let here = || {
-                spans
-                    .iter()
-                    .filter(move |s| y >= s.top + inset(s) && y < s.bottom - inset(s))
-            };
-            let found = here().min_by_key(|s| s.rank());
-            // Between dashes, the note's own edge shows.
-            let note = here()
-                .find(|s| s.kind == EdgeKind::Note)
-                .and_then(|s| s.color)
-                .unwrap_or(theme.border.0);
-            let on = (y / dash) as i32 % 2 == 0;
-            match found.map(|s| (s.kind, s.color)) {
-                // A mark's edge is solid, as the mark is.
-                Some((EdgeKind::Selected, color)) => color.unwrap_or(theme.selection.0),
-                Some((EdgeKind::Linked, color)) if on => color.unwrap_or(theme.info.0),
-                _ => note,
-            }
-        };
+        let bw = border_width(m);
         canvas.reset_clip();
         let outline = Outline::new(&rects, bounds, bw, radius);
         let outline = match chrome {
             BorderTheme::Chamfer => outline.chamfered(),
             _ => outline,
         };
-        outline.draw(canvas, theme.surface.0, theme.background.0, color);
+        outline.draw(canvas, theme.surface.0, theme.background.0, |_, _| {
+            theme.border.0
+        });
     }
 
     /// Focus mode: the text column centred and full height, on nothing
@@ -2909,6 +2604,7 @@ impl Screen {
         }
         let labels = self.labels(scene, layout);
         let full = layout.right_full().unwrap_or(panel);
+        let focused = Self::focused_section(scene, &scene.shown());
         for section in &sections {
             let i = section.index;
             let Some(page) = scene.page_any(&section.shown.page) else {
@@ -2941,6 +2637,19 @@ impl Screen {
                 let rect = draw_link(canvas, &mut fonts.info, m, PIN, x, top, color, hovered);
                 if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
                     pins.push((hit, visible));
+                }
+                // A section linked to the current paragraph has a focus
+                // link before its pin, or a context link if it is the
+                // focused one.
+                if section.shown.current && section.shown.link.is_some() {
+                    let text = if focused == Some(i) { CONTEXT } else { FOCUS };
+                    let x = x - m.advance - fonts.info.width(text);
+                    let hit = Hit::Focus(i);
+                    let hovered = *hover == hit;
+                    let rect = draw_link(canvas, &mut fonts.info, m, text, x, top, color, hovered);
+                    if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
+                        pins.push((hit, visible));
+                    }
                 }
             }
             canvas.reset_clip();
@@ -3205,7 +2914,7 @@ fn header_inset(m: &Metrics) -> f32 {
 fn header_title(page: &Page, header: Rect, label_w: f32, m: &Metrics) -> (String, bool) {
     let pad = m.px(SECTION_PAD);
     let gap = if label_w > 0.0 { m.advance } else { 0.0 };
-    let pin = PIN_COLUMNS as f32 * m.advance;
+    let pin = LINK_COLUMNS as f32 * m.advance;
     let room = header.w - header_inset(m) - pad - label_w - gap - pin;
     let max = (room / m.advance).max(1.0) as usize;
     if let Some(hint) = page.title_hint() {

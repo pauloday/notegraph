@@ -51,8 +51,7 @@ fn scene<'a>(doc: &'a Document, ws: &'a Workspace, m: &'a Metrics, theme: &'a Th
         // Tests' scenes keep these for the whole run.
         keys: Box::leak(Box::default()),
         run_keys: &[],
-        max_visible_sections: 3,
-        section_stack: &[],
+        side_focus: None,
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -2024,7 +2023,6 @@ fn a_previewed_color_shows_in_place_of_the_notes_or_links_own() {
     };
     assert_eq!(preview.page_color(root_page), Some("5"));
     assert_eq!(preview.page_color(child_page), None, "others keep theirs");
-    assert_eq!(note_color(&preview, root_page), Some(theme.canvas[4].0));
     let cleared = Scene {
         recolor: Some(Recolor {
             page: None,
@@ -2457,7 +2455,7 @@ fn the_gutter_beside_a_paragraph_is_its_band() {
 }
 
 #[test]
-fn sections_list_the_current_paragraphs_connections_centred() {
+fn sections_linked_to_the_current_paragraph_fill_the_panel() {
     let (doc, root, child) = linked_document(&["first", "second"]);
     let ws = workspace(&doc, &root);
     let (m, theme) = (test_metrics(), Theme::default());
@@ -2468,15 +2466,13 @@ fn sections_list_the_current_paragraphs_connections_centred() {
     let layout = scene.layout();
     let panel = layout.right.unwrap();
     let section = &screen.sections(&scene, &layout)[0];
-    let (above, below) = (
-        section.rect.y - panel.y,
-        panel.bottom() - section.rect.bottom(),
+    assert_eq!(section.rect.y, panel.y, "from the top");
+    assert!(
+        (section.rect.bottom() - panel.bottom()).abs() <= 1.0,
+        "a lone section linked to the current paragraph fills the panel"
     );
-    assert!(above > 100.0, "a short note does not fill the panel");
-    assert!((above - below).abs() <= 1.0, "it sits in the middle");
     let (x, y) = (panel.x + 20.0, section.rect.y + section.rect.h / 2.0);
     assert_eq!(screen.hit(&scene, x, y), Hit::Section(0));
-    assert_eq!(screen.hit(&scene, x, panel.y + 5.0), Hit::Nothing);
 }
 
 #[test]
@@ -2510,114 +2506,6 @@ fn a_sections_label_box_follows_its_title_in_the_header() {
             cursor: Cursor { line: 0, col: 0 }
         }
     );
-}
-
-#[test]
-fn the_info_line_bridges_blank_lines_but_not_trailing_ones() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    // Child: "Child", "body", "", "after", "", "".
-    doc.page_mut(&child).unwrap().insert("\n\nafter\n\n");
-    let page = doc.page(&child);
-    let rows: Vec<(usize, f32, f32)> = (0..6)
-        .map(|i| (i, i as f32 * 20.0, i as f32 * 20.0 + 10.0))
-        .collect();
-    let all = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 100.0,
-        h: 1000.0,
-    };
-    assert_eq!(text_spans(page, &rows, 0, all), [(0.0, 70.0)], "whole note");
-    assert_eq!(text_spans(page, &rows, 1, all), [(20.0, 30.0)]);
-    let clipped = Rect { y: 25.0, ..all };
-    assert_eq!(text_spans(page, &rows, 1, clipped), [(25.0, 30.0)]);
-
-    // The main note's selected paragraph and a collapsed section's
-    // linked one are marked beside the gutter.
-    let ws = workspace(&doc, &root);
-    let (m, theme) = (test_metrics(), Theme::default());
-    let scene = scene(&doc, &ws, &m, &theme);
-    let screen = Screen::default();
-    let layout = scene.layout();
-    assert_eq!(screen.sections(&scene, &layout).len(), 1);
-    let kinds = |spans: Vec<EdgeSpan>| spans.iter().map(|s| s.kind).collect::<Vec<_>>();
-    let section = screen.section_edge_spans(&scene, &layout);
-    assert_eq!(kinds(section), [EdgeKind::Linked]);
-    let main = screen.main_edge_spans(&scene, &layout);
-    assert_eq!(kinds(main), [EdgeKind::Selected]);
-}
-
-#[test]
-fn note_colors_edge_the_gutter_and_link_colors_dash_the_sections() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    doc.page_mut(&root).unwrap().set_color(Some("2".into()));
-    doc.page_mut(&child).unwrap().set_color(Some("5".into()));
-    let link = doc.connections(&root, 1)[0].link;
-    doc.set_link_color(link, Some("1".into()));
-    let ws = workspace(&doc, &root);
-    let (m, theme) = (test_metrics(), Theme::default());
-    let scene = scene(&doc, &ws, &m, &theme);
-    let screen = Screen::default();
-    let layout = scene.layout();
-    let parts = |spans: Vec<EdgeSpan>| {
-        let mut parts: Vec<_> = spans.iter().map(|s| (s.kind, s.color)).collect();
-        parts.sort_by_key(|&(kind, _)| kind as u8);
-        parts
-    };
-    let main = parts(screen.main_edge_spans(&scene, &layout));
-    assert_eq!(
-        main,
-        [
-            (EdgeKind::Selected, None),
-            (EdgeKind::Note, Some(theme.canvas[1].0))
-        ],
-        "the main note's edge in its color; its selected paragraph as ever"
-    );
-    let section = parts(screen.section_edge_spans(&scene, &layout));
-    assert_eq!(
-        section,
-        [
-            (EdgeKind::Linked, Some(theme.canvas[0].0)),
-            (EdgeKind::Note, Some(theme.canvas[4].0))
-        ],
-        "the section's edge in its note's color, its linked text dashed in the link's"
-    );
-    let ranked = screen.section_edge_spans(&scene, &layout);
-    let best = ranked.iter().min_by_key(|s| s.rank()).unwrap();
-    assert_eq!(
-        best.kind,
-        EdgeKind::Linked,
-        "dashes show over the note's edge"
-    );
-}
-
-#[test]
-fn a_sections_note_color_stays_off_the_outlines_corners() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    doc.page_mut(&child).unwrap().set_color(Some("5".into()));
-    let ws = workspace(&doc, &root);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let scene = scene(&doc, &ws, &m, &theme);
-    let mut screen = Screen::default();
-    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    let layout = scene.layout();
-    let section = screen.sections(&scene, &layout)[0].body;
-    let color = theme.canvas[4].0;
-    let radius = m.px(CORNER_RADIUS).round();
-    // The outline's right side of the gutter, and its turns across.
-    let x0 = (layout.gutter.x + layout.gutter.w / 2.0) as usize;
-    let x1 = section.x as usize + 4 * radius as usize;
-    let colored = |y: usize| (x0..x1).any(|x| pixels[y * scene.width as usize + x] == color);
-    let middle = (section.y + section.h / 2.0) as usize;
-    assert!(colored(middle), "the straight edge is colored");
-    let top = section.y as usize;
-    let ends = (top.saturating_sub(radius as usize * 2)..top + radius as usize)
-        .chain((section.bottom() - radius) as usize..(section.bottom() + radius) as usize);
-    for y in ends {
-        assert!(!colored(y), "row {y}: no color by the corners");
-    }
 }
 
 /// A linked canvas, `c1`, with a note "Other" at its column 0 and a
@@ -3079,9 +2967,10 @@ fn cross_file_links_show_as_sections_of_the_right_panel() {
     use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
     let (doc, ws, m, theme, mut others, edges, other_root) = cross_label_scene();
     let other_far = others[0].canvas.document.pages()[1].id().clone();
-    // The same edge kept in both files (as older files did) shows one section, and an
-    // edge between the current line's note and another file's shows
-    // too; one at another line, or wholly in the other file, does not.
+    // The same edge kept in both files (as older files did) shows one
+    // section, and every edge between the main note and another file's
+    // shows too, current only at the cursor's line; one wholly in the
+    // other file does not.
     others[0].canvas.link_edges.push(edges[0].clone());
     let mut extra = edges.to_vec();
     extra.push(LinkEdge {
@@ -3122,9 +3011,18 @@ fn cross_file_links_show_as_sections_of_the_right_panel() {
         .iter()
         .filter(|s| matches!(&s.link, Some(LinkRef::Edge(_))))
         .collect();
-    assert_eq!(cross.len(), 1, "only the edge on the cursor's line");
-    assert_eq!(cross[0].link, Some(LinkRef::Edge("x1".into())));
-    assert_eq!(cross[0].line, 0);
+    let found: Vec<_> = cross
+        .iter()
+        .map(|s| (s.link.clone(), s.line, s.current))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Some(LinkRef::Edge("x1".into())), 0, true),
+            (Some(LinkRef::Edge("x2".into())), 0, false)
+        ],
+        "in line order; only the cursor's line is current"
+    );
 }
 
 #[test]
@@ -3697,136 +3595,7 @@ fn notes_in_a_group_are_placed_within_its_box_per_the_groups_kind() {
 }
 
 #[test]
-fn in_overflow_only_the_visible_sections_show_bodies_ordered_by_the_stack() {
-    let mut doc = Document::new();
-    let root = doc.pages()[0].id().clone();
-    let page = doc.page_mut(&root).unwrap();
-    page.insert("Root\nshared line");
-    page.set_cursor(Cursor { line: 1, col: 0 });
-    let mut children = Vec::new();
-    for i in 0..5 {
-        let c = doc.create_linked_page(&root, 1).unwrap();
-        doc.page_mut(&c)
-            .unwrap()
-            .insert(&format!("Child {i}\nbody {i}"));
-        children.push(c);
-    }
-    let ws = workspace(&doc, &root);
-    let m = test_metrics();
-    let theme = Theme::default();
-    let scene = scene(&doc, &ws, &m, &theme);
-    assert_eq!(scene.shown().len(), 5, "five sections: overflow at 3");
-    let screen = Screen::default();
-    // Without a stack, the first three in connection order are the
-    // visible ones; the rest are titlebars only.
-    let sections = screen.sections(&scene, &scene.layout());
-    assert_eq!(sections.len(), 5);
-    for (pos, s) in sections.iter().enumerate() {
-        assert_eq!(s.body.h > 0.0, pos < 3, "section {pos}");
-    }
-    // Raising the cap above the count leaves every section in full.
-    let wide = Scene {
-        max_visible_sections: 5,
-        ..scene.clone()
-    };
-    let sections = screen.sections(&wide, &wide.layout());
-    assert!(sections.iter().all(|s| s.body.h > 0.0), "no overflow");
-    // With a stack, the most recently expanded sections come first
-    // and stay visible; the rest drop to titlebars.
-    let stack = [(children[4].clone(), 0), (children[2].clone(), 0)];
-    let stacked = Scene {
-        section_stack: &stack,
-        ..scene.clone()
-    };
-    let sections = screen.sections(&stacked, &stacked.layout());
-    assert_eq!(sections[0].shown.page, children[4]);
-    assert_eq!(sections[1].shown.page, children[2]);
-    assert!(
-        sections[..3].iter().all(|s| s.body.h > 0.0),
-        "the stack's top three are visible"
-    );
-    assert!(
-        sections[3..].iter().all(|s| s.body.h == 0.0),
-        "the rest are titlebars only"
-    );
-    // The section indexes still name the original connection order.
-    assert_eq!(sections[0].index, 4);
-}
-
-#[test]
-fn the_most_recently_edited_note_is_the_first_section() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    // A note that is not connected to the current paragraph.
-    let other = doc.create_page();
-    doc.page_mut(&other).unwrap().insert("Other\nbody");
-    // `other` was edited most recently, then `child`; the main note is
-    // never its own section.
-    let ws = Workspace::new(
-        &doc,
-        std::slice::from_ref(&root),
-        &[other.clone(), child.clone()],
-    );
-    let (m, theme) = (test_metrics(), Theme::default());
-    let recent_scene = scene(&doc, &ws, &m, &theme);
-    let shown = recent_scene.shown();
-    assert_eq!(shown[0].page, other, "the most recently edited first");
-    assert_eq!(shown[0].link, None, "not connected: no link");
-    assert_eq!(shown[0].line, 0, "shown from its title");
-    assert!(shown.iter().all(|s| s.page != root), "not the main note");
-    // A most recently edited note that is already a connection moves to
-    // the front, keeping its link.
-    let ws = Workspace::new(
-        &doc,
-        std::slice::from_ref(&root),
-        std::slice::from_ref(&child),
-    );
-    let relinked = scene(&doc, &ws, &m, &theme);
-    let shown = relinked.shown();
-    assert_eq!(shown[0].page, child);
-    assert!(shown[0].link.is_some(), "its link is kept");
-}
-
-#[test]
-fn of_the_visible_sections_the_first_is_the_bigger_one() {
-    let mut doc = Document::new();
-    let root = doc.pages()[0].id().clone();
-    let page = doc.page_mut(&root).unwrap();
-    page.insert("Root\nshared line");
-    page.set_cursor(Cursor { line: 1, col: 0 });
-    let mut children = Vec::new();
-    for i in 0..3 {
-        let c = doc.create_linked_page(&root, 1).unwrap();
-        doc.page_mut(&c)
-            .unwrap()
-            .insert(&format!("Child {i}\nbody {i}"));
-        children.push(c);
-    }
-    // The last child was edited most recently: its section comes first.
-    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[children[2].clone()]);
-    let (m, theme) = (test_metrics(), Theme::default());
-    let scene = Scene {
-        max_visible_sections: 2,
-        ..scene(&doc, &ws, &m, &theme)
-    };
-    let screen = Screen::default();
-    let sections = screen.sections(&scene, &scene.layout());
-    assert_eq!(sections.len(), 3, "the recent one plus two connections");
-    assert_eq!(sections[0].shown.page, children[2]);
-    assert!(
-        sections[0].body.h > 0.0 && sections[1].body.h > 0.0,
-        "two shown"
-    );
-    assert!(
-        sections[0].rect.h > sections[1].rect.h,
-        "the most recently modified one is the bigger: {} vs {}",
-        sections[0].rect.h,
-        sections[1].rect.h
-    );
-    assert_eq!(sections[2].body.h, 0.0, "the third is a titlebar only");
-}
-
-#[test]
-fn an_expanded_section_goes_first_and_the_other_headers_lose_their_pins() {
+fn an_expanded_section_keeps_its_place_and_the_other_headers_lose_their_links() {
     let (mut doc, root, _) = linked_document(&["first"]);
     let second = doc.create_linked_page(&root, 1).unwrap();
     doc.page_mut(&second).unwrap().insert("Second");
@@ -3850,9 +3619,10 @@ fn an_expanded_section_goes_first_and_the_other_headers_lose_their_pins() {
     render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
     let layout = scene.layout();
     let sections = screen.sections(&scene, &layout);
-    assert_eq!(sections.iter().map(|s| s.index).collect::<Vec<_>>(), [1, 0]);
-    assert!(sections[0].expanded && sections[0].rect.y < sections[1].rect.y);
-    assert!(sections[1].header.h > 0.0, "the other's header, below");
+    assert_eq!(sections.iter().map(|s| s.index).collect::<Vec<_>>(), [0, 1]);
+    assert!(sections[1].expanded && sections[0].rect.y < sections[1].rect.y);
+    assert!(sections[0].header.h > 0.0, "the other's header, above");
+    assert!(sections[0].body.h == 0.0, "a titlebar only");
     let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
     assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
 }
@@ -3964,27 +3734,6 @@ fn an_empty_label_shows_a_hint_on_the_surface() {
 }
 
 #[test]
-fn a_link_to_the_title_marks_the_whole_note() {
-    let (mut doc, root, child) = linked_document(&["first", "second"]);
-    doc.add_link((&root, 0), (&child, 1), "");
-    let ws = workspace(&doc, &root);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let scene = scene(&doc, &ws, &m, &theme);
-    let screen = Screen::default();
-    let layout = scene.layout();
-    let spans = screen.main_edge_spans(&scene, &layout);
-    let title = spans.iter().find(|s| s.kind == EdgeKind::Linked).unwrap();
-    let bands = screen.bands(&scene, Pane::Primary);
-    let last = bands.iter().find(|b| b.line == 2).unwrap();
-    assert!(
-        title.bottom >= last.bottom - 1.0,
-        "down to the last paragraph"
-    );
-}
-
-#[test]
 fn tables_draw_rules_over_their_pipes_and_a_bold_header() {
     let (text, dim): (Rgb, Rgb) = (1, 2);
     let header = table_style("| a *b* |", true, text, dim).spans;
@@ -4048,43 +3797,6 @@ fn a_typed_label_is_in_the_text_color() {
     let w = scene.width;
     assert!(any_in(&pixels, w, rect, theme.text.0), "the label");
     assert!(!any_in(&pixels, w, rect, theme.info.0), "no hint");
-}
-
-#[test]
-fn linked_paragraphs_dash_the_link_color_and_the_selected_one_is_solid_selection() {
-    let (mut doc, root, _) = linked_document(&["first", "second", "third"]);
-    doc.create_linked_page(&root, 3).unwrap();
-    let ws = workspace(&doc, &root);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let scene = scene(&doc, &ws, &m, &theme);
-    let mut screen = Screen::default();
-    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    let layout = scene.layout();
-    let spans = screen.main_edge_spans(&scene, &layout);
-    let kinds: Vec<_> = spans.iter().map(|s| s.kind).collect();
-    // Line 3 is linked; line 1, linked too, is the selected one.
-    assert_eq!(kinds, [EdgeKind::Linked, EdgeKind::Selected]);
-    let bands = screen.bands(&scene, Pane::Primary);
-    let third = bands.iter().find(|b| b.line == 3).unwrap();
-    assert!(spans[0].top >= third.top && spans[0].bottom <= third.bottom);
-    // Down the gutter's left edge: dashes of info (the uncolored
-    // link) and border beside the linked paragraph; solid selection
-    // beside the selected.
-    let x = layout.gutter.x as usize;
-    let column = |span: &EdgeSpan| -> Vec<u32> {
-        (span.top as usize..span.bottom as usize)
-            .map(|y| pixels[y * scene.width as usize + x])
-            .collect()
-    };
-    let linked = column(&spans[0]);
-    assert!(linked.contains(&theme.info.0));
-    assert!(linked.contains(&theme.border.0));
-    assert!(!linked.contains(&theme.selection.0));
-    let selected = column(&spans[1]);
-    assert!(selected.contains(&theme.selection.0));
-    assert!(!selected.contains(&theme.border.0), "solid");
 }
 
 #[test]
@@ -4160,130 +3872,6 @@ fn expanding_keeps_the_main_panel_and_splits_the_gutter() {
 }
 
 #[test]
-fn an_expanded_link_has_info_lines_both_sides_and_marks_only_hover() {
-    let (doc, root, child) = linked_document(&["first", "second"]);
-    let ws = workspace(&doc, &root);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let mut scene = scene(&doc, &ws, &m, &theme);
-    let expanded = expanded(&doc, &child);
-    scene.expanded = Some(&expanded);
-    scene.focus = Focus::Pane(Pane::Section);
-    let mut screen = Screen::default();
-    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
-    let layout = scene.layout();
-    let (gutter, w) = (layout.gutter, scene.width);
-    let inner = gutter_part(gutter, None, &m);
-    assert!(!any_in(&pixels, w, inner, theme.selection.0), "no marks");
-    let first = screen.bands(&scene, Pane::Primary)[1];
-    let spans = screen.main_edge_spans(&scene, &layout);
-    assert_eq!(spans.len(), 1);
-    assert!(spans[0].top >= first.top && spans[0].bottom <= first.bottom);
-    // Tall enough to hold a dash wherever the pattern starts.
-    let at = |x: f32, y: f32| Rect {
-        x,
-        y,
-        w: 1.0,
-        h: 2.0 * DASH,
-    };
-    let y = spans[0].top;
-    assert!(
-        any_in(&pixels, w, at(gutter.x, y), theme.selection.0),
-        "main side"
-    );
-    let top = screen.section_edge_spans(&scene, &layout)[0].top;
-    let right = at(gutter.right() - 1.0, top);
-    assert!(any_in(&pixels, w, right, theme.info.0), "section side");
-
-    // Hovering a side marks its half, bounded by dashed lines.
-    let hover = Hit::Band {
-        side: Side::Main,
-        line: 2,
-    };
-    let pixels = render(&scene, &mut fonts, &mut screen, &hover);
-    let marks = screen.marks(&scene, &hover);
-    assert_eq!(marks.len(), 1);
-    let mark = &marks[0];
-    let part = |side| gutter_part(gutter, Some(side), &m);
-    // The halves meet in the middle, inside the edge strips.
-    let edge = gutter_edge(&m);
-    let middle = (gutter.x + gutter.w / 2.0).round();
-    assert_eq!(part(Side::Main).x, gutter.x + edge);
-    assert_eq!(part(Side::Main).right(), middle);
-    assert_eq!(part(Side::Section).x, middle);
-    assert_eq!(part(Side::Section).right(), gutter.right() - edge);
-    let y = mark.top + 2.0;
-    assert!(any_in(
-        &pixels,
-        w,
-        at(gutter.x + edge + 1.0, y),
-        theme.selection.0
-    ));
-    // It fills the gutter from its border (the edge strip too), but
-    // not the empty scrollbar track beside it.
-    let bw = border_width(&m);
-    assert!(any_in(
-        &pixels,
-        w,
-        at(gutter.x + bw + 1.0, y),
-        theme.selection.0
-    ));
-    // (Between the dashed lines that cross it.)
-    let bar = Rect {
-        y: mark.top + bw,
-        h: mark.bottom - mark.top - 2.0 * bw,
-        ..layout.main_bar
-    };
-    assert!(!any_in(&pixels, w, bar, theme.selection.0), "no tab");
-    // The gutter's border beside the mark is solid selection.
-    let border = Rect {
-        x: gutter.x,
-        y: mark.top + bw,
-        w: 1.0,
-        h: (2.0 * DASH).min(mark.bottom - mark.top - 2.0 * bw),
-    };
-    assert!(any_in(&pixels, w, border, theme.selection.0), "selection");
-    assert!(!any_in(&pixels, w, border, theme.border.0), "no gaps");
-    assert_eq!(
-        gutter.w,
-        gutter_width(EXPANDED_GUTTER_COLUMNS, &m),
-        "five columns while expanded"
-    );
-    assert!(!any_in(
-        &pixels,
-        w,
-        at(gutter.right() - 2.0, y),
-        theme.selection.0
-    ));
-    // Dashed selection lines bound them instead, out through the
-    // gutter.
-    let inside = Rect {
-        y: mark.top + 2.0,
-        h: mark.bottom - mark.top - 4.0,
-        ..layout.main
-    };
-    assert!(!any_in(&pixels, w, inside, theme.selection.0));
-    let edge = Rect {
-        y: mark.top,
-        h: 1.0,
-        ..layout.main
-    };
-    assert!(any_in(&pixels, w, edge, theme.selection.0), "dashed line");
-    let across_bar = Rect {
-        y: mark.top,
-        h: 1.0,
-        ..layout.main_bar
-    };
-    assert!(
-        any_in(&pixels, w, across_bar, theme.selection.0),
-        "across the scrollbar column"
-    );
-    assert!(any_in(&pixels, w, layout.top.unwrap(), theme.surface.0));
-}
-
-#[test]
 fn scrollbars_have_a_bordered_surface_thumb_on_a_background_track() {
     let mut pixels = vec![0; 40 * 40];
     let theme = Theme::default();
@@ -4344,7 +3932,7 @@ fn hovering_a_side_shows_a_plus_and_the_linked_end_a_minus() {
 }
 
 #[test]
-fn headers_and_the_top_bar_have_a_pin_link_only() {
+fn headers_have_focus_and_pin_links_and_the_top_bar_a_pin_link() {
     let (doc, root, child) = linked_document(&["first"]);
     let ws = workspace(&doc, &root);
     let mut fonts = fonts();
@@ -4360,10 +3948,15 @@ fn headers_and_the_top_bar_have_a_pin_link_only() {
     assert!(any_in(&pixels, scene.width, rect, theme.info.0), "drawn");
     let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
     assert_eq!(screen.hit(&scene, x, y), Hit::Pin(0));
+    // Linked to the current paragraph: a focus link before the pin; no
+    // edit link (double-click opens the note).
+    let hits: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
+    assert_eq!(hits, [Hit::Pin(0), Hit::Focus(0)]);
+    let focus = screen.pins[1].1;
+    assert!(focus.right() < rect.x, "before the pin");
     assert_eq!(
-        screen.pins.len(),
-        1,
-        "no edit link: double-click opens the note"
+        screen.hit(&scene, focus.x + 1.0, focus.y + focus.h / 2.0),
+        Hit::Focus(0)
     );
 
     let open = |pinned| Expanded {
@@ -4431,46 +4024,6 @@ fn headers_run_across_the_scrollbar_column() {
     let bar = layout.right_bar.unwrap();
     let (x, y) = (bar.x + 2.0, header.y + 2.0);
     assert_eq!(screen.hit(&scene, x, y), Hit::Section(0));
-}
-
-#[test]
-fn the_info_line_wraps_around_the_main_thumb() {
-    let (mut doc, root, child) = linked_document(&["first"]);
-    let page = doc.page_mut(&root).unwrap();
-    page.set_cursor(Cursor { line: 1, col: 5 });
-    page.insert(&"\nmore".repeat(80));
-    let ws = workspace(&doc, &root);
-    let mut fonts = fonts();
-    let m = Metrics::new(&mut fonts, 1.0);
-    let theme = Theme::default();
-    let mut scene = scene(&doc, &ws, &m, &theme);
-    let expanded = expanded(&doc, &child);
-    scene.expanded = Some(&expanded);
-    let mut screen = Screen::default();
-    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
-    let layout = scene.layout();
-    let thumb = screen.scrollbar(&scene, Panel::Main).unwrap().thumb;
-    let span = screen.main_edge_spans(&scene, &layout)[0];
-    let y = (span.top + span.bottom) / 2.0;
-    assert!(thumb.y < y && y < thumb.bottom(), "the thumb is beside it");
-    // Tall enough to hold a dash wherever the pattern starts.
-    let at = |x: f32| Rect {
-        x,
-        y: y - DASH,
-        w: 1.0,
-        h: 2.0 * DASH,
-    };
-    let w = scene.width;
-    assert!(
-        any_in(&pixels, w, at(thumb.x), theme.selection.0),
-        "around the thumb"
-    );
-    let gutter = layout.gutter;
-    assert!(
-        !any_in(&pixels, w, at(gutter.x), theme.selection.0),
-        "not between"
-    );
-    assert!(!any_in(&pixels, w, at(gutter.x), theme.border.0), "no seam");
 }
 
 #[test]
@@ -4572,20 +4125,20 @@ fn the_gutter_is_bordered_where_it_meets_the_background() {
         !any_in(&pixels, w, right(mid), theme.border.0),
         "the header joins it"
     );
-    // Below it, beside the section's linked text, the edge is in
-    // the link's (uncolored: info) dashes.
+    // Below it, beside the section's linked text, the edge is the plain
+    // border: the outline is never colored.
     let below = header.bottom() + 5.0;
     let beside = Rect {
         h: 2.0 * DASH,
         ..right(below)
     };
-    assert!(any_in(&pixels, w, beside, theme.info.0));
-    // The header is bordered above and below.
+    assert!(only(&pixels, w, beside, theme.border.0));
+    // The header is bordered below, where the section's body begins.
     let rule = Rect {
-        h: bw,
+        y: header.bottom() - bw,
+        h: 2.0 * bw,
         x: header.x + 20.0,
         w: 10.0,
-        ..header
     };
     assert!(any_in(&pixels, w, rule, theme.border.0));
 }
@@ -4683,10 +4236,6 @@ fn an_expanded_note_stays_open_without_links() {
     assert!(screen.labels(&scene, &layout).is_empty(), "no label");
     assert!(layout.top.is_some(), "the bar stays");
     assert!(screen.marks(&scene, &Hit::Nothing).is_empty());
-    assert!(
-        screen.section_edge_spans(&scene, &layout).is_empty(),
-        "no info line"
-    );
 }
 
 #[test]
@@ -5328,5 +4877,152 @@ fn a_log_or_file_note_leaves_room_below_its_header_for_a_rule() {
         let layout = note_layout(&page, 60, &m, Some(summary), None);
         let gap = layout.lines[body].top - layout.lines[body - 1].bottom;
         assert_eq!(gap, m.px(PARAGRAPH_GAP));
+    }
+}
+
+/// A main note "Root" with paragraphs "one" and "two", "Whole" linked
+/// to the whole note, "A" and "B" to "one" and "C" to "two"; the cursor
+/// on "one".
+fn side_panel_document() -> (Document, NodeId, [NodeId; 4]) {
+    let mut doc = Document::new();
+    let root = doc.pages()[0].id().clone();
+    let page = doc.page_mut(&root).unwrap();
+    page.insert("Root\none\ntwo");
+    page.set_cursor(Cursor { line: 1, col: 0 });
+    let mut note = |text: &str| {
+        let id = doc.create_page();
+        doc.page_mut(&id).unwrap().insert(text);
+        id
+    };
+    let (whole, a, b, c) = (note("Whole\nw"), note("A\na"), note("B\nb"), note("C\nc"));
+    doc.add_link((&root, 2), (&c, 0), "").unwrap();
+    doc.add_link((&root, 1), (&a, 0), "").unwrap();
+    doc.add_link((&root, 1), (&b, 0), "").unwrap();
+    doc.add_link((&root, 0), (&whole, 0), "").unwrap();
+    (doc, root, [whole, a, b, c])
+}
+
+#[test]
+fn every_linked_note_is_listed_whole_note_first_then_by_paragraph() {
+    let (doc, root, [whole, a, b, c]) = side_panel_document();
+    let ws = workspace(&doc, &root);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let scene = scene(&doc, &ws, &m, &theme);
+    let shown: Vec<_> = scene
+        .shown()
+        .into_iter()
+        .map(|s| (s.page, s.main_line, s.current))
+        .collect();
+    assert_eq!(
+        shown,
+        [(whole, 0, true), (a, 1, true), (b, 1, true), (c, 2, false)]
+    );
+}
+
+#[test]
+fn context_mode_splits_the_current_paragraphs_notes_evenly() {
+    let (doc, root, _) = side_panel_document();
+    let ws = workspace(&doc, &root);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let scene = scene(&doc, &ws, &m, &theme);
+    let screen = Screen::default();
+    let layout = scene.layout();
+    let panel = layout.right.unwrap();
+    let sections = screen.sections(&scene, &layout);
+    let heights: Vec<f32> = sections.iter().map(|s| s.rect.h).collect();
+    // The current paragraph's three share the panel evenly; the other
+    // is a titlebar.
+    assert_eq!(sections[3].body.h, 0.0, "a titlebar only");
+    assert!((heights[0] - heights[1]).abs() <= 1.0 && (heights[1] - heights[2]).abs() <= 1.0);
+    assert!(
+        (sections[3].rect.bottom() - panel.bottom()).abs() <= 3.0,
+        "they fill it"
+    );
+    // On "two", only the whole-note link and C are current.
+    let mut moved = doc.clone();
+    moved
+        .page_mut(&root)
+        .unwrap()
+        .set_cursor(Cursor { line: 2, col: 0 });
+    let scene = Scene {
+        document: &moved,
+        ..scene
+    };
+    let sections = screen.sections(&scene, &scene.layout());
+    let full: Vec<bool> = sections.iter().map(|s| s.body.h > 0.0).collect();
+    assert_eq!(full, [true, false, false, true]);
+}
+
+#[test]
+fn focus_mode_shows_only_the_focused_note_and_context_goes_back() {
+    let (doc, root, _) = side_panel_document();
+    let ws = workspace(&doc, &root);
+    let mut fonts = fonts();
+    let m = Metrics::new(&mut fonts, 1.0);
+    let theme = Theme::default();
+    let base = scene(&doc, &ws, &m, &theme);
+    let focused = base.shown()[2].link.clone().unwrap();
+    let scene = Scene {
+        side_focus: Some(&focused),
+        ..base.clone()
+    };
+    let mut screen = Screen::default();
+    render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+    let sections = screen.sections(&scene, &scene.layout());
+    let full: Vec<bool> = sections.iter().map(|s| s.body.h > 0.0).collect();
+    assert_eq!(full, [false, false, true, false], "only the focused one");
+    // Its header's link reads "context", the others' "focus"; only the
+    // current paragraph's have one.
+    let focus_links: Vec<_> = screen
+        .pins
+        .iter()
+        .filter(|(hit, _)| matches!(hit, Hit::Focus(_)))
+        .map(|(hit, _)| hit.clone())
+        .collect();
+    assert_eq!(focus_links, [Hit::Focus(0), Hit::Focus(1), Hit::Focus(2)]);
+    let widths: Vec<f32> = screen
+        .pins
+        .iter()
+        .filter(|(hit, _)| matches!(hit, Hit::Focus(_)))
+        .map(|(_, r)| r.w)
+        .collect();
+    assert!(widths[2] > widths[0], "\"context\" is the longer word");
+    // A focus not at the current paragraph is context mode.
+    let other = base.shown()[3].link.clone().unwrap();
+    let stale = Scene {
+        side_focus: Some(&other),
+        ..base
+    };
+    let sections = screen.sections(&stale, &stale.layout());
+    let full: Vec<bool> = sections.iter().map(|s| s.body.h > 0.0).collect();
+    assert_eq!(full, [true, true, true, false]);
+}
+
+#[test]
+fn the_outline_is_never_colored() {
+    let (mut doc, root, child) = linked_document(&["first"]);
+    doc.page_mut(&child).unwrap().set_color(Some("5".into()));
+    doc.page_mut(&root).unwrap().set_color(Some("2".into()));
+    let ws = workspace(&doc, &root);
+    let mut fonts = fonts();
+    let m = Metrics::new(&mut fonts, 1.0);
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut screen = Screen::default();
+    let pixels = render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+    let gutter = scene.layout().gutter;
+    let colors = [
+        theme.canvas[1].0,
+        theme.canvas[4].0,
+        theme.info.0,
+        theme.selection.0,
+    ];
+    let column = Rect {
+        x: gutter.x - 2.0,
+        w: gutter.w + 4.0,
+        ..gutter
+    };
+    for color in colors {
+        assert!(!any_in(&pixels, scene.width, column, color));
     }
 }
