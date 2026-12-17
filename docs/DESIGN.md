@@ -1078,7 +1078,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick, the frame
+  `border`; frames are twice `border_width` thick and links `border_width`, the frame
   drawn in the note's own `notegraphBorder` style if the file gives it
   one, else the default (rounded). The
   selected note's frame stays its color, but beside the paragraph

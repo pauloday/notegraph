@@ -1307,3 +1307,10 @@ fn a_selection_dragged_from_a_linked_canvas_highlights_every_landing_cell() {
         .drop_cells(&scene, &editing, &drop, &others[0].id)
         .is_empty());
 }
+
+#[test]
+fn links_are_drawn_at_the_border_width_and_frames_at_twice_it() {
+    let m = crate::view::test_metrics();
+    assert_eq!(link_width(&m), crate::view::border_width(&m));
+    assert_eq!(frame_width(&m), 2.0 * link_width(&m));
+}
