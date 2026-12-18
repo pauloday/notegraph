@@ -432,6 +432,9 @@ pub struct App {
     /// The window's size when last drawn, to keep the map's centre where
     /// it is as the window resizes.
     drawn_size: (f32, f32),
+    /// The file and the note width and height (percent of the window) the
+    /// map was last drawn with, to keep its notes in view as they change.
+    drawn_note_size: Option<(String, (f32, f32))>,
     /// A press of the switcher's command key whose chord's modifiers are
     /// still held, with no second press yet: releasing them swaps to the
     /// last note, without showing the list.
@@ -593,6 +596,7 @@ impl App {
             restart: false,
             pending_session: None,
             drawn_size: (0.0, 0.0),
+            drawn_note_size: None,
         };
         app.pending_session = Some(app.file.session.clone());
         app.set_scale(1.0);
@@ -920,7 +924,9 @@ impl App {
 
     /// Keeps the map in place as the window's size becomes known or
     /// changes: the first frame restores the saved session (placed by the
-    /// window's size), and a resize keeps the map about its centre.
+    /// window's size), and after that, as the window resizes or the note
+    /// width or height changes (or is previewed in the menu), notes move
+    /// under the view and it follows them (see [`GraphView::follow_layout`]).
     fn follow_window_size(&mut self, (w, h): (f32, f32)) {
         if let Some(session) = self.pending_session.take() {
             self.restore(&session);
@@ -932,17 +938,43 @@ impl App {
             }
             // Restoring replaced any question asked while loading.
             self.ask_make_log_folders();
-        } else if self.drawn_size != (w, h) && self.drawn_size != (0.0, 0.0) {
-            let (dx, dy) = ((w - self.drawn_size.0) / 2.0, (h - self.drawn_size.1) / 2.0);
-            let map = match &mut self.mode {
-                Mode::Graph(view) => Some(view),
-                _ => self.map.as_mut(),
-            };
-            if let Some(view) = map {
-                view.origin = ((view.origin.0 + dx).round(), (view.origin.1 + dy).round());
-            }
+        } else if self.drawn_size != (0.0, 0.0) {
+            self.follow_map_layout((w, h));
         }
         self.drawn_size = (w, h);
+        let note_size = self.scene().note_size;
+        self.drawn_note_size = Some((self.full_path.clone(), note_size));
+    }
+
+    /// Moves the map's view with its notes when the window's size or the
+    /// note size changed since the last frame, the file staying the same.
+    fn follow_map_layout(&mut self, size: (f32, f32)) {
+        let Some(view) = (match &self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_ref(),
+        }) else {
+            return;
+        };
+        let after = self.scene();
+        let note_size = match &self.drawn_note_size {
+            Some((path, note_size)) if *path == self.full_path => *note_size,
+            _ => after.note_size,
+        };
+        if (self.drawn_size, note_size) == (size, after.note_size) {
+            return;
+        }
+        let mut before = after.clone();
+        (before.width, before.height) = self.drawn_size;
+        before.note_size = note_size;
+        let mut view = view.clone();
+        view.follow_layout(&before, &after);
+        let origin = view.origin;
+        if let Some(view) = match &mut self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_mut(),
+        } {
+            view.origin = origin;
+        }
     }
 
     /// Records a change to the document and shows the cursor.
