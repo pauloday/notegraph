@@ -186,3 +186,24 @@ test("hidden links leave only the selected note's", () => {
   assert.deepEqual(ends(model.shownEdges(doc, true, "b")), ["a-b"]);
   assert.deepEqual(ends(model.shownEdges(doc, true, "a")), ["a-b", "a-c"]);
 });
+
+test("resizing a group keeps its top left cell and boxes the cells to the pointer", () => {
+  const doc = sample();
+  // The app's box round cell (0, 0) on a 640 x 828 grid.
+  const group = { id: "g", type: "group", x: -120, y: -60, width: 640, height: 828 };
+  doc.nodes.unshift(group);
+  const grid = model.gridOf(doc);
+  assert.deepEqual(model.groupCells(group, grid), { from: [0, 0], to: [0, 0] });
+  assert.deepEqual(model.groupBox(grid, [0, 0], [0, 0]), { x: -120, y: -60, width: 640, height: 828 });
+  // A point over B (cell 1, 0) and one below C (cell 0, 1).
+  assert.deepEqual(model.groupResizeCell(doc, group, 700, 10), [1, 0]);
+  assert.deepEqual(model.groupResizeCell(doc, group, 10, 900), [0, 1]);
+  assert.deepEqual(model.groupResizeCell(doc, group, -2000, -2000), [0, 0], "never past its corner");
+  assert.ok(model.resizeGroup(doc, "g", [1, 1]));
+  assert.deepEqual(model.groupCells(group, grid), { from: [0, 0], to: [1, 1] });
+  assert.deepEqual([group.x, group.y, group.width, group.height], [-120, -60, 1280, 1656]);
+  assert.ok(!model.resizeGroup(doc, "g", [1, 1]), "unchanged");
+  assert.ok(model.resizeGroup(doc, "g", [-4, -4]));
+  assert.deepEqual(model.groupCells(group, grid), { from: [0, 0], to: [0, 0] });
+  assert.ok(!model.resizeGroup(doc, "a", [2, 2]), "only groups");
+});

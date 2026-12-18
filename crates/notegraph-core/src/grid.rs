@@ -579,6 +579,30 @@ pub fn move_group(document: &mut Document, id: &NodeId, to: Cell) -> Option<Cell
     Some(normalize(document))
 }
 
+/// Resizes group `id` so its bottom right cell is `to`, its top left
+/// cell kept: `to` is clamped so the box spans at least that one cell.
+/// Every note keeps the cell it has now ([`pin`]), so the box now holds
+/// exactly the notes seated in its new rectangle: those it grows over
+/// join it, those it shrinks off leave it. Returns whether the box
+/// changed (`false` too if there is no such group).
+pub fn resize_group(document: &mut Document, id: &NodeId, to: Cell) -> bool {
+    let Some(group) = document.group(id) else {
+        return false;
+    };
+    let to = Cell {
+        col: to.col.max(group.from.col),
+        row: to.row.max(group.from.row),
+    };
+    if to == group.to {
+        return false;
+    }
+    pin(document);
+    if let Some(g) = document.groups_mut().iter_mut().find(|g| g.id == *id) {
+        g.to = to;
+    }
+    true
+}
+
 /// Moves `page` to `to`, swapping with the note there, if any. Every
 /// note keeps its cell from then on, and the whole grid is then shifted
 /// so its first column and row are 0 (a note dropped left of or above

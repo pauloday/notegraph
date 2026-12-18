@@ -302,6 +302,8 @@ pub struct App {
     grouping: Option<Option<(f32, f32)>>,
     /// While a note is resized from the map's menu.
     resizing: Option<Resizing>,
+    /// While a group is resized from the map's menu: the group.
+    group_resizing: Option<NodeId>,
     /// While a rubber-band drag selects notes on the map: where the
     /// pointer was pressed, once it has been.
     banding: Option<(f32, f32)>,
@@ -558,6 +560,7 @@ impl App {
             group_label: None,
             grouping: None,
             resizing: None,
+            group_resizing: None,
             banding: None,
             menu_group: None,
             pins: Vec::new(),
@@ -797,6 +800,10 @@ impl App {
             .resizing
             .as_ref()
             .and_then(|r| self.resize_preview(r).map(|size| (&r.page, size)));
+        let group_resizing = self
+            .group_resizing
+            .as_ref()
+            .and_then(|g| self.group_resize_preview(g).map(|to| (g, to)));
         let banner = self.jotting().then_some(scratch::BANNER);
         prepare.end();
         let Some(gui) = &mut self.gui else { return };
@@ -874,6 +881,7 @@ impl App {
                 moving_group,
                 grouping,
                 resizing,
+                group_resizing,
                 selected: &selected,
                 band,
                 canvas: self.map_canvas.as_ref(),
@@ -1639,6 +1647,7 @@ impl App {
     /// round the overview's cells the rectangle touches, if any.
     fn finish_group(&mut self, start: (f32, f32), now: Instant) {
         self.grouping = None;
+        self.group_resizing = None;
         let Mode::Graph(view) = &self.mode else {
             return;
         };
@@ -2141,6 +2150,11 @@ impl App {
             self.apply_resize(now);
             return;
         }
+        // A group resize preview is showing: the click sets its box.
+        if self.group_resizing.is_some() {
+            self.apply_group_resize(now);
+            return;
+        }
         // Drawing a group: the press starts its rectangle, in the
         // overview only.
         if self.grouping.is_some() {
@@ -2373,7 +2387,9 @@ impl App {
             bar.track.contains(x, y).then_some(())
         };
         let map_icon = match &self.mode {
-            Mode::Graph(_) if self.grouping.is_some() => CursorIcon::Crosshair,
+            Mode::Graph(_) if self.grouping.is_some() || self.group_resizing.is_some() => {
+                CursorIcon::Crosshair
+            }
             Mode::Graph(view) if on_bar(view).is_some() => CursorIcon::Default,
             Mode::Graph(view) if view.group_tag_at(&self.scene(), None, x, y).is_some() => {
                 CursorIcon::Text
@@ -2709,6 +2725,7 @@ impl App {
                 self.map_keys.reset();
                 self.group_label = None;
                 self.grouping = None;
+                self.group_resizing = None;
                 self.leave_label();
                 self.enter_mode(Mode::Normal);
                 self.after_input(now);
@@ -2917,6 +2934,7 @@ impl App {
                 } else if self.grouping.is_some() {
                     if escape {
                         self.grouping = None;
+                        self.group_resizing = None;
                     }
                 } else if self.label.is_some() {
                     if escape {
@@ -3385,6 +3403,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Graph(_)) => {
                     self.resizing = None;
+                    self.group_resizing = None;
                     self.open_map_menu_at_pointer(now);
                 }
                 MouseButton::Right if matches!(self.mode, Mode::Normal) => {

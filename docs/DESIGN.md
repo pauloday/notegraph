@@ -1339,6 +1339,18 @@ prompt, verbatim). This document summarizes the design derived from it.
     size. Groups are unaffected: a group is still exactly the notes whose
     cells its box holds, its box growing with their columns and rows. The file is saved immediately,
     and the change undoes like a move.
+  - *Resizing groups.* A group's menu offers "Resize group", at any
+    zoom. Choosing it starts a live preview: the box keeps its top left
+    cell and reaches to the grid cell whose band (the cell and half the
+    gap round it) holds the pointer, never left of or above that corner,
+    so it always spans at least one cell
+    (`GraphView::group_resize_preview`); a click sets it (and only then
+    writes the file), Esc or right-click cancels. Setting it fixes every
+    note's cell, as adding a group does, and changes only the group's
+    `to` cell (`grid::resize_group`): the notes it grows over join it,
+    those it shrinks off leave it, and no note moves. The change undoes
+    like a move. The web viewer offers the same in a group's menu on an
+    arranged file, writing the box as the app does.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;
@@ -1442,7 +1454,8 @@ prompt, verbatim). This document summarizes the design derived from it.
     the hovered or typed one shown in the group until chosen),
     the hovered or typed one shown in the group until chosen), a "Kind:" row
     (freeform, row, column, stack; the current one in brackets), a "Border:" row
-    (rounded, square, chamfer; the current one in brackets), and
+    (rounded, square, chamfer; the current one in brackets), "Resize
+    group" (see *Resizing groups*), and
     "Delete group", which removes the box and never its notes; and on a note
     a "Border:" row the same, then
     "Pin" ("Unpin" once pinned), "Resize" (with "Reset" beside it once

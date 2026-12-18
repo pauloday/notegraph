@@ -144,6 +144,31 @@ fn adding_a_group_fixes_every_cell_and_moves_with_the_grid() {
 }
 
 #[test]
+fn resizing_a_group_keeps_its_corner_and_changes_its_notes() {
+    let (mut doc, ids) = document();
+    let (id, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+    let group = doc.group(&id).unwrap().clone();
+    assert_eq!(notes_in_group(&doc, &group), vec![ids[0].clone()]);
+    // Grown over the notes beside and below it: they join it.
+    assert!(resize_group(&mut doc, &id, cell(1, 2)));
+    let group = doc.group(&id).unwrap().clone();
+    assert_eq!((group.from, group.to), (cell(0, 0), cell(1, 2)));
+    let mut seated = notes_in_group(&doc, &group);
+    seated.sort();
+    let mut all = ids.clone();
+    all.sort();
+    assert_eq!(seated, all);
+    // Shrunk past its corner: one cell, and the notes stay where they are.
+    let before = cells(&doc);
+    assert!(resize_group(&mut doc, &id, cell(-3, -1)));
+    let group = doc.group(&id).unwrap().clone();
+    assert_eq!((group.from, group.to), (cell(0, 0), cell(0, 0)));
+    assert_eq!(cells(&doc), before);
+    assert!(!resize_group(&mut doc, &id, cell(0, 0)), "unchanged");
+    assert!(!resize_group(&mut doc, &NodeId::generate(), cell(2, 2)));
+}
+
+#[test]
 fn a_groups_box_wraps_its_cells_rows_and_columns() {
     let ids: Vec<NodeId> = ["a", "b"].map(NodeId::from).to_vec();
     let cells = HashMap::from([(ids[0].clone(), cell(0, 0)), (ids[1].clone(), cell(1, 1))]);
