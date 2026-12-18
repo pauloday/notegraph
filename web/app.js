@@ -30,6 +30,9 @@ const state = {
   selected: null,
   editing: null,
   linkFrom: null, // {node, paragraph}
+  /// The note the map is focused on: only it and the notes linked to it
+  /// show, until a click on empty space.
+  focus: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -73,6 +76,7 @@ function load(text, source) {
   state.selected = null;
   state.editing = null;
   state.linkFrom = null;
+  state.focus = null;
   setDirty(false);
   $("#file-name").textContent = sourceName();
   $("#file-name").title = sourceName();
@@ -201,7 +205,10 @@ function render() {
     for (const node of doc.nodes.filter(model.isGroup)) groupsLayer.append(renderGroup(node));
   }
   const linked = linkedParagraphs(doc);
+  if (state.focus && !model.nodeById(doc, state.focus)) state.focus = null;
+  const shown = state.focus ? model.focusedIds(doc, state.focus) : null;
   for (const node of doc.nodes.filter(model.isPage)) {
+    if (shown && !shown.has(node.id)) continue;
     notesLayer.append(node.id === state.editing ? renderEditor(node) : renderNote(node, linked.get(node.id)));
   }
   renderEdges();
@@ -255,6 +262,8 @@ function noteShell(node) {
   if (color) el.style.setProperty("--note-color", color);
   if (node.notegraphBorder) el.dataset.border = node.notegraphBorder;
   if (node.id === state.selected) el.classList.add("selected");
+  // The note the map is focused on is selected, without the dashes.
+  if (node.id === state.focus) el.classList.add("focus");
   if (state.linkFrom?.node === node.id) el.classList.add("link-source-note");
   const body = document.createElement("div");
   body.className = "body";
@@ -552,7 +561,11 @@ viewport.addEventListener("pointerup", (e) => {
   viewport.classList.remove("panning");
   if (!d) return;
   if (d.kind === "pan" && !d.moved) {
-    if (state.selected) {
+    // On a focused map, empty space shows every note again, the
+    // selected note still selected.
+    if (state.focus) {
+      unfocus();
+    } else if (state.selected) {
       state.selected = null;
       render();
     }
@@ -673,6 +686,7 @@ viewport.addEventListener("contextmenu", (e) => {
   });
   const at = toWorld(e.clientX, e.clientY);
   const items = [{ label: "+ Note here", run: () => newNote(at.x, at.y) }];
+  if (state.focus) items.push({ label: "Show every note", run: unfocus });
   if (groupEl) {
     const group = model.nodeById(state.doc, groupEl.dataset.id);
     items.push("-", { colors: (c) => (model.setColor(group, c), changed()), current: group.color });
@@ -689,6 +703,8 @@ function noteMenu(e, id, lineEl) {
   const p = lineEl ? Number(lineEl.dataset.p) : -1;
   const items = [{ colors: (c) => (model.setColor(node, c), changed()), current: node.color ?? null }];
   if (model.isEditable(node)) items.push({ label: "Edit", run: () => startEditing(id) });
+  if (state.focus === id) items.push({ label: "Show every note", run: unfocus });
+  else items.push({ label: "Focus: show only linked notes", run: () => focusOn(id) });
   items.push({ label: p >= 0 ? "Link this paragraph…" : "Link this note…", run: () => startLink(id, p) });
   const links = model.linksOf(state.doc, id);
   if (links.length) {
@@ -764,6 +780,17 @@ function renameGroup(x, y, group) {
   });
 }
 
+function focusOn(id) {
+  state.focus = id;
+  state.selected = id;
+  render();
+}
+
+function unfocus() {
+  state.focus = null;
+  render();
+}
+
 function goTo(node) {
   if (!node) return;
   state.selected = node.id;
@@ -772,6 +799,8 @@ function goTo(node) {
 }
 
 function newNote(x, y) {
+  // A new note is linked to nothing: show every note so it stays in sight.
+  state.focus = null;
   const node = model.addPage(state.doc, x, y);
   setDirty(true);
   startEditing(node.id);

@@ -435,6 +435,31 @@ pub fn notes_within(nodes: &[Node], rect: &Rect) -> Vec<NodeId> {
         .collect()
 }
 
+/// Where a point lies along one side of a frame: a share of the side,
+/// from 0 at its start to 1 at its end, and how far, in physical pixels,
+/// the point is beyond that end (negative: before the start).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Share {
+    share: f32,
+    beyond: f32,
+}
+
+impl Share {
+    /// Where `at` lies along the side from `start`, `size` long.
+    fn of(at: f32, start: f32, size: f32) -> Self {
+        let share = ((at - start) / size.max(1.0)).clamp(0.0, 1.0);
+        Self {
+            share,
+            beyond: at - (start + share * size),
+        }
+    }
+
+    /// The point at this place along the side from `start`, `size` long.
+    fn on(self, start: f32, size: f32) -> f32 {
+        start + self.share * size + self.beyond
+    }
+}
+
 /// Where the canvas view is looking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphView {
@@ -448,6 +473,12 @@ pub struct GraphView {
     pub scroll: HashMap<NodeId, f32>,
     /// The notes selected on the map (shift-click, rubber-band, group).
     pub selected: Selection,
+    /// The note the map is focused on (a long click on it): only it and
+    /// the notes linked to it are shown, in any canvas.
+    pub focus: Option<NodeId>,
+    /// In a linked canvas's view of a focused map: the notes the focus
+    /// shows, worked out from the whole map (see [`Self::focus_shown`]).
+    pub(crate) focus_shown: Option<HashSet<NodeId>>,
 }
 
 impl GraphView {
@@ -459,6 +490,8 @@ impl GraphView {
             seed: fresh_seed(),
             scroll: HashMap::new(),
             selected: Selection::default(),
+            focus: None,
+            focus_shown: None,
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -855,6 +888,52 @@ impl GraphView {
         self.keep_in_frame(scene);
     }
 
+    /// Pans to keep the notes in frame in view when they move while the
+    /// view stays put: the note width or height changes (or is previewed),
+    /// or the window resizes, from `before` to `after`. The canvas point at
+    /// the window's centre stays at its centre, held to the note nearest
+    /// it: at the same share of its frame, and as far beyond its edges when
+    /// outside it. So the notes spread out or draw in about the middle of
+    /// the window, and a change undone brings the view back.
+    pub fn follow_layout(&mut self, before: &Scene, after: &Scene) {
+        let at = (before.width / 2.0, before.height / 2.0);
+        let to = (after.width / 2.0, after.height / 2.0);
+        let held = self.held_point(before, at).and_then(|(page, fx, fy)| {
+            let node = self
+                .nodes(after)
+                .into_iter()
+                .find(|n| n.page == page && after.pinned_at(&n.page).is_none())?;
+            let r = node.rect;
+            Some((fx.on(r.x, r.w), fy.on(r.y, r.h)))
+        });
+        // With no note to hold to, the canvas keeps its centre.
+        let (x, y) = held.unwrap_or(at);
+        self.origin.0 += to.0 - x;
+        self.origin.1 += to.1 - y;
+        self.keep_in_frame(after);
+    }
+
+    /// The note nearest the screen point `at`, of those that move with the
+    /// canvas, and where `at` is against its frame across and down.
+    fn held_point(&self, scene: &Scene, at: (f32, f32)) -> Option<(NodeId, Share, Share)> {
+        let gap = |r: &Rect| {
+            let dx = (r.x - at.0).max(at.0 - r.right()).max(0.0);
+            let dy = (r.y - at.1).max(at.1 - (r.y + r.h)).max(0.0);
+            dx.hypot(dy)
+        };
+        let node = self
+            .nodes(scene)
+            .into_iter()
+            .filter(|n| scene.pinned_at(&n.page).is_none())
+            .min_by(|a, b| gap(&a.rect).total_cmp(&gap(&b.rect)))?;
+        let r = node.rect;
+        Some((
+            node.page,
+            Share::of(at.0, r.x, r.w),
+            Share::of(at.1, r.y, r.h),
+        ))
+    }
+
     /// The note nearest the screen point `at`.
     pub fn nearest_to(&self, scene: &Scene, at: (f32, f32)) -> Option<NodeId> {
         self.anchor(scene, at).map(|(page, ..)| page)
@@ -878,7 +957,49 @@ impl GraphView {
         Some((node.page, fx, fy))
     }
 
-    /// Every note's frame on screen, as tall as the text it shows.
+    /// The notes shown while the map is focused on a note: that note and
+    /// those linked to it, in the open file, a linked canvas or between
+    /// canvases. `None` when the map is not focused.
+    pub fn focus_shown(&self, scene: &Scene) -> Option<HashSet<NodeId>> {
+        if let Some(shown) = &self.focus_shown {
+            return Some(shown.clone());
+        }
+        let note = self.focus.as_ref()?;
+        let mut shown = HashSet::from([note.clone()]);
+        let documents = std::iter::once(scene.document)
+            .chain(scene.canvases.iter().map(|c| &c.canvas.document));
+        for document in documents {
+            shown.extend(document.linked_pages(note).into_iter().cloned());
+        }
+        let edges = scene
+            .link_edges
+            .iter()
+            .chain(scene.canvases.iter().flat_map(|c| &c.canvas.link_edges));
+        for edge in edges {
+            if edge.from.note == *note {
+                shown.insert(edge.to.note.clone());
+            }
+            if edge.to.note == *note {
+                shown.insert(edge.from.note.clone());
+            }
+        }
+        Some(shown)
+    }
+
+    /// Focuses the map on `note` (see [`Self::focus`]).
+    pub fn focus_on(&mut self, note: NodeId) {
+        self.focus = Some(note);
+        self.focus_shown = None;
+    }
+
+    /// Shows every note again.
+    pub fn unfocus(&mut self) {
+        self.focus = None;
+        self.focus_shown = None;
+    }
+
+    /// Every note's frame on screen, as tall as the text it shows; while
+    /// the map is focused, only the notes the focus shows.
     pub fn nodes(&self, scene: &Scene) -> Vec<Node> {
         self.layout(scene).0
     }
@@ -1007,10 +1128,12 @@ impl GraphView {
                 (id, rect)
             })
             .collect();
+        let focus = self.focus_shown(scene);
         let nodes = scene
             .document
             .pages()
             .iter()
+            .filter(|page| focus.as_ref().is_none_or(|shown| shown.contains(page.id())))
             .filter_map(|page| {
                 let place = places.get(page.id())?;
                 let text = texts.remove(page.id())?;
@@ -2136,6 +2259,9 @@ impl GraphView {
         };
         let edited = editing.note == Some(&node.page);
         let chosen = editing.selected.contains(&node.page);
+        // The note the map is focused on is selected as ever, but without
+        // the dashed marks of that.
+        let marked = self.focus.as_ref() != Some(&node.page);
         let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
         let frame = colored.map_or(theme.border.0, |c| c.0);
         let dimmed = paint.grounds.get(&node.page) == Some(&frame);
@@ -2149,7 +2275,7 @@ impl GraphView {
             // A solid box of its color, as in the canvas overview;
             // selected, its frame dashed as in the overview.
             rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
-            if edited || chosen {
+            if (edited || chosen) && marked {
                 selection_frame(canvas);
             }
             return;
@@ -2191,19 +2317,22 @@ impl GraphView {
             &visible,
         );
         if (edited || chosen) && self.reflowed() {
-            selection_frame(canvas);
+            if marked {
+                selection_frame(canvas);
+            }
         } else if edited {
             let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
             if let Some(thumb) = &thumb {
                 draw_jut(canvas, &rect, thumb, (bw, border), frame);
             }
             let line = page.cursor().line;
-            if let Some(band) = paragraph_band(&area, line, &rect) {
+            let band = paragraph_band(&area, line, &rect).filter(|_| marked);
+            if let Some(band) = band {
                 let marks = (bw, dash, theme.selection.0);
                 let band = (band, one_row(&area, line));
                 draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
             }
-        } else if chosen {
+        } else if chosen && marked {
             // In the selection at full size: as in the overview.
             selection_frame(canvas);
         }

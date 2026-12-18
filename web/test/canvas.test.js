@@ -170,3 +170,10 @@ test("markdown kinds", () => {
   assert.equal(paragraph("<b>").html, "&lt;b&gt;");
   assert.match(paragraph("**bold**").html, /<strong>/);
 });
+
+test("a focused map shows the note and the notes linked to it", () => {
+  const doc = sample();
+  assert.deepEqual([...model.focusedIds(doc, "a")].sort(), ["a", "b", "c"]);
+  assert.deepEqual([...model.focusedIds(doc, "b")].sort(), ["a", "b"]);
+  assert.deepEqual([...model.focusedIds(doc, "c")].sort(), ["a", "c"]);
+});

@@ -349,6 +349,8 @@ fn the_stage_follows_the_zoom() {
         seed: 0,
         scroll: HashMap::new(),
         selected: Selection::default(),
+        focus: None,
+        focus_shown: None,
     };
     assert_eq!(view(1.0).stage(), Stage::Full);
     assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -482,6 +484,8 @@ fn each_opening_of_the_map_shows_another_stretch_of_background() {
         seed,
         scroll: HashMap::new(),
         selected: Selection::default(),
+        focus: None,
+        focus_shown: None,
     };
     assert_ne!(fresh_seed(), fresh_seed());
     assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
@@ -691,6 +695,8 @@ fn cell_under_maps_screen_points_to_the_grid_cells_under_them() {
         seed: 0,
         scroll: HashMap::new(),
         selected: Default::default(),
+        focus: None,
+        focus_shown: None,
     };
     let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
     assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
@@ -835,6 +841,51 @@ fn a_rubber_band_on_the_map_selects_the_notes_it_touches() {
     assert!(view.selected.contains(&ids[1]));
     view.collapse_selected(ids[2].clone());
     assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&ids[2]]);
+}
+
+#[test]
+fn a_focused_map_shows_only_the_note_and_the_notes_linked_to_it() {
+    use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+    let (mut doc, ids, _) = gridded_document();
+    doc.add_link((&ids[0], 0), (&ids[1], 0), "").unwrap();
+    let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut view = GraphView::new(&scene);
+    let before = view.nodes(&scene);
+    let pages = |nodes: &[Node]| nodes.iter().map(|n| n.page.clone()).collect::<Vec<_>>();
+    view.focus_on(ids[0].clone());
+    let after = view.nodes(&scene);
+    assert_eq!(pages(&after), [ids[0].clone(), ids[1].clone()]);
+    // The notes shown keep their places.
+    for node in &after {
+        let was = before.iter().find(|n| n.page == node.page).unwrap();
+        assert_eq!(node.rect, was.rect);
+    }
+    // Hidden notes are not hit.
+    let hidden = before.iter().find(|n| n.page == ids[2]).unwrap().rect;
+    let (cx, cy) = (hidden.x + 1.0, hidden.y + 1.0);
+    assert_eq!(view.note_at(&scene, cx, cy), None);
+    // A link to another canvas shows its note at this end too.
+    let end = |note: &NodeId| LinkEnd {
+        file: "/test.canvas".into(),
+        note: note.clone(),
+        line: 0,
+    };
+    let edges = [LinkEdge {
+        id: "x".into(),
+        from: end(&ids[2]),
+        to: end(&ids[0]),
+        label: String::new(),
+    }];
+    let crossed = Scene {
+        link_edges: &edges,
+        ..scene.clone()
+    };
+    assert_eq!(pages(&view.nodes(&crossed)).len(), 3);
+    view.unfocus();
+    assert_eq!(view.nodes(&scene).len(), 4);
 }
 
 #[test]
@@ -1305,4 +1356,99 @@ fn links_are_drawn_at_the_border_width_and_frames_at_twice_it() {
     let m = crate::view::test_metrics();
     assert_eq!(link_width(&m), crate::view::border_width(&m));
     assert_eq!(frame_width(&m), 2.0 * link_width(&m));
+}
+
+/// A root note linking five others, laid out across the map.
+fn row_document() -> Document {
+    let mut doc = Document::new();
+    let root = doc.pages()[0].id().clone();
+    doc.page_mut(&root).unwrap().insert("Root\na\nb\nc\nd\ne");
+    for line in 1..=5 {
+        let child = doc.create_linked_page(&root, line).unwrap();
+        doc.page_mut(&child).unwrap().insert("Child\nbody");
+    }
+    doc
+}
+
+#[test]
+fn changing_the_note_width_keeps_the_middle_note_in_the_middle() {
+    let doc = row_document();
+    let root = doc.pages()[0].id().clone();
+    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let narrow = Scene {
+        note_size: (20.0, 80.0),
+        ..noted_scene(&doc, &ws, &m, &theme)
+    };
+    let wide = Scene {
+        note_size: (50.0, 80.0),
+        ..narrow.clone()
+    };
+    let centre = (narrow.width / 2.0, narrow.height / 2.0);
+    let mut view = GraphView::new(&narrow);
+    // Look at a note off to the side of the root, so widening moves it.
+    let far = view
+        .nodes(&narrow)
+        .into_iter()
+        .max_by(|a, b| a.rect.x.total_cmp(&b.rect.x))
+        .unwrap()
+        .page;
+    view.centre_on(&narrow, &far);
+    let start = view.origin;
+    let at = |view: &GraphView, scene: &Scene| {
+        let node = view.nodes(scene).into_iter().find(|n| n.page == far);
+        node.unwrap().rect
+    };
+    let before = at(&view, &narrow);
+    assert!(before.contains(centre.0, centre.1));
+    // Unfollowed, the wider notes push it away from the middle.
+    assert!(!at(&view, &wide).contains(centre.0, centre.1));
+    view.follow_layout(&narrow, &wide);
+    let after = at(&view, &wide);
+    assert!(after.contains(centre.0, centre.1), "{after:?}");
+    // At the same share of its width and height.
+    let share = |r: Rect| ((centre.0 - r.x) / r.w, (centre.1 - r.y) / r.h);
+    let (b, a) = (share(before), share(after));
+    assert!((a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01);
+    // Going back brings the view back.
+    view.follow_layout(&wide, &narrow);
+    assert!((view.origin.0 - start.0).abs() <= 1.0);
+    assert!((view.origin.1 - start.1).abs() <= 1.0);
+}
+
+#[test]
+fn resizing_the_window_keeps_the_middle_note_in_the_middle() {
+    let doc = row_document();
+    let root = doc.pages()[0].id().clone();
+    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let small = noted_scene(&doc, &ws, &m, &theme);
+    let big = Scene {
+        width: 1600.0,
+        height: 900.0,
+        ..small.clone()
+    };
+    let mut view = GraphView::new(&small);
+    let share = |view: &GraphView, scene: &Scene| {
+        let node = view.nodes(scene).into_iter().find(|n| n.page == root);
+        let r = node.unwrap().rect;
+        let (x, y) = (scene.width / 2.0, scene.height / 2.0);
+        ((x - r.x) / r.w, (y - r.y) / r.h)
+    };
+    let before = share(&view, &small);
+    view.follow_layout(&small, &big);
+    let after = share(&view, &big);
+    assert!((after.0 - before.0).abs() < 0.01, "{before:?} {after:?}");
+    assert!((after.1 - before.1).abs() < 0.01, "{before:?} {after:?}");
+}
+
+#[test]
+fn a_point_beyond_a_note_keeps_its_distance_from_the_edge() {
+    let share = Share::of(130.0, 0.0, 100.0);
+    assert_eq!(share.share, 1.0);
+    assert_eq!(share.on(50.0, 200.0), 280.0);
+    let inside = Share::of(25.0, 0.0, 100.0);
+    assert_eq!(inside.on(0.0, 200.0), 50.0);
 }

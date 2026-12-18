@@ -199,6 +199,14 @@ export function linksOf(doc, id) {
   return doc.edges.filter((e) => e.fromNode === id || e.toNode === id);
 }
 
+/// The notes a map focused on note `id` shows: it and every note linked
+/// to it, as a Set of ids.
+export function focusedIds(doc, id) {
+  const ids = new Set([id]);
+  for (const e of linksOf(doc, id)) ids.add(e.fromNode === id ? e.toNode : e.fromNode);
+  return ids;
+}
+
 // ---------------------------------------------------------------------------
 // Edits. Each changes `doc` in place and returns what the UI needs to say.
 

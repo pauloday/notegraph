@@ -44,6 +44,10 @@ saves again diffs only where it was edited.
 - Log and file notes are shown read-only: their text is in files on the
   machine running the app.
 - An empty note is discarded when you leave it, as in the app.
+- Right-click a note and pick "Focus: show only linked notes" to hide
+  every note not linked to it, as a long click does on the app's map; it
+  stays selected, without its dashed outline. A click on empty space (or
+  "Show every note") shows them all again.
 
 ## Running and testing
 
