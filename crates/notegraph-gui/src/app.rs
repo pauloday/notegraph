@@ -456,6 +456,9 @@ pub struct App {
     /// Whether the scratch pad is shown on the map, as a linked canvas
     /// the open file does not link.
     scratch_shown: bool,
+    /// Whether the map hides every link but the selected note's; kept
+    /// while the app runs, across the map's openings.
+    links_hidden: bool,
     /// Open a new note once the window shows (`notegraph scratch`).
     new_note_at_start: bool,
 }
@@ -476,7 +479,10 @@ impl App {
     /// canvas view keeps the canvas aside in `map`, so closing the overlay
     /// goes back to it. A new mode plugs in one arm of [`Mode::is_overlay`]
     /// (if it is one) here and one arm in `handle_key` for its keys.
-    fn enter_mode(&mut self, mode: Mode) {
+    fn enter_mode(&mut self, mut mode: Mode) {
+        if let Mode::Graph(view) = &mut mode {
+            view.links_hidden = self.links_hidden;
+        }
         if mode.is_overlay() && matches!(self.mode, Mode::Graph(_)) {
             let Mode::Graph(view) = &self.mode else {
                 unreachable!("checked above")
@@ -589,6 +595,7 @@ impl App {
             completion: None,
             scratch: None,
             scratch_shown: false,
+            links_hidden: false,
             new_note_at_start: false,
             pointer: PhysicalPosition::new(0.0, 0.0),
             hover: Hit::Nothing,

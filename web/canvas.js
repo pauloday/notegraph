@@ -207,6 +207,13 @@ export function focusedIds(doc, id) {
   return ids;
 }
 
+/// The links drawn: every one, or while links are `hidden`, only those
+/// of the `selected` note (none with no note selected).
+export function shownEdges(doc, hidden, selected) {
+  if (!hidden) return doc.edges;
+  return doc.edges.filter((e) => selected != null && (e.fromNode === selected || e.toNode === selected));
+}
+
 // ---------------------------------------------------------------------------
 // Edits. Each changes `doc` in place and returns what the UI needs to say.
 

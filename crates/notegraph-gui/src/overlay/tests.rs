@@ -309,6 +309,7 @@ fn the_map_menu_offers_the_file_commands_with_settings_last() {
             MenuAction::NewNote,
             MenuAction::NewLogNote,
             MenuAction::NewFileNote,
+            MenuAction::ToggleLinks,
             MenuAction::Background,
             MenuAction::NewCanvas,
             MenuAction::LinkCanvas,
@@ -1068,6 +1069,7 @@ fn color_rows_recolor_the_note_and_link_the_menu_was_opened_on() {
         scratch_shown: false,
         on_scratch: false,
         scratch_group: false,
+        links_hidden: false,
     };
     let colored = MenuSpec { colors, ..spec() };
     let menu = Menu::new(&colored, 0.0, 0.0, 800.0, 600.0, &m);
@@ -1604,4 +1606,24 @@ fn delete_item_names_the_note() {
     );
     assert_eq!(label(Some(" ")), ("Delete untitled note…".into(), true));
     assert_eq!(label(None), ("Delete note…".into(), false));
+}
+
+#[test]
+fn the_map_menu_hides_and_shows_links() {
+    let m = metrics();
+    let label = |colors: &ColorChoices| {
+        Menu::map(colors, None, None, false, 0.0, 0.0, 800.0, 600.0, &m)
+            .commands()
+            .find(|(_, i, _)| i.action == MenuAction::ToggleLinks)
+            .map(|(_, i, _)| i.label.clone())
+    };
+    assert_eq!(
+        label(&ColorChoices::default()).as_deref(),
+        Some("Hide links")
+    );
+    let hidden = ColorChoices {
+        links_hidden: true,
+        ..ColorChoices::default()
+    };
+    assert_eq!(label(&hidden).as_deref(), Some("Show links"));
 }

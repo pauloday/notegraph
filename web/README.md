@@ -48,6 +48,8 @@ saves again diffs only where it was edited.
   every note not linked to it, as a long click does on the app's map; it
   stays selected, without its dashed outline. A click on empty space (or
   "Show every note") shows them all again.
+- Right-click empty space and pick "Hide links" to hide every link but
+  the selected note's, as in the app; "Show links" shows them all again.
 
 ## Running and testing
 
