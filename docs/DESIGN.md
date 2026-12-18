@@ -1744,6 +1744,22 @@ section says otherwise.
 - GUI tests run under a headless Wayland compositor (e.g. sway with
   `WLR_BACKENDS=headless`), not Xvfb.
 
+## Web viewer
+
+`web/` is a second, separate frontend: a static page (HTML, CSS and
+JavaScript modules, no build step, no dependencies) that views and edits
+notes files in a browser, from the computer or from a GitHub repository
+through the REST API (committing on save). It does not share code with
+the core: `web/canvas.js` reimplements the parts of the file format it
+edits (paragraph links that follow their lines through edits, the link
+merging of `Document::add_link`, grid snapping and swaps, unique titles,
+the app's way of writing the file) on the parsed JSON, so everything else
+in a file is kept as it is. A change to the file format should be
+checked against it, and its tests run with `node --test
+web/test/*.test.js`. Log and file notes are read-only there. It is
+published to GitHub Pages by `.github/workflows/pages.yml`. It adds
+nothing to the app's memory or disk use.
+
 ## Out of scope for v1
 
 - Images and math rendering (must remain possible architecturally).
