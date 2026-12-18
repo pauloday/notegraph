@@ -350,6 +350,8 @@ fn the_stage_follows_the_zoom() {
         seed: 0,
         scroll: HashMap::new(),
         selected: Selection::default(),
+        focus: None,
+        focus_shown: None,
     };
     assert_eq!(view(1.0).stage(), Stage::Full);
     assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -484,6 +486,8 @@ fn each_opening_of_the_map_shows_another_stretch_of_background() {
         seed,
         scroll: HashMap::new(),
         selected: Selection::default(),
+        focus: None,
+        focus_shown: None,
     };
     assert_ne!(fresh_seed(), fresh_seed());
     assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
@@ -695,6 +699,8 @@ fn cell_under_maps_screen_points_to_the_grid_cells_under_them() {
         seed: 0,
         scroll: HashMap::new(),
         selected: Default::default(),
+        focus: None,
+        focus_shown: None,
     };
     let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
     assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
@@ -839,6 +845,51 @@ fn a_rubber_band_on_the_map_selects_the_notes_it_touches() {
     assert!(view.selected.contains(&ids[1]));
     view.collapse_selected(ids[2].clone());
     assert_eq!(view.selected.iter().collect::<Vec<_>>(), [&ids[2]]);
+}
+
+#[test]
+fn a_focused_map_shows_only_the_note_and_the_notes_linked_to_it() {
+    use notegraph_core::multicanvas::{LinkEdge, LinkEnd};
+    let (mut doc, ids, _) = gridded_document();
+    doc.add_link((&ids[0], 0), (&ids[1], 0), "").unwrap();
+    let ws = Workspace::new(&doc, std::slice::from_ref(&ids[0]), &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut view = GraphView::new(&scene);
+    let before = view.nodes(&scene);
+    let pages = |nodes: &[Node]| nodes.iter().map(|n| n.page.clone()).collect::<Vec<_>>();
+    view.focus_on(ids[0].clone());
+    let after = view.nodes(&scene);
+    assert_eq!(pages(&after), [ids[0].clone(), ids[1].clone()]);
+    // The notes shown keep their places.
+    for node in &after {
+        let was = before.iter().find(|n| n.page == node.page).unwrap();
+        assert_eq!(node.rect, was.rect);
+    }
+    // Hidden notes are not hit.
+    let hidden = before.iter().find(|n| n.page == ids[2]).unwrap().rect;
+    let (cx, cy) = (hidden.x + 1.0, hidden.y + 1.0);
+    assert_eq!(view.note_at(&scene, cx, cy), None);
+    // A link to another canvas shows its note at this end too.
+    let end = |note: &NodeId| LinkEnd {
+        file: "/test.canvas".into(),
+        note: note.clone(),
+        line: 0,
+    };
+    let edges = [LinkEdge {
+        id: "x".into(),
+        from: end(&ids[2]),
+        to: end(&ids[0]),
+        label: String::new(),
+    }];
+    let crossed = Scene {
+        link_edges: &edges,
+        ..scene.clone()
+    };
+    assert_eq!(pages(&view.nodes(&crossed)).len(), 3);
+    view.unfocus();
+    assert_eq!(view.nodes(&scene).len(), 4);
 }
 
 #[test]

@@ -1520,6 +1520,19 @@ prompt, verbatim). This document summarizes the design derived from it.
     Dragging the thumb scrolls the note; a click in the strip above or
     below it scrolls a page. Clicks there keep the note selected. Links to a paragraph scrolled out of sight
     meet the note's top or bottom edge. The overview never scrolls.
+  - *Long-click* on a note, at any zoom (the press held still, within
+    6 logical pixels, for half a second), focuses the map on it:
+    `GraphView::focus` names the note, and only it and the notes linked
+    to it (in its own file, another canvas's, or by a link between
+    canvases) are laid out, drawn and hit; the rest keep their places,
+    hidden, and links to them are not drawn. The note is selected as
+    after a click, but neither its selection frame nor the dashes round
+    its current paragraph are drawn. The long click fires while the
+    button is still held (a wakeup at its deadline), and ends any drag
+    it started, so letting go moves nothing. A click on empty space
+    shows every note again, the note still selected; a click on a
+    shown note selects it as usual, and a long click on it focuses
+    there. The focus is not saved in the file.
   - *Double-click* on a note, at any zoom, leaves the canvas with that
     note open in the editor, the cursor where it was clicked (or kept,
     in the overview). In the overview the selected

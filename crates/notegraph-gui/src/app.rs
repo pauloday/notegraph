@@ -86,6 +86,12 @@ const WHEEL_LINES: f32 = 3.0;
 const ZOOM_STEP: f32 = 1.15;
 /// Longest gap between the clicks of a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// How long a press on a note on the map is held, still, to focus the
+/// map on it.
+const LONG_CLICK: Duration = Duration::from_millis(500);
+/// How far, in logical pixels, the pointer may stray during a long
+/// click.
+const LONG_CLICK_SLOP: f32 = 6.0;
 /// How much of a panel a click on its scrollbar track scrolls.
 pub(super) const PAGE_FRACTION: f32 = 0.9;
 
@@ -306,6 +312,10 @@ pub struct App {
     /// When the last left click on a note in the canvas view was, and
     /// the note, to detect double-clicks.
     map_last_click: Option<(Instant, NodeId)>,
+    /// A left button held down on a note on the map: when it was pressed,
+    /// the note and where. Held still for [`LONG_CLICK`], it focuses the
+    /// map on the note.
+    map_hold: Option<(Instant, NodeId, (f32, f32))>,
     /// When the last left click on a note in the right panel was, and
     /// the note, to detect double-clicks that open it.
     note_last_click: Option<(Instant, NodeId)>,
@@ -559,6 +569,7 @@ impl App {
             canvas_preview: None,
             menu_canvas: None,
             map_last_click: None,
+            map_hold: None,
             note_last_click: None,
             expanded: None,
             focus_mode: FocusMode::Off,
@@ -2042,6 +2053,41 @@ impl App {
         }
     }
 
+    /// Forgets a press held on a map note once the pointer strays from
+    /// where it was pressed: that is a drag, not a long click.
+    fn stray_from_hold(&mut self) {
+        let Some((_, _, (x0, y0))) = self.map_hold else {
+            return;
+        };
+        let (x, y) = self.pointer_xy();
+        let slop = self.metrics.px(LONG_CLICK_SLOP);
+        if (x - x0).abs() > slop || (y - y0).abs() > slop {
+            self.map_hold = None;
+        }
+    }
+
+    /// A press on a map note held still for [`LONG_CLICK`] focuses the
+    /// map on that note: only it and the notes linked to it show. The
+    /// press stops dragging, so letting go leaves the note where it is.
+    fn finish_long_click(&mut self, now: Instant) {
+        let due = self
+            .map_hold
+            .as_ref()
+            .is_some_and(|(at, ..)| now.duration_since(*at) >= LONG_CLICK);
+        if !due {
+            return;
+        }
+        let Some((_, id, _)) = self.map_hold.take() else {
+            return;
+        };
+        if !matches!(self.mode, Mode::Graph(_)) {
+            return;
+        }
+        self.drag = None;
+        self.with_view(|view, _| view.focus_on(id));
+        self.request_redraw();
+    }
+
     /// A left click in the canvas view: into a note's text, a label or a
     /// shared link curve to type there, while the zoom shows all the
     /// text; else it pans.
@@ -2150,6 +2196,7 @@ impl App {
                 if self.vim.mode() == VimMode::Visual {
                     self.vim.reset();
                 }
+                self.map_hold = Some((now, id.clone(), (x, y)));
                 self.map_note = Some(id);
                 self.map_typing = true;
                 self.drag = Some(Target::MapNote);
@@ -2160,6 +2207,12 @@ impl App {
                 // the next one's label, round again.
                 let link = LinkRef::Doc(cycle_link(&links, editing.as_ref()));
                 self.edit_map_label(link, 0);
+            }
+            MapHit::Nothing if clicked_any.is_none() && view.focus.is_some() => {
+                // Empty space on a focused map shows every note again,
+                // the selected note still selected, and pans.
+                self.with_view(|view, _| view.unfocus());
+                self.drag = Some(Target::Pan(x, y));
             }
             MapHit::Nothing => {
                 // Zoomed out, a click on a note still selects it (shift
@@ -2178,7 +2231,10 @@ impl App {
                     }
                 } else {
                     match &clicked_any {
-                        Some(id) => self.click_select(id),
+                        Some(id) => {
+                            self.click_select(id);
+                            self.map_hold = Some((now, id.clone(), (x, y)));
+                        }
                         None => self.with_view(|view, _| view.selected.clear()),
                     }
                     self.drag = Some(Target::Pan(x, y));
@@ -3228,6 +3284,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = position;
+                self.stray_from_hold();
                 self.drag_to_pointer();
                 self.hover_stale = true;
                 self.request_redraw();
@@ -3241,6 +3298,7 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left | MouseButton::Middle,
                 ..
             } => {
+                self.map_hold = None;
                 if let Some(Target::MoveNote(..)) = self.drag {
                     self.drop_note(now);
                 }
@@ -3309,6 +3367,7 @@ impl ApplicationHandler<UserEvent> for App {
             return event_loop.exit();
         }
         let now = Instant::now();
+        self.finish_long_click(now);
         if self.blink.tick(now) {
             self.request_redraw();
         }
@@ -3347,6 +3406,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.status.as_ref().map(|(_, at)| *at + STATUS_DURATION),
             self.next_log_poll(now),
             Some(self.watched_at.unwrap_or(now) + WATCH_INTERVAL),
+            self.map_hold.as_ref().map(|(at, ..)| *at + LONG_CLICK),
         ];
         let wakeup = wakeups.into_iter().flatten().min();
         event_loop.set_control_flow(wakeup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));

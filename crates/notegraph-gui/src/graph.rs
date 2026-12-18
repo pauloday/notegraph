@@ -448,6 +448,12 @@ pub struct GraphView {
     pub scroll: HashMap<NodeId, f32>,
     /// The notes selected on the map (shift-click, rubber-band, group).
     pub selected: Selection,
+    /// The note the map is focused on (a long click on it): only it and
+    /// the notes linked to it are shown, in any canvas.
+    pub focus: Option<NodeId>,
+    /// In a linked canvas's view of a focused map: the notes the focus
+    /// shows, worked out from the whole map (see [`Self::focus_shown`]).
+    pub(crate) focus_shown: Option<HashSet<NodeId>>,
 }
 
 impl GraphView {
@@ -459,6 +465,8 @@ impl GraphView {
             seed: fresh_seed(),
             scroll: HashMap::new(),
             selected: Selection::default(),
+            focus: None,
+            focus_shown: None,
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -878,7 +886,49 @@ impl GraphView {
         Some((node.page, fx, fy))
     }
 
-    /// Every note's frame on screen, as tall as the text it shows.
+    /// The notes shown while the map is focused on a note: that note and
+    /// those linked to it, in the open file, a linked canvas or between
+    /// canvases. `None` when the map is not focused.
+    pub fn focus_shown(&self, scene: &Scene) -> Option<HashSet<NodeId>> {
+        if let Some(shown) = &self.focus_shown {
+            return Some(shown.clone());
+        }
+        let note = self.focus.as_ref()?;
+        let mut shown = HashSet::from([note.clone()]);
+        let documents = std::iter::once(scene.document)
+            .chain(scene.canvases.iter().map(|c| &c.canvas.document));
+        for document in documents {
+            shown.extend(document.linked_pages(note).into_iter().cloned());
+        }
+        let edges = scene
+            .link_edges
+            .iter()
+            .chain(scene.canvases.iter().flat_map(|c| &c.canvas.link_edges));
+        for edge in edges {
+            if edge.from.note == *note {
+                shown.insert(edge.to.note.clone());
+            }
+            if edge.to.note == *note {
+                shown.insert(edge.from.note.clone());
+            }
+        }
+        Some(shown)
+    }
+
+    /// Focuses the map on `note` (see [`Self::focus`]).
+    pub fn focus_on(&mut self, note: NodeId) {
+        self.focus = Some(note);
+        self.focus_shown = None;
+    }
+
+    /// Shows every note again.
+    pub fn unfocus(&mut self) {
+        self.focus = None;
+        self.focus_shown = None;
+    }
+
+    /// Every note's frame on screen, as tall as the text it shows; while
+    /// the map is focused, only the notes the focus shows.
     pub fn nodes(&self, scene: &Scene) -> Vec<Node> {
         self.layout(scene).0
     }
@@ -1007,10 +1057,12 @@ impl GraphView {
                 (id, rect)
             })
             .collect();
+        let focus = self.focus_shown(scene);
         let nodes = scene
             .document
             .pages()
             .iter()
+            .filter(|page| focus.as_ref().is_none_or(|shown| shown.contains(page.id())))
             .filter_map(|page| {
                 let place = places.get(page.id())?;
                 let text = texts.remove(page.id())?;
@@ -2130,6 +2182,9 @@ impl GraphView {
         };
         let edited = editing.note == Some(&node.page);
         let chosen = editing.selected.contains(&node.page);
+        // The note the map is focused on is selected as ever, but without
+        // the dashed marks of that.
+        let marked = self.focus.as_ref() != Some(&node.page);
         let colored = scene.page_color(page).and_then(|c| theme.canvas_color(c));
         let frame = colored.map_or(theme.border.0, |c| c.0);
         let dimmed = paint.grounds.get(&node.page) == Some(&frame);
@@ -2143,7 +2198,7 @@ impl GraphView {
             // A solid box of its color, as in the canvas overview;
             // selected, its frame dashed as in the overview.
             rect.fill(canvas, if dimmed { theme.dim.0 } else { frame });
-            if edited || chosen {
+            if (edited || chosen) && marked {
                 selection_frame(canvas);
             }
             return;
@@ -2185,19 +2240,22 @@ impl GraphView {
             &visible,
         );
         if (edited || chosen) && self.reflowed() {
-            selection_frame(canvas);
+            if marked {
+                selection_frame(canvas);
+            }
         } else if edited {
             let thumb = self.bar_of(scene, node).map(|bar| bar.thumb);
             if let Some(thumb) = &thumb {
                 draw_jut(canvas, &rect, thumb, (bw, border), frame);
             }
             let line = page.cursor().line;
-            if let Some(band) = paragraph_band(&area, line, &rect) {
+            let band = paragraph_band(&area, line, &rect).filter(|_| marked);
+            if let Some(band) = band {
                 let marks = (bw, dash, theme.selection.0);
                 let band = (band, one_row(&area, line));
                 draw_focus_marks(canvas, &rect, thumb.as_ref(), band, marks);
             }
-        } else if chosen {
+        } else if chosen && marked {
             // In the selection at full size: as in the overview.
             selection_frame(canvas);
         }

@@ -125,6 +125,7 @@ button.primary { background: var(--info); border-color: var(--info); color: whit
 .note[data-border="square"] { border-radius: 0; }
 .note[data-border="chamfer"] { border-radius: 2px; }
 .note.selected { outline: 3px dashed var(--info); outline-offset: 4px; }
+.note.selected.focus { outline: none; }
 .note.dragging { opacity: 0.85; z-index: 5; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2); }
 .note.link-source-note { box-shadow: 0 0 0 4px var(--selection); }
 .note .body { flex: 1; overflow: auto; padding: 6px 10px 8px 22px; min-height: 0; overscroll-behavior: contain; }

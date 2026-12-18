@@ -528,6 +528,23 @@ impl Document {
         ordered
     }
 
+    /// The notes linked to `page` from any of its paragraphs (or its
+    /// title), each once.
+    pub fn linked_pages(&self, page: &NodeId) -> Vec<&NodeId> {
+        let mut pages: Vec<&NodeId> = Vec::new();
+        for [a, b] in self.links.iter().map(|l| &l.ends) {
+            let other = match (a.page == *page, b.page == *page) {
+                (true, _) => &b.page,
+                (false, true) => &a.page,
+                (false, false) => continue,
+            };
+            if !pages.contains(&other) {
+                pages.push(other);
+            }
+        }
+        pages
+    }
+
     /// The lines of `page` with a link, in order, each once.
     pub fn linked_lines(&self, page: &NodeId) -> Vec<usize> {
         let mut lines: Vec<usize> = self
@@ -657,6 +674,27 @@ mod tests {
 
     fn pages(connections: &[Connection]) -> Vec<(&NodeId, usize)> {
         connections.iter().map(|c| (&c.page, c.line)).collect()
+    }
+
+    #[test]
+    fn linked_pages_lists_each_note_at_the_other_end_once() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let a = titled(&mut doc, "A");
+        let b = titled(&mut doc, "B");
+        let apart = titled(&mut doc, "Apart");
+        doc.add_link((&root, 1), (&a, 0), "").unwrap();
+        doc.add_link((&b, 0), (&root, 2), "").unwrap();
+        doc.add_link((&root, 2), (&a, 0), "").unwrap();
+        doc.add_link((&a, 0), (&b, 0), "").unwrap();
+        fn sorted(mut pages: Vec<&NodeId>) -> Vec<&NodeId> {
+            pages.sort();
+            pages
+        }
+        assert_eq!(sorted(doc.linked_pages(&root)), sorted(vec![&a, &b]));
+        assert_eq!(sorted(doc.linked_pages(&a)), sorted(vec![&root, &b]));
+        assert!(doc.linked_pages(&apart).is_empty());
     }
 
     #[test]
