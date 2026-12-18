@@ -1450,8 +1450,12 @@ prompt, verbatim). This document summarizes the design derived from it.
     the overview, where height has no effect), the current one in
     brackets: hovering one shows the map at that size
     behind the menu, and choosing it sets the file's `note_width` or
-    `note_height`; then "Background…", the "Canvas:" row (New | Link), "Open…" (the file opens in the canvas view), "Help"
-    and "Settings". "Background…" lists the backgrounds (see
+    `note_height`; then "Hide links" (or "Show links"), "Background…", the "Canvas:" row (New | Link), "Open…" (the file opens in the canvas view), "Help"
+    and "Settings". "Hide links" sets `GraphView::links_hidden` (kept
+    by the app across the map's openings while it runs, not saved):
+    only the selected note's links, within a file or between canvases,
+    are then drawn and hit, labels and all; with no note selected, none
+    are. "Show links" draws them all again. "Background…" lists the backgrounds (see
     `settings_bg`); the hovered or selected one, or a color typed, is
     shown behind the list until one is chosen (it becomes the file's
     `settings_bg`) or the list closes. The "Canvas:" choice row is drawn

@@ -86,7 +86,26 @@ impl App {
             scratch_shown: self.scratch_shown,
             on_scratch: false,
             scratch_group: self.scratch_in_group(),
+            links_hidden: self.links_hidden,
         }
+    }
+
+    /// Hides every link on the map but the selected note's, or shows
+    /// them all again.
+    fn toggle_links(&mut self) {
+        self.links_hidden = !self.links_hidden;
+        let view = match &mut self.mode {
+            Mode::Graph(view) => Some(view),
+            _ => self.map.as_mut(),
+        };
+        if let Some(view) = view {
+            view.links_hidden = self.links_hidden;
+        }
+        self.set_status(match self.links_hidden {
+            true => "Links hidden: only the selected note's show",
+            false => "Every link shown",
+        });
+        self.request_redraw();
     }
 
     /// Gives `page` (or `link`) canvas preset color `preset`, or none.
@@ -512,6 +531,7 @@ impl App {
             MenuAction::OpenCanvasWindow => self.open_canvas_in_window(),
             MenuAction::Scratch => self.start_scratch(now),
             MenuAction::ToggleScratchPad => self.toggle_scratch_pad(now),
+            MenuAction::ToggleLinks => self.toggle_links(),
             MenuAction::Settings => self.open_settings(now),
             MenuAction::AddRow => self.edit_table(Page::add_table_row, now),
             MenuAction::DeleteRow => self.edit_table(Page::delete_table_row, now),

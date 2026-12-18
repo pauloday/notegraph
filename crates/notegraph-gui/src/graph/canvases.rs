@@ -899,14 +899,21 @@ impl GraphView {
 
     /// The links between notes of two canvases on the map (every file's
     /// `link_edges`, each once), as curves on screen, with the notes of
-    /// every canvas they were laid out among.
-    fn cross_links(&self, scene: &Scene, map: &CanvasMap) -> (Vec<CrossLink>, Vec<Node>) {
+    /// every canvas they were laid out among. While links are hidden,
+    /// only the `selected` note's are there.
+    fn cross_links(
+        &self,
+        scene: &Scene,
+        map: &CanvasMap,
+        selected: Option<&NodeId>,
+    ) -> (Vec<CrossLink>, Vec<Node>) {
         let mut seen = HashSet::new();
         let lists = std::iter::once(scene.link_edges)
             .chain(scene.canvases.iter().map(|c| &c.canvas.link_edges[..]));
         let edges: Vec<&LinkEdge> = lists
             .flatten()
             .filter(|e| seen.insert(e.id.as_str()))
+            .filter(|e| self.link_shown(&[&e.from.note, &e.to.note], selected))
             .collect();
         if edges.is_empty() {
             return (Vec::new(), Vec::new());
@@ -965,7 +972,7 @@ impl GraphView {
         map: &CanvasMap,
         editing: &Editing,
     ) {
-        let (links, nodes) = self.cross_links(scene, map);
+        let (links, nodes) = self.cross_links(scene, map, editing.note);
         if links.is_empty() {
             return;
         }
@@ -1043,7 +1050,7 @@ impl GraphView {
     #[cfg(test)]
     pub fn cross_link_label_rects(&self, scene: &Scene) -> Vec<(String, Rect)> {
         let map = self.canvas_map(scene);
-        let (links, nodes) = self.cross_links(scene, &map);
+        let (links, nodes) = self.cross_links(scene, &map, None);
         let tm = self.text_metrics(scene);
         let labelled: Vec<&CrossLink> = links.iter().filter(|l| !l.label.is_empty()).collect();
         let items: Vec<_> = labelled
@@ -1062,12 +1069,13 @@ impl GraphView {
         scene: &Scene,
         (x, y): (f32, f32),
         editing: Option<&LinkRef>,
+        selected: Option<&NodeId>,
     ) -> Option<(LinkRef, usize)> {
         if self.reflowed() || self.stage() == Stage::GroupOverview || scene.canvases.is_empty() {
             return None;
         }
         let map = self.canvas_map(scene);
-        let (links, nodes) = self.cross_links(scene, &map);
+        let (links, nodes) = self.cross_links(scene, &map, selected);
         let tm = self.text_metrics(scene);
         let labelled: Vec<&CrossLink> = links
             .iter()
@@ -1127,7 +1135,9 @@ impl GraphView {
         }
         let hit = self.hit(scene, x, y, editing.clone(), mine);
         if hit == MapHit::Nothing && !self.reflowed() {
-            if let Some((link, col)) = self.cross_label_at(scene, (x, y), editing.as_ref()) {
+            if let Some((link, col)) =
+                self.cross_label_at(scene, (x, y), editing.as_ref(), selected.map(|(_, n)| n))
+            {
                 return (None, MapHit::Label(link, col));
             }
         }

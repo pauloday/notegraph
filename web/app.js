@@ -33,6 +33,8 @@ const state = {
   /// The note the map is focused on: only it and the notes linked to it
   /// show, until a click on empty space.
   focus: null,
+  /// Whether links are hidden: only the selected note's are drawn.
+  linksHidden: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -419,7 +421,7 @@ function renderEdges() {
   labelsLayer.replaceChildren();
   if (!doc) return;
   const els = new Map([...notesLayer.children].map((el) => [el.dataset.id, el]));
-  for (const edge of doc.edges) {
+  for (const edge of model.shownEdges(doc, state.linksHidden, state.selected)) {
     const a = model.nodeById(doc, edge.fromNode);
     const b = model.nodeById(doc, edge.toNode);
     const aEl = els.get(edge.fromNode);
@@ -692,7 +694,14 @@ viewport.addEventListener("contextmenu", (e) => {
     items.push("-", { colors: (c) => (model.setColor(group, c), changed()), current: group.color });
     items.push({ label: `Rename group “${group.label ?? ""}”…`, run: () => renameGroup(e.clientX, e.clientY, group) });
   }
-  items.push("-", { label: "Fit every note", run: fit });
+  items.push("-", {
+    label: state.linksHidden ? "Show links" : "Hide links",
+    run: () => {
+      state.linksHidden = !state.linksHidden;
+      renderEdges();
+    },
+  });
+  items.push({ label: "Fit every note", run: fit });
   openMenu(e, items);
 });
 

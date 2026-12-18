@@ -479,6 +479,9 @@ pub struct GraphView {
     /// In a linked canvas's view of a focused map: the notes the focus
     /// shows, worked out from the whole map (see [`Self::focus_shown`]).
     pub(crate) focus_shown: Option<HashSet<NodeId>>,
+    /// Whether links are hidden (the map menu's "Hide links"): only the
+    /// selected note's are drawn and hit, labels and all.
+    pub links_hidden: bool,
 }
 
 impl GraphView {
@@ -492,6 +495,7 @@ impl GraphView {
             selected: Selection::default(),
             focus: None,
             focus_shown: None,
+            links_hidden: false,
         };
         match scene.primary().map(|p| p.id().clone()) {
             Some(primary) => view.centre_on(scene, &primary),
@@ -1924,7 +1928,8 @@ impl GraphView {
     /// other's. An end leaves the side of its note facing the other note;
     /// notes in one column are joined on their right. The `selected`
     /// note's scrollbar thumb is part of its edge: an end beside it
-    /// leaves from the thumb's side.
+    /// leaves from the thumb's side. While links are hidden, only the
+    /// `selected` note's are there.
     pub fn edges(&self, scene: &Scene, nodes: &[Node], selected: Option<&NodeId>) -> Vec<Edge> {
         let m = &self.text_metrics(scene);
         let jut = self.jut(scene, nodes, selected);
@@ -1935,6 +1940,7 @@ impl GraphView {
             .document
             .links()
             .iter()
+            .filter(|link| self.link_shown(&link.ends.each_ref().map(|e| &e.page), selected))
             .filter_map(|link| {
                 let [a, b] = &link.ends;
                 let (na, nb) = (by_page.get(&a.page)?, by_page.get(&b.page)?);
@@ -1950,6 +1956,12 @@ impl GraphView {
                 })
             })
             .collect()
+    }
+
+    /// Whether a link between the notes `ends` is drawn: always, unless
+    /// links are hidden, when only those of the `selected` note are.
+    pub(crate) fn link_shown(&self, ends: &[&NodeId; 2], selected: Option<&NodeId>) -> bool {
+        !self.links_hidden || selected.is_some_and(|s| ends.contains(&s))
     }
 
     /// Paints the map over the whole window: each canvas's part of it

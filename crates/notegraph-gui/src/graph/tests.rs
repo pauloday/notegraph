@@ -351,6 +351,7 @@ fn the_stage_follows_the_zoom() {
         selected: Selection::default(),
         focus: None,
         focus_shown: None,
+        links_hidden: false,
     };
     assert_eq!(view(1.0).stage(), Stage::Full);
     assert_eq!(view(OVERVIEW_ZOOM).stage(), Stage::Full);
@@ -486,6 +487,7 @@ fn each_opening_of_the_map_shows_another_stretch_of_background() {
         selected: Selection::default(),
         focus: None,
         focus_shown: None,
+        links_hidden: false,
     };
     assert_ne!(fresh_seed(), fresh_seed());
     assert_ne!(view(1).pattern_shift(), view(2).pattern_shift());
@@ -697,6 +699,7 @@ fn cell_under_maps_screen_points_to_the_grid_cells_under_them() {
         selected: Default::default(),
         focus: None,
         focus_shown: None,
+        links_hidden: false,
     };
     let at = |x: f32, y: f32| view.cell_under(&scene, x, y);
     assert_eq!(at(10.0, 10.0), Cell { col: 0, row: 0 }, "over the root");
@@ -1451,4 +1454,23 @@ fn a_point_beyond_a_note_keeps_its_distance_from_the_edge() {
     assert_eq!(share.on(50.0, 200.0), 280.0);
     let inside = Share::of(25.0, 0.0, 100.0);
     assert_eq!(inside.on(0.0, 200.0), 50.0);
+}
+
+#[test]
+fn hidden_links_leave_only_the_selected_notes() {
+    let (doc, links, side, a, b) = paired_document(2);
+    let ws = Workspace::new(&doc, std::slice::from_ref(&a), &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut view = GraphView::new(&scene);
+    let nodes = view.nodes(&scene);
+    let ids = |edges: Vec<Edge>| edges.into_iter().map(|e| e.link).collect::<Vec<_>>();
+    assert_eq!(ids(view.edges(&scene, &nodes, None)).len(), 3);
+    view.links_hidden = true;
+    assert!(view.edges(&scene, &nodes, None).is_empty(), "none selected");
+    assert_eq!(ids(view.edges(&scene, &nodes, Some(&b))), links);
+    let mut all = links.clone();
+    all.push(side);
+    assert_eq!(ids(view.edges(&scene, &nodes, Some(&a))), all);
 }

@@ -177,3 +177,12 @@ test("a focused map shows the note and the notes linked to it", () => {
   assert.deepEqual([...model.focusedIds(doc, "b")].sort(), ["a", "b"]);
   assert.deepEqual([...model.focusedIds(doc, "c")].sort(), ["a", "c"]);
 });
+
+test("hidden links leave only the selected note's", () => {
+  const doc = sample();
+  const ends = (edges) => edges.map((e) => [e.fromNode, e.toNode].sort().join("-")).sort();
+  assert.equal(model.shownEdges(doc, false, null), doc.edges);
+  assert.deepEqual(model.shownEdges(doc, true, null), []);
+  assert.deepEqual(ends(model.shownEdges(doc, true, "b")), ["a-b"]);
+  assert.deepEqual(ends(model.shownEdges(doc, true, "a")), ["a-b", "a-c"]);
+});
