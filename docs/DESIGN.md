@@ -1090,9 +1090,16 @@ prompt, verbatim). This document summarizes the design derived from it.
     none, `info`, as its links are. Notes sit on a
     uniform
     grid of their cells (see *Moving notes*), rearranged on crossing
-    into it. Crossing either way keeps the note nearest the pointer
-    where it was against the pointer, as a share of its frame, so
-    zooming out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
+    into it. Crossing either way keeps the titles in view where they
+    were, as near as one pan can (`GraphView::steady_titles`): it moves
+    the canvas by the mean of how far each title (its frame's left edge,
+    and the middle of its rows) is from where the zoom alone would put
+    it, weighted towards the titles near the pointer. Notes in a row keep
+    their titles in line, but rows are as tall as their notes at full
+    size and alike in the overview, so rows away from the pointer still
+    spread out or draw in. With no title in view, the note nearest the
+    pointer keeps its place against it, as a share of its frame. Zooming
+    out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
     while zooming within it, down to 4 logical pixels; in the canvas
     overview no note text is drawn, so zooming out stops at half the
     canvas overview zoom. Full size caps the zoom in. Smaller

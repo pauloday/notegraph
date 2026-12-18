@@ -869,8 +869,11 @@ impl GraphView {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
         let crossing = (zoom >= FULL_ZOOM) != (self.zoom >= FULL_ZOOM);
         // The overview places notes differently: crossing into or out of
-        // it keeps the note nearest `at` where it was against `at`, as a
-        // share of its frame, so zooming back returns to the same place.
+        // it keeps the titles in view where the zoom alone would put
+        // them, as near as one pan can (see `Self::steady_titles`); with
+        // no title in view, the note nearest `at` keeps its place against
+        // `at`, as a share of its frame.
+        let titles = crossing.then(|| self.titles_in_view(scene));
         let anchor = crossing.then(|| self.anchor(scene, at)).flatten();
         let ratio = zoom / self.zoom;
         self.origin = (
@@ -878,7 +881,16 @@ impl GraphView {
             at.1 - (at.1 - self.origin.1) * ratio,
         );
         self.zoom = zoom;
-        if let Some((page, fx, fy)) = anchor {
+        let scaled = |p: (f32, f32)| (at.0 + (p.0 - at.0) * ratio, at.1 + (p.1 - at.1) * ratio);
+        let titles: Vec<_> = titles
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(page, p)| (page, scaled(p)))
+            .collect();
+        if let Some((dx, dy)) = self.steady_titles(scene, &titles, at) {
+            self.origin.0 += dx;
+            self.origin.1 += dy;
+        } else if let Some((page, fx, fy)) = anchor {
             if let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == page) {
                 let r = node.rect;
                 self.origin.0 += at.0 - (r.x + fx * r.w);
@@ -932,6 +944,64 @@ impl GraphView {
             Share::of(at.0, r.x, r.w),
             Share::of(at.1, r.y, r.h),
         ))
+    }
+
+    /// Where each note whose title is in the window has its title on
+    /// screen: the frame's left edge, across, and the middle of the
+    /// title's rows, down. Pinned notes, which stay put whatever the
+    /// canvas does, are left out.
+    fn titles_in_view(&self, scene: &Scene) -> Vec<(NodeId, (f32, f32))> {
+        let m = self.text_metrics(scene);
+        self.nodes(scene)
+            .into_iter()
+            .filter(|n| scene.pinned_at(&n.page).is_none())
+            .filter(|n| n.rect.x < scene.width && n.rect.right() > 0.0)
+            .map(|n| {
+                let point = (n.rect.x, title_middle(&n, &m));
+                (n.page, point)
+            })
+            .filter(|(_, (_, y))| (0.0..scene.height).contains(y))
+            .collect()
+    }
+
+    /// The pan that brings the titles of `titles`' notes nearest the
+    /// screen points given for them, if any of those notes is shown:
+    /// the mean of how far each is off, weighted towards those near the
+    /// screen point `at`, so the notes about it move least. Rows of notes
+    /// are spaced differently in the overview and at full size, so in
+    /// general no one pan puts every title back in its place.
+    fn steady_titles(
+        &self,
+        scene: &Scene,
+        titles: &[(NodeId, (f32, f32))],
+        at: (f32, f32),
+    ) -> Option<(f32, f32)> {
+        if titles.is_empty() {
+            return None;
+        }
+        let m = self.text_metrics(scene);
+        let now: HashMap<NodeId, (f32, f32)> = self
+            .nodes(scene)
+            .into_iter()
+            .map(|n| {
+                let point = (n.rect.x, title_middle(&n, &m));
+                (n.page, point)
+            })
+            .collect();
+        // A note this far from `at` counts half as much as one at it.
+        let reach = scene.width.min(scene.height) / 4.0;
+        let (mut sum, mut dx, mut dy) = (0.0, 0.0, 0.0);
+        for (page, (x, y)) in titles {
+            let Some(&(nx, ny)) = now.get(page) else {
+                continue;
+            };
+            let d = (x - at.0).hypot(y - at.1) / reach.max(1.0);
+            let weight = 1.0 / (1.0 + d * d);
+            sum += weight;
+            dx += weight * (x - nx);
+            dy += weight * (y - ny);
+        }
+        (sum > 0.0).then(|| ((dx / sum).round(), (dy / sum).round()))
     }
 
     /// The note nearest the screen point `at`.
@@ -3123,6 +3193,16 @@ fn bezier_at(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
         a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
         a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
     )
+}
+
+/// The screen height of the middle of `node`'s title, all its rows,
+/// kept within the frame should the note be scrolled past it.
+fn title_middle(node: &Node, m: &Metrics) -> f32 {
+    let Some(title) = node.text.lines.first() else {
+        return node.rect.y;
+    };
+    let y = node.text_top(m) + (title.top + title.bottom) / 2.0;
+    y.clamp(node.rect.y, node.rect.y + node.rect.h)
 }
 
 fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {
