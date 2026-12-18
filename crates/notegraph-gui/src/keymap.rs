@@ -203,12 +203,12 @@ pub const COMMAND_KEYS: &[CommandKey] = &[
     CommandKey {
         key: "Ctrl+D",
         action: Command::Menu(MenuAction::ExtractParagraphLinked),
-        does: "the current paragraph as its own note, linked to this one",
+        does: "the current paragraph (a heading: its section) as its own note, linked to this one",
     },
     CommandKey {
         key: "Ctrl+Shift+D",
         action: Command::Menu(MenuAction::ExtractParagraphUnlinked),
-        does: "the current paragraph as its own note, unlinked",
+        does: "the current paragraph (a heading: its section) as its own note, unlinked",
     },
     CommandKey {
         key: "Ctrl+Shift+L",

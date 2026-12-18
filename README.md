@@ -254,7 +254,8 @@ focused.
   opens its note there), Ctrl+M the map and back, Ctrl+= / Ctrl+- zoom the
   map in and out, Ctrl+O open a file, Ctrl+, settings, Ctrl+D the current
   paragraph as its own note linked to this one, Ctrl+Shift+D the same
-  unlinked, Ctrl+Shift+L a new blank note linked to the current
+  unlinked (on a heading, its whole section goes, up to the next
+  heading of its level), Ctrl+Shift+L a new blank note linked to the current
   paragraph, Ctrl+Shift+N a scratch note (Esc goes back), Ctrl+Alt+G
   selects every note in the group under the pointer,
   Ctrl+R focus mode (framed in the note's color, then in the wallpaper, and back);

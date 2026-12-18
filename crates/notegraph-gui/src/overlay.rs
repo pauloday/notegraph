@@ -51,11 +51,12 @@ pub enum MenuAction {
     NoteFromSelection {
         linked: bool,
     },
-    /// Move the current paragraph into its own note, linked back to the
-    /// source note, and open the new note.
+    /// Move the current paragraph (a heading: its whole section) into
+    /// its own note, linked back to the source note, and open the new
+    /// note.
     ExtractParagraphLinked,
-    /// Move the current paragraph into its own note, unlinked, and open
-    /// the new note.
+    /// Move the current paragraph (a heading: its whole section) into
+    /// its own note, unlinked, and open the new note.
     ExtractParagraphUnlinked,
     /// A new blank note linked to the current paragraph, expanded in
     /// the side panel for typing into.

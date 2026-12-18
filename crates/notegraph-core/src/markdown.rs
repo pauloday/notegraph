@@ -76,6 +76,16 @@ pub fn is_list_item(text: &str) -> bool {
     )
 }
 
+/// The level of paragraph `text` if it is a heading, with its text
+/// after the `#`s and their space.
+pub fn heading(text: &str) -> Option<(u8, &str)> {
+    let hashes = text.chars().take_while(|&c| c == '#').count();
+    let rest = text[hashes..].strip_prefix(' ')?;
+    (1..=MAX_HEADING as usize)
+        .contains(&hashes)
+        .then_some((hashes as u8, rest))
+}
+
 /// What kind of block a paragraph is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
