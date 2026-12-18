@@ -441,11 +441,13 @@ impl Document {
     }
 
     /// Moves the paragraph `key` of `page` into a new page, titled with
-    /// it, and returns the new page's id. If `link`, the new page is
-    /// linked to the paragraph's old place: the link keeps the old key,
-    /// which follows the removal to the neighbouring line (see
-    /// [`crate::buffer::TextBuffer::line_of`]). `None` for the title line, a log note's
-    /// header, an empty paragraph or a key the page does not have.
+    /// it, and returns the new page's id. A heading takes its whole
+    /// section along, to the next heading of its level. If `link`, the new
+    /// page is linked to the paragraph's old place: the link keeps the
+    /// old key, which follows the removal to the neighbouring line (see
+    /// [`crate::buffer::TextBuffer::line_of`]). `None` for the title
+    /// line, a log note's header, an empty paragraph or a key the page
+    /// does not have.
     pub fn extract_paragraph(
         &mut self,
         page: &NodeId,
@@ -453,11 +455,17 @@ impl Document {
         link: bool,
     ) -> Option<NodeId> {
         let source = self.page(page)?;
-        let old_key = source.key(source.line_of(key)?);
-        let text = self.page_mut(page)?.take_paragraph(key)?;
-        let target = NodeId::generate();
-        self.pages
-            .push(Page::from_parts(target.clone(), text, Vec::new()));
+        let line = source.line_of(key)?;
+        let old_key = source.key(line);
+        let target = if source.section_range(line).is_some() {
+            self.extract_section(page, line)?
+        } else {
+            let text = self.page_mut(page)?.take_paragraph(key)?;
+            let target = NodeId::generate();
+            self.pages
+                .push(Page::from_parts(target.clone(), text, Vec::new()));
+            target
+        };
         if link {
             let title_key = self.page(&target).map(|p| p.key(0))?;
             let id = LinkId(self.next_link);
@@ -478,6 +486,52 @@ impl Document {
                 color: None,
             });
         }
+        Some(target)
+    }
+
+    /// Moves the section that heading `line` of `page` starts (see
+    /// [`Page::section_range`]) into a new page, titled with the
+    /// heading's text, the rest its paragraphs, and returns the new
+    /// page's id. Blank lines that ended the section leave the source
+    /// but do not reach the new page. Links to the section's paragraphs
+    /// move with them; links to the heading stay, as for any paragraph.
+    fn extract_section(&mut self, page: &NodeId, line: usize) -> Option<NodeId> {
+        let source = self.page(page)?;
+        let (first, last) = source.section_range(line)?;
+        // Each link end on the section's text, by its line in the section.
+        let mut moving = Vec::new();
+        for (i, l) in self.links.iter().enumerate() {
+            for (side, end) in l.ends.iter().enumerate() {
+                if end.page != *page {
+                    continue;
+                }
+                if let Some(at) = source
+                    .line_of(end.key)
+                    .filter(|at| (first + 1..=last).contains(at))
+                {
+                    moving.push((i, side, at - first));
+                }
+            }
+        }
+        let key = source.key(first);
+        let mut lines = self.page_mut(page)?.take_section(key)?;
+        while lines.len() > 1 && lines.last().is_some_and(|(_, t)| t.trim().is_empty()) {
+            lines.pop();
+        }
+        let mut texts = lines.into_iter().map(|(_, text)| text);
+        let heading = texts.next()?;
+        let title = markdown::heading(&heading).map_or(heading.as_str(), |(_, t)| t);
+        let target = NodeId::generate();
+        let new_page = Page::from_parts(target.clone(), title.to_owned(), texts.collect());
+        for (i, side, offset) in moving {
+            if offset < new_page.buffer().line_count() {
+                self.links[i].ends[side] = End {
+                    page: target.clone(),
+                    key: new_page.key(offset),
+                };
+            }
+        }
+        self.pages.push(new_page);
         Some(target)
     }
 
@@ -1153,6 +1207,60 @@ mod tests {
             3,
             "no page made: the initial one, root, other"
         );
+    }
+
+    #[test]
+    fn extracting_a_heading_takes_its_section_to_the_next_heading_of_its_level() {
+        let mut doc = Document::new();
+        let root = titled(
+            &mut doc,
+            "Root\nintro\n## Shop\nmilk\n### Sub\neggs\n\n## Next\nlast",
+        );
+        let key = doc.page(&root).unwrap().key(2);
+        let target = doc.extract_paragraph(&root, key, true).unwrap();
+        // The heading's text is the title; the deeper heading comes along,
+        // the trailing blank line does not.
+        assert_eq!(
+            doc.page(&target).unwrap().buffer().lines(),
+            ["Shop", "milk", "### Sub", "eggs"]
+        );
+        assert_eq!(
+            doc.page(&root).unwrap().buffer().lines(),
+            ["Root", "intro", "## Next", "last"]
+        );
+        assert!(doc.link_between((&root, 1), (&target, 0)).is_some());
+        // One undo puts the whole section back.
+        doc.page_mut(&root).unwrap().apply(EditCommand::Undo, 80);
+        assert_eq!(doc.page(&root).unwrap().buffer().line_count(), 9);
+    }
+
+    #[test]
+    fn a_heading_section_runs_to_the_end_without_a_heading_of_its_level() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\n# Top\n## Shop\nmilk\n#### Deep\neggs");
+        let key = doc.page(&root).unwrap().key(2);
+        let target = doc.extract_paragraph(&root, key, false).unwrap();
+        assert_eq!(
+            doc.page(&target).unwrap().buffer().lines(),
+            ["Shop", "milk", "#### Deep", "eggs"]
+        );
+        assert_eq!(doc.page(&root).unwrap().buffer().lines(), ["Root", "# Top"]);
+        assert!(doc.links().is_empty(), "unlinked");
+    }
+
+    #[test]
+    fn links_to_a_sections_paragraphs_move_with_it() {
+        let mut doc = Document::new();
+        let root = titled(&mut doc, "Root\n## Shop\nmilk\neggs\n## Next");
+        let other = titled(&mut doc, "Other\nnote");
+        doc.add_link((&root, 3), (&other, 1), "eggs");
+        doc.add_link((&root, 1), (&other, 0), "");
+        let key = doc.page(&root).unwrap().key(1);
+        let target = doc.extract_paragraph(&root, key, false).unwrap();
+        // "eggs" is line 2 of the new note, and its link went with it.
+        assert!(doc.link_between((&target, 2), (&other, 1)).is_some());
+        // The heading's own link stays with the old place.
+        assert!(doc.link_between((&root, 0), (&other, 0)).is_some());
     }
 
     #[test]

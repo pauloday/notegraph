@@ -311,6 +311,24 @@ impl Page {
         Some(text)
     }
 
+    /// Removes the section that heading `key` starts (see
+    /// [`Self::section_range`]) as one undo step, and returns its lines
+    /// with their keys, the heading first. `None` for a key the page does
+    /// not have or a paragraph that is not a heading. The removed lines'
+    /// keys then resolve to the line before the section.
+    pub fn take_section(&mut self, key: ParagraphKey) -> Option<Vec<(ParagraphKey, String)>> {
+        let (first, last) = self.section_range(self.line_of(key)?)?;
+        let taken = (first..=last)
+            .map(|l| (self.key(l), self.buffer.line(l).to_owned()))
+            .collect();
+        self.buffer.step(|b| {
+            for _ in first..=last {
+                b.remove_line(first);
+            }
+        });
+        Some(taken)
+    }
+
     /// Columns taken by decoration before the text of `line`: the title
     /// prefix on line 0, nothing on paragraphs. Wrapped title rows are
     /// indented by the same amount.
@@ -1155,6 +1173,21 @@ impl Page {
         } else {
             (line, line)
         }
+    }
+
+    /// The lines of the section heading `line` starts, as `(first,
+    /// last)`: the heading and every line after it up to the next
+    /// heading of its level or a higher one (fewer `#`s), or the end of
+    /// the page. `None` if `line` is not a heading in the page's text.
+    pub fn section_range(&self, line: usize) -> Option<(usize, usize)> {
+        if line < self.body_start() || line >= self.buffer.line_count() {
+            return None;
+        }
+        let (level, _) = markdown::heading(self.buffer.line(line))?;
+        let next = (line + 1..self.buffer.line_count())
+            .find(|&l| markdown::heading(self.buffer.line(l)).is_some_and(|(at, _)| at <= level))
+            .unwrap_or(self.buffer.line_count());
+        Some((line, next - 1))
     }
 
     /// The links on header line `line`: the columns of each label, and

@@ -631,7 +631,11 @@ prompt, verbatim). This document summarizes the design derived from it.
   back to the source note, Ctrl+Shift+D the same but unlinked (the
   paragraph moves into the new note's title, and a linked extraction
   keeps a link on the old key, which follows the removal to the
-  neighbouring line), Ctrl+Shift+L a new blank note linked to the
+  neighbouring line; on a heading, the whole section moves: the heading
+  and every line up to the next heading of its level or a higher one,
+  or the page's end, as one undo step, the heading's text titling the
+  new note, trailing blank lines left out, and links to the section's
+  other paragraphs moving with them), Ctrl+Shift+L a new blank note linked to the
   current paragraph, Ctrl+Shift+N a scratch note (see *Scratch pad*),
   Ctrl+Alt+G select every note in the group under the pointer
   (on the map), Ctrl+R focus mode (on, and back; Esc leaves it too).
