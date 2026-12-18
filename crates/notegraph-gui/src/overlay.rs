@@ -89,6 +89,9 @@ pub enum MenuAction {
     /// Show the scratch pad on the map as a linked canvas, or hide it,
     /// without changing the open file.
     ToggleScratchPad,
+    /// Hide every link on the map but the selected note's, or show them
+    /// all again.
+    ToggleLinks,
     Settings,
     /// Delete the page the menu was opened on, after confirmation.
     DeleteNote,
@@ -527,6 +530,9 @@ pub struct ColorChoices {
     /// Scratch notes go in a group of the file opened (the
     /// `scratch_group` setting): "Show scratch pad" is greyed out.
     pub scratch_group: bool,
+    /// Whether the map's links are hidden: the links row reads "Show
+    /// links", else "Hide links".
+    pub links_hidden: bool,
 }
 
 /// The row showing or hiding the scratch pad on the map; showing it is
@@ -1225,7 +1231,15 @@ impl Menu {
                 ));
             }
         }
-        background.extend([item("Background…", MenuAction::Background), canvas_row()]);
+        let links = match colors.links_hidden {
+            false => "Hide links",
+            true => "Show links",
+        };
+        background.extend([
+            item(links, MenuAction::ToggleLinks),
+            item("Background…", MenuAction::Background),
+            canvas_row(),
+        ]);
         if colors.on_scratch {
             background.extend([
                 item("Open in new window", MenuAction::OpenCanvasWindow),

@@ -128,6 +128,8 @@ focused.
   - *Focusing on a note.* Long-click a note (hold for half a second) to
     hide every note not linked to it; it stays selected. Click empty
     space to show them all again.
+  - *Hiding links.* "Hide links" in the map's right-click menu hides
+    every link but the selected note's; "Show links" brings them back.
   - *Zoom levels.* Past 42.5% the map becomes an overview: each note's
     title alone, as large as fits, the selected note framed in dashes.
     Past 15%, a group overview: each group a block filled in its color
