@@ -444,6 +444,171 @@ pub fn bounds(document: &Document) -> Option<(Cell, Cell)> {
     Some((first, last))
 }
 
+/// Groups narrower than this grow by a column to make room for a note
+/// seated with another (see [`seat_with`]); wider ones grow by a row.
+const SEAT_COLUMNS: i64 = 3;
+
+/// Seats note `page` (just made, linked to `source`) in every group
+/// `source` is seated in, and in no other. Nothing changes when
+/// `source` is in no group. Every note keeps its cell from then on, as
+/// after a move. `page` takes the free cell nearest `source` that is in
+/// exactly those groups; with none, the groups grow by a cell next to
+/// the cells they share (a column while those are narrower than
+/// `SEAT_COLUMNS`, three, else a row) where that covers no other note and
+/// reaches no group they did not already touch; and when no such cell
+/// is left, a column is inserted right of the cells they share: every
+/// note and box right of it moves a column right, boxes across it
+/// widen, and the groups grow into it.
+pub fn seat_with(document: &mut Document, page: &NodeId, source: &NodeId) {
+    let mut seated = cells(document);
+    seated.remove(page);
+    let Some(&at) = seated.get(source) else {
+        return;
+    };
+    let groups: Vec<Group> = groups_at(document, at).into_iter().cloned().collect();
+    if groups.is_empty() {
+        return;
+    }
+    let ids: Vec<&NodeId> = groups.iter().map(|g| &g.id).collect();
+    let exactly_in = |document: &Document, cell: Cell| {
+        groups_at(document, cell)
+            .iter()
+            .map(|g| &g.id)
+            .eq(ids.iter().copied())
+    };
+    for (id, cell) in &seated {
+        if let Some(p) = document.page_mut(id) {
+            p.set_cell(Some(*cell));
+        }
+    }
+    let taken: HashSet<Cell> = seated.values().copied().collect();
+    // The cells every group of `source` holds.
+    let from = Cell {
+        col: groups.iter().map(|g| g.from.col).max().unwrap_or(at.col),
+        row: groups.iter().map(|g| g.from.row).max().unwrap_or(at.row),
+    };
+    let to = Cell {
+        col: groups.iter().map(|g| g.to.col).min().unwrap_or(at.col),
+        row: groups.iter().map(|g| g.to.row).min().unwrap_or(at.row),
+    };
+    let nearest = |c: &Cell| {
+        let (dc, dr) = ((c.col - at.col).abs(), (c.row - at.row).abs());
+        (dc + dr, dr, c.row, c.col)
+    };
+    let free = (from.row..=to.row)
+        .flat_map(|row| (from.col..=to.col).map(move |col| Cell { col, row }))
+        .filter(|c| !taken.contains(c) && exactly_in(document, *c))
+        .min_by_key(nearest);
+    if let Some(cell) = free {
+        set_cell(document, page, cell);
+        return;
+    }
+    let mut right: Vec<Cell> = (from.row..=to.row)
+        .map(|row| Cell {
+            col: to.col + 1,
+            row,
+        })
+        .collect();
+    let mut below: Vec<Cell> = (from.col..=to.col)
+        .map(|col| Cell {
+            col,
+            row: to.row + 1,
+        })
+        .collect();
+    right.sort_by_key(nearest);
+    below.sort_by_key(nearest);
+    let candidates = if to.col - from.col + 1 < SEAT_COLUMNS {
+        right.into_iter().chain(below)
+    } else {
+        below.into_iter().chain(right)
+    };
+    let others: Vec<&Group> = document
+        .groups()
+        .iter()
+        .filter(|g| !ids.contains(&&g.id))
+        .collect();
+    let grown = |cell: Cell| -> Option<Vec<(NodeId, Cell, Cell)>> {
+        if taken.contains(&cell) || others.iter().any(|o| o.contains(cell)) {
+            return None;
+        }
+        groups
+            .iter()
+            .map(|g| {
+                let mut box_ = g.clone();
+                box_.from = Cell {
+                    col: g.from.col.min(cell.col),
+                    row: g.from.row.min(cell.row),
+                };
+                box_.to = Cell {
+                    col: g.to.col.max(cell.col),
+                    row: g.to.row.max(cell.row),
+                };
+                let covers = taken.iter().any(|&c| box_.contains(c) && !g.contains(c));
+                let reaches = others.iter().any(|o| overlap(&box_, o) && !overlap(g, o));
+                (!covers && !reaches).then(|| (g.id.clone(), box_.from, box_.to))
+            })
+            .collect()
+    };
+    let fit = candidates
+        .into_iter()
+        .find_map(|cell| Some((cell, grown(cell)?)));
+    if let Some((cell, boxes)) = fit {
+        for (id, from, to) in boxes {
+            if let Some(g) = document.groups_mut().iter_mut().find(|g| g.id == id) {
+                g.from = from;
+                g.to = to;
+            }
+        }
+        set_cell(document, page, cell);
+        return;
+    }
+    // No room beside them: a new column right of the shared cells.
+    let column = to.col + 1;
+    for (id, cell) in &seated {
+        if cell.col >= column {
+            set_cell(
+                document,
+                id,
+                Cell {
+                    col: cell.col + 1,
+                    ..*cell
+                },
+            );
+        }
+    }
+    for g in document.groups_mut() {
+        if g.from.col >= column {
+            g.shift(Cell { col: 1, row: 0 });
+        } else if g.to.col >= column || ids.contains(&&g.id) {
+            g.to.col += 1;
+        }
+    }
+    let cell = (from.row..=to.row)
+        .map(|row| Cell { col: column, row })
+        .filter(|c| exactly_in(document, *c))
+        .min_by_key(nearest)
+        .unwrap_or(Cell {
+            col: column,
+            row: at.row,
+        });
+    set_cell(document, page, cell);
+}
+
+/// Gives note `page` cell `cell` of its own.
+fn set_cell(document: &mut Document, page: &NodeId, cell: Cell) {
+    if let Some(p) = document.page_mut(page) {
+        p.set_cell(Some(cell));
+    }
+}
+
+/// Whether the boxes of groups `a` and `b` share a cell.
+fn overlap(a: &Group, b: &Group) -> bool {
+    a.from.col <= b.to.col
+        && b.from.col <= a.to.col
+        && a.from.row <= b.to.row
+        && b.from.row <= a.to.row
+}
+
 /// Every note's cell: its own, else its automatic cell (see
 /// `auto_cells`); a note whose cell is already taken goes to the first
 /// free one below it in its column. Notes with cells of their own are

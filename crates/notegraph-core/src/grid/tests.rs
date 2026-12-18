@@ -982,3 +982,128 @@ fn places_capture_and_restore_resized_dimensions() {
     assert_eq!(doc.page(&ids[1]).unwrap().dimensions(), Some((900, 300)));
     assert_eq!(doc.page(&ids[0]).unwrap().dimensions(), None, "cleared");
 }
+
+/// A note titled `title` at `at`, with a cell of its own.
+fn note_at(doc: &mut Document, title: &str, at: Cell) -> NodeId {
+    let id = doc.create_page();
+    let page = doc.page_mut(&id).unwrap();
+    page.insert(title);
+    page.set_cell(Some(at));
+    id
+}
+
+/// A titled source note at (0, 0) and nothing else.
+fn source_doc() -> (Document, NodeId) {
+    let mut doc = Document::new();
+    let root = doc.pages()[0].id().clone();
+    let page = doc.page_mut(&root).unwrap();
+    page.insert("Source\none");
+    page.set_cell(Some(cell(0, 0)));
+    (doc, root)
+}
+
+fn groups_holding(doc: &Document, id: &NodeId) -> Vec<NodeId> {
+    groups_of(doc, id)
+        .into_iter()
+        .map(|g| g.id.clone())
+        .collect()
+}
+
+#[test]
+fn a_linked_note_takes_the_free_cell_nearest_its_source_in_its_group() {
+    let (mut doc, root) = source_doc();
+    note_at(&mut doc, "Below", cell(0, 1));
+    let (group, _) = add_group(&mut doc, cell(0, 0), cell(1, 1));
+    let new = doc.create_linked_page(&root, 1).unwrap();
+    assert_eq!(cells(&doc)[&new], cell(1, 0), "right of the source");
+    assert_eq!(groups_holding(&doc, &new), vec![group.clone()]);
+    let g = doc.group(&group).unwrap();
+    assert_eq!((g.from, g.to), (cell(0, 0), cell(1, 1)), "not grown");
+}
+
+#[test]
+fn a_full_group_grows_a_column_while_narrow_then_a_row() {
+    let (mut doc, root) = source_doc();
+    let (group, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+    let mut made = Vec::new();
+    for _ in 0..4 {
+        made.push(doc.create_linked_page(&root, 1).unwrap());
+    }
+    let seated: Vec<Cell> = made.iter().map(|id| cells(&doc)[id]).collect();
+    assert_eq!(seated, vec![cell(1, 0), cell(2, 0), cell(0, 1), cell(1, 1)]);
+    let g = doc.group(&group).unwrap();
+    assert_eq!((g.from, g.to), (cell(0, 0), cell(2, 1)));
+    for id in &made {
+        assert_eq!(groups_holding(&doc, id), vec![group.clone()]);
+    }
+}
+
+#[test]
+fn a_linked_note_joins_every_group_of_its_source_and_no_other() {
+    let (mut doc, root) = source_doc();
+    note_at(&mut doc, "Beside", cell(1, 0));
+    note_at(&mut doc, "Far", cell(3, 0));
+    let (outer, _) = add_group(&mut doc, cell(0, 0), cell(3, 0));
+    let (inner, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+    let (other, _) = add_group(&mut doc, cell(2, 0), cell(2, 0));
+    let new = doc.create_linked_page(&root, 1).unwrap();
+    // (2, 0) is free but in another group: the inner one grows down
+    // instead, the outer one with it.
+    assert_eq!(cells(&doc)[&new], cell(0, 1));
+    assert_eq!(
+        groups_holding(&doc, &new),
+        vec![outer.clone(), inner.clone()]
+    );
+    assert_eq!(doc.group(&outer).unwrap().to, cell(3, 1));
+    assert_eq!(doc.group(&inner).unwrap().to, cell(0, 1));
+    let o = doc.group(&other).unwrap();
+    assert_eq!((o.from, o.to), (cell(2, 0), cell(2, 0)), "untouched");
+}
+
+#[test]
+fn with_no_room_to_grow_a_column_is_inserted_beside_the_group() {
+    let (mut doc, root) = source_doc();
+    let right = note_at(&mut doc, "Right", cell(1, 0));
+    let below = note_at(&mut doc, "Below", cell(0, 1));
+    let (group, _) = add_group(&mut doc, cell(0, 0), cell(0, 0));
+    let (across, _) = add_group(&mut doc, cell(0, 1), cell(1, 1));
+    let new = doc.create_linked_page(&root, 1).unwrap();
+    assert_eq!(cells(&doc)[&new], cell(1, 0));
+    assert_eq!(cells(&doc)[&right], cell(2, 0), "pushed right");
+    assert_eq!(cells(&doc)[&below], cell(0, 1), "left of the column, kept");
+    assert_eq!(groups_holding(&doc, &new), vec![group.clone()]);
+    assert_eq!(doc.group(&group).unwrap().to, cell(1, 0));
+    let a = doc.group(&across).unwrap();
+    assert_eq!(
+        (a.from, a.to),
+        (cell(0, 1), cell(2, 1)),
+        "widened across it"
+    );
+}
+
+#[test]
+fn a_linked_note_of_an_ungrouped_note_is_placed_as_before() {
+    let (mut doc, ids) = document();
+    assert!(!arranged(&doc));
+    let new = doc.create_linked_page(&ids[0], 1).unwrap();
+    assert!(!arranged(&doc), "no cell fixed");
+    assert!(doc.page(&new).unwrap().cell().is_none());
+}
+
+#[test]
+fn an_extracted_linked_paragraph_lands_in_its_sources_group() {
+    let (mut doc, root) = source_doc();
+    note_at(&mut doc, "Right", cell(1, 0));
+    let (group, _) = add_group(&mut doc, cell(0, 0), cell(1, 0));
+    let key = doc.page(&root).unwrap().key(1);
+    let linked = doc.extract_paragraph(&root, key, true).unwrap();
+    assert_eq!(groups_holding(&doc, &linked), vec![group.clone()]);
+    let unlinked_key = {
+        let page = doc.page_mut(&root).unwrap();
+        page.set_cursor(crate::buffer::Cursor { line: 0, col: 6 });
+        page.insert("\nmore");
+        page.key(1)
+    };
+    let unlinked = doc.extract_paragraph(&root, unlinked_key, false).unwrap();
+    assert!(groups_holding(&doc, &unlinked).is_empty());
+}
