@@ -806,9 +806,6 @@ impl App {
             pinned: false,
         });
         self.sync_expanded();
-        let key = (target.clone(), 0);
-        self.section_stack.retain(|k| *k != key);
-        self.section_stack.insert(0, key);
         if let Some(page) = self.file.document.page_mut(&target) {
             page.set_cursor(Cursor { line: 0, col: 0 });
         }
@@ -961,11 +958,6 @@ impl App {
                 col,
             });
         }
-        // The expanded section goes to the top of the stack: in overflow
-        // the panel orders the sections by this.
-        let key = (shown.page.clone(), shown.line);
-        self.section_stack.retain(|k| *k != key);
-        self.section_stack.insert(0, key);
         // Switching sections keeps a pin.
         let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
         self.expanded = Some(Expanded {
@@ -995,6 +987,16 @@ impl App {
             Some(expanded) => expanded.pinned = true,
             None => {}
         }
+        self.after_input(now);
+    }
+
+    /// The focus (or context) link in section `index`'s header: focuses
+    /// the side panel on it, or goes back to context mode if it is the
+    /// focused one.
+    pub(super) fn toggle_side_focus(&mut self, index: usize, now: Instant) {
+        let scene = self.scene();
+        let link = self.screen.section(&scene, index).and_then(|s| s.link);
+        self.side_focus = if self.side_focus == link { None } else { link };
         self.after_input(now);
     }
 

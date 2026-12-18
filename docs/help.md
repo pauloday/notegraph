@@ -34,6 +34,7 @@ permissions.
 | Clipboard and save | Ctrl+C X V A S | Copy, cut, paste, select all, save. |
 | Undo / redo | Ctrl+Z / Ctrl+Y | Undo / redo; Esc closes a section or leaves. |
 | Checkbox | Ctrl+Enter | Tick or clear a checkbox (- [ ] task), or make the paragraph a task; with a selection over several paragraphs, make each of them a task. |
+| Nest list items | Tab / Shift+Tab | In a list item (or a selection of them), nest it a level deeper / shallower; bullets are drawn •, –, → by depth. In a table, move between cells. |
 | Sort checkboxes | Ctrl+Shift+Enter | Sort the list of checkboxes around the cursor, completed (- [x]) last; again, completed first. |
 | Paragraph to note | Ctrl+D / Ctrl+Shift+D | The paragraph as its own note (linked / unlinked). |
 | Title completion | Tab / Up, Down / Enter | While typing a title, other notes' titles holding what is typed show below it: Tab fills in the first (or chosen), Up/Down or a click choose, Enter fills in a chosen one. Enter on a title another note has opens that note (a title-only note's links move to it); titles are unique within a file. |

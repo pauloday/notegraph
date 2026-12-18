@@ -2063,7 +2063,13 @@ impl GraphView {
             None => edges.iter().map(|e| (&e.points, e)).collect(),
         };
         for (points, edge) in &curves {
-            draw_curve(canvas, points, paint.bw, paint.stroke(edge), &paint.window);
+            draw_curve(
+                canvas,
+                points,
+                paint.link_w,
+                paint.stroke(edge),
+                &paint.window,
+            );
         }
         // The notes' text, and only that, is drawn at the zoom's size.
         let text_scene = Scene {
@@ -2623,9 +2629,15 @@ fn side_mark(
     }
 }
 
-/// Thickness of the graph's frames and links: twice the borders'.
+/// Thickness of the graph's frames: twice the borders'.
 pub(crate) fn frame_width(m: &Metrics) -> f32 {
     2.0 * border_width(m)
+}
+
+/// Thickness of the graph's links: the border width, so they stay
+/// lighter than the frames they join.
+pub(crate) fn link_width(m: &Metrics) -> f32 {
+    border_width(m)
 }
 
 /// Columns of text in a note frame `w` pixels wide.
@@ -2978,7 +2990,7 @@ fn label_candidate(
 ) -> Rect {
     let (x, y) = bezier_at(points, t);
     let (tx, ty) = bezier_tangent(points, t);
-    let off = h / 2.0 + frame_width(m) / 2.0 + m.px(LABEL_SIDE_GAP);
+    let off = h / 2.0 + link_width(m) / 2.0 + m.px(LABEL_SIDE_GAP);
     let mut rect = Rect {
         x: (x - ty * side * off - w / 2.0).round(),
         y: (y + tx * side * off - h / 2.0).round(),
@@ -3581,8 +3593,10 @@ struct MapPaint<'f> {
     scene: &'f Scene<'f>,
     editing: &'f Editing<'f>,
     window: Rect,
-    /// The thickness of frames and links.
+    /// The thickness of frames.
     bw: f32,
+    /// The thickness of links.
+    link_w: f32,
     /// The length of a dash in dashed frames and links.
     dash: f32,
     group_overview: bool,
@@ -3605,6 +3619,7 @@ impl<'f> MapPaint<'f> {
                 h: scene.height,
             },
             bw: frame_width(m),
+            link_w: link_width(m),
             dash: m.px(DASH).max(1.0),
             group_overview,
             grounds: match group_overview {

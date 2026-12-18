@@ -347,9 +347,9 @@ pub struct App {
     /// The editor's focus mode: off, or the text centred without the
     /// panels' chrome.
     focus_mode: FocusMode,
-    /// The sections expanded so far, most recent first: in overflow the
-    /// right panel orders by this, like a stack.
-    section_stack: Vec<(NodeId, usize)>,
+    /// The side panel's focused section, by its link; `None` for
+    /// context mode (see `Scene::side_focus`).
+    side_focus: Option<LinkRef>,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkRef, TextBuffer)>,
@@ -573,7 +573,7 @@ impl App {
             note_last_click: None,
             expanded: None,
             focus_mode: FocusMode::Off,
-            section_stack: Vec::new(),
+            side_focus: None,
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
@@ -701,7 +701,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
-            section_stack: &self.section_stack,
+            side_focus: self.side_focus.as_ref(),
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -806,7 +806,7 @@ impl App {
             blinking: self.blink.active(),
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
-            section_stack: &self.section_stack,
+            side_focus: self.side_focus.as_ref(),
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -1666,6 +1666,7 @@ impl App {
             Hit::Band { line, .. } => self.start_add_link(line, now),
             Hit::Section(index) => self.expand(index, now),
             Hit::Pin(index) => self.pin(index, now),
+            Hit::Focus(index) => self.toggle_side_focus(index, now),
             Hit::TogglePin => self.toggle_pin(now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
@@ -2919,8 +2920,7 @@ struct SceneParts<'a> {
     /// The group the canvas view's menu was opened in.
     menu_group: Option<&'a NodeId>,
     pins: &'a [Pin],
-    /// The sections expanded so far, most recent first.
-    section_stack: &'a [(NodeId, usize)],
+    side_focus: Option<&'a LinkRef>,
     /// The open file's own name, for its box in the canvas overview.
     current_file: &'a str,
     /// The canvas files linked to the open one.
@@ -2996,8 +2996,7 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         panel_help: parts.settings.panel_help,
         keys: &parts.settings.keys,
         run_keys: parts.run_keys,
-        max_visible_sections: parts.settings.max_visible_sections,
-        section_stack: parts.section_stack,
+        side_focus: parts.side_focus,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),

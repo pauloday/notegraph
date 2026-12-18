@@ -398,19 +398,13 @@ prompt, verbatim). This document summarizes the design derived from it.
 - **The gutter** between the panels is one column wide (room for its
   `+`), three while a section is expanded (a half for each side), plus a
   strip at each side for the outline, kept clear of the marks and buttons by a
-  small gap. The outline down each side of the gutter is coloured beside
-  the paragraphs it concerns (around a scrollbar thumb, where that joins
-  the gutter):
-  - left side: the main note's selected paragraph (the cursor's, or the
-    expanded link's main end) in dashes of `selection` and the note's
-    color (`border` if it has none), and every other paragraph with links
-    in dashes of its link's color (`info` if it has none) and the note's;
-  - right side: each section's linked paragraph in dashes of its link's
-    color (`info` if none) and the section note's, whether collapsed or
-    expanded.
-
-  On either side, a link to a title runs beside the whole note, bridging
-  blank lines in it but stopping at its last line of text.
+  small gap. Around each editor the outline takes that note's color:
+  the main note's on the left of the gutter (its side, and the top bar's
+  edge above it), each section's all round its body on the right (beside
+  it, and its header's edge above and the next header's below, corners
+  included), and `border` for a note without one and everywhere else. Linked
+  paragraphs and marks do not color it (which note a section is linked
+  from shows in the side panel instead; see *Right panel*).
 
   Hovering the gutter beside a main paragraph marks that paragraph in the
   gutter and shows an info `+` button there; clicking adds a link from
@@ -418,9 +412,8 @@ prompt, verbatim). This document summarizes the design derived from it.
   being picked, its mark stays too. A mark fills the gutter from
   border to border (from its side's border to the middle while a section
   is expanded), and a scrollbar thumb joined to the gutter there along
-  the same rows. The mark is edged in solid `selection`: its top and
-  bottom across the gutter and the gutter's border beside it. Beyond
-  it, dashed `selection` lines, as thick as the border, run on across
+  the same rows. The mark is edged in solid `selection` across the
+  gutter at its top and bottom. Beyond it, dashed `selection` lines, as thick as the border, run on across
   the empty scrollbar track (not over a thumb) and the editor above and
   below a marked paragraph. Esc on a page
   that is still empty closes and deletes it, links and all.
@@ -433,31 +426,44 @@ prompt, verbatim). This document summarizes the design derived from it.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
-- **Right panel.** First a section for the most recently edited note
-  besides the main one (moved to the front when it is already linked to
-  the current paragraph; without a link otherwise, shown from its title),
-  then one section per page linked to the main page's current
-  paragraph or to the page as a whole (a whole-page link shows for every
-  paragraph). Order: title-only pages linked to the paragraph, then those
-  linked to the page, then other pages linked to the paragraph, then to
-  the page. Two links that would show the same paragraph share one
-  section, the first in that order. Of the sections shown in full, the
-  first — the most recently modified note — is the bigger one: the rest
-  share a third of the panel and the first takes what is left. Each is
-  otherwise as tall as its note (below the title) as the panel allows:
-  space a short section does not need goes to the taller ones, so together
-  they fill as much of the panel as they can. A section is never shorter
-  than its linked paragraph: the panel scrolls instead. The sections are
-  stacked in the middle of the panel, so a single one sits in its centre.
+- **Right panel.** One section per note linked to the main note: first
+  those linked to the current paragraph, then those linked to the whole
+  note (its title, linked from every paragraph), together its *current*
+  sections; then the rest, titlebars only, paragraph by paragraph.
+  Within a paragraph, title-only pages come first, then the rest; a link
+  to another canvas file comes after the paragraph's own; two links
+  there that would show the same paragraph share one section.
+  The panel has two modes:
+  - **Context** (the default): the current sections share the panel
+    evenly, each centred on its linked paragraph with as much of its
+    note around it as fits, the others' titlebars between them in the
+    list's order. Each current section's header has a `focus` link.
+  - **Focus**: clicking a section's `focus` link shows only that
+    section in full, filling what the titlebars leave; every other
+    section is a titlebar. Its link reads `context`, and clicking it
+    goes back to context mode; the other current sections keep their
+    `focus` link, which focuses them instead. A focused section no
+    longer linked to the current paragraph (the cursor moved) leaves
+    the panel in context mode until it is again.
+
+  A section is never shorter than its linked paragraph: the panel
+  scrolls instead. The sections run from the top of the panel.
   A section shows a header with the linked page's title, then its linked
   paragraph centred, with as much of the surrounding page in dim text as
   fits.
-- **Labels.** A section's label box follows its title in the header. It
+- **Titlebars.** A section's header (its titlebar) gives its title as
+  much room as it can: the title is cut only to leave a label box room
+  for its `+label` hint and the links their room. A dim ` | ` separates
+  the title from the label box, and the `focus` (or `context`) link from
+  `pin`.
+- **Labels.** A section's label box follows its title and the
+  separator in the header. It
   is `surface` with no frame, and its text is in the info face and size,
   in the text color. While empty and not being edited it shows a `+label`
-  hint in the info face, size and color. It starts 20
-  info columns wide and one line tall, grows to 40 (or half the header,
-  but never under 20), then wraps and the header grows with it. Clicking the box edits the label (Enter or Esc
+  hint in the info face, size and color. In a header it is as wide as
+  its text (at least its hint), up to 40 info columns or what the title
+  leaves, then wraps and the header grows with it; in the top bar it
+  starts 20 info columns wide and grows to 40. Clicking the box edits the label (Enter or Esc
   stops). Longer labels are allowed, just not designed for: they belong
   in a paragraph.
 - Clicking a section **expands** it into an editor for that page with the
@@ -466,14 +472,10 @@ prompt, verbatim). This document summarizes the design derived from it.
   their headers. A bar appears across the top of the window with the
   link's label box in the middle, over the gutter, bridging the two notes.
   The right panel keeps following the link's main paragraph rather than
-  the main cursor. The expanded section moves to the top of the right
-  panel and the other sections' headers to the bottom, without their pin
-  links. Expanding a section also puts it at the top of a stack: while
-  more sections are shown than `max_visible_sections`, only that many
-  show in full — the rest are titlebars only — ordered most recently
-  expanded first, like a stack.
-  - Both ends of the link are marked on the outline in dashes
-    (see *The gutter*). Nothing in the gutter is highlighted until hovered.
+  the main cursor. The expanded section keeps its place in the list and
+  fills what the others' headers leave; they are titlebars only, without
+  their focus and pin links.
+  - Nothing in the gutter is highlighted until hovered.
     The other sections' label boxes are hidden; only the expanded
     link's shows, in the top bar.
   - Hovering either side of the gutter beside a paragraph marks it in
@@ -775,11 +777,6 @@ prompt, verbatim). This document summarizes the design derived from it.
   - `panel_help` (`true` or `false`, default `false`, beside `vim`): show
     the whole help in the right panel while it has no sections; off,
     only its hint and "F1: help".
-  - `max_visible_sections` (a number, 1 to 10, default `2`, beside
-    `panel_help`): how many sections the right panel shows in full; when
-    more are shown, the rest are titlebars only, and the sections are
-    ordered like a stack by how recently each was expanded from a
-    titlebar to one of the visible ones (most recent first).
   - `settings_bg`: the map's background (see
     **Canvas view**), a texture (`stipple`, `weave`, `bubbles`, `arcs`,
     `starfield`, `granite` or `static`, default `starfield`) or a plain
@@ -880,8 +877,17 @@ prompt, verbatim). This document summarizes the design derived from it.
     the font data (`FontArc`) and are cached per size until the next
     resize or zoom.
   - List items, after optional leading spaces:
-    - `- `, `* ` and `+ ` bullets, the marker drawn as a dim `•`;
+    - `- `, `* ` and `+ ` bullets, the marker drawn dim by the item's
+      depth (`markdown::list_depth`, one level per two leading spaces):
+      `•`, `–`, `→`, then round again;
     - `1. ` and `1) ` numbers.
+
+    Tab in a list item (in either vim mode) nests it one level
+    deeper by adding two spaces before its marker; Shift+Tab takes up to
+    two away. With a selection, every list item it touches moves and the
+    selection stays on the same text (`Page::indent_list`). In a table
+    row, Tab and Shift+Tab still move between cells; elsewhere they do
+    nothing.
 
     Wrapped rows of a heading or list item hang under its text. Enter
     after a list item's marker starts the next item with the same marker
@@ -1042,7 +1048,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   `note_width` percent of the window (at least 120; the saved layout's
   notes are 400), notes 240 apart across and 120 down. It opens at full size, centred on the
   main note (the exit note). Notes are framed in their color, else
-  `border`; frames and links are twice `border_width` thick, the frame
+  `border`; frames are twice `border_width` thick and links `border_width`, the frame
   drawn in the note's own `notegraphBorder` style if the file gives it
   one, else the default (rounded). The
   selected note's frame stays its color, but beside the paragraph

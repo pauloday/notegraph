@@ -109,8 +109,7 @@ fn grouped_scene<'a>(
         note_size: (56.0, 80.0),
         panel_help: true,
         keys: Box::leak(Box::default()),
-        max_visible_sections: 3,
-        section_stack: &[],
+        side_focus: None,
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -394,8 +393,7 @@ fn noted_scene<'a>(
         note_size: (56.0, 80.0),
         panel_help: true,
         keys: Box::leak(Box::default()),
-        max_visible_sections: 3,
-        section_stack: &[],
+        side_focus: None,
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -601,8 +599,7 @@ fn test_scene<'a>(
         note_size: (40.0, 80.0),
         panel_help: false,
         keys: Box::leak(Box::default()),
-        max_visible_sections: 3,
-        section_stack: &[],
+        side_focus: None,
         vim: None,
         wallpaper: Default::default(),
         recolor: None,
@@ -654,8 +651,7 @@ fn scene<'a>(doc: &'a Document, ws: &'a Workspace, m: &'a Metrics, theme: &'a Th
         note_size: (56.0, 80.0),
         panel_help: true,
         keys: Box::leak(Box::default()),
-        max_visible_sections: 3,
-        section_stack: &[],
+        side_focus: None,
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -1353,4 +1349,11 @@ fn a_selection_dragged_from_a_linked_canvas_highlights_every_landing_cell() {
     assert!(view
         .drop_cells(&scene, &editing, &drop, &others[0].id)
         .is_empty());
+}
+
+#[test]
+fn links_are_drawn_at_the_border_width_and_frames_at_twice_it() {
+    let m = crate::view::test_metrics();
+    assert_eq!(link_width(&m), crate::view::border_width(&m));
+    assert_eq!(frame_width(&m), 2.0 * link_width(&m));
 }

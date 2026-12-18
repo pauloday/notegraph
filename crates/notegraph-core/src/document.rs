@@ -545,6 +545,29 @@ impl Document {
         pages
     }
 
+    /// Every connection of `page`, with the line of `page` it is at:
+    /// the links to the whole page (its title, line 0) first, then each
+    /// paragraph's in paragraph order. Within a line, title-only pages
+    /// (tags) come first; two links there that show the same paragraph
+    /// are listed once.
+    pub fn all_connections(&self, page: &NodeId) -> Vec<(usize, Connection)> {
+        let is_tag = |c: &Connection| self.page(&c.page).is_some_and(Page::is_title_only);
+        let mut all = Vec::new();
+        for line in self.linked_lines(page) {
+            let at = self.connections_at(page, line);
+            let mut ordered: Vec<Connection> = Vec::new();
+            for tags in [true, false] {
+                for c in at.iter().filter(|c| is_tag(c) == tags) {
+                    if !ordered.iter().any(|o| o.page == c.page && o.line == c.line) {
+                        ordered.push(c.clone());
+                    }
+                }
+            }
+            all.extend(ordered.into_iter().map(|c| (line, c)));
+        }
+        all
+    }
+
     /// The lines of `page` with a link, in order, each once.
     pub fn linked_lines(&self, page: &NodeId) -> Vec<usize> {
         let mut lines: Vec<usize> = self
@@ -695,6 +718,36 @@ mod tests {
         assert_eq!(sorted(doc.linked_pages(&root)), sorted(vec![&a, &b]));
         assert_eq!(sorted(doc.linked_pages(&a)), sorted(vec![&root, &b]));
         assert!(doc.linked_pages(&apart).is_empty());
+    }
+
+    #[test]
+    fn all_connections_list_whole_note_links_then_each_paragraphs_in_order() {
+        let mut doc = Document::new();
+        let root = doc.pages()[0].id().clone();
+        doc.page_mut(&root).unwrap().insert("Root\none\ntwo");
+        let a = titled(&mut doc, "A\nbody");
+        let b = titled(&mut doc, "B\nbody");
+        let c = titled(&mut doc, "C\nbody");
+        let tag = titled(&mut doc, "Tag");
+        doc.add_link((&root, 2), (&a, 1), "").unwrap();
+        doc.add_link((&root, 1), (&b, 0), "").unwrap();
+        doc.add_link((&root, 0), (&c, 0), "").unwrap();
+        doc.add_link((&root, 2), (&tag, 0), "").unwrap();
+        let all: Vec<_> = doc
+            .all_connections(&root)
+            .into_iter()
+            .map(|(line, c)| (line, c.page, c.line))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                (0, c.clone(), 0),
+                (1, b.clone(), 0),
+                (2, tag.clone(), 0),
+                (2, a.clone(), 1)
+            ],
+            "the whole note's first, then paragraph by paragraph, tags first"
+        );
     }
 
     #[test]

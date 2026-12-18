@@ -101,6 +101,9 @@ focused.
   `*italic*`, headings `#` to `####` (the title, `#`, `##` and `###` drawn
   larger), `-`/`*`/`+` bullets and `1.`
   numbered items. The syntax characters stay visible, dimmed.
+- Nested lists: Tab in a list item nests it a level deeper and Shift+Tab
+  brings it back out (with a selection, every list item in it). Bullets
+  are drawn by depth: `•`, then `–`, then `→`, then round again.
 - Checkboxes: `- [ ] ` starts a task, drawn as a box. Click the box or
   press Ctrl+Enter to tick it (Ctrl+Enter on any other paragraph turns
   it into a task; with several paragraphs selected, each becomes a task).
@@ -181,12 +184,14 @@ focused.
   Esc cancels. The title and empty
   paragraphs cannot be linked. Esc on a still-empty page deletes it;
   empty pages are also discarded when you leave them.
-- The right panel lists the pages linked to the current paragraph (or to
-  the whole page), each centred on its linked paragraph, with its label
-  box after the title. Click a section to edit it in place: its label
-  moves to a bar at the top, and the gutter's border on each side marks
-  its end of the link. Paragraphs of the main note that have links get a
-  solid blue border beside the gutter. Click beside a paragraph on either side to move that end
+- The right panel lists every page linked to the note: those linked to
+  the current paragraph first, then those linked to the whole note
+  (these share the panel, each centred on its linked paragraph), then
+  the rest as titlebars, paragraph by paragraph. Each titlebar reads
+  `title | label`. Beside each editor the border takes its note's color. A `focus` link in a section's
+  titlebar shows only that one (the rest as titlebars), and its
+  `context` link goes back. Click a section to edit it in place: its label
+  moves to a bar at the top. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.
 - Log notes (+Log in the menu) take their text from a file notegraph
