@@ -1355,6 +1355,21 @@ prompt, verbatim). This document summarizes the design derived from it.
     those it shrinks off leave it, and no note moves. The change undoes
     like a move. The web viewer offers the same in a group's menu on an
     arranged file, writing the box as the app does.
+  - *Linked notes join their source's groups.* A note made linked to a
+    note seated in one or more groups (a new linked note, from the menu,
+    the link picker or a selection, or a paragraph extracted with a
+    link) is seated in all of those groups and no other
+    (`grid::seat_with`, called by `Document::create_linked_page` and
+    `Document::extract_paragraph`). It takes the free cell nearest its
+    source among the cells the groups share and no other group holds;
+    with none, the groups grow by a cell beside those shared cells, by a
+    column while they span fewer than three, else by a row, where that
+    covers no other note and reaches no group they did not already
+    touch; when nowhere fits, a column is inserted right of the shared
+    cells (every note and box right of it moves a column right, boxes
+    across it widen) and the groups grow into it. Every note's cell is
+    fixed, as after a move. A note linked to one in no group is placed
+    as any new note is.
   - *Moving notes.* In the overview, dragging a note moves it: it
     follows the pointer, over the others, its links with it, and on
     release drops into the grid cell nearest its top left corner;

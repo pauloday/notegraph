@@ -156,6 +156,8 @@ focused.
     stay). "Resize group" keeps the box's top left corner and moves its
     bottom right with the pointer, cell by cell; click to set it (the
     notes in the new box are the group's), Esc or right-click to cancel.
+    A new note linked to a note in groups goes into all of them, the
+    groups growing (or a column opening beside them) when they are full.
     A group's name sits across its border at full size, whatever the zoom; click it
     to type a new one.
   - *Notes' own menu.* Right-click a note to color it, give it a border

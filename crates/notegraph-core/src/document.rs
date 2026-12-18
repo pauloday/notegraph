@@ -432,11 +432,13 @@ impl Document {
     }
 
     /// Creates an empty page linked (as a whole) to paragraph `line` of
-    /// `from`, and returns its id.
+    /// `from`, and returns its id. It is seated in every group `from` is
+    /// in (see [`crate::grid::seat_with`]).
     pub fn create_linked_page(&mut self, from: &NodeId, line: usize) -> Option<NodeId> {
         self.end_at(from, line)?;
         let target = self.create_page();
         self.add_link((from, line), (&target, 0), "");
+        crate::grid::seat_with(self, &target, from);
         Some(target)
     }
 
@@ -445,7 +447,8 @@ impl Document {
     /// section along, to the next heading of its level. If `link`, the new
     /// page is linked to the paragraph's old place: the link keeps the
     /// old key, which follows the removal to the neighbouring line (see
-    /// [`crate::buffer::TextBuffer::line_of`]). `None` for the title
+    /// [`crate::buffer::TextBuffer::line_of`]), and seated in every group
+    /// `page` is in (see [`crate::grid::seat_with`]). `None` for the title
     /// line, a log note's header, an empty paragraph or a key the page
     /// does not have.
     pub fn extract_paragraph(
@@ -485,6 +488,7 @@ impl Document {
                 label: String::new(),
                 color: None,
             });
+            crate::grid::seat_with(self, &target, page);
         }
         Some(target)
     }
