@@ -435,6 +435,31 @@ pub fn notes_within(nodes: &[Node], rect: &Rect) -> Vec<NodeId> {
         .collect()
 }
 
+/// Where a point lies along one side of a frame: a share of the side,
+/// from 0 at its start to 1 at its end, and how far, in physical pixels,
+/// the point is beyond that end (negative: before the start).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Share {
+    share: f32,
+    beyond: f32,
+}
+
+impl Share {
+    /// Where `at` lies along the side from `start`, `size` long.
+    fn of(at: f32, start: f32, size: f32) -> Self {
+        let share = ((at - start) / size.max(1.0)).clamp(0.0, 1.0);
+        Self {
+            share,
+            beyond: at - (start + share * size),
+        }
+    }
+
+    /// The point at this place along the side from `start`, `size` long.
+    fn on(self, start: f32, size: f32) -> f32 {
+        start + self.share * size + self.beyond
+    }
+}
+
 /// Where the canvas view is looking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphView {
@@ -861,6 +886,52 @@ impl GraphView {
             }
         }
         self.keep_in_frame(scene);
+    }
+
+    /// Pans to keep the notes in frame in view when they move while the
+    /// view stays put: the note width or height changes (or is previewed),
+    /// or the window resizes, from `before` to `after`. The canvas point at
+    /// the window's centre stays at its centre, held to the note nearest
+    /// it: at the same share of its frame, and as far beyond its edges when
+    /// outside it. So the notes spread out or draw in about the middle of
+    /// the window, and a change undone brings the view back.
+    pub fn follow_layout(&mut self, before: &Scene, after: &Scene) {
+        let at = (before.width / 2.0, before.height / 2.0);
+        let to = (after.width / 2.0, after.height / 2.0);
+        let held = self.held_point(before, at).and_then(|(page, fx, fy)| {
+            let node = self
+                .nodes(after)
+                .into_iter()
+                .find(|n| n.page == page && after.pinned_at(&n.page).is_none())?;
+            let r = node.rect;
+            Some((fx.on(r.x, r.w), fy.on(r.y, r.h)))
+        });
+        // With no note to hold to, the canvas keeps its centre.
+        let (x, y) = held.unwrap_or(at);
+        self.origin.0 += to.0 - x;
+        self.origin.1 += to.1 - y;
+        self.keep_in_frame(after);
+    }
+
+    /// The note nearest the screen point `at`, of those that move with the
+    /// canvas, and where `at` is against its frame across and down.
+    fn held_point(&self, scene: &Scene, at: (f32, f32)) -> Option<(NodeId, Share, Share)> {
+        let gap = |r: &Rect| {
+            let dx = (r.x - at.0).max(at.0 - r.right()).max(0.0);
+            let dy = (r.y - at.1).max(at.1 - (r.y + r.h)).max(0.0);
+            dx.hypot(dy)
+        };
+        let node = self
+            .nodes(scene)
+            .into_iter()
+            .filter(|n| scene.pinned_at(&n.page).is_none())
+            .min_by(|a, b| gap(&a.rect).total_cmp(&gap(&b.rect)))?;
+        let r = node.rect;
+        Some((
+            node.page,
+            Share::of(at.0, r.x, r.w),
+            Share::of(at.1, r.y, r.h),
+        ))
     }
 
     /// The note nearest the screen point `at`.

@@ -1065,8 +1065,14 @@ prompt, verbatim). This document summarizes the design derived from it.
     (or anywhere with the middle button) pans. Panning
     (and zooming) stops while a tenth of some note, across and down (60
     logical pixels at least, all of a smaller note), is still in the
-    window, so the notes never leave it entirely. Resizing the window
-    keeps the canvas point at its centre where it is. Zooming
+    window, so the notes never leave it entirely. When notes move under
+    the view without it moving (the window resizes, or the note width or
+    height changes or is previewed in the menu), the view follows them:
+    the point at the window's centre stays at its centre, held to the
+    note nearest it (at the same share of its frame, or as far beyond its
+    edge), so the notes in frame spread out or draw in about the middle
+    and stay in view as far as they fit, and undoing the change brings the
+    view back (`GraphView::follow_layout`). Zooming
     out, notes and their text shrink with the canvas, each note keeping
     all of its text, wrapped as at full size, down to the *overview
     zoom*, 42.5%. Below that, the one change of size, the map is an
