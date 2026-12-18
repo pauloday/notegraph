@@ -46,7 +46,6 @@ pub const BORDER_WIDTH: &str = "border_width";
 pub const GPU_RENDERING: &str = "gpu_rendering";
 pub const NOTE_WIDTH: &str = "note_width";
 pub const NOTE_HEIGHT: &str = "note_height";
-pub const MAX_VISIBLE_SECTIONS: &str = "max_visible_sections";
 pub const SCRATCH_FILE: &str = "scratch_file";
 pub const SCRATCH_GROUP: &str = "scratch_group";
 
@@ -73,10 +72,6 @@ pub const BORDER_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
 /// Map note sizes, in percent of the window, outside this range are
 /// ignored.
 pub const NOTE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=100.0;
-
-/// How many sections the right panel may show in full, outside this
-/// range are ignored.
-pub const VISIBLE_SECTIONS_RANGE: std::ops::RangeInclusive<usize> = 1..=10;
 
 const HEADER: &str = "\
 notegraph settings, saved in the notes file. Changes apply as you type;
@@ -648,7 +643,6 @@ fn known_keys() -> impl Iterator<Item = (&'static str, Kind)> {
         (BORDER_WIDTH, Kind::Number),
         (NOTE_WIDTH, Kind::Number),
         (NOTE_HEIGHT, Kind::Number),
-        (MAX_VISIBLE_SECTIONS, Kind::Number),
         (GPU_RENDERING, Kind::Bool),
         (SCRATCH_FILE, Kind::Text),
         (SCRATCH_GROUP, Kind::Bool),
@@ -679,16 +673,9 @@ fn groups() -> Vec<Group> {
         ),
         (
             "Dim the paragraphs of the panel being typed in except the cursor's, edit with\n\
-             vim keys (right-click, Help lists them), show the hint and help in\n\
-             the right panel while no notes are linked, and show at most this many\n\
-             sections in full there (the rest as titlebars only), 1 to 10;\n\
-             click a switch to flip it.\n",
-            vec![vec![
-                Some(DIM_OTHERS),
-                Some(VIM),
-                Some(PANEL_HELP),
-                Some(MAX_VISIBLE_SECTIONS),
-            ]],
+             vim keys (right-click, Help lists them), and show the hint and help in\n\
+             the right panel while no notes are linked; click a switch to flip it.\n",
+            vec![vec![Some(DIM_OTHERS), Some(VIM), Some(PANEL_HELP)]],
         ),
         (
             "The map's background: stipple, weave, bubbles, arcs, starfield,\n\
@@ -765,7 +752,6 @@ fn default_value(name: &str, keys: &[(&str, &str)]) -> String {
         BORDER_WIDTH => format!("{}", defaults.border_width),
         NOTE_WIDTH => format!("{}", defaults.note_width),
         NOTE_HEIGHT => format!("{}", defaults.note_height),
-        MAX_VISIBLE_SECTIONS => defaults.max_visible_sections.to_string(),
         GPU_RENDERING => defaults.gpu_rendering.to_string(),
         SCRATCH_FILE => defaults.scratch_file,
         SCRATCH_GROUP => defaults.scratch_group.to_string(),
@@ -1707,9 +1693,6 @@ pub struct Settings {
     /// The most a map note is tall at full size, in percent of the
     /// window's height; taller notes scroll.
     pub note_height: f32,
-    /// How many sections the right panel shows in full; more are shown
-    /// as titlebars only.
-    pub max_visible_sections: usize,
     /// Draw with the GPU instead of the CPU. The frontend reads this once
     /// at start; a change takes a restart.
     pub gpu_rendering: bool,
@@ -1747,7 +1730,6 @@ impl Default for Settings {
             border_width: 2.0,
             note_width: 30.0,
             note_height: 80.0,
-            max_visible_sections: 2,
             gpu_rendering: false,
             scratch_file: String::new(),
             scratch_group: false,
@@ -1849,15 +1831,6 @@ impl Settings {
                             NOTE_WIDTH => settings.note_width = size,
                             _ => settings.note_height = size,
                         }
-                    }
-                }
-                MAX_VISIBLE_SECTIONS => {
-                    if let Some(n) = value
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|n| VISIBLE_SECTIONS_RANGE.contains(n))
-                    {
-                        settings.max_visible_sections = n;
                     }
                 }
                 name if key_action(name).is_some() => {

@@ -171,10 +171,6 @@ impl App {
             ..expanded
         });
         self.sync_expanded();
-        let key = (existing.clone(), 0);
-        self.section_stack
-            .retain(|k| k.0 != expanded.page && *k != key);
-        self.section_stack.insert(0, key);
         self.focus = Focus::Pane(Pane::Section);
         self.screen.reveal = link;
         self.workspace.touch(&existing);

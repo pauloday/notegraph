@@ -985,7 +985,7 @@ impl GraphView {
             dashes: selected(l).then_some((theme.selection.0, dash)),
         };
         for link in &links {
-            draw_curve(canvas, &link.points, frame_width(m), stroke(link), &window);
+            draw_curve(canvas, &link.points, link_width(m), stroke(link), &window);
         }
         if self.stage() == Stage::GroupOverview {
             return;

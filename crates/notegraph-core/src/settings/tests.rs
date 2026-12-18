@@ -309,19 +309,11 @@ fn files_fall_back_to_the_users_defaults_then_the_built_in_ones() {
 }
 
 #[test]
-fn max_visible_sections_is_one_to_ten_with_default_two() {
-    let base = Settings::default();
-    assert_eq!(base.max_visible_sections, 2, "built-in default");
-    let n = |v: &str| {
-        Settings::parse(&format!("max_visible_sections: {v}"), &base).max_visible_sections
-    };
-    assert_eq!(n("5"), 5);
-    assert_eq!(n("1"), 1);
-    assert_eq!(n("0"), 2, "too few: kept");
-    assert_eq!(n("11"), 2, "too many: kept");
-    assert!(
-        view_text(Scope::File, &Values::new(), &Values::new()).contains("max_visible_sections: 2")
-    );
+fn max_visible_sections_is_gone_from_the_settings_view() {
+    // The side panel shows every linked note as a titlebar now; the
+    // setting that capped how many show in full is gone.
+    let text = view_text(Scope::File, &Values::new(), &Values::new());
+    assert!(!text.contains("max_visible_sections"));
 }
 
 #[test]
