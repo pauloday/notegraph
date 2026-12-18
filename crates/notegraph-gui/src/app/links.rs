@@ -221,6 +221,7 @@ impl App {
         };
         // The group there, the note's or label's or the background's.
         self.grouping = None;
+        self.group_resizing = None;
         self.menu_group = view.group_at(&self.scene(), x, y);
         let mut colors = self.color_choices(page.as_ref(), link.clone(), self.menu_group.as_ref());
         // On a linked canvas, now the active one, the menu can open it in
@@ -421,6 +422,10 @@ impl App {
             }
             MenuAction::ResizeNote => self.start_resize(page),
             MenuAction::ResetSize => self.reset_size(page, Instant::now()),
+            MenuAction::ResizeGroup => {
+                let group = self.menu_group.take();
+                self.start_group_resize(group);
+            }
             MenuAction::DeleteGroup => {
                 if let Some(group) = self.menu_group.take() {
                     self.file.document.remove_group(&group);

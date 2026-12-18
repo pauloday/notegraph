@@ -103,6 +103,9 @@ pub enum MenuAction {
     ResizeNote,
     /// Give a note resized by hand its regular size again.
     ResetSize,
+    /// Resize the group the menu was opened in: the pointer previews its
+    /// box, a click sets it.
+    ResizeGroup,
     /// Add a table row below the cursor's.
     AddRow,
     DeleteRow,
@@ -1298,6 +1301,7 @@ impl Menu {
                     border_row(colors.group_border.flatten(), MenuAction::GroupBorder),
                     item("Group name…", MenuAction::GroupLabel),
                     item("Group background…", MenuAction::GroupBackground),
+                    item("Resize group", MenuAction::ResizeGroup),
                     item("Delete group", MenuAction::DeleteGroup),
                 ],
             ));

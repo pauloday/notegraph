@@ -152,8 +152,11 @@ focused.
   - *Groups.* In the overview, right-click and choose +Group, then drag
     across the grid to box notes in a group (a JSON Canvas group).
     Right-click inside a group to color, name, lay out, give a border
-    style or its own background, or delete it (its notes stay). A group's
-    name sits across its border at full size, whatever the zoom; click it
+    style or its own background, resize it, or delete it (its notes
+    stay). "Resize group" keeps the box's top left corner and moves its
+    bottom right with the pointer, cell by cell; click to set it (the
+    notes in the new box are the group's), Esc or right-click to cancel.
+    A group's name sits across its border at full size, whatever the zoom; click it
     to type a new one.
   - *Notes' own menu.* Right-click a note to color it, give it a border
     style (rounded, square or chamfer), resize it, or Pin it: a pinned note

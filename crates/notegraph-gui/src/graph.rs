@@ -270,6 +270,10 @@ pub struct Editing<'a> {
     /// pointer previews, in canvas units; the note is drawn at that size
     /// until a click sets it.
     pub resizing: Option<(&'a NodeId, (i64, i64))>,
+    /// While a group is resized from the menu: the group and the bottom
+    /// right cell the pointer previews; its box is drawn to that cell
+    /// until a click sets it.
+    pub group_resizing: Option<(&'a NodeId, Cell)>,
     /// The notes selected on the map, drawn with a highlight frame.
     pub selected: &'a [NodeId],
     /// While a rubber-band drag selects notes: the rectangle dragged so
@@ -1032,15 +1036,17 @@ impl GraphView {
 
     /// The notes and the groups' boxes on screen.
     fn layout(&self, scene: &Scene) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
-        self.layout_with(scene, None)
+        self.layout_with(scene, None, None)
     }
 
-    /// [`Self::layout`], with note `resize`'s size drawn in its place:
-    /// the live preview while a resize is dragged.
+    /// [`Self::layout`], with note `resize`'s size drawn in its place
+    /// and group `group_resize`'s box reaching to its cell: the live
+    /// previews while a note or a group is resized.
     fn layout_with(
         &self,
         scene: &Scene,
         resize: Option<(&NodeId, (i64, i64))>,
+        group_resize: Option<(&NodeId, Cell)>,
     ) -> (Vec<Node>, Vec<(NodeId, Rect)>) {
         let scale = unit(scene.metrics) * self.zoom;
         let m = &self.text_metrics(scene);
@@ -1114,7 +1120,23 @@ impl GraphView {
         // notes keep clear of the rest.
         let (width, height) = (|id: &NodeId| widths[id], |id: &NodeId| slots[id]);
         let places = table_layout(&grid::kind_cells(scene.document), width, height);
-        let groups = grid::group_rects(scene.document.groups(), &cells, width, height);
+        let previewed: Vec<grid::Group>;
+        let boxes = match group_resize {
+            Some((id, to)) => {
+                previewed = scene
+                    .document
+                    .groups()
+                    .iter()
+                    .map(|g| match &g.id == id {
+                        true => grid::Group { to, ..g.clone() },
+                        false => g.clone(),
+                    })
+                    .collect();
+                &previewed[..]
+            }
+            None => scene.document.groups(),
+        };
+        let groups = grid::group_rects(boxes, &cells, width, height);
         let (places, groups) = (places, groups);
         let groups = groups
             .into_iter()
@@ -1785,6 +1807,30 @@ impl GraphView {
         ))
     }
 
+    /// The bottom right cell the pointer at (`x`, `y`) previews for
+    /// resizing group `group`: the grid cell whose band holds it, kept
+    /// no further left or up than the group's top left cell, so the box
+    /// always spans at least that one. `None` if the open file has no
+    /// such group.
+    pub fn group_resize_preview(
+        &self,
+        scene: &Scene,
+        group: &NodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<Cell> {
+        let from = scene.document.group(group)?.from;
+        let grid = self.grid(scene);
+        let scale = unit(scene.metrics) * self.zoom;
+        let canvas = |v: f32, origin: f32| ((v - origin) / scale) as f64;
+        let col = grid.columns.band_at(canvas(x, self.origin.0));
+        let row = grid.rows.band_at(canvas(y, self.origin.1));
+        Some(Cell {
+            col: col.max(from.col),
+            row: row.max(from.row),
+        })
+    }
+
     /// The grid cell under the screen point (`x`, `y`), for placing a
     /// new note there: the canvas point's snap cell, the inverse of the
     /// layout's math (see [`grid::drop_cell`]). A note moved there swaps
@@ -2090,7 +2136,7 @@ impl GraphView {
     ) {
         let tm = self.text_metrics(scene);
         fonts.zoom(self.text_scale(scene));
-        let (mut nodes, groups) = self.layout_with(scene, editing.resizing);
+        let (mut nodes, groups) = self.layout_with(scene, editing.resizing, editing.group_resizing);
         follow_drag(&mut nodes, editing);
         let mut edges = self.edges(scene, &nodes, editing.note);
         // Pinned notes may be drawn in a layer of their own, over every

@@ -777,6 +777,8 @@ fn keys_go_into_a_submenu_and_back() {
     assert_eq!(menu.enter(), None);
     assert!(menu.in_sub);
     menu.move_rows(5);
+    assert_eq!(menu.hovered(), Some(MenuAction::ResizeGroup));
+    menu.move_rows(1);
     assert_eq!(menu.enter(), Some(MenuAction::DeleteGroup));
     assert!(menu.close_sub());
     assert!(!menu.close_sub());
@@ -1029,6 +1031,7 @@ fn the_overview_menu_adds_groups_and_a_groups_background_colors_or_deletes_it() 
     assert!(offered.contains(&MenuAction::DeleteGroup));
     assert!(offered.contains(&MenuAction::GroupBackground));
     assert!(offered.contains(&MenuAction::GroupLabel));
+    assert!(offered.contains(&MenuAction::ResizeGroup));
     for kind in GroupKind::ALL {
         assert!(
             offered.contains(&MenuAction::GroupKind(kind)),

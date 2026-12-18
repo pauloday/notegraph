@@ -912,7 +912,7 @@ fn a_note_with_dimensions_is_drawn_at_its_own_size() {
         "the others regular"
     );
     // The live preview: the note drawn at the pointer's size.
-    let (preview, _) = view.layout_with(&scene, Some((&ids[0], (1200, 400))));
+    let (preview, _) = view.layout_with(&scene, Some((&ids[0], (1200, 400))), None);
     assert_eq!(preview[0].rect.w, (1200.0 * scale).round());
     assert_eq!(preview[0].rect.h, (400.0 * scale).round());
 }
@@ -1051,6 +1051,56 @@ fn the_drag_highlight_inverts_the_group_borders_under_it() {
     let at = |pixels: &[u32]| pixels[y * w + x] & 0x00ff_ffff;
     assert_eq!(at(&still), theme.border.0 & 0x00ff_ffff, "the border");
     assert_eq!(at(&dragged), at(&still) ^ 0x00ff_ffff, "inverted");
+}
+
+#[test]
+fn a_group_resize_previews_its_box_from_its_corner_to_the_pointer() {
+    let mut doc = notegraph_core::Document::new();
+    let root = doc.pages()[0].id().clone();
+    doc.page_mut(&root).unwrap().insert("Root");
+    doc.page_mut(&root)
+        .unwrap()
+        .set_cell(Some(Cell { col: 0, row: 0 }));
+    let a = doc.create_page();
+    doc.page_mut(&a).unwrap().insert("A");
+    doc.page_mut(&a)
+        .unwrap()
+        .set_cell(Some(Cell { col: 2, row: 0 }));
+    let (group, _) = grid::add_group(&mut doc, Cell { col: 1, row: 0 }, Cell { col: 1, row: 0 });
+    let workspace = notegraph_core::Workspace::new(&doc, &[], &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = test_scene(&doc, &workspace, &m, &theme);
+    // Columns 320 wide and 560 apart: column 2's band starts at 1000.
+    let view = GraphView {
+        origin: (0.0, 0.0),
+        zoom: 1.0,
+        seed: 0,
+        scroll: HashMap::new(),
+        selected: Default::default(),
+        focus: None,
+        focus_shown: None,
+        links_hidden: false,
+    };
+    let at = |x: f32, y: f32| view.group_resize_preview(&scene, &group, x, y);
+    assert_eq!(at(1121.0, 10.0), Some(Cell { col: 2, row: 0 }), "over A");
+    assert_eq!(
+        at(10.0, -500.0),
+        Some(Cell { col: 1, row: 0 }),
+        "never left of or above its top left cell"
+    );
+    assert_eq!(
+        view.group_resize_preview(&scene, &NodeId::generate(), 10.0, 10.0),
+        None
+    );
+    // The preview draws the box to the pointer's cell, from the same
+    // corner; without it the box is as the file has it.
+    let (_, still) = view.layout_with(&scene, None, None);
+    let (_, grown) = view.layout_with(&scene, None, Some((&group, Cell { col: 2, row: 1 })));
+    let (still, grown) = (still[0].1, grown[0].1);
+    assert_eq!((grown.x, grown.y), (still.x, still.y));
+    assert_eq!(grown.w, still.w + 560.0 * unit(&m), "one more column");
+    assert!(grown.h > still.h, "one more row");
 }
 
 #[test]

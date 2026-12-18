@@ -417,6 +417,65 @@ export function movePage(doc, id, x, y) {
   node.y = cell[1] * grid.height;
 }
 
+/// Margins a group's box leaves round its cells, across and down: half
+/// the gaps between columns and rows (the app's `grid::GROUP_MARGIN`).
+export const GROUP_MARGIN = [COLUMN_GAP / 2, ROW_GAP / 2];
+
+/// The cells a group node boxes on an arranged file, `{from, to}` as
+/// `[col, row]`, read as the app reads them (`jsoncanvas::parse_group`).
+export function groupCells(group, grid) {
+  const [mx, my] = GROUP_MARGIN;
+  const cell = (x, y) => [Math.round(x / grid.width), Math.round(y / grid.height)];
+  const from = cell(group.x + mx, group.y + my);
+  const to = cell(group.x + group.width - mx - NODE_WIDTH, group.y + group.height - my - (grid.height - ROW_GAP));
+  return { from, to: [Math.max(to[0], from[0]), Math.max(to[1], from[1])] };
+}
+
+/// A group's box round the cells from `from` to `to`, as the app writes
+/// it: `{x, y, width, height}`.
+export function groupBox(grid, [c0, r0], [c1, r1]) {
+  const [mx, my] = GROUP_MARGIN;
+  const x = c0 * grid.width - mx;
+  const y = r0 * grid.height - my;
+  const right = c1 * grid.width + NODE_WIDTH + mx;
+  const bottom = r1 * grid.height + (grid.height - ROW_GAP) + my;
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+/// The grid cell `[col, row]` whose band holds canvas point (x, y): the
+/// cell and half the gap round it, so the bands tile the canvas.
+export function cellBandAt(grid, x, y) {
+  return [
+    Math.floor((x + (grid.width - NODE_WIDTH) / 2) / grid.width),
+    Math.floor((y + ROW_GAP / 2) / grid.height),
+  ];
+}
+
+/// The bottom right cell a group resized to canvas point (x, y) would
+/// reach: the cell whose band holds it, never left of or above the
+/// group's top left cell. Null when the file is not arranged.
+export function groupResizeCell(doc, group, x, y) {
+  const grid = gridOf(doc);
+  if (!grid) return null;
+  const { from } = groupCells(group, grid);
+  const [col, row] = cellBandAt(grid, x, y);
+  return [Math.max(col, from[0]), Math.max(row, from[1])];
+}
+
+/// Resizes group `id` so its bottom right cell is `to`, its top left cell
+/// kept, as the map's "Resize group" does: the notes in its new box are
+/// its notes. Returns whether the box changed.
+export function resizeGroup(doc, id, to) {
+  const grid = gridOf(doc);
+  const group = nodeById(doc, id);
+  if (!grid || !group || !isGroup(group)) return false;
+  const cells = groupCells(group, grid);
+  const end = [Math.max(to[0], cells.from[0]), Math.max(to[1], cells.from[1])];
+  if (end[0] === cells.to[0] && end[1] === cells.to[1]) return false;
+  Object.assign(group, groupBox(grid, cells.from, end));
+  return true;
+}
+
 /// Deletes a page and every link to it.
 export function deletePage(doc, id) {
   doc.nodes = doc.nodes.filter((n) => n.id !== id);

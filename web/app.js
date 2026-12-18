@@ -35,6 +35,9 @@ const state = {
   focus: null,
   /// Whether links are hidden: only the selected note's are drawn.
   linksHidden: false,
+  /// The group being resized from its menu: `{id, to}`, the bottom right
+  /// cell the pointer previews, until a click sets it.
+  resizing: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -79,6 +82,8 @@ function load(text, source) {
   state.editing = null;
   state.linkFrom = null;
   state.focus = null;
+  state.resizing = null;
+  viewport.classList.remove("linking");
   setDirty(false);
   $("#file-name").textContent = sourceName();
   $("#file-name").title = sourceName();
@@ -221,7 +226,10 @@ function renderGroup(node) {
   const el = document.createElement("div");
   el.className = "group";
   el.dataset.id = node.id;
-  Object.assign(el.style, { left: `${node.x}px`, top: `${node.y}px`, width: `${node.width}px`, height: `${node.height}px` });
+  // While it is resized, the box the pointer previews.
+  const grid = model.gridOf(state.doc);
+  const box = state.resizing?.id === node.id && grid ? model.groupBox(grid, model.groupCells(node, grid).from, state.resizing.to) : node;
+  Object.assign(el.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
   const color = model.cssColor(node.color);
   if (color) el.style.setProperty("--group-color", color);
   if (node.notegraphBorder) el.dataset.border = node.notegraphBorder;
@@ -478,6 +486,12 @@ let pressConsumed = false;
 viewport.addEventListener("pointerdown", (e) => {
   if (!state.doc || e.button !== 0) return;
   pressConsumed = false;
+  if (state.resizing) {
+    e.preventDefault();
+    pressConsumed = true;
+    finishGroupResize();
+    return;
+  }
   const noteEl = e.target.closest(".note");
   if (e.target.closest(".label, #edges path, #empty button")) return;
   if (noteEl?.classList.contains("editing")) return;
@@ -523,6 +537,10 @@ viewport.addEventListener("pointerdown", (e) => {
 });
 
 viewport.addEventListener("pointermove", (e) => {
+  if (state.resizing) {
+    previewGroupResize(e);
+    return;
+  }
   if (!drag) return;
   const dx = e.clientX - drag.start.clientX;
   const dy = e.clientY - drag.start.clientY;
@@ -622,6 +640,45 @@ function finishLink(id, p, e) {
 }
 
 // ---------------------------------------------------------------------------
+// Resizing a group: its top left cell stays, its bottom right follows the
+// pointer, and a click sets it, as on the app's map.
+
+function startGroupResize(group) {
+  const to = model.groupCells(group, model.gridOf(state.doc)).to;
+  state.resizing = { id: group.id, to };
+  viewport.classList.add("linking");
+  status("Move the pointer to size the group; click to set it. Esc or right-click cancels.", { sticky: true });
+}
+
+function previewGroupResize(e) {
+  const group = model.nodeById(state.doc, state.resizing.id);
+  const at = toWorld(e.clientX, e.clientY);
+  const to = group && model.groupResizeCell(state.doc, group, at.x, at.y);
+  if (!to) return cancelGroupResize();
+  if (to[0] === state.resizing.to[0] && to[1] === state.resizing.to[1]) return;
+  state.resizing.to = to;
+  render();
+}
+
+function finishGroupResize() {
+  const { id, to } = state.resizing;
+  endGroupResize();
+  if (model.resizeGroup(state.doc, id, to)) changed();
+  else render();
+}
+
+function cancelGroupResize() {
+  endGroupResize();
+  render();
+}
+
+function endGroupResize() {
+  state.resizing = null;
+  viewport.classList.remove("linking");
+  status("");
+}
+
+// ---------------------------------------------------------------------------
 // Menus
 
 function hideMenus() {
@@ -675,6 +732,11 @@ function openMenu(e, items) {
 
 viewport.addEventListener("contextmenu", (e) => {
   if (!state.doc) return;
+  if (state.resizing) {
+    e.preventDefault();
+    cancelGroupResize();
+    return;
+  }
   if (e.target.closest(".label, #edges path")) return;
   const noteEl = e.target.closest(".note");
   if (noteEl?.classList.contains("editing")) return;
@@ -693,6 +755,7 @@ viewport.addEventListener("contextmenu", (e) => {
     const group = model.nodeById(state.doc, groupEl.dataset.id);
     items.push("-", { colors: (c) => (model.setColor(group, c), changed()), current: group.color });
     items.push({ label: `Rename group “${group.label ?? ""}”…`, run: () => renameGroup(e.clientX, e.clientY, group) });
+    if (model.gridOf(state.doc)) items.push({ label: "Resize group", run: () => startGroupResize(group) });
   }
   items.push("-", {
     label: state.linksHidden ? "Show links" : "Hide links",
@@ -844,7 +907,8 @@ document.addEventListener("keydown", (e) => {
   if (typing || !state.doc) return;
   if (e.key === "Escape") {
     hideMenus();
-    if (state.linkFrom) cancelLink();
+    if (state.resizing) cancelGroupResize();
+    else if (state.linkFrom) cancelLink();
     else if (state.selected) {
       state.selected = null;
       render();

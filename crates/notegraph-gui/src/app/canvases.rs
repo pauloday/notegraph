@@ -331,6 +331,55 @@ impl App {
         self.changed(now);
     }
 
+    /// Starts resizing the group the map's menu was opened in: the
+    /// pointer then previews its box from its top left cell to the cell
+    /// under the pointer, and a click sets it (see
+    /// [`Self::group_resize_preview`] and [`Self::apply_group_resize`]).
+    pub(super) fn start_group_resize(&mut self, group: Option<NodeId>) {
+        let Some(group) = group else {
+            return;
+        };
+        if self.file.document.group(&group).is_none() {
+            return;
+        }
+        self.resizing = None;
+        self.group_resizing = Some(group);
+        if let Some(view) = self.map.take() {
+            self.enter_mode(Mode::Graph(view));
+        }
+        self.set_cursor_icon(winit::window::CursorIcon::Crosshair);
+        self.request_redraw();
+    }
+
+    /// The bottom right cell the pointer previews for resizing `group`
+    /// (see [`crate::graph::GraphView::group_resize_preview`]).
+    pub(super) fn group_resize_preview(&self, group: &NodeId) -> Option<grid::Cell> {
+        let view = match &self.mode {
+            Mode::Graph(view) => view,
+            _ => self.map.as_ref()?,
+        };
+        let (x, y) = self.pointer_xy();
+        view.group_resize_preview(&self.scene(), group, x, y)
+    }
+
+    /// Sets the box of the group being resized to the pointer's preview,
+    /// saving the file at once: the notes in its new box are its notes.
+    /// The change can be undone like a move.
+    pub(super) fn apply_group_resize(&mut self, now: Instant) {
+        let Some(group) = self.group_resizing.take() else {
+            return;
+        };
+        let Some(to) = self.group_resize_preview(&group) else {
+            return self.request_redraw();
+        };
+        let before = grid::places(&self.file.document);
+        if !grid::resize_group(&mut self.file.document, &group, to) {
+            return self.request_redraw();
+        }
+        self.record_undo(MapUndo::Places(vec![(self.full_path.clone(), before)]));
+        self.changed(now);
+    }
+
     /// Gives note `page`, resized by hand, its regular size again:
     /// drops its own `width`/`height`, so the Width:/Height: settings
     /// size it like the rest. Saved at once; undone like a move.
