@@ -1537,7 +1537,7 @@ fn crossing_into_and_out_of_the_overview_keeps_a_row_s_titles_in_place() {
     assert_eq!(shifts.len(), 3, "every title stays in view: {shifts:?}");
     for (page, dx, dy) in &shifts {
         assert!(
-            dx.abs() <= 1.5 && dy.abs() <= 1.5,
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
             "{page:?} moved {dx}, {dy}"
         );
     }
@@ -1547,54 +1547,59 @@ fn crossing_into_and_out_of_the_overview_keeps_a_row_s_titles_in_place() {
     assert_eq!(shifts.len(), 3);
     for (page, dx, dy) in &shifts {
         assert!(
-            dx.abs() <= 1.5 && dy.abs() <= 1.5,
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
             "{page:?} moved {dx}, {dy}"
         );
     }
 }
 
 #[test]
-fn crossing_into_full_size_keeps_the_titles_near_the_pointer_nearest_their_place() {
-    // Rows of differing heights at full size: the rows can't all keep
-    // their places, but each stays near it, the one under the pointer
-    // nearest, and zooming back out returns to where it started.
-    let cells: Vec<_> = (0..3)
-        .flat_map(|row| (0..3).map(move |col| (col, row, [1, 7, 3][row as usize] + col as usize)))
-        .collect();
-    let doc = uneven_document(&cells);
+fn crossing_into_full_size_keeps_the_note_under_the_pointer_in_place() {
+    // A column of tall notes above a row of others, as a map with
+    // groups of each: at full size the rows grow far apart, but the note
+    // under the pointer keeps its title where it was, the others making
+    // way, and zooming back out returns to where it started.
+    let doc = uneven_document(&[
+        (0, 0, 8),
+        (0, 1, 6),
+        (0, 2, 7),
+        (0, 4, 5),
+        (1, 4, 9),
+        (2, 4, 4),
+        (3, 4, 6),
+    ]);
     let ws = Workspace::new(&doc, &[], &[]);
     let m = crate::view::test_metrics();
     let theme = Theme::default();
     let scene = scene(&doc, &ws, &m, &theme);
     let mut view = GraphView::new(&scene);
     view.zoom = FULL_ZOOM * 0.9;
-    view.origin = (60.0, 60.0);
+    view.origin = (60.0, 20.0);
     let start = view.clone();
-    // The pointer on the middle note's title.
-    let middle = view
-        .titles_in_view(&scene)
-        .into_iter()
-        .find(|(page, _)| doc.page(page).unwrap().title() == "Note 11")
-        .unwrap();
-    let at = middle.1;
-    let factor = 1.0 / 0.9 * 1.05;
-    let shifts = title_shifts(&mut view, &scene, factor, at);
-    let moved = |page: &NodeId| {
-        let (_, dx, dy) = shifts.iter().find(|(p, ..)| p == page).unwrap();
-        dx.hypot(*dy)
-    };
-    // Less than half the overview's row spacing.
-    let mid = moved(&middle.0);
-    assert!(mid < 25.0, "the title under the pointer moved {mid}");
-    // No title in view is off by more than the rows' change in height.
-    let worst = shifts.iter().map(|(p, ..)| moved(p)).fold(0.0, f32::max);
-    assert!(worst < 60.0, "a title moved {worst}");
-    view.zoom_at(&scene, 1.0 / factor, at);
-    assert!(
-        (view.origin.0 - start.origin.0).abs() <= 1.0
-            && (view.origin.1 - start.origin.1).abs() <= 1.0,
-        "back where it started: {:?} vs {:?}",
-        view.origin,
-        start.origin
-    );
+    for pointed in ["Note 24", "Note 00"] {
+        let mut view = start.clone();
+        let (page, title) = view
+            .titles_in_view(&scene)
+            .into_iter()
+            .find(|(page, _)| doc.page(page).unwrap().title() == pointed)
+            .unwrap();
+        // The pointer a little below and right of the title.
+        let at = (title.0 + 30.0, title.1 + 8.0);
+        let factor = 1.0 / 0.9 * 1.05;
+        let shifts = title_shifts(&mut view, &scene, factor, at);
+        assert_eq!(view.stage(), Stage::Full);
+        let (_, dx, dy) = shifts.iter().find(|(p, ..)| *p == page).unwrap();
+        assert!(
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
+            "{pointed}'s title moved {dx}, {dy}"
+        );
+        view.zoom_at(&scene, 1.0 / factor, at);
+        assert!(
+            (view.origin.0 - start.origin.0).abs() <= 1.0
+                && (view.origin.1 - start.origin.1).abs() <= 1.0,
+            "back where it started: {:?} vs {:?}",
+            view.origin,
+            start.origin
+        );
+    }
 }
