@@ -302,6 +302,16 @@ The workspace has three crates: `crates/notegraph-core` (UI-free document
 model), `crates/notegraph-gui` (winit frontend drawing into `wl_shm` buffers, binary `notegraph`)
 and `crates/spanprof` (opt-in CPU profiling, compiled in only with the `profiling` feature).
 
+## In the browser
+
+[`web/`](web/README.md) is a viewer and editor for notes files that runs
+in the browser, with no build step: it opens a `.canvas` file from your
+computer or from a GitHub repository, shows it as the map does, and edits
+notes, links, colors and positions. A file opened from GitHub is saved by
+committing it to its branch (with a token that can write the repository).
+Log and file notes are read-only there. Once GitHub Pages is turned on for
+the repository, it is published at `https://pauloday.github.io/notegraph/`.
+
 ## Docs
 
 - [Original prompt (verbatim)](docs/PROMPT.md)
@@ -310,3 +320,4 @@ and `crates/spanprof` (opt-in CPU profiling, compiled in only with the `profilin
 - [Performance and memory](docs/PERFORMANCE.md)
 - [Instructions for LLM agents writing notes files](docs/AGENT_NOTES.md)
 - [Working on the code (agents and contributors)](AGENTS.md)
+- [The web viewer](web/README.md)

@@ -1,0 +1,269 @@
+/* notegraph web: colors are the app's default light theme (settings.rs). */
+:root {
+  --background: #ffffff;
+  --surface: #f3f3f1;
+  --text: #202020;
+  --dim: #707070;
+  --border: #d9d6cc;
+  --info: #3d6fc4;
+  --selection: #d5e2f7;
+  --important: #c0392b;
+  --font: ui-monospace, "DejaVu Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --ui-font: system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--ui-font);
+  color: var(--text);
+  background: var(--surface);
+}
+
+button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--info); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--info); border-color: var(--info); color: white; }
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  z-index: 2;
+}
+#toolbar .brand { font-family: var(--font); font-weight: bold; margin-right: 6px; }
+#toolbar .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+#toolbar .grow { flex: 1; }
+#zoom-level, #status { color: var(--dim); }
+#status.error { color: var(--important); }
+#file-name { font-family: var(--font); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#file-name.dirty::after { content: " •"; color: var(--info); }
+
+#viewport {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  background-color: var(--surface);
+  background-image: radial-gradient(circle, #d9d6cc 1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+#viewport.panning { cursor: grabbing; }
+#viewport.linking, #viewport.linking .note { cursor: crosshair; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+#edges path { fill: none; stroke-width: 2.5; pointer-events: stroke; cursor: pointer; }
+#edges path.hit { stroke: transparent; stroke-width: 14; }
+
+#empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: default;
+}
+#empty h1 { font-family: var(--font); font-weight: normal; }
+#empty.hidden { display: none; }
+.dim { color: var(--dim); }
+.small { font-size: 12px; }
+.error { color: var(--important); min-height: 1em; margin: 6px 0; }
+
+/* Groups: a box round their cells, the name across the border. */
+.group {
+  position: absolute;
+  border: 3px solid var(--group-color, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--group-color, var(--border)) 9%, transparent);
+}
+.group[data-border="square"] { border-radius: 0; }
+.group .group-label {
+  position: absolute;
+  left: 24px;
+  top: 0;
+  transform: translateY(-55%);
+  padding: 0 10px;
+  font-family: var(--font);
+  font-size: 34px;
+  color: var(--group-color, var(--dim));
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+/* Notes */
+.note {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  border: 3px solid var(--note-color, var(--border));
+  border-radius: 10px;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 22px;
+  cursor: default;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.note[data-border="square"] { border-radius: 0; }
+.note[data-border="chamfer"] { border-radius: 2px; }
+.note.selected { outline: 3px dashed var(--info); outline-offset: 4px; }
+.note.dragging { opacity: 0.85; z-index: 5; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2); }
+.note.link-source-note { box-shadow: 0 0 0 4px var(--selection); }
+.note .body { flex: 1; overflow: auto; padding: 6px 10px 8px 22px; min-height: 0; overscroll-behavior: contain; }
+.note .line { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid transparent; padding-left: 4px; margin-left: -7px; }
+.note .line.linked { border-left-color: var(--info); }
+.note .line.link-source { background: var(--selection); }
+.note .title { font-weight: bold; font-size: 17px; line-height: 26px; padding-bottom: 2px; }
+.note .title.untitled { color: var(--dim); font-weight: normal; font-style: italic; }
+.note .heading1 { font-size: 22px; line-height: 30px; font-weight: bold; }
+.note .heading2 { font-size: 19px; line-height: 28px; font-weight: bold; }
+.note .heading3 { font-size: 17px; line-height: 26px; font-weight: bold; }
+.note .heading4 { font-weight: bold; }
+.note .done { color: var(--dim); text-decoration: line-through; }
+.note .syn { color: var(--dim); opacity: 0.7; font-weight: normal; font-style: normal; }
+.note .bullet { color: var(--dim); }
+.note code { background: var(--surface); border-radius: 3px; }
+.note .check { margin: 0 4px 0 0; vertical-align: -2px; cursor: pointer; }
+.note .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--border); }
+.note .row .cell { padding: 0 4px; border-left: 1px solid var(--border); }
+.note .rule { height: 0; }
+.note .log-header { color: var(--dim); font-size: 13px; border-bottom: 1px dashed var(--border); margin-bottom: 4px; }
+.note .gutter {
+  position: absolute;
+  left: -20px;
+  top: 0;
+  width: 16px;
+  height: 22px;
+  line-height: 20px;
+  text-align: center;
+  color: var(--info);
+  font-weight: bold;
+  border-radius: 4px;
+  cursor: pointer;
+  visibility: hidden;
+  user-select: none;
+}
+.note .line:hover > .gutter { visibility: visible; }
+.note .gutter:hover { background: var(--selection); }
+#viewport.linking .note .line:hover { background: var(--selection); }
+#viewport.linking .gutter { display: none; }
+
+.note.editing { z-index: 6; }
+.note.editing .body { padding-left: 10px; display: flex; flex-direction: column; gap: 4px; }
+.note textarea, .note input.title-input {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 4px;
+  width: 100%;
+  background: var(--background);
+}
+.note input.title-input { font-weight: bold; font-size: 17px; }
+.note textarea { flex: 1; resize: none; min-height: 120px; white-space: pre-wrap; }
+.note .edit-hint { font-family: var(--ui-font); font-size: 11px; color: var(--dim); }
+
+/* Link labels */
+.label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 8px;
+  border: 2px solid var(--edge-color, var(--border));
+  border-radius: 10px;
+  background: var(--background);
+  font-family: var(--font);
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Menus and popovers */
+.menu, .popover {
+  position: fixed;
+  z-index: 20;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
+  font-size: 13px;
+}
+.menu .item { padding: 5px 10px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.menu .item:hover { background: var(--selection); }
+.menu .item.danger { color: var(--important); }
+.menu .swatches { display: flex; gap: 6px; padding: 6px 10px; }
+.menu .swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.menu .swatch.none { background: var(--background); border-color: var(--border); position: relative; }
+.menu .swatch.none::after { content: "×"; position: absolute; inset: 0; line-height: 13px; text-align: center; color: var(--dim); }
+.menu .swatch.current { outline: 2px solid var(--text); outline-offset: 1px; }
+.menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+.popover input { font: inherit; width: 220px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; }
+.popover .small { margin-top: 4px; }
+
+/* Dialogs */
+dialog {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  width: min(560px, 92vw);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+  font-size: 14px;
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.2); }
+dialog h2 { margin: 0 0 12px; font-size: 18px; }
+dialog label { display: block; margin: 10px 0; }
+dialog label input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  font: 13px var(--font);
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+dialog label.inline { display: flex; gap: 6px; align-items: center; }
+dialog .row { display: flex; gap: 10px; align-items: center; }
+dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#gh-files { list-style: none; margin: 8px 0; padding: 0; max-height: 180px; overflow: auto; font: 13px var(--font); }
+#gh-files li { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+#gh-files li:hover { background: var(--selection); }
+.help li { margin: 6px 0; }
+kbd { font: 12px var(--font); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface); }
+
+/* The overview: zoomed out, each note shows its title alone, as large as
+   fits. */
+.overview .note .line:not(.title), .overview .note .log-header { display: none; }
+.overview .note .gutter { display: none; }
+.overview .note .body { display: flex; align-items: center; overflow: hidden; padding: 6px 12px; }
+.overview .note .title {
+  font-size: min(90px, calc(15px * var(--inv-zoom)));
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  border-left: none;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+.overview .label { font-size: min(40px, calc(13px * var(--inv-zoom))); }
+.overview .group .group-label { font-size: min(160px, calc(16px * var(--inv-zoom))); }
