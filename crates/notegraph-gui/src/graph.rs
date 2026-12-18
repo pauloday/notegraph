@@ -873,20 +873,23 @@ impl GraphView {
         let zoom = (self.zoom * factor).clamp(min_zoom(scene), 1.0);
         let crossing = (zoom >= FULL_ZOOM) != (self.zoom >= FULL_ZOOM);
         // The overview places notes differently: crossing into or out of
-        // it keeps the note nearest `at` where it was against `at`, as a
-        // share of its frame, so zooming back returns to the same place.
-        let anchor = crossing.then(|| self.anchor(scene, at)).flatten();
+        // it keeps the note nearest `at` where the zoom alone would put
+        // it: across, at the same share of its frame against `at`; down,
+        // by its title, since the note's height changes most. So the
+        // note under the pointer keeps its place whatever the others do.
+        let anchor = crossing.then(|| self.title_anchor(scene, at)).flatten();
         let ratio = zoom / self.zoom;
         self.origin = (
             at.0 - (at.0 - self.origin.0) * ratio,
             at.1 - (at.1 - self.origin.1) * ratio,
         );
         self.zoom = zoom;
-        if let Some((page, fx, fy)) = anchor {
+        if let Some((page, fx, title)) = anchor {
+            let m = self.text_metrics(scene);
             if let Some(node) = self.nodes(scene).into_iter().find(|n| n.page == page) {
                 let r = node.rect;
                 self.origin.0 += at.0 - (r.x + fx * r.w);
-                self.origin.1 += at.1 - (r.y + fy * r.h);
+                self.origin.1 += at.1 + title * ratio - title_middle(&node, &m);
             }
         }
         self.keep_in_frame(scene);
@@ -936,6 +939,34 @@ impl GraphView {
             Share::of(at.0, r.x, r.w),
             Share::of(at.1, r.y, r.h),
         ))
+    }
+
+    /// The note nearest the screen point `at`, where `at` is against its
+    /// frame as a share of its width, and how far below `at` its title's
+    /// middle is.
+    fn title_anchor(&self, scene: &Scene, at: (f32, f32)) -> Option<(NodeId, f32, f32)> {
+        let (page, fx, _) = self.anchor(scene, at)?;
+        let m = self.text_metrics(scene);
+        let node = self.nodes(scene).into_iter().find(|n| n.page == page)?;
+        let title = title_middle(&node, &m) - at.1;
+        Some((page, fx, title))
+    }
+
+    /// Where each note whose title is in the window has its title on
+    /// screen: the frame's left edge, across, and the middle of the
+    /// title's rows, down.
+    #[cfg(test)]
+    fn titles_in_view(&self, scene: &Scene) -> Vec<(NodeId, (f32, f32))> {
+        let m = self.text_metrics(scene);
+        self.nodes(scene)
+            .into_iter()
+            .filter(|n| n.rect.x < scene.width && n.rect.right() > 0.0)
+            .map(|n| {
+                let point = (n.rect.x, title_middle(&n, &m));
+                (n.page, point)
+            })
+            .filter(|(_, (_, y))| (0.0..scene.height).contains(y))
+            .collect()
     }
 
     /// The note nearest the screen point `at`.
@@ -3135,6 +3166,16 @@ fn bezier_at(points: &[(f32, f32); 4], t: f32) -> (f32, f32) {
         a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
         a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
     )
+}
+
+/// The screen height of the middle of `node`'s title, all its rows,
+/// kept within the frame should the note be scrolled past it.
+fn title_middle(node: &Node, m: &Metrics) -> f32 {
+    let Some(title) = node.text.lines.first() else {
+        return node.rect.y;
+    };
+    let y = node.text_top(m) + (title.top + title.bottom) / 2.0;
+    y.clamp(node.rect.y, node.rect.y + node.rect.h)
 }
 
 fn row_middle(node: &Node, line: usize, m: &Metrics) -> f32 {

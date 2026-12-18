@@ -1474,3 +1474,132 @@ fn hidden_links_leave_only_the_selected_notes() {
     all.push(side);
     assert_eq!(ids(view.edges(&scene, &nodes, Some(&a))), all);
 }
+
+/// Notes on the cells given, each titled by its cell and holding
+/// `paragraphs` paragraphs, so rows are as tall as their tallest note
+/// at full size, but all alike in the overview.
+fn uneven_document(cells: &[(i64, i64, usize)]) -> Document {
+    let mut doc = Document::new();
+    let mut ids = vec![doc.pages()[0].id().clone()];
+    while ids.len() < cells.len() {
+        ids.push(doc.create_page());
+    }
+    for (id, &(col, row, paragraphs)) in ids.iter().zip(cells) {
+        let body = "some words in a paragraph\n".repeat(paragraphs);
+        let page = doc.page_mut(id).unwrap();
+        page.insert(&format!("Note {col}{row}\n{body}"));
+        page.set_cell(Some(Cell { col, row }));
+    }
+    doc
+}
+
+/// Each title in view, by note, after `view` zooms by `factor` about
+/// `at`, against where scaling about `at` alone takes it from before.
+fn title_shifts(
+    view: &mut GraphView,
+    scene: &Scene,
+    factor: f32,
+    at: (f32, f32),
+) -> Vec<(NodeId, f32, f32)> {
+    let before = view.titles_in_view(scene);
+    let zoom = view.zoom;
+    view.zoom_at(scene, factor, at);
+    let ratio = view.zoom / zoom;
+    let after: HashMap<_, _> = view.titles_in_view(scene).into_iter().collect();
+    before
+        .into_iter()
+        .filter_map(|(page, (x, y))| {
+            let (nx, ny) = after.get(&page)?;
+            let dx = nx - (at.0 + (x - at.0) * ratio);
+            let dy = ny - (at.1 + (y - at.1) * ratio);
+            Some((page, dx, dy))
+        })
+        .collect()
+}
+
+#[test]
+fn crossing_into_and_out_of_the_overview_keeps_a_row_s_titles_in_place() {
+    // One row of notes of different lengths: in both stages their
+    // titles share a line, so one pan keeps every one in place.
+    let doc = uneven_document(&[(0, 0, 0), (1, 0, 6), (2, 0, 2)]);
+    let ws = Workspace::new(&doc, &[], &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut view = GraphView::new(&scene);
+    view.zoom = FULL_ZOOM * 0.9;
+    view.origin = (60.0, 200.0);
+    assert_eq!(view.stage(), Stage::Overview);
+    let at = (700.0, 420.0);
+    let factor = 1.0 / 0.9 * 1.05;
+    let shifts = title_shifts(&mut view, &scene, factor, at);
+    assert_eq!(view.stage(), Stage::Full);
+    assert_eq!(shifts.len(), 3, "every title stays in view: {shifts:?}");
+    for (page, dx, dy) in &shifts {
+        assert!(
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
+            "{page:?} moved {dx}, {dy}"
+        );
+    }
+    // And back out again.
+    let shifts = title_shifts(&mut view, &scene, 1.0 / factor, at);
+    assert_eq!(view.stage(), Stage::Overview);
+    assert_eq!(shifts.len(), 3);
+    for (page, dx, dy) in &shifts {
+        assert!(
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
+            "{page:?} moved {dx}, {dy}"
+        );
+    }
+}
+
+#[test]
+fn crossing_into_full_size_keeps_the_note_under_the_pointer_in_place() {
+    // A column of tall notes above a row of others, as a map with
+    // groups of each: at full size the rows grow far apart, but the note
+    // under the pointer keeps its title where it was, the others making
+    // way, and zooming back out returns to where it started.
+    let doc = uneven_document(&[
+        (0, 0, 8),
+        (0, 1, 6),
+        (0, 2, 7),
+        (0, 4, 5),
+        (1, 4, 9),
+        (2, 4, 4),
+        (3, 4, 6),
+    ]);
+    let ws = Workspace::new(&doc, &[], &[]);
+    let m = crate::view::test_metrics();
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut view = GraphView::new(&scene);
+    view.zoom = FULL_ZOOM * 0.9;
+    view.origin = (60.0, 20.0);
+    let start = view.clone();
+    for pointed in ["Note 24", "Note 00"] {
+        let mut view = start.clone();
+        let (page, title) = view
+            .titles_in_view(&scene)
+            .into_iter()
+            .find(|(page, _)| doc.page(page).unwrap().title() == pointed)
+            .unwrap();
+        // The pointer a little below and right of the title.
+        let at = (title.0 + 30.0, title.1 + 8.0);
+        let factor = 1.0 / 0.9 * 1.05;
+        let shifts = title_shifts(&mut view, &scene, factor, at);
+        assert_eq!(view.stage(), Stage::Full);
+        let (_, dx, dy) = shifts.iter().find(|(p, ..)| *p == page).unwrap();
+        assert!(
+            dx.abs() <= 2.0 && dy.abs() <= 2.0,
+            "{pointed}'s title moved {dx}, {dy}"
+        );
+        view.zoom_at(&scene, 1.0 / factor, at);
+        assert!(
+            (view.origin.0 - start.origin.0).abs() <= 1.0
+                && (view.origin.1 - start.origin.1).abs() <= 1.0,
+            "back where it started: {:?} vs {:?}",
+            view.origin,
+            start.origin
+        );
+    }
+}

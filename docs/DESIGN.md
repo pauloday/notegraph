@@ -1091,8 +1091,13 @@ prompt, verbatim). This document summarizes the design derived from it.
     uniform
     grid of their cells (see *Moving notes*), rearranged on crossing
     into it. Crossing either way keeps the note nearest the pointer
-    where it was against the pointer, as a share of its frame, so
-    zooming out and back in returns to the same place. Its text shrinks with the canvas, so nothing moves
+    where the zoom alone would put it: across, at the same share of its
+    frame against the pointer; down, by its title, since its height
+    changes most. So the note under the pointer keeps its title in
+    place, and the notes in its row theirs, while rows elsewhere spread
+    out or draw in about it (they are as tall as their notes at full
+    size, alike in the overview). Zooming out and back in returns to the
+    same place. Its text shrinks with the canvas, so nothing moves
     while zooming within it, down to 4 logical pixels; in the canvas
     overview no note text is drawn, so zooming out stops at half the
     canvas overview zoom. Full size caps the zoom in. Smaller
