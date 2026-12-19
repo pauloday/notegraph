@@ -30,7 +30,9 @@ take `owner/repo@branch:path` for a file in another repository.
 The app saves as it does on the desktop; the shim then commits every file
 it changed in one commit, 15 seconds after the last save, when you switch
 away from the tab, or when you press Commit in the bar at the bottom
-right. The bar says what is still to commit. Commits made elsewhere are
+right. The bar says what is still to commit. A save that changes only the
+view (panning or zooming the map, switching views, opening a note) is not
+committed; the view goes along with the next edit. Commits made elsewhere are
 brought in every 20 seconds and when the window gets focus: a file the app
 has open that changed on GitHub looks changed on disk to it, so the notes
 file asks whether to reload, as on the desktop.

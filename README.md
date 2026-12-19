@@ -1,5 +1,10 @@
 # notegraph
 
+> **Try it in your browser:** [open a demo notes file](https://pauloday.github.io/notegraph/#gh=pauloday/notegraph@main:multicanvas.canvas)
+> (this repository's own planning notes; edit freely, nothing is committed without a token that can write here) or
+> [start a scratch pad](https://pauloday.github.io/notegraph/#scratch).
+> It is the real app compiled to WebAssembly; see [In the browser](#in-the-browser).
+
 A notepad.exe clone for Linux with higher-level organization and rendering
 features — built for the absolute minimum RAM and disk usage.
 
