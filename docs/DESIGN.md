@@ -1843,7 +1843,9 @@ for changes and asks for dialogs as on the desktop, and the shim answers.
   seconds after the last write, when the tab is hidden, or from the
   page's Commit button. A token with Contents: read and write is needed;
   public repositories open without one. The commit goes on top of the
-  branch as it is then.
+  branch as it is then. A notes file whose only changes are to the view
+  (`notegraph.state` and `notegraph.open`) is not committed: the view
+  goes along with the next edit.
 - *Changes made elsewhere*: the shim asks GitHub every 20 seconds (and
   when the window gets focus) whether the branch moved, with the last
   answer's ETag so an unchanged answer costs nothing. A file the app has

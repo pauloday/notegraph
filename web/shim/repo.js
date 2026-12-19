@@ -116,6 +116,7 @@ export class Repo extends Store {
   }
 
   changed(rel, entry) {
+    if (entry) entry.rel = rel;
     if (entry === null) {
       if (this.tree.has(rel)) this.deleted.add(rel);
     } else if (entry) {
@@ -131,10 +132,13 @@ export class Repo extends Store {
     this.onPending();
   }
 
-  /// Whether `entry` holds what GitHub has (checked only when its bytes
-  /// are known to match the size: written back unchanged).
+  /// Whether `entry` holds what GitHub has, as far as a commit goes: the
+  /// same bytes, or, for a notes file, the same notes with only the view
+  /// changed (see `withoutView`).
   sameAsRemote(entry, remote) {
-    return entry.remoteData !== undefined && entry.data.length === remote.size && equal(entry.data, entry.remoteData);
+    if (entry.remoteData === undefined) return false;
+    if (entry.data.length === remote.size && equal(entry.data, entry.remoteData)) return true;
+    return entry.rel?.endsWith(".canvas") && withoutView(entry.data) !== null && withoutView(entry.data) === withoutView(entry.remoteData);
   }
 
   /// What the next commit would change: `[{rel, data, mode, entry,
@@ -248,6 +252,25 @@ export class Repo extends Store {
     for (const rel of this.tree.keys()) if (!this.deleted.has(rel)) paths.add(rel);
     return [...paths];
   }
+}
+
+/// A notes file's text without what only records the view: the session
+/// (`notegraph.state`: the view shown, the map's position and zoom, the
+/// focus) and the notes open in the panels (`notegraph.open`). Saving
+/// after panning the map or opening a note changes only these, which is
+/// not worth a commit. Null when the file is not JSON.
+export function withoutView(bytes) {
+  let json;
+  try {
+    json = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (json && typeof json.notegraph === "object" && json.notegraph) {
+    delete json.notegraph.state;
+    delete json.notegraph.open;
+  }
+  return JSON.stringify(json);
 }
 
 function equal(a, b) {

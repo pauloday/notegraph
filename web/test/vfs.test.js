@@ -241,3 +241,20 @@ test("a write while committing is still to commit afterwards", async () => {
   assert.equal(client.text("a.canvas"), "one");
   assert.deepEqual(repo.pending().map((c) => c.rel), ["a.canvas"]);
 });
+
+test("a notes file whose view alone changed is not committed", async () => {
+  const notes = (extra) => JSON.stringify({ nodes: [{ id: "a", text: "A" }], notegraph: { edited: ["a"], ...extra } }, null, 2);
+  const { vfs, client, repo, root } = await mounted({ "work.canvas": notes({ open: ["a"] }) });
+  const path = `${root}/work.canvas`;
+  vfs.read(path);
+  vfs.write(path, notes({ open: ["a"], state: { view: "map", map: { x: 3, y: 4, zoom: 0.4 } } }));
+  vfs.write(path, notes({ open: [], state: { view: "map", map: { x: 9, y: 1, zoom: 0.7 } } }));
+  assert.deepEqual(repo.pending(), [], "panned and closed a note: nothing to commit");
+
+  const edited = JSON.parse(notes({ state: { view: "map" } }));
+  edited.nodes[0].text = "A, edited";
+  vfs.write(path, JSON.stringify(edited));
+  assert.deepEqual(repo.pending().map((c) => c.rel), ["work.canvas"]);
+  await repo.commit("Update");
+  assert.equal(JSON.parse(client.text("work.canvas")).notegraph.state.view, "map", "the view goes along with an edit");
+});
