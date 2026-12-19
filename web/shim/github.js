@@ -1,11 +1,13 @@
-// Reading and committing notes files in a GitHub repository, through the
-// REST API from the browser. Reads of a public repository need no token;
-// saving needs a token that may write the repository's contents.
+// GitHub's REST API from the browser: what the shim needs to read a
+// repository's files and commit changes back. Reads of a public
+// repository need no token; committing needs one that may write the
+// repository's contents.
 
 const API = "https://api.github.com";
+const RAW = "https://raw.githubusercontent.com";
 
-/// Where a file lives: `{owner, repo, ref, path}`.
-/// Written as `owner/repo@ref:path` in the page's address.
+/// Where a file lives: `{owner, repo, ref, path}`, written
+/// `owner/repo@ref:path` in the page's address.
 export function formatLocation({ owner, repo, ref, path }) {
   return `${owner}/${repo}${ref ? `@${ref}` : ""}:${path}`;
 }
@@ -18,7 +20,7 @@ export function parseLocation(text) {
   text = text.trim();
   const short = /^([\w.-]+)\/([\w.-]+)(?:@([^:]+))?:(.+)$/.exec(text);
   if (short && !text.startsWith("http")) {
-    return { owner: short[1], repo: short[2], ref: short[3] ?? "", path: short[4] };
+    return { owner: short[1], repo: short[2], ref: short[3] ?? "", path: short[4].replace(/^\/+/, "") };
   }
   let url;
   try {
@@ -35,22 +37,42 @@ export function parseLocation(text) {
   return { owner: parts[0], repo: parts[1], rest: parts.slice(3) };
 }
 
+export class GitHubError extends Error {
+  constructor(status, message, hasToken) {
+    super(explain(status, message, hasToken));
+    this.status = status;
+  }
+}
+
 export class GitHub {
   /// `token` may be empty, for reading public repositories.
-  constructor(token) {
+  constructor(token, fetchImpl = (...args) => fetch(...args)) {
     this.token = token || "";
+    this.fetch = fetchImpl;
+    /// ETags and answers of conditional requests, by URL.
+    this.etags = new Map();
   }
 
-  async request(method, url, body) {
-    const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  headers(accept = "application/vnd.github+json") {
+    const headers = { Accept: accept, "X-GitHub-Api-Version": "2022-11-28" };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    return headers;
+  }
+
+  async request(method, path, body, { accept, conditional = false } = {}) {
+    const url = path.startsWith("http") ? path : `${API}${path}`;
+    const headers = this.headers(accept);
     if (body) headers["Content-Type"] = "application/json";
-    const res = await fetch(url.startsWith("http") ? url : `${API}${url}`, {
+    const cached = conditional ? this.etags.get(url) : null;
+    if (cached) headers["If-None-Match"] = cached.etag;
+    const res = await this.fetch(url, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
     });
+    // A 304 does not count against the rate limit: polling is free.
+    if (res.status === 304 && cached) return cached.value;
     if (!res.ok) {
       let message = res.statusText;
       try {
@@ -58,11 +80,12 @@ export class GitHub {
       } catch {
         /* not JSON */
       }
-      const err = new Error(explain(res.status, message, Boolean(this.token)));
-      err.status = res.status;
-      throw err;
+      throw new GitHubError(res.status, message, Boolean(this.token));
     }
-    return res.json();
+    const value = accept?.endsWith(".sha") ? (await res.text()).trim() : await res.json();
+    const etag = res.headers.get("ETag");
+    if (conditional && etag) this.etags.set(url, { etag, value });
+    return value;
   }
 
   /// The repository's default branch.
@@ -76,7 +99,7 @@ export class GitHub {
     for (let n = rest.length - 1; n >= 1; n--) {
       const ref = rest.slice(0, n).join("/");
       try {
-        await this.request("GET", `/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`);
+        await this.headSha(owner, repo, ref);
         return { owner, repo, ref, path: rest.slice(n).join("/") };
       } catch (err) {
         if (err.status !== 404 && err.status !== 422) throw err;
@@ -85,39 +108,79 @@ export class GitHub {
     return { owner, repo, ref: rest[0], path: rest.slice(1).join("/") };
   }
 
-  /// Reads a file: `{text, sha}`, `sha` being the blob it was read at,
-  /// which `write` needs to commit over it.
-  async read({ owner, repo, ref, path }) {
-    const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
-    const info = await this.request("GET", `/repos/${owner}/${repo}/contents/${encodePath(path)}${query}`);
-    if (Array.isArray(info) || info.type !== "file") throw new Error(`${path} is not a file.`);
-    let base64 = info.content;
-    if (!base64 || info.encoding !== "base64") {
-      // Files over 1 MB come without their content; fetch the blob.
-      base64 = (await this.request("GET", `/repos/${owner}/${repo}/git/blobs/${info.sha}`)).content;
+  /// The commit `ref` (a branch) points at. Asked with the last answer's
+  /// ETag, so asking again while nothing changed costs nothing.
+  async headSha(owner, repo, ref) {
+    return this.request("GET", `/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`, null, {
+      accept: "application/vnd.github.sha",
+      conditional: true,
+    });
+  }
+
+  /// The files of commit `commit`: `{sha (the tree's), files: Map(path →
+  /// {sha, mode, size})}`.
+  async tree(owner, repo, commit) {
+    const tree = await this.request("GET", `/repos/${owner}/${repo}/git/trees/${commit}?recursive=1`);
+    if (tree.truncated) console.warn("notegraph: the repository is too big to list whole; some files may be missing");
+    const files = new Map();
+    for (const item of tree.tree) {
+      if (item.type === "blob") files.set(item.path, { sha: item.sha, mode: item.mode, size: item.size ?? 0 });
     }
-    return { text: decodeBase64(base64), sha: info.sha };
+    return { sha: tree.sha, files };
   }
 
-  /// Commits `text` as the file's new contents over blob `sha`. Returns
-  /// the new blob's sha. Fails with status 409 when the file changed on
-  /// GitHub since it was read.
-  async write({ owner, repo, ref, path }, text, sha, message) {
-    const body = { message, content: encodeBase64(text) };
-    if (sha) body.sha = sha;
-    if (ref) body.branch = ref;
-    const res = await this.request("PUT", `/repos/${owner}/${repo}/contents/${encodePath(path)}`, body);
-    return { sha: res.content.sha, commit: res.commit };
+  /// A file's bytes: blob `sha`, at `path` in `commit`.
+  async readBlob(owner, repo, sha, commit, path) {
+    if (!this.token) {
+      // Public repositories, through the CDN: no rate limit.
+      const res = await this.fetch(`${RAW}/${owner}/${repo}/${commit}/${encodePath(path)}`);
+      if (!res.ok) throw new GitHubError(res.status, res.statusText, false);
+      return new Uint8Array(await res.arrayBuffer());
+    }
+    const blob = await this.request("GET", `/repos/${owner}/${repo}/git/blobs/${sha}`);
+    return decodeBase64(blob.content);
   }
 
-  /// The paths of every `.canvas` file on `ref`.
-  async listCanvases(owner, repo, ref) {
-    ref ||= await this.defaultBranch(owner, repo);
-    const tree = await this.request("GET", `/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
-    return {
-      ref,
-      paths: tree.tree.filter((t) => t.type === "blob" && t.path.endsWith(".canvas")).map((t) => t.path),
-    };
+  /// `readBlob`, synchronously: the app reads files when it needs them
+  /// and waits for the answer, as it does from a disk.
+  readBlobSync(owner, repo, sha, commit, path) {
+    const xhr = new XMLHttpRequest();
+    if (this.token) {
+      xhr.open("GET", `${API}/repos/${owner}/${repo}/git/blobs/${sha}`, false);
+      for (const [name, value] of Object.entries(this.headers("application/vnd.github.raw"))) {
+        xhr.setRequestHeader(name, value);
+      }
+    } else {
+      xhr.open("GET", `${RAW}/${owner}/${repo}/${commit}/${encodePath(path)}`, false);
+    }
+    // Bytes through a synchronous request: each char is one byte.
+    xhr.overrideMimeType("text/plain; charset=x-user-defined");
+    xhr.send();
+    if (xhr.status < 200 || xhr.status >= 300) throw new GitHubError(xhr.status, xhr.statusText, Boolean(this.token));
+    const text = xhr.responseText;
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+    return bytes;
+  }
+
+  async createBlob(owner, repo, bytes) {
+    const body = { content: encodeBase64(bytes), encoding: "base64" };
+    return (await this.request("POST", `/repos/${owner}/${repo}/git/blobs`, body)).sha;
+  }
+
+  /// A tree: `base` with `entries` (`{path, mode, type, sha}`, a null sha
+  /// removing the path) changed.
+  async createTree(owner, repo, base, entries) {
+    return (await this.request("POST", `/repos/${owner}/${repo}/git/trees`, { base_tree: base, tree: entries })).sha;
+  }
+
+  async createCommit(owner, repo, message, tree, parents) {
+    return (await this.request("POST", `/repos/${owner}/${repo}/git/commits`, { message, tree, parents })).sha;
+  }
+
+  /// Moves `branch` to `sha`; fails (422) if that is not a fast-forward.
+  async updateRef(owner, repo, branch, sha) {
+    await this.request("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${encodePath(branch)}`, { sha, force: false });
   }
 }
 
@@ -129,21 +192,19 @@ function explain(status, message, hasToken) {
   }
   if (status === 401) return `GitHub refused the token (${message}).`;
   if (status === 403 && /rate limit/i.test(message)) return `GitHub's rate limit was reached (${message}). A token raises it.`;
-  if (status === 403) return `GitHub refused (${message}). Saving needs a token with Contents: read and write.`;
-  if (status === 409) return "The file changed on GitHub since it was opened.";
+  if (status === 403) return `GitHub refused (${message}). Committing needs a token with Contents: read and write.`;
+  if (status === 422) return `GitHub refused the change (${message}).`;
   return `GitHub: ${status} ${message}`;
 }
 
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 
-function decodeBase64(base64) {
+export function decodeBase64(base64) {
   const bin = atob(base64.replace(/\s/g, ""));
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-function encodeBase64(text) {
-  const bytes = new TextEncoder().encode(text);
+export function encodeBase64(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

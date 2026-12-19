@@ -320,13 +320,13 @@ and `crates/spanprof` (opt-in CPU profiling, compiled in only with the `profilin
 
 ## In the browser
 
-[`web/`](web/README.md) is a viewer and editor for notes files that runs
-in the browser, with no build step: it opens a `.canvas` file from your
-computer or from a GitHub repository, shows it as the map does, and edits
-notes, links, colors and positions. A file opened from GitHub is saved by
-committing it to its branch (with a token that can write the repository).
-Log and file notes are read-only there. Once GitHub Pages is turned on for
-the repository, it is published at `https://pauloday.github.io/notegraph/`.
+[`web/`](web/README.md) runs notegraph itself in the browser: the same
+app, compiled to WebAssembly. It opens a `.canvas` file from a GitHub
+repository and commits what you change back to its branch (with a token
+that can write the repository), or keeps a scratch pad in the browser.
+Log and file notes work on the repository's files; log notes cannot be
+run there. Once GitHub Pages is turned on for the repository, it is
+published at `https://pauloday.github.io/notegraph/`.
 
 ## Docs
 
@@ -336,4 +336,4 @@ the repository, it is published at `https://pauloday.github.io/notegraph/`.
 - [Performance and memory](docs/PERFORMANCE.md)
 - [Instructions for LLM agents writing notes files](docs/AGENT_NOTES.md)
 - [Working on the code (agents and contributors)](AGENTS.md)
-- [The web viewer](web/README.md)
+- [In the browser](web/README.md)

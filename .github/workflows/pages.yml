@@ -1,12 +1,13 @@
-# Publishes the web viewer (web/) to GitHub Pages on every push to main
-# that touches it. Pages must be set to deploy from "GitHub Actions" in
-# the repository's Settings > Pages.
-name: Web viewer
+# Builds the browser version (the app compiled to WebAssembly, with the
+# page and shim in web/) and publishes it to GitHub Pages on every push to
+# main that touches it. Pages must be set to deploy from "GitHub Actions"
+# in the repository's Settings > Pages.
+name: Web app
 
 on:
   push:
     branches: [main]
-    paths: ["web/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "crates/**", "Cargo.*", "scripts/build-web.sh", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,10 +30,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Test
+      - name: Test the shim
         run: node --test web/test/*.test.js
+      - name: Install the WebAssembly toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          sudo apt-get install -y fonts-dejavu-core
+      - name: Build
+        run: scripts/build-web.sh
       - name: Collect the site
-        run: mkdir _site && cp web/*.html web/*.css web/*.js _site/
+        run: |
+          mkdir _site
+          cp -r web/index.html web/style.css web/shim web/pkg web/fonts _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

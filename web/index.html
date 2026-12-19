@@ -1,107 +1,75 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>notegraph web</title>
+  <title>notegraph</title>
   <link rel="stylesheet" href="style.css">
-  <script type="module" src="app.js"></script>
+  <script type="module" src="shim/main.js"></script>
 </head>
 <body>
-  <header id="toolbar">
-    <span class="brand">notegraph</span>
-    <button id="open-local" title="Open a .canvas file from this computer (Ctrl+O)">Open file</button>
-    <button id="open-github" title="Open a .canvas file from a GitHub repository">Open from GitHub</button>
-    <button id="save" title="Save (Ctrl+S)" disabled>Save</button>
-    <span class="sep"></span>
-    <button id="new-note" title="New note in the middle of the view (N)" disabled>+ Note</button>
-    <button id="fit" title="Show every note (F)" disabled>Fit</button>
-    <span id="zoom-level"></span>
-    <span class="grow"></span>
-    <span id="file-name"></span>
-    <span id="status" role="status"></span>
-    <button id="help-button" title="Help (?)">?</button>
-  </header>
+  <!-- The app draws into a canvas it adds here. -->
+  <div id="notegraph"></div>
 
-  <main id="viewport">
-    <div id="world">
-      <div id="groups"></div>
-      <svg id="edges" width="1" height="1"></svg>
-      <div id="notes"></div>
-      <div id="labels"></div>
-    </div>
-    <div id="empty">
-      <h1>notegraph web</h1>
-      <p>View and edit notegraph <code>.canvas</code> files in the browser.</p>
-      <p>
-        <button data-action="open-local">Open a file</button>
-        <button data-action="open-github">Open from GitHub</button>
-      </p>
-      <p class="dim">or drop a <code>.canvas</code> file here.</p>
-    </div>
-  </main>
+  <div id="bar" hidden>
+    <span id="bar-where"></span>
+    <span id="bar-state"></span>
+    <button id="bar-commit" type="button" hidden>Commit</button>
+    <button id="bar-token" type="button" title="GitHub token">Token</button>
+    <button id="bar-open" type="button">Open…</button>
+  </div>
 
-  <div id="menu" class="menu" hidden></div>
-  <div id="popover" class="popover" hidden></div>
+  <div id="loading" hidden>Loading…</div>
+  <div id="fatal" hidden></div>
 
-  <dialog id="github-dialog">
-    <form method="dialog">
-      <h2>Open from GitHub</h2>
-      <label>File
-        <input name="location" placeholder="owner/repo@branch:path/to/notes.canvas, or a github.com link" required autocomplete="off" spellcheck="false">
+  <section id="start" hidden>
+    <form id="start-form">
+      <h1>notegraph</h1>
+      <p>Open a notes file (<code>.canvas</code>) from a GitHub repository.
+        What you change is committed back to its branch.</p>
+      <label>GitHub file
+        <input id="start-location" placeholder="owner/repo@branch:notes.canvas, or a github.com link" autocomplete="off">
       </label>
-      <div class="row">
-        <button type="button" id="gh-list">Browse .canvas files</button>
-        <span id="gh-list-status" class="dim"></span>
-      </div>
-      <ul id="gh-files"></ul>
-      <label>Token <span class="dim">(needed to save, or to read a private repository)</span>
-        <input name="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+      <label>Token <small>(for private repositories, and to commit)</small>
+        <input id="start-token" type="password" autocomplete="off" placeholder="github_pat_…">
       </label>
-      <label class="inline"><input name="remember" type="checkbox"> Remember the token in this browser</label>
-      <p class="dim small">
-        Make a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
-        for just this repository with <b>Contents: Read and write</b>. It is sent only to api.github.com.
-      </p>
-      <p id="gh-error" class="error"></p>
+      <label class="check"><input id="start-remember" type="checkbox"> Remember the token in this browser</label>
+      <p class="hint">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
+        with <b>Contents: Read and write</b> on the repository. It stays in this browser and is sent only to GitHub.</p>
+      <p id="start-error" class="error"></p>
       <div class="buttons">
-        <button value="cancel" formnovalidate>Cancel</button>
-        <button value="open" id="gh-open" class="primary">Open</button>
+        <button type="submit">Open</button>
+        <button id="start-scratch" type="button">Scratch pad in this browser</button>
+      </div>
+    </form>
+  </section>
+
+  <dialog id="file-dialog">
+    <form id="file-form">
+      <h2 id="file-title"></h2>
+      <input id="file-path" autocomplete="off" spellcheck="false">
+      <p id="file-hint" class="hint"></p>
+      <ul id="file-list"></ul>
+      <div class="buttons">
+        <button id="file-ok" type="submit">Open</button>
+        <button id="file-cancel" type="button">Cancel</button>
       </div>
     </form>
   </dialog>
 
-  <dialog id="commit-dialog">
-    <form method="dialog">
-      <h2>Commit to GitHub</h2>
-      <p id="commit-where" class="dim small"></p>
-      <label>Commit message <input name="message" required></label>
-      <p id="commit-error" class="error"></p>
+  <dialog id="token-dialog">
+    <form id="token-form" method="dialog">
+      <h2>GitHub token</h2>
+      <p id="token-reason" class="error"></p>
+      <input id="token" type="password" autocomplete="off" placeholder="github_pat_…">
+      <label class="check"><input id="token-remember" type="checkbox"> Remember in this browser</label>
+      <p class="hint">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
+        with <b>Contents: Read and write</b> on the repository.</p>
       <div class="buttons">
-        <button value="cancel" formnovalidate>Cancel</button>
-        <button value="commit" class="primary">Commit</button>
+        <button type="submit">Save</button>
+        <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
       </div>
     </form>
   </dialog>
-
-  <dialog id="help-dialog">
-    <form method="dialog">
-      <h2>Using notegraph web</h2>
-      <ul class="help">
-        <li><b>Move about:</b> drag the background to pan, the wheel zooms. <kbd>F</kbd> fits every note.</li>
-        <li><b>Edit a note:</b> double-click it (or select it and press <kbd>Enter</kbd>). The first box is the title; each line below is a paragraph. <kbd>Esc</kbd> or clicking away finishes. Links stay on their paragraphs as lines move; a deleted paragraph's links go with it.</li>
-        <li><b>Move a note:</b> drag it. On an arranged file it snaps to the grid, swapping with a note already there.</li>
-        <li><b>Link:</b> hover a paragraph or title and click the <b>+</b> in its gutter, then click a paragraph or title of another note. Name the link in the box that opens (or leave it empty).</li>
-        <li><b>Right-click</b> a note for its color, links and delete; a link's label for its color, name and delete; the background for a new note.</li>
-        <li><b>Save:</b> <kbd>Ctrl</kbd>+<kbd>S</kbd>. A local file is written in place where the browser allows it, otherwise downloaded; a GitHub file is committed to its branch.</li>
-        <li>Log and file notes show their newest session read-only: their text lives in files on your own machine.</li>
-        <li>Fields the viewer doesn't know are kept, and the file is written the way the app writes it, so diffs stay small.</li>
-      </ul>
-      <p class="small dim">Link straight to a file with <code>#gh=owner/repo@branch:path.canvas</code>, or open the file you are looking at on github.com with this bookmarklet: <a id="bookmarklet" href="#">Open in notegraph</a> (drag it to your bookmarks bar).</p>
-      <div class="buttons"><button value="close" class="primary">Close</button></div>
-    </form>
-  </dialog>
-
-  <input type="file" id="file-input" accept=".canvas,application/json" hidden>
 </body>
 </html>

@@ -70,8 +70,13 @@ cargo test -q --features profiling
 RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps
 ```
 
-For a change under `web/` (or to the file format), also run
-`node --test web/test/*.test.js`.
+For a change under `web/`, also run `node --test web/test/*.test.js`.
+The GUI crate also builds for the browser: after a GUI change, check
+`cargo clippy --target wasm32-unknown-unknown -p notegraph-gui -q -- -D warnings`
+(it needs `rustup target add wasm32-unknown-unknown`). Read and write
+files through `crate::sys::fs` rather than `std::fs`, take the time from
+`web_time::Instant` and `crate::sys::now()`, and do not start threads in
+code the browser runs.
 
 Building needs only a Rust toolchain and `cc`; Wayland, xkbcommon and
 fontconfig are loaded at runtime, so all tests run without a display.
@@ -105,7 +110,7 @@ with a `//!` comment saying what it holds; read it first.
 | CPU profiling (spans, timing box, flame graphs) | `crates/spanprof` (used in the GUI as `profile`), behind the GUI's `profiling` feature; see *Profiling CPU time* in `docs/PERFORMANCE.md` |
 | Settings editor | GUI `settings_view.rs`, `app/settings_mode.rs` |
 | Where files live, atomic saves | GUI `storage.rs` |
-| The browser viewer/editor (static page, no build) | `web/`: `canvas.js` (file model, tested under Node), `app.js` (the page), `github.js`, `markdown.js`; see `web/README.md` |
+| The browser build (the app in WebAssembly) | GUI `sys.rs` (files and clock, std's on the desktop) and `web/` (the Rust side of the shim); the page and shim in `web/` (`shim/vfs.js` files, `shim/repo.js` GitHub, `shim/main.js` the page); see `web/README.md` |
 | Command line editing (`note add`, `link`, `group add`, ...) | core `cli.rs`; dispatched from GUI `main.rs`; the worked example is run end to end by GUI `tests/agent_example.rs` |
 
 Prefer putting logic in core, where it can be unit-tested without a

@@ -1353,8 +1353,7 @@ prompt, verbatim). This document summarizes the design derived from it.
     note's cell, as adding a group does, and changes only the group's
     `to` cell (`grid::resize_group`): the notes it grows over join it,
     those it shrinks off leave it, and no note moves. The change undoes
-    like a move. The web viewer offers the same in a group's menu on an
-    arranged file, writing the box as the app does.
+    like a move.
   - *Linked notes join their source's groups.* A note made linked to a
     note seated in one or more groups (a new linked note, from the menu,
     the link picker or a selection, or a paragraph extracted with a
@@ -1810,21 +1809,58 @@ section says otherwise.
 - GUI tests run under a headless Wayland compositor (e.g. sway with
   `WLR_BACKENDS=headless`), not Xvfb.
 
-## Web viewer
+## In the browser
 
-`web/` is a second, separate frontend: a static page (HTML, CSS and
-JavaScript modules, no build step, no dependencies) that views and edits
-notes files in a browser, from the computer or from a GitHub repository
-through the REST API (committing on save). It does not share code with
-the core: `web/canvas.js` reimplements the parts of the file format it
-edits (paragraph links that follow their lines through edits, the link
-merging of `Document::add_link`, grid snapping and swaps, unique titles,
-the app's way of writing the file) on the parsed JSON, so everything else
-in a file is kept as it is. A change to the file format should be
-checked against it, and its tests run with `node --test
-web/test/*.test.js`. Log and file notes are read-only there. It is
-published to GitHub Pages by `.github/workflows/pages.yml`. It adds
-nothing to the app's memory or disk use.
+`web/` runs the app itself in a browser: the GUI crate compiled to
+WebAssembly (`wasm32-unknown-unknown`, with winit's web backend), in a
+page whose JavaScript shim (`web/shim/`) stands in for the desktop. The
+app does not know where it runs: it reads and writes paths, polls them
+for changes and asks for dialogs as on the desktop, and the shim answers.
+
+- *The platform layer* is small: `sys.rs` routes files (`sys::fs`, std's
+  own on the desktop) and the clock, and `web/` holds the browser's side
+  of each thing the desktop gets from the system: files (`web/fs.rs`,
+  over the shim's file system), the clipboard, file dialogs, frames
+  (`web/present.rs`, drawn on the CPU as ever and copied to the page's
+  canvas with `putImageData`), fonts (DejaVu Sans Mono, served with the
+  page; there is no fontconfig) and a stub for GPU rendering, which falls
+  back to the CPU. `Instant` is `web_time`'s, which is std's on the
+  desktop. With no threads, the map's background tiles are all painted
+  in the frame that needs them, and dialogs answer through a callback
+  (`dialog.rs`) instead of a thread.
+- *Files* (`web/shim/vfs.js`): `/gh/OWNER/REPO@BRANCH/...` is a GitHub
+  repository's branch (`repo.js`): its files are listed when it is
+  mounted and fetched the first time the app reads one (a synchronous
+  request, as a disk read blocks). `/fonts/` holds the shipped fonts.
+  Every other path is kept in the browser's localStorage: the scratch pad
+  (`/notegraph/scratch.canvas`, as `$XDG_DATA_HOME` is unset) and the
+  default settings live there. A file made with an exclusive create (a
+  log note's input file, which the desktop app removes when it closes) is
+  a *session file*: kept in memory only, never stored or committed, so a
+  reload starts a new session as a restart does.
+- *Committing*: what the app writes to a repository is committed by the
+  shim (one commit for every file changed, through the Git data API) 15
+  seconds after the last write, when the tab is hidden, or from the
+  page's Commit button. A token with Contents: read and write is needed;
+  public repositories open without one. The commit goes on top of the
+  branch as it is then.
+- *Changes made elsewhere*: the shim asks GitHub every 20 seconds (and
+  when the window gets focus) whether the branch moved, with the last
+  answer's ETag so an unchanged answer costs nothing. A file the app has
+  read that changed takes GitHub's version and a new modified time, so
+  the app sees it change on disk: the notes file asks to reload or keep
+  yours, and a log or file note shows the new text, as on the desktop.
+- *Not available*: running a log note (Run and its shortcuts report that
+  it cannot run), the desktop's fonts, and reading the system clipboard
+  outside Ctrl+V (the shim catches the browser's paste event and hands
+  the key on to the app; `p` in vim pastes what was last copied or
+  pasted in the page).
+
+`scripts/build-web.sh` builds it into `web/pkg/` and `web/fonts/`; the
+shim's tests run with `node --test web/test/*.test.js`.
+`.github/workflows/pages.yml` publishes it to GitHub Pages. None of this
+is compiled into the desktop app: its dependencies are only for
+`wasm32`.
 
 ## Out of scope for v1
 
