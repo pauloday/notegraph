@@ -1,7 +1,7 @@
 //! Vim keys in the editors, and Ctrl+H/J/K between the panels and
 //! sections.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::vim::{self, Action, Pattern};
 use notegraph_core::{EditCommand, Motion};

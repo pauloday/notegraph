@@ -4,7 +4,7 @@
 //! the note, but are added, recorded again and deleted from the note's
 //! header, which shows them; the settings view lists them too.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::settings::{
     remove_note_shortcut, remove_note_shortcuts_of, set_note_shortcut, Chord, ShortcutError,

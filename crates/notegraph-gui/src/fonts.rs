@@ -1,15 +1,22 @@
 //! Finding fonts through fontconfig: the system's monospace font, the
 //! installed monospace families, and how the desktop wants text rendered.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::CString;
 use std::path::PathBuf;
 
+/// The browser build has no fontconfig: it ships its own font.
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::fonts::{locate, monospace_families};
+
+#[cfg(not(target_arch = "wasm32"))]
 use fontconfig::{
     list_fonts, Fontconfig, ObjectSet, Pattern, FC_FAMILY, FC_FILE, FC_HINT_STYLE, FC_INDEX,
     FC_LCD_FILTER, FC_MONO, FC_RGBA, FC_SLANT, FC_SLANT_ITALIC, FC_SPACING, FC_WEIGHT,
     FC_WEIGHT_BOLD,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The generic family fontconfig maps to the desktop's monospace font.
 const GENERIC_MONOSPACE: &str = "monospace";
 
@@ -84,6 +91,7 @@ impl FamilyFiles {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// KDE's "Fixed width" font family from `kdeglobals`, if set.
 fn kde_fixed_font() -> Option<String> {
     let config_home = std::env::var_os("XDG_CONFIG_HOME")
@@ -111,6 +119,7 @@ pub fn parse_kde_fixed_font(kdeglobals: &str) -> Option<String> {
     None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Finds `family`, or the system font when it is empty. `None` if it is
 /// not installed: fontconfig would substitute another font, which is not
 /// what was asked for.
@@ -126,6 +135,7 @@ pub fn locate(family: &str) -> Option<FamilyFiles> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The regular and bold faces of `family`. With `exact`, `None` unless
 /// fontconfig found that very family.
 fn load_family(fc: &Fontconfig, family: &str, exact: bool) -> Option<FamilyFiles> {
@@ -148,6 +158,7 @@ fn load_family(fc: &Fontconfig, family: &str, exact: bool) -> Option<FamilyFiles
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// fontconfig's best match for `family`, bold and/or italic: the matched
 /// family, its file and the render options configured for it.
 fn matched(
@@ -190,6 +201,7 @@ fn matched(
     Some((name, file, options))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The installed monospace families, sorted and without duplicates.
 pub fn monospace_families() -> Vec<String> {
     let Some(fc) = Fontconfig::new() else {

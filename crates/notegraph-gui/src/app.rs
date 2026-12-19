@@ -26,7 +26,8 @@ use std::error::Error;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
@@ -38,12 +39,14 @@ use notegraph_core::{
     Canvas as CanvasFile, Cursor, Document, EditCommand, Motion, NodeId, Settings, TextBuffer,
     Workspace,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use smithay_clipboard::Clipboard;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+#[cfg(not(target_arch = "wasm32"))]
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::{CursorIcon, Window, WindowId};
@@ -71,6 +74,8 @@ use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, LinkRef, Metrics, Pane, Panel, Recolor, Scene,
     Screen, Side, PRESETS,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::web::clipboard::Clipboard;
 
 const INITIAL_SIZE: LogicalSize<f64> = LogicalSize::new(1000.0, 700.0);
 /// How long after the last change the file is saved.
@@ -1976,12 +1981,11 @@ impl App {
         self.dialog_open = true;
         let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            eprintln!(
-                "notegraph: opening the open-file dialog in {}",
-                dir.display()
-            );
-            let chosen = dialog::choose_canvas_file(&dir);
+        eprintln!(
+            "notegraph: opening the open-file dialog in {}",
+            dir.display()
+        );
+        dialog::choose_canvas_file(dir, move |chosen| {
             let _ = proxy.send_event(UserEvent::FileChosen(chosen));
         });
     }
@@ -3179,8 +3183,9 @@ fn create_gui(
 ) -> Result<(Gui, Option<String>), Box<dyn Error>> {
     let attributes = Window::default_attributes()
         .with_title(title)
-        .with_name("notegraph", "")
         .with_inner_size(INITIAL_SIZE);
+    #[cfg(not(target_arch = "wasm32"))]
+    let attributes = attributes.with_name("notegraph", "");
     let window = Rc::new(event_loop.create_window(attributes)?);
     let mut problem = None;
     let gpu_surface = if gpu {
@@ -3197,9 +3202,12 @@ fn create_gui(
     let clipboard = match window.display_handle()?.as_raw() {
         // SAFETY: the display outlives the clipboard: `Gui` is dropped in
         // `exiting`, before the event loop closes the connection.
+        #[cfg(not(target_arch = "wasm32"))]
         RawDisplayHandle::Wayland(handle) => {
             Some(unsafe { Clipboard::new(handle.display.as_ptr()) })
         }
+        #[cfg(target_arch = "wasm32")]
+        RawDisplayHandle::Web(_) => Some(Clipboard::new()),
         _ => None,
     };
     let gui = Gui {

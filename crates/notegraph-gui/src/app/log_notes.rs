@@ -2,7 +2,7 @@
 //! their live sessions, and the links on their header lines.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::log::{self, Kind};
 use notegraph_core::page::{LogLine, LogLink};
@@ -223,7 +223,7 @@ impl App {
         let waiting = std::mem::take(&mut self.missing_log_folders);
         let mut failed = None;
         for dir in &dirs {
-            if let Err(err) = std::fs::create_dir_all(dir) {
+            if let Err(err) = crate::sys::fs::create_dir_all(dir) {
                 // Not asked again, so the notes below don't ask at once.
                 self.declined_log_folders.insert(dir.clone());
                 failed = Some(format!("Could not create {}: {err}", dir.display()));
@@ -469,7 +469,7 @@ impl App {
         let Some(path) = self
             .log_files
             .path(id)
-            .and_then(|p| std::fs::canonicalize(p).ok())
+            .and_then(|p| crate::sys::fs::canonicalize(p).ok())
         else {
             self.set_status("Nothing to run: the input file is not there");
             return;
@@ -477,7 +477,7 @@ impl App {
         let dir = self
             .path_of_note(id)
             .and_then(|c| c.parent().map(Path::to_owned));
-        let shebang = std::fs::read(&path).is_ok_and(|b| b.starts_with(b"#!"));
+        let shebang = crate::sys::fs::read(&path).is_ok_and(|b| b.starts_with(b"#!"));
         let mut command = if shebang {
             std::process::Command::new(&path)
         } else {
@@ -518,9 +518,8 @@ impl App {
             .and_then(|p| p.log())
             .is_some_and(|l| l.kind == Kind::File);
         let (proxy, id) = (self.proxy.clone(), id.clone());
-        std::thread::spawn(move || {
-            // A file note's file exists; a log note's is made.
-            let chosen = dialog::choose_input_file(&dir, existing);
+        // A file note's file exists; a log note's is made.
+        dialog::choose_input_file(dir, existing, move |chosen| {
             let _ = proxy.send_event(UserEvent::LogFileChosen(id, chosen));
         });
     }

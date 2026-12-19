@@ -9,6 +9,13 @@
 //! commands of [`notegraph_core::cli`] (`note add`, `link`, ...). Notes are
 //! kept in FILE (a JSON Canvas file), by default the scratch pad,
 //! `$XDG_DATA_HOME/notegraph/scratch.canvas`.
+//!
+//! The same app also builds for the browser (`wasm32`): see the `web` module, which
+//! the page's JavaScript shim starts instead of `main`.
+
+// In the browser build, the desktop's command line, dialogs and GPU code
+// go unused.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 
 mod app;
 mod backdrop;
@@ -17,6 +24,7 @@ mod canvas;
 mod dialog;
 mod editor;
 mod fonts;
+#[cfg_attr(target_arch = "wasm32", path = "web/gpu.rs")]
 mod gpu;
 mod graph;
 mod help;
@@ -25,14 +33,19 @@ mod link;
 mod logfiles;
 mod outline;
 mod overlay;
+#[cfg_attr(target_arch = "wasm32", path = "web/present.rs")]
 mod present;
 mod settings_view;
 mod storage;
+mod sys;
 mod text;
 mod view;
 mod wallpaper;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::ffi::OsString;
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -83,6 +96,12 @@ scripts (see docs/AGENT_NOTES.md): NOTE is a note's id or title, N a
 paragraph number from 0 after the title. Commands that add a note or group
 print its id. --stdin reads paragraphs, one a line, from standard input.";
 
+/// In the browser the shim starts the app ([`web::start`]) once its
+/// files are ready.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
@@ -253,6 +272,7 @@ fn scratch_file() -> PathBuf {
 
 /// Runs the `scratch` subcommand: with text, adds it to the scratch pad
 /// as a note and saves; without, opens the scratch pad on a new note.
+#[cfg(not(target_arch = "wasm32"))]
 fn scratch_command(args: impl Iterator<Item = OsString>) -> ExitCode {
     let words: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
     let path = scratch_file();
@@ -285,6 +305,7 @@ fn jot(path: &Path, text: &str, stamp: &str) -> Result<(), String> {
 
 /// Opens the notes file at `path` in a window; with `new_note`, on a new
 /// note ready to type into.
+#[cfg(not(target_arch = "wasm32"))]
 fn run(path: PathBuf, new_note: bool) -> Result<(), Box<dyn std::error::Error>> {
     // A file that exists but cannot be read is an error: starting empty
     // would overwrite it on the next autosave.

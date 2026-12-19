@@ -5,7 +5,7 @@
 //! goes back to the right file whichever is active. Text is never undone
 //! here: each note keeps its own undo, at full size and in the editor.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::grid::{self, Places};
 use notegraph_core::multicanvas::{CanvasSlot, Moving};

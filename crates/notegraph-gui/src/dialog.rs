@@ -6,40 +6,52 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Asks the user for a `.canvas` file to open, starting in `dir`.
-/// `Ok(None)` means the user cancelled. Blocks until the dialog closes.
-pub fn choose_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
-    choose(&FileDialog {
-        title: "Open notes",
-        save: false,
-        canvas_filter: true,
-        dir,
-    })
+/// The answer of a file dialog: the path chosen, `None` if the user
+/// cancelled, or why no dialog could be shown.
+pub type Answer = Result<Option<PathBuf>, String>;
+
+/// Asks the user for a `.canvas` file to open, starting in `dir`, and
+/// calls `done` with the answer once the dialog closes, without blocking
+/// the app (the dialog runs on a background thread).
+pub fn choose_canvas_file(dir: PathBuf, done: impl FnOnce(Answer) + Send + 'static) {
+    show("Open notes", false, true, dir, done);
 }
 
 /// Asks the user where to put a new `.canvas` file, starting in `dir`,
-/// asking before overwriting an existing file. `Ok(None)` means the
-/// user cancelled. Blocks until the dialog closes.
-pub fn choose_new_canvas_file(dir: &Path) -> Result<Option<PathBuf>, String> {
-    choose(&FileDialog {
-        title: "New canvas",
-        save: true,
-        canvas_filter: true,
-        dir,
-    })
+/// asking before overwriting an existing file, and calls `done` with the
+/// answer once the dialog closes.
+pub fn choose_new_canvas_file(dir: PathBuf, done: impl FnOnce(Answer) + Send + 'static) {
+    show("New canvas", true, true, dir, done);
 }
 
 /// Asks the user for a note's input file, starting in `dir`: a file
 /// that exists (`existing`, a file note's), else where to save one (a log
-/// note's, which notegraph creates). `Ok(None)` means the user
-/// cancelled. Blocks until the dialog closes.
-pub fn choose_input_file(dir: &Path, existing: bool) -> Result<Option<PathBuf>, String> {
-    choose(&FileDialog {
-        title: "Input file",
-        save: !existing,
-        canvas_filter: false,
-        dir,
-    })
+/// note's, which notegraph creates). Calls `done` with the answer once
+/// the dialog closes.
+pub fn choose_input_file(dir: PathBuf, existing: bool, done: impl FnOnce(Answer) + Send + 'static) {
+    show("Input file", !existing, false, dir, done);
+}
+
+/// Shows a file dialog on a background thread and calls `done` with its
+/// answer there. In the browser the page's shim shows it instead.
+fn show(
+    title: &'static str,
+    save: bool,
+    canvas_filter: bool,
+    dir: PathBuf,
+    done: impl FnOnce(Answer) + Send + 'static,
+) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::dialog::ask(title, save, canvas_filter, &dir, done);
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(move || {
+        done(choose(&FileDialog {
+            title,
+            save,
+            canvas_filter,
+            dir: &dir,
+        }))
+    });
 }
 
 /// A file dialog to show: its title, whether it picks where to save

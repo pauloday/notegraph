@@ -25,7 +25,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::canvas::Canvas;
 
@@ -407,6 +408,11 @@ impl<K: PartialEq> Backdrop<K> {
     /// allows at the last cost of a tile, which may be none: the rest
     /// are painted in the background.
     fn paintable(&self, missing: usize) -> usize {
+        // The browser build has no background threads: every tile is
+        // painted in the frame that needs it.
+        if cfg!(target_arch = "wasm32") {
+            return missing;
+        }
         let (Some(budget), Some(cost)) = (self.paint_budget, self.tile_cost) else {
             return missing;
         };

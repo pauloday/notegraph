@@ -4,7 +4,7 @@
 //! [`TitleCompletion`]), and Enter on a title another note already has
 //! opens that note, as titles are unique within a file.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::completion::TitleCompletion;
 use notegraph_core::vim::Mode as VimMode;

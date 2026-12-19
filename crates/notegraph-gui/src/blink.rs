@@ -1,6 +1,7 @@
 //! Cursor blink timing.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Half-period of the cursor blink (the common desktop default).
 pub const BLINK_INTERVAL: Duration = Duration::from_millis(530);

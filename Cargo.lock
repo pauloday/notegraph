@@ -799,13 +799,17 @@ dependencies = [
  "fontconfig",
  "glow",
  "glutin",
+ "js-sys",
  "memmap2",
  "notegraph-core",
  "rustix 1.1.6",
  "smithay-clipboard",
  "spanprof",
+ "wasm-bindgen",
  "wayland-backend",
  "wayland-client",
+ "web-sys",
+ "web-time",
  "winit",
 ]
 
