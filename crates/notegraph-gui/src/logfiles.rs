@@ -3,13 +3,13 @@
 //! note is edited, and removed when notegraph closes.
 
 use std::collections::HashMap;
-use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use notegraph_core::NodeId;
+
+use crate::sys::fs::{self, File, Metadata, MetadataExt, PermissionsExt};
 
 /// How often the files are looked at.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -104,10 +104,15 @@ impl LogFiles {
                 return Err(OpenError::Exists)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(match path.parent().filter(|dir| !dir.exists()) {
-                    Some(dir) => OpenError::NoFolder(dir.to_owned()),
-                    None => OpenError::Io(err),
-                });
+                return Err(
+                    match path
+                        .parent()
+                        .filter(|dir| !fs::exists(dir).unwrap_or(false))
+                    {
+                        Some(dir) => OpenError::NoFolder(dir.to_owned()),
+                        None => OpenError::Io(err),
+                    },
+                );
             }
             Err(err) => return Err(OpenError::Io(err)),
         };
@@ -120,7 +125,7 @@ impl LogFiles {
             set_mode(&path, true).map_err(OpenError::Io)?;
         }
         let meta = file.metadata().map_err(OpenError::Io)?;
-        let created = meta.created().unwrap_or_else(|_| SystemTime::now());
+        let created = meta.created().unwrap_or_else(|_| crate::sys::now());
         let watched = Watched {
             path,
             stamp: Stamp::of(&meta),

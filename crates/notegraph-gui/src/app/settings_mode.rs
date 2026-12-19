@@ -1,7 +1,7 @@
 //! The settings editor's part of the app: opening it, keys, clicks
 //! and drags in it, its font pickers and dialogs, and applying changes.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::settings::{
     default_settings_with_keys, key_chord, kind_of, store_with_keys, view_text_with_keys, Kind,

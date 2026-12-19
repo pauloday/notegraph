@@ -2,7 +2,7 @@
 //! a new one), moving and removing an expanded section's link from the
 //! gutter, editing labels, and the right-click menu and the note pickers.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::settings::{BorderTheme, Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, NodeId, Page, TextBuffer};

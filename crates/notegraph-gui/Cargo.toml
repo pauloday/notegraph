@@ -11,9 +11,21 @@ path = "src/main.rs"
 
 [dependencies]
 notegraph-core = { path = "../notegraph-core" }
-# Windowing and input. Wayland only, libwayland loaded at runtime, and no
-# client-side decoration crate (KDE draws server-side decorations).
+# Windowing and input. Wayland only on the desktop, libwayland loaded at
+# runtime, and no client-side decoration crate (KDE draws server-side
+# decorations). In the browser (wasm32) winit's web backend is used.
 winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+# Glyph outlines and rasterization; parses the font lazily.
+ab_glyph = "0.2"
+# `Instant` and `SystemTime` that work in the browser too; on the desktop
+# they are std's own. Already built for winit.
+web-time = "1"
+# Opt-in CPU profiling (crates/spanprof). Its timing calls compile to
+# nothing and it links nothing extra unless the `profiling` feature is on:
+# `cargo run --profile profiling --features profiling`.
+spanprof = { path = "../spanprof" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Present CPU-drawn frames through wl_shm on winit's own connection
 # (src/present.rs). All three are already built for winit; this only
 # names them: the system libwayland backend (loaded at runtime), and
@@ -21,8 +33,6 @@ winit = { version = "0.30", default-features = false, features = ["wayland", "wa
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
-# Glyph outlines and rasterization; parses the font lazily.
-ab_glyph = "0.2"
 # Already built for winit (smithay-client-toolkit); maps font files.
 memmap2 = "0.9"
 # Locates the user's monospace font the same way the desktop does.
@@ -35,10 +45,13 @@ smithay-clipboard = "=0.7.2"
 # nothing extra.
 glutin = { version = "0.32", default-features = false, features = ["egl", "wayland"] }
 glow = "0.16"
-# Opt-in CPU profiling (crates/spanprof). Its timing calls compile to
-# nothing and it links nothing extra unless the `profiling` feature is on:
-# `cargo run --profile profiling --features profiling`.
-spanprof = { path = "../spanprof" }
+
+# The browser build (web/): the page's JavaScript shim gives it files,
+# the clipboard and dialogs. All are already built for winit's web backend.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "ImageData", "Window", "CssStyleDeclaration", "HtmlElement"] }
 
 [features]
 profiling = ["spanprof/enabled"]

@@ -5,7 +5,7 @@
 //! mode, then to the note merely selected, then to nothing selected,
 //! then out of the map.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::grid::{self, Cell};
 use notegraph_core::map_keys::{find_title, Dir, MapAction};

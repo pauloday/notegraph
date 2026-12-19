@@ -100,7 +100,7 @@ impl App {
         });
         match (session.view, map) {
             (View::Checklist, map) => {
-                self.open_checklist(std::time::Instant::now());
+                self.open_checklist(web_time::Instant::now());
                 // Closing the checklist goes back to the map, if it was
                 // open.
                 self.map = map;

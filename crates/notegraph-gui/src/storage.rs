@@ -8,6 +8,8 @@ use notegraph_core::jsoncanvas::CanvasError;
 use notegraph_core::settings::{values_from_json, values_to_json, Values};
 use notegraph_core::Canvas;
 
+use crate::sys::fs;
+
 /// The file notegraph opens when given none, which is also the scratch
 /// pad's unless a `scratch_file` setting names another:
 /// `$XDG_DATA_HOME/notegraph/scratch.canvas`, falling back to
@@ -39,6 +41,9 @@ pub fn scratch_path(setting: &str, dir: &Path) -> PathBuf {
 /// this is asked once per scratch note, so a child process is cheaper
 /// than a time zone library.
 pub fn utc_offset() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    return crate::web::utc_offset();
+    #[cfg(not(target_arch = "wasm32"))]
     std::process::Command::new("date")
         .arg("+%z")
         .output()
@@ -59,7 +64,7 @@ pub fn defaults_path() -> PathBuf {
 /// The default settings stored at `path`; none when it is missing or
 /// unreadable.
 pub fn load_defaults(path: &Path) -> Values {
-    std::fs::read_to_string(path)
+    fs::read_to_string(path)
         .ok()
         .map(|json| values_from_json(&json))
         .unwrap_or_default()
@@ -84,7 +89,16 @@ fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
 /// helper lives in core (`jsoncanvas::write_atomic`); this is the GUI's
 /// name for it.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    notegraph_core::jsoncanvas::write_atomic(path, text)
+    #[cfg(not(target_arch = "wasm32"))]
+    return notegraph_core::jsoncanvas::write_atomic(path, text);
+    // The browser's files are written whole in one step already.
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, text)
+    }
 }
 
 #[derive(Debug)]
@@ -106,7 +120,7 @@ impl std::error::Error for LoadError {}
 
 /// Reads the canvas at `path`; a missing file is a fresh, empty document.
 pub fn load(path: &Path) -> Result<Canvas, LoadError> {
-    match std::fs::read_to_string(path) {
+    match fs::read_to_string(path) {
         Ok(json) => Canvas::from_json(&json).map_err(LoadError::Canvas),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Canvas::default()),
         Err(err) => Err(LoadError::Io(err)),
@@ -116,7 +130,7 @@ pub fn load(path: &Path) -> Result<Canvas, LoadError> {
 /// Writes `canvas` to `path` atomically: a crash mid-save leaves the old
 /// file intact.
 pub fn save(path: &Path, canvas: &Canvas) -> io::Result<()> {
-    canvas.save(path)
+    write_atomic(path, &canvas.to_json())
 }
 
 /// Where the open version of notes file `path` is saved when the file
@@ -133,7 +147,7 @@ pub fn conflict_path(path: &Path) -> PathBuf {
 /// Creates a fresh, empty canvas at `path`; an existing file is left
 /// alone. `Ok(true)` when the file was created.
 pub fn create(path: &Path) -> io::Result<bool> {
-    if path.exists() {
+    if fs::exists(path).unwrap_or(false) {
         return Ok(false);
     }
     save(path, &Canvas::default()).map(|_| true)
@@ -148,7 +162,7 @@ struct Stamp {
 
 /// The file's identity now, or `None` if it is missing or unreadable.
 fn stamp_of(path: &Path) -> Option<Stamp> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = fs::metadata(path).ok()?;
     Some(Stamp {
         mtime: meta.modified().ok()?,
         len: meta.len(),

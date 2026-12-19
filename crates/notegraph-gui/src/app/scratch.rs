@@ -6,7 +6,7 @@
 //! instead, and the scratch file is not used.
 
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use web_time::Instant;
 
 use notegraph_core::grid::{self, Places};
 use notegraph_core::multicanvas::LinkEnd;
@@ -170,7 +170,7 @@ impl App {
         let mut capture = Capture {
             note: NodeId::from(""),
             path: path.clone(),
-            stamp: core::timestamp(SystemTime::now(), storage::utc_offset()),
+            stamp: core::timestamp(crate::sys::now(), storage::utc_offset()),
             canvas: None,
             was,
             loaded: false,
@@ -269,7 +269,7 @@ impl App {
             }
             self.prune_scratch();
             let nothing = self.file.document.pages().iter().all(|p| p.is_empty());
-            if untouched && nothing && !self.path.exists() {
+            if untouched && nothing && !crate::sys::fs::exists(&self.path).unwrap_or(false) {
                 // Nothing to keep, and no file yet: none is made.
                 self.unsaved_since = None;
             } else {

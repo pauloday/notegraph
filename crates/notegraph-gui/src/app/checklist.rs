@@ -6,7 +6,7 @@
 //! the list counts the open ones of the total. The list is built when
 //! the checklist opens and dropped when it closes.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::buffer::ParagraphKey;
 use notegraph_core::{Cursor, Document, NodeId, Theme};

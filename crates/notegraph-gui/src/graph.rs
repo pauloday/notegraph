@@ -3682,7 +3682,7 @@ fn draw_stipple(
 fn fresh_seed() -> u64 {
     use std::sync::atomic::{AtomicI64, Ordering};
     static COUNT: AtomicI64 = AtomicI64::new(0);
-    let nanos = std::time::SystemTime::now()
+    let nanos = crate::sys::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as i64);
     hash(nanos, COUNT.fetch_add(1, Ordering::Relaxed))

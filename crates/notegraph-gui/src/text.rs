@@ -9,11 +9,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use ab_glyph::{point, Font, FontArc, FontRef, OutlinedGlyph, PxScale, ScaleFont};
+#[cfg(not(target_arch = "wasm32"))]
 use memmap2::Mmap;
 
 use crate::fonts::{FontFile, LcdFilter, RenderOptions, Subpixel};
@@ -78,15 +80,29 @@ fn mapped_font(path: &Path) -> Result<&'static [u8], FontError> {
     if let Some((_, data)) = mapped.iter().find(|(p, _)| p == path) {
         return Ok(data);
     }
+    let data = font_data(path)?;
+    mapped.push((path.to_owned(), data));
+    Ok(data)
+}
+
+/// The font file at `path`, mapped and kept for the life of the process.
+#[cfg(not(target_arch = "wasm32"))]
+fn font_data(path: &Path) -> Result<&'static [u8], FontError> {
     let file = File::open(path).map_err(FontError::Read)?;
     // SAFETY: the mapping is read-only. Font files are not rewritten in
     // place while installed (package managers replace them by renaming,
     // which leaves this mapping on the old file); if one were truncated
     // underneath us, reading past its end would fault.
     let map = unsafe { Mmap::map(&file) }.map_err(FontError::Read)?;
-    let data: &'static [u8] = Box::leak(Box::new(map));
-    mapped.push((path.to_owned(), data));
-    Ok(data)
+    Ok(Box::leak(Box::new(map)))
+}
+
+/// The font file at `path`, read (the browser has no mapped files) and
+/// kept for the life of the process.
+#[cfg(target_arch = "wasm32")]
+fn font_data(path: &Path) -> Result<&'static [u8], FontError> {
+    let bytes = crate::sys::fs::read(path).map_err(FontError::Read)?;
+    Ok(Box::leak(bytes.into_boxed_slice()))
 }
 
 /// One font at one pixel size, with a cache of rasterized glyphs.

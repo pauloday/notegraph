@@ -2,7 +2,7 @@
 //! moving notes, groups and whole canvases on the map, between files too.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use web_time::Instant;
 
 use notegraph_core::grid;
 use notegraph_core::multicanvas::{self, CanvasSlot, MoveError, Moving};
@@ -65,8 +65,7 @@ impl App {
         self.dialog_open = true;
         let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            let chosen = dialog::choose_new_canvas_file(&dir);
+        dialog::choose_new_canvas_file(dir, move |chosen| {
             let _ = proxy.send_event(UserEvent::AddCanvasPath(chosen));
         });
     }
@@ -81,8 +80,7 @@ impl App {
         self.dialog_open = true;
         let dir = self.dialog_dir();
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            let chosen = dialog::choose_canvas_file(&dir);
+        dialog::choose_canvas_file(dir, move |chosen| {
             let _ = proxy.send_event(UserEvent::LinkCanvasPath(chosen));
         });
     }
@@ -1201,7 +1199,7 @@ pub(super) fn load_linked_canvases(
 /// `path` in full, symbolic links resolved where it exists, as
 /// inter-canvas links name canvas files.
 pub(super) fn full_path(path: &Path) -> String {
-    let full = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path));
+    let full = crate::sys::fs::canonicalize(path).or_else(|_| std::path::absolute(path));
     full.unwrap_or_else(|_| path.to_owned())
         .to_string_lossy()
         .into_owned()
