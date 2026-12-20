@@ -190,13 +190,15 @@ prompt, verbatim). This document summarizes the design derived from it.
     from newer or older builds still open — a new view adds its name in
     one place, `session::View`), the main note's `cursor` (`[line, col]`),
     the `expanded`
-    section (`page`, `main_line`, `line`, `pinned`), the `map` (the canvas
+    section (`page`, `main_line`, `line`), the `map` (the canvas
     point at the window's centre, the zoom, the selected `note` and each
     scrolled note's `scroll`), the settings view's `settings_cursor`,
     the map's `pins` (`[{"note": "a", "x": 0.25, "y": 0.5}]`: each
     pinned note's top left corner as a fraction of the window), and the
     editor's `focus` (`on`; absent when
-    off — editor-local state, not a `view` of its own).
+    off — editor-local state, not a `view` of its own), the side
+    panel's `side_tab` (`recent` or `group`; absent for `linked`) and
+    its `side_pins` (the ids of the notes pinned to it, at most three).
     It is written when the app closes, restarts to switch renderers, or
     opens another file, and shown once the window has its size; notes or
     links that are gone are left out, and what is missing or malformed
@@ -426,25 +428,53 @@ prompt, verbatim). This document summarizes the design derived from it.
   There are no image icons: text needs no extra assets, scales with the
   font and says what it does. Menus and pickers are lists of plain
   entries.
-- **Right panel.** One section per note linked to the main note: first
-  those linked to the current paragraph, then those linked to the whole
-  note (its title, linked from every paragraph), together its *current*
-  sections; then the rest, titlebars only, paragraph by paragraph.
-  Within a paragraph, title-only pages come first, then the rest; a link
-  to another canvas file comes after the paragraph's own; two links
-  there that would show the same paragraph share one section.
+- **Right panel.** A row of **tabs** runs across its top (and its
+  scrollbar column), in the surface like a titlebar: `recent | linked`,
+  then `| group` while the main note is in a group on the map with
+  other notes. The chosen tab is drawn in the text color; the others
+  are info links. Choosing one goes back to context mode and scrolls
+  the panel to its top. The tab is kept in the session; a `group` tab
+  kept for a note in no group shows the linked tab.
+  - **Linked** (the default): one section per note linked to the main
+    note: first those linked to the current paragraph, then those
+    linked to the whole note (its title, linked from every paragraph),
+    together its *current* sections; then the rest, titlebars only,
+    paragraph by paragraph. Within a paragraph, title-only pages come
+    first, then the rest; a link to another canvas file comes after the
+    paragraph's own; two links there that would show the same paragraph
+    share one section.
+  - **Recent**: the other notes most recently edited, then opened
+    (`Workspace::recent`), up to ten, each from the top of the note.
+  - **Group**: the other notes in the main note's group (the topmost,
+    if it is in several), in page order, each from the top.
+
+  A tab shows at most three sections in full: the first three it lists
+  (in the linked tab, of the current ones); the rest are titlebars. A
+  recent or group note has no link, so its titlebar has no label box;
+  clicking it expands it with the top bar saying "not linked", and a
+  click in the gutter links it, as for a removed link.
+
+  **Pinned notes** come first, above the tab's sections, in full,
+  whichever tab is chosen; a tab does not list a pinned note again. A
+  pinned note linked to the main note shows on its link (one to the
+  current paragraph first), else from its top. Up to three notes can be
+  pinned at a time: pinning a fourth says so on the status line and
+  changes nothing. Pins are kept in the session, and a deleted note
+  loses its pin.
+
   The panel has two modes:
-  - **Context** (the default): the current sections share the panel
-    evenly, each centred on its linked paragraph with as much of its
-    note around it as fits, the others' titlebars between them in the
-    list's order. Each current section's header has a `focus` link.
+  - **Context** (the default): the pinned sections and those the tab
+    shows in full share the panel evenly, each centred on its linked
+    paragraph with as much of its note around it as fits, the others'
+    titlebars between them in the list's order. Each of the tab's full
+    sections has a `focus` link in its header.
   - **Focus**: clicking a section's `focus` link shows only that
-    section in full, filling what the titlebars leave; every other
-    section is a titlebar. Its link reads `context`, and clicking it
-    goes back to context mode; the other current sections keep their
-    `focus` link, which focuses them instead. A focused section no
-    longer linked to the current paragraph (the cursor moved) leaves
-    the panel in context mode until it is again.
+    section (and the pinned ones) in full, sharing what the titlebars
+    leave; every other section is a titlebar. Its link reads `context`,
+    and clicking it goes back to context mode; the tab's other full
+    sections keep their `focus` link, which focuses them instead. A
+    focused section the tab would no longer show in full (the cursor
+    moved) leaves the panel in context mode until it would again.
 
   A section is never shorter than its linked paragraph: the panel
   scrolls instead. The sections run from the top of the panel.
@@ -455,7 +485,7 @@ prompt, verbatim). This document summarizes the design derived from it.
   much room as it can: the title is cut only to leave a label box room
   for its `+label` hint and the links their room. A dim ` | ` separates
   the title from the label box, and the `focus` (or `context`) link from
-  `pin`.
+  `pin` (`unpin` on a pinned section, which has no focus link).
 - **Labels.** A section's label box follows its title and the
   separator in the header. It
   is `surface` with no frame, and its text is in the info face and size,
@@ -489,13 +519,10 @@ prompt, verbatim). This document summarizes the design derived from it.
     side links it again.
   - Clicking the main panel (leaving the section), Esc or opening another
     page collapses the section.
-  - **Pinning.** Each collapsed section's header ends in a `pin` link:
-    it expands the section exactly like clicking it, but pinned, so
-    clicking the main panel and Esc leave it open (the main note can be
-    edited beside it). The top bar has the same link at its right end,
-    `pin` to pin the open section or `unpin` to close a pinned one.
-    Expanding another section keeps the pin; opening another page still
-    closes it.
+  - **Pinning.** Each collapsed section's header ends in a `pin` link,
+    which pins its note to the side panel (see *Right panel*), or
+    `unpin` once it is pinned. The top bar has the same link at its
+    right end for the expanded note.
   - **Opening a section's note.** Double-clicking a section opens its
     note in the main panel (there is no separate `edit` link).
 - **The title stands for the whole note.** Wherever a title is hovered

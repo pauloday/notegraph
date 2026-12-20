@@ -69,7 +69,7 @@ impl App {
         let expanded = scene.expanded_section();
         match key {
             "h" => {
-                if self.expanded.is_some() && !self.pinned() {
+                if self.expanded.is_some() {
                     self.collapse();
                 }
                 self.focus = Focus::Pane(Pane::Primary);

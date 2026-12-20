@@ -10,12 +10,14 @@
 //!   expanded). Hovering it beside a main paragraph shows a `+` button,
 //!   which adds a link to it. Marked paragraphs get dashed selection
 //!   lines above and below them across their editor;
-//! - the **right panel**, with its own scrollbar against the gutter: one
-//!   section per note linked to the main note, whole-note links first,
-//!   then paragraph by paragraph. In context mode the sections linked to
-//!   the current paragraph share the panel, centred on the paragraph at
-//!   the other end, the rest titlebars only; in focus mode one of them
-//!   alone shows in full.
+//! - the **right panel**, with its own scrollbar against the gutter and
+//!   a row of tabs across its top: recent, linked and (in a group)
+//!   group. The notes pinned to it come first, in full; then the chosen
+//!   tab's notes, one section each (the linked tab: whole-note links
+//!   first, then paragraph by paragraph). In context mode up to three of
+//!   the tab's share the panel with the pinned ones, centred on the
+//!   paragraph at the other end, the rest titlebars only; in focus mode
+//!   one of them alone (with the pinned ones) shows in full.
 //!   Each header holds the note's title and its link's label. A section
 //!   can be expanded into an editor; the main panel is left as it is, the
 //!   label moves to a bar across the top, and a click on either side of
@@ -34,8 +36,9 @@ use notegraph_core::completion::TitleCompletion;
 use notegraph_core::grid::Group;
 use notegraph_core::markdown::{self, Block, Style};
 use notegraph_core::page::{LogLine, LogLink};
-use notegraph_core::session::FocusMode;
+use notegraph_core::session::{FocusMode, SideTab, MAX_SIDE_PANELS};
 use notegraph_core::table;
+use notegraph_core::workspace::MAX_RECENT;
 use notegraph_core::{
     settings::BorderTheme, Document, NodeId, Page, TextStyle, Theme, Workspace, TITLE_PREFIX,
     WRAP_COLUMNS,
@@ -111,11 +114,11 @@ const MIN_COLUMNS: usize = 8;
 const FOCUS_COLUMNS: usize = 70;
 /// What the top bar says when the expanded note's link was removed.
 const NOT_LINKED: &str = "not linked";
-/// The links that pin a section open, and close a pinned one.
+/// The links that pin a section's note to the side panel, and unpin it.
 const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 /// Columns a header keeps free at its right end for its pin link.
-const PIN_COLUMNS: usize = PIN.len() + 1;
+const PIN_COLUMNS: usize = UNPIN.len() + 1;
 /// The links that focus a section, and go back to context mode.
 const FOCUS: &str = "focus";
 const CONTEXT: &str = "context";
@@ -123,14 +126,20 @@ const CONTEXT: &str = "context";
 /// links.
 const SEPARATOR: &str = " | ";
 /// Columns a header keeps free at its right end for its links: the pin
-/// link, and for a section linked to the current paragraph the focus
-/// (or context) link before it.
+/// link, and for a section shown in full (but not pinned) the focus (or
+/// context) link before it.
 fn header_link_columns(shown: &Shown) -> usize {
-    if shown.current && shown.link.is_some() {
+    if has_focus_link(shown) {
         PIN_COLUMNS + CONTEXT.len() + SEPARATOR.len()
     } else {
         PIN_COLUMNS
     }
+}
+
+/// Whether a section's header has a focus (or context) link: it is shown
+/// in full in context mode and is not pinned.
+fn has_focus_link(shown: &Shown) -> bool {
+    shown.current && !shown.pinned
 }
 
 /// The fonts the app draws with: a regular face for text, a bold face for
@@ -500,10 +509,12 @@ pub enum Panel {
 /// its scrollbar, the gutter, then the right panel's scrollbar and the
 /// right panel. Both scrollbars sit against the gutter.
 /// While a section is expanded, a bar across the top holds its link's
-/// label, bridging the two notes.
+/// label, bridging the two notes. The side panel's tabs sit in a row
+/// across the top of the right panel and its scrollbar column.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub top: Option<Rect>,
+    pub tabs: Option<Rect>,
     pub main: Rect,
     pub main_bar: Rect,
     pub gutter: Rect,
@@ -553,12 +564,32 @@ impl Layout {
         });
         Self {
             top,
+            tabs: None,
             main,
             main_bar,
             gutter,
             right,
             right_bar,
         }
+    }
+
+    /// The layout with a row of tabs `h` high across the top of the
+    /// right panel and its scrollbar column, which both start below it.
+    fn with_tabs(mut self, h: f32) -> Self {
+        let (Some(full), Some(right), Some(bar)) = (self.right_full(), self.right, self.right_bar)
+        else {
+            return self;
+        };
+        let h = h.min(right.h);
+        let below = |r: Rect| Rect {
+            y: r.y + h,
+            h: r.h - h,
+            ..r
+        };
+        self.tabs = Some(Rect { h, ..full });
+        self.right = Some(below(right));
+        self.right_bar = Some(below(bar));
+        self
     }
 
     /// The right panel with its scrollbar column, which section headers
@@ -1070,15 +1101,18 @@ pub enum Hit {
         cursor: Cursor,
     },
     Scrollbar(Panel, BarPart),
-    /// The pin link in section `index`'s header: expands it, pinned.
+    /// The pin (or unpin) link in section `index`'s header: pins its
+    /// note to the side panel, or unpins it.
     Pin(usize),
     /// The focus (or context) link in section `index`'s header: shows
-    /// only it in full, or (if it is focused) every section linked to the
-    /// current paragraph.
+    /// only it in full, or (if it is focused) every section the tab shows
+    /// in full.
     Focus(usize),
-    /// The pin (or unpin) link in the top bar: pins the expanded section,
-    /// or closes it if it is pinned.
+    /// The pin (or unpin) link in the top bar: pins the expanded note to
+    /// the side panel, or unpins it.
     TogglePin,
+    /// A tab at the top of the side panel.
+    Tab(SideTab),
     /// Title completion option `index`, below the focused note's title.
     Completion(usize),
     Nothing,
@@ -1096,14 +1130,11 @@ pub struct Expanded {
     pub main_line: usize,
     /// The link's end in `page`.
     pub line: usize,
-    /// Pinned open: clicking the main panel or Esc leaves it open; only
-    /// its unpin link closes it.
-    pub pinned: bool,
 }
 
 /// What a section of the right panel shows: paragraph `line` of `page`,
-/// and the link to it (none for an expanded note whose link was
-/// removed).
+/// and the link to it (none for a note the recent or group tab lists,
+/// or an expanded note whose link was removed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub link: Option<LinkRef>,
@@ -1111,9 +1142,22 @@ pub struct Shown {
     pub line: usize,
     /// The main note's line the link is at (0 for the whole note).
     pub main_line: usize,
-    /// Linked to the current paragraph (or to the whole note): shown in
-    /// full in context mode, and its header has a focus link.
+    /// Shown in full in context mode: pinned, or one of the first
+    /// [`MAX_SIDE_PANELS`] the tab shows (in the linked tab, of those
+    /// linked to the current paragraph or the whole note).
     pub current: bool,
+    /// Pinned to the side panel: listed first, whichever tab is chosen.
+    pub pinned: bool,
+}
+
+/// What names a section across redraws: its note and its link.
+pub type SectionKey = (NodeId, Option<LinkRef>);
+
+impl Shown {
+    /// The section's [`SectionKey`].
+    pub fn key(&self) -> SectionKey {
+        (self.page.clone(), self.link.clone())
+    }
 }
 
 /// The label being edited, which is drawn instead of the stored one.
@@ -1154,11 +1198,16 @@ pub struct Scene<'a> {
     pub keys: &'a notegraph_core::settings::KeyBindings,
     /// The log note shortcuts, for the help's key list.
     pub run_keys: &'a crate::help::RunKeys,
-    /// The side panel's focused section, by its link: in focus mode it
-    /// alone shows in full. `None` (or a link not at the current
-    /// paragraph) is context mode, where every section linked to the
-    /// current paragraph shows in full.
-    pub side_focus: Option<&'a LinkRef>,
+    /// The side panel's focused section: in focus mode it alone (with
+    /// the pinned ones) shows in full. `None` (or a section not shown in
+    /// full in context mode) is context mode, where the pinned sections
+    /// and up to [`MAX_SIDE_PANELS`] of the tab's show in full.
+    pub side_focus: Option<&'a SectionKey>,
+    /// The side panel's chosen tab; see [`Scene::side_tab`] for the one
+    /// shown.
+    pub side_tab: SideTab,
+    /// Notes pinned to the side panel, in the order pinned.
+    pub side_pins: &'a [NodeId],
     /// The vim mode's letter (N, I or V), which shapes the editors'
     /// cursor; `None` without vim keys.
     pub vim: Option<char>,
@@ -1302,6 +1351,7 @@ impl Scene<'_> {
                             line: there.line,
                             main_line: here.line,
                             current: false,
+                            pinned: false,
                         },
                     ));
                 }
@@ -1344,13 +1394,59 @@ impl Scene<'_> {
         }
     }
 
-    /// What the right panel's sections show: every note linked to the
-    /// main note — those linked to the current paragraph first, then those
-    /// linked to the whole note, then the rest in paragraph order (each
-    /// line's own links before its inter-canvas ones) — then the expanded
-    /// note if it is no longer one of them. The first two groups are
-    /// `current`.
-    pub fn shown(&self) -> Vec<Shown> {
+    /// The tabs offered at the top of the side panel: recent and linked,
+    /// and group while the main note is in a group with other notes.
+    pub fn side_tabs(&self) -> Vec<SideTab> {
+        let mut tabs = vec![SideTab::Recent, SideTab::Linked];
+        if !self.group_notes().is_empty() {
+            tabs.push(SideTab::Group);
+        }
+        tabs
+    }
+
+    /// The tab shown: the one chosen, or linked if it is not offered.
+    pub fn side_tab(&self) -> SideTab {
+        if self.side_tabs().contains(&self.side_tab) {
+            self.side_tab
+        } else {
+            SideTab::Linked
+        }
+    }
+
+    /// The other notes in the main note's group (the topmost, if it is
+    /// in several), in page order; empty when it is in none.
+    fn group_notes(&self) -> Vec<NodeId> {
+        let Some(primary) = self.primary().map(|p| p.id().clone()) else {
+            return Vec::new();
+        };
+        let Some(group) = notegraph_core::grid::group_of(self.document, &primary)
+            .and_then(|id| self.document.group(&id))
+        else {
+            return Vec::new();
+        };
+        let mut notes = notegraph_core::grid::notes_in_group(self.document, group);
+        notes.retain(|id| *id != primary);
+        notes
+    }
+
+    /// A section for the whole of `page`, not linked: as the recent and
+    /// group tabs list notes.
+    fn unlinked(&self, page: NodeId) -> Shown {
+        Shown {
+            link: None,
+            page,
+            line: 0,
+            main_line: self.current_line(),
+            current: false,
+            pinned: false,
+        }
+    }
+
+    /// Every note linked to the main note, one section each: those linked
+    /// to the current paragraph first, then those linked to the whole
+    /// note, then the rest in paragraph order (each line's own links
+    /// before its inter-canvas ones). The first two groups are `current`.
+    fn linked(&self) -> Vec<Shown> {
         let Some(page) = self.primary() else {
             return Vec::new();
         };
@@ -1366,6 +1462,7 @@ impl Scene<'_> {
                 line: c.line,
                 main_line: at,
                 current: is_current(at),
+                pinned: false,
             })
             .collect();
         shown.extend(
@@ -1385,6 +1482,89 @@ impl Scene<'_> {
             (false, at) => (2, at),
         };
         shown.sort_by_key(rank);
+        shown
+    }
+
+    /// What the chosen tab lists, before any pinned sections are taken
+    /// out: the linked notes, the recent ones (most recently edited, then
+    /// opened, up to [`MAX_RECENT`]) or the group's.
+    fn tab_sections(&self) -> Vec<Shown> {
+        let primary = self.primary().map(|p| p.id().clone());
+        match self.side_tab() {
+            SideTab::Linked => self.linked(),
+            SideTab::Recent => self
+                .workspace
+                .recent()
+                .into_iter()
+                .filter(|id| Some(id) != primary.as_ref())
+                .take(MAX_RECENT)
+                .map(|id| Shown {
+                    current: true,
+                    ..self.unlinked(id)
+                })
+                .collect(),
+            SideTab::Group => self
+                .group_notes()
+                .into_iter()
+                .map(|id| Shown {
+                    current: true,
+                    ..self.unlinked(id)
+                })
+                .collect(),
+        }
+    }
+
+    /// The section a note pinned to the side panel shows: its link to the
+    /// main note if it has one (one to the current paragraph first),
+    /// else the whole note. `None` for a note that is gone.
+    fn pinned_section(&self, page: &NodeId, linked: &[Shown]) -> Option<Shown> {
+        let link = linked
+            .iter()
+            .filter(|s| s.page == *page)
+            .min_by_key(|s| !s.current)
+            .cloned();
+        let shown = match link {
+            Some(shown) => shown,
+            None if self.document.page(page).is_some() => self.unlinked(page.clone()),
+            None => return None,
+        };
+        Some(Shown {
+            current: true,
+            pinned: true,
+            ..shown
+        })
+    }
+
+    /// What the right panel's sections show: the notes pinned to it,
+    /// in full, then what the chosen tab lists (see [`Scene::side_tab`]),
+    /// the first [`MAX_SIDE_PANELS`] it would show in full `current` and
+    /// the rest titlebars, then the expanded note if it is no longer one
+    /// of them.
+    pub fn shown(&self) -> Vec<Shown> {
+        let Some(primary) = self.primary().map(|p| p.id().clone()) else {
+            return Vec::new();
+        };
+        let linked = self.linked();
+        let mut shown: Vec<Shown> = self
+            .side_pins
+            .iter()
+            .filter(|id| **id != primary)
+            .filter_map(|id| self.pinned_section(id, &linked))
+            .collect();
+        let tab = match self.side_tab() {
+            SideTab::Linked => linked,
+            _ => self.tab_sections(),
+        };
+        let mut full = 0;
+        for mut s in tab {
+            // A pinned note is listed once, pinned.
+            if shown.iter().any(|p| p.page == s.page) {
+                continue;
+            }
+            s.current = s.current && full < MAX_SIDE_PANELS;
+            full += usize::from(s.current);
+            shown.push(s);
+        }
         if let Some(expanded) = self.expanded {
             let listed = shown.iter().any(|s| s.page == expanded.page);
             if self.document.page(&expanded.page).is_some() && !listed {
@@ -1394,10 +1574,16 @@ impl Scene<'_> {
                     line: expanded.line,
                     main_line: expanded.main_line,
                     current: true,
+                    pinned: false,
                 });
             }
         }
         shown
+    }
+
+    /// Whether `page` is pinned to the side panel.
+    pub fn side_pinned(&self, page: &NodeId) -> bool {
+        self.side_pins.contains(page)
     }
 
     /// Whether there is a right panel: with other notes in the file, or
@@ -1449,14 +1635,18 @@ impl Scene<'_> {
             Some(_) => EXPANDED_GUTTER_COLUMNS,
             None => GUTTER_COLUMNS,
         };
-        Layout::new(
+        let layout = Layout::new(
             self.width,
             self.height,
             self.has_right_panel(),
             top,
             columns,
             m,
-        )
+        );
+        match self.primary() {
+            Some(_) => layout.with_tabs(bar_height(0.0, m)),
+            None => layout,
+        }
     }
 
     /// Position of the expanded section among the sections: the one for
@@ -1690,20 +1880,21 @@ impl Screen {
         (least, natural)
     }
 
-    /// The section that is focused, if it is linked to the current
-    /// paragraph; else the panel is in context mode.
+    /// The section that is focused, if it would show in full in context
+    /// mode (and is not pinned); else the panel is in context mode.
     pub(crate) fn focused_section(scene: &Scene, shown: &[Shown]) -> Option<usize> {
         let focus = scene.side_focus?;
         shown
             .iter()
-            .position(|s| s.current && s.link.as_ref() == Some(focus))
+            .position(|s| has_focus_link(s) && s.key() == *focus)
     }
 
     /// The sections, top to bottom in the right panel, in the order
     /// [`Scene::shown`] lists them. The expanded one fills what the
-    /// others' headers leave. Otherwise, in context mode the sections
-    /// linked to the current paragraph share what the rest (titlebars
-    /// only) leave evenly; in focus mode the focused one takes it all.
+    /// others' headers leave. Otherwise, in context mode the pinned
+    /// sections and those the tab shows in full share what the rest
+    /// (titlebars only) leave evenly; in focus mode the pinned ones and
+    /// the focused one share it.
     fn sections(&self, scene: &Scene, layout: &Layout) -> Vec<SectionBox> {
         let (Some(panel), Some(full)) = (layout.right, layout.right_full()) else {
             return Vec::new();
@@ -1725,7 +1916,9 @@ impl Screen {
         let mut heights = headers.clone();
         let bodies: Vec<usize> = match (expanded, Self::focused_section(scene, &shown)) {
             (Some(e), _) => vec![e],
-            (None, Some(f)) => vec![f],
+            (None, Some(f)) => (0..shown.len())
+                .filter(|&i| shown[i].pinned || i == f)
+                .collect(),
             (None, None) => (0..shown.len()).filter(|&i| shown[i].current).collect(),
         };
         let titlebars: f32 = (0..shown.len())
@@ -2192,7 +2385,9 @@ impl Screen {
                 cursor: label.area(&grid).cursor_at(x, y, &grid),
             };
         }
-        if layout.top.is_some_and(|t| t.contains(x, y)) {
+        if layout.top.is_some_and(|t| t.contains(x, y))
+            || layout.tabs.is_some_and(|t| t.contains(x, y))
+        {
             return Hit::Nothing;
         }
         if layout.gutter.contains(x, y) {
@@ -2348,6 +2543,9 @@ impl Screen {
         if let Some(panel) = layout.right {
             pins = self.draw_sections(canvas, fonts, scene, &layout, panel, cursor_visible, hover);
         }
+        if let Some(tabs) = layout.tabs {
+            pins.extend(draw_tabs(canvas, fonts, scene, tabs, hover));
+        }
         let marks = self.marks(scene, hover);
         self.draw_gutter(canvas, fonts, scene, &layout, &marks);
         if let Some(top) = layout.top {
@@ -2368,6 +2566,7 @@ impl Screen {
         let (m, theme) = (scene.metrics, scene.theme);
         let mut rects = vec![layout.gutter];
         rects.extend(layout.top);
+        rects.extend(layout.tabs);
         let full = layout.right_full();
         for section in self.sections(scene, layout) {
             if let (true, Some(full)) = (section.header.h > 0.0, full) {
@@ -2730,19 +2929,20 @@ impl Screen {
             // pin.
             if section.header.h > 0.0 && scene.expanded.is_none() {
                 let header = section.header;
-                let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(PIN);
+                let pin = if section.shown.pinned { UNPIN } else { PIN };
+                let x = header.right() - m.px(SECTION_PAD) - fonts.info.width(pin);
                 let top = header.y + (header.h - m.line_height) / 2.0;
                 let hit = Hit::Pin(i);
                 let hovered = *hover == hit;
                 let color = theme.info.0;
-                let rect = draw_link(canvas, &mut fonts.info, m, PIN, x, top, color, hovered);
+                let rect = draw_link(canvas, &mut fonts.info, m, pin, x, top, color, hovered);
                 if let Some(visible) = Some(rect.intersect(&full)).filter(|r| r.h > 0.0) {
                     pins.push((hit, visible));
                 }
-                // A section linked to the current paragraph has a focus
-                // link before its pin, or a context link if it is the
-                // focused one.
-                if section.shown.current && section.shown.link.is_some() {
+                // A section shown in full, unless pinned, has a focus link
+                // before its pin, or a context link if it is the focused
+                // one.
+                if has_focus_link(&section.shown) {
                     let text = if focused == Some(i) { CONTEXT } else { FOCUS };
                     let sep_w = fonts.info.width(SEPARATOR);
                     let x = x - sep_w;
@@ -3321,7 +3521,7 @@ fn draw_top_bar(
         draw_link(canvas, &mut fonts.info, m, text, x, y, theme.dim.0, false);
         canvas.reset_clip();
     }
-    let pinned = scene.expanded.is_some_and(|e| e.pinned);
+    let pinned = scene.expanded.is_some_and(|e| scene.side_pinned(&e.page));
     let text = if pinned { UNPIN } else { PIN };
     let x = top.right() - m.px(PADDING) - fonts.info.width(text);
     let y = top.y + (top.h - m.line_height) / 2.0;
@@ -3340,6 +3540,52 @@ fn draw_top_bar(
     );
     canvas.reset_clip();
     vec![(hit, rect)]
+}
+
+/// The row of tabs across the top of the side panel: `recent | linked`,
+/// and `| group` while the main note is in a group. The chosen tab is in
+/// the text color; the others are links. Returns where the links are.
+fn draw_tabs(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    scene: &Scene,
+    tabs: Rect,
+    hover: &Hit,
+) -> Vec<(Hit, Rect)> {
+    let (m, theme) = (scene.metrics, scene.theme);
+    tabs.fill(canvas, theme.surface.0);
+    tabs.clip(canvas);
+    let chosen = scene.side_tab();
+    let y = tabs.y + (tabs.h - m.line_height) / 2.0;
+    let mut x = tabs.x + header_inset(m);
+    let mut links = Vec::new();
+    for (i, tab) in scene.side_tabs().into_iter().enumerate() {
+        if i > 0 {
+            draw_chars(
+                canvas,
+                fonts.face(Face::Info),
+                m,
+                SEPARATOR,
+                x,
+                y,
+                theme.dim.0,
+            );
+            x += fonts.info.width(SEPARATOR);
+        }
+        let hit = Hit::Tab(tab);
+        let (color, hovered) = if tab == chosen {
+            (theme.text.0, false)
+        } else {
+            (theme.info.0, *hover == hit)
+        };
+        let rect = draw_link(canvas, &mut fonts.info, m, tab.name(), x, y, color, hovered);
+        x += fonts.info.width(tab.name());
+        if tab != chosen {
+            links.push((hit, rect.intersect(&tabs)));
+        }
+    }
+    canvas.reset_clip();
+    links
 }
 
 /// A blocky scrollbar: a background track and a surface thumb, in the

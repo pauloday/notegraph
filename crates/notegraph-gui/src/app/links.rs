@@ -4,6 +4,7 @@
 
 use web_time::Instant;
 
+use notegraph_core::session::{toggle_side_pin, SideTab, MAX_SIDE_PINS};
 use notegraph_core::settings::{BorderTheme, Wallpaper, NOTE_HEIGHT, NOTE_WIDTH};
 use notegraph_core::{Cursor, EditCommand, NodeId, Page, TextBuffer};
 use winit::event::KeyEvent;
@@ -18,7 +19,7 @@ use crate::overlay::{
     PickItem, Picker,
 };
 
-use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Side};
+use crate::view::{Expanded, Focus, Hit, LinkRef, Pane, Panel, Side};
 
 /// The reminder in the empty field of the picker the gutter opens.
 const ADD_LINK_HINT: &str = "Enter: new note, titled as typed · Tab completes";
@@ -731,7 +732,6 @@ impl App {
             link: Some(link),
             main_line: from.1,
             line,
-            pinned: false,
         });
         self.sync_expanded();
         if let Some(p) = self.file.document.page_mut(page) {
@@ -828,7 +828,6 @@ impl App {
             link,
             main_line: line,
             line: 0,
-            pinned: false,
         });
         self.sync_expanded();
         if let Some(page) = self.file.document.page_mut(&target) {
@@ -983,35 +982,51 @@ impl App {
                 col,
             });
         }
-        // Switching sections keeps a pin.
-        let pinned = self.expanded.as_ref().is_some_and(|e| e.pinned);
         self.expanded = Some(Expanded {
             page: shown.page,
             link: shown.link.and_then(|l| l.doc()),
             main_line,
             line: shown.line,
-            pinned,
         });
         self.focus = Focus::Pane(Pane::Section);
         self.after_input(now);
     }
 
-    /// Expands section `index` pinned: it stays open until unpinned.
+    /// Section `index`'s pin link: pins its note to the side panel, or
+    /// unpins it.
     pub(super) fn pin(&mut self, index: usize, now: Instant) {
-        self.expand(index, now);
-        if let Some(expanded) = &mut self.expanded {
-            expanded.pinned = true;
+        let scene = self.scene();
+        if let Some(shown) = self.screen.section(&scene, index) {
+            self.toggle_side_pin(&shown.page);
+        }
+        self.after_input(now);
+    }
+
+    /// The top bar's pin link: pins the expanded note to the side panel,
+    /// or unpins it.
+    pub(super) fn toggle_pin(&mut self, now: Instant) {
+        if let Some(page) = self.expanded.as_ref().map(|e| e.page.clone()) {
+            self.toggle_side_pin(&page);
+        }
+        self.after_input(now);
+    }
+
+    /// Pins `page` to the side panel, or unpins it; with
+    /// [`MAX_SIDE_PINS`] pinned already, says so on the status line
+    /// instead.
+    fn toggle_side_pin(&mut self, page: &NodeId) {
+        if !toggle_side_pin(&mut self.side_pins, page) {
+            self.set_status(format!(
+                "Up to {MAX_SIDE_PINS} notes can be pinned: unpin one first"
+            ));
         }
     }
 
-    /// The top bar's pin link: pins the expanded section, or closes it if
-    /// it is pinned.
-    pub(super) fn toggle_pin(&mut self, now: Instant) {
-        match &mut self.expanded {
-            Some(expanded) if expanded.pinned => self.collapse(),
-            Some(expanded) => expanded.pinned = true,
-            None => {}
-        }
+    /// Shows `tab`'s notes in the side panel, back in context mode.
+    pub(super) fn choose_side_tab(&mut self, tab: SideTab, now: Instant) {
+        self.side_tab = tab;
+        self.side_focus = None;
+        self.with_screen(|screen, scene| screen.set_scroll(scene, Panel::Right, 0.0));
         self.after_input(now);
     }
 
@@ -1020,14 +1035,9 @@ impl App {
     /// focused one.
     pub(super) fn toggle_side_focus(&mut self, index: usize, now: Instant) {
         let scene = self.scene();
-        let link = self.screen.section(&scene, index).and_then(|s| s.link);
-        self.side_focus = if self.side_focus == link { None } else { link };
+        let key = self.screen.section(&scene, index).map(|s| s.key());
+        self.side_focus = if self.side_focus == key { None } else { key };
         self.after_input(now);
-    }
-
-    /// Whether the expanded section is pinned open.
-    pub(super) fn pinned(&self) -> bool {
-        self.expanded.as_ref().is_some_and(|e| e.pinned)
     }
 
     pub(super) fn collapse(&mut self) {
