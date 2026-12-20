@@ -32,7 +32,7 @@ use web_time::Instant;
 use notegraph_core::grid;
 use notegraph_core::map_keys::MapKeys;
 use notegraph_core::multicanvas::{self, Moving};
-use notegraph_core::session::{FocusMode, Pin, Session};
+use notegraph_core::session::{FocusMode, Pin, Session, SideTab};
 use notegraph_core::settings::{BorderThemes, Values, Wallpaper};
 use notegraph_core::vim::{Mode as VimMode, Vim};
 use notegraph_core::{
@@ -72,7 +72,7 @@ use crate::text::FontError;
 use crate::view::Rect;
 use crate::view::{
     BarPart, Expanded, Focus, Fonts, Hit, LabelEdit, LinkRef, Metrics, Pane, Panel, Recolor, Scene,
-    Screen, Side, PRESETS,
+    Screen, SectionKey, Side, PRESETS,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::web::clipboard::Clipboard;
@@ -354,9 +354,13 @@ pub struct App {
     /// The editor's focus mode: off, or the text centred without the
     /// panels' chrome.
     focus_mode: FocusMode,
-    /// The side panel's focused section, by its link; `None` for
-    /// context mode (see `Scene::side_focus`).
-    side_focus: Option<LinkRef>,
+    /// The side panel's focused section; `None` for context mode (see
+    /// `Scene::side_focus`).
+    side_focus: Option<SectionKey>,
+    /// The side panel's chosen tab.
+    side_tab: SideTab,
+    /// Notes pinned to the side panel, in the order pinned.
+    side_pins: Vec<NodeId>,
     focus: Focus,
     /// The label being edited, and its text.
     label: Option<(LinkRef, TextBuffer)>,
@@ -591,6 +595,8 @@ impl App {
             expanded: None,
             focus_mode: FocusMode::Off,
             side_focus: None,
+            side_tab: SideTab::default(),
+            side_pins: Vec::new(),
             focus: Focus::Pane(Pane::Primary),
             label: None,
             vim: Vim::default(),
@@ -721,6 +727,8 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             side_focus: self.side_focus.as_ref(),
+            side_tab: self.side_tab,
+            side_pins: &self.side_pins,
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -830,6 +838,8 @@ impl App {
             menu_group: self.menu_group.as_ref(),
             pins: &self.pins,
             side_focus: self.side_focus.as_ref(),
+            side_tab: self.side_tab,
+            side_pins: &self.side_pins,
             current_file: &self.file_name,
             canvases: &self.others,
             current_path: &self.full_path,
@@ -1347,7 +1357,7 @@ impl App {
     }
 
     /// Esc with nothing open: stops editing a label, collapses the
-    /// expanded section (unless it is pinned), or closes the main note if
+    /// expanded section, or closes the main note if
     /// it is empty, deleting it with its links. Otherwise it does nothing.
     fn escape(&mut self, now: Instant) {
         if self.focus_mode != FocusMode::Off {
@@ -1362,9 +1372,7 @@ impl App {
             self.end_scratch(now);
             return;
         } else if self.expanded.is_some() {
-            if !self.pinned() {
-                self.collapse();
-            }
+            self.collapse();
         } else {
             let primary = self.workspace.primary().cloned();
             let empty = primary
@@ -1390,8 +1398,8 @@ impl App {
         if self.vim.mode() == VimMode::Visual {
             self.vim.reset();
         }
-        // Leaving the expanded section collapses it, unless it is pinned.
-        if pane == Pane::Primary && self.expanded.is_some() && !self.pinned() {
+        // Leaving the expanded section collapses it.
+        if pane == Pane::Primary && self.expanded.is_some() {
             self.collapse();
         }
         self.focus = Focus::Pane(pane);
@@ -1721,6 +1729,7 @@ impl App {
             Hit::Pin(index) => self.pin(index, now),
             Hit::Focus(index) => self.toggle_side_focus(index, now),
             Hit::TogglePin => self.toggle_pin(now),
+            Hit::Tab(tab) => self.choose_side_tab(tab, now),
             Hit::Label { link, cursor } => self.start_label(link, cursor, now),
             Hit::Scrollbar(panel, part) => self.scrollbar_press(panel, part),
             Hit::Completion(index) => self.complete_title(Some(index), now),
@@ -2981,7 +2990,9 @@ struct SceneParts<'a> {
     /// The group the canvas view's menu was opened in.
     menu_group: Option<&'a NodeId>,
     pins: &'a [Pin],
-    side_focus: Option<&'a LinkRef>,
+    side_focus: Option<&'a SectionKey>,
+    side_tab: SideTab,
+    side_pins: &'a [NodeId],
     /// The open file's own name, for its box in the canvas overview.
     current_file: &'a str,
     /// The canvas files linked to the open one.
@@ -3058,6 +3069,8 @@ fn build_scene(parts: SceneParts<'_>) -> Scene<'_> {
         keys: &parts.settings.keys,
         run_keys: parts.run_keys,
         side_focus: parts.side_focus,
+        side_tab: parts.side_tab,
+        side_pins: parts.side_pins,
         vim: parts.vim,
         wallpaper: previewed_wallpaper(parts.mode).unwrap_or(parts.settings.wallpaper),
         recolor: menu_recolor(parts.mode, parts.menu_group),

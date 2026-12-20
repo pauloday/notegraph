@@ -103,6 +103,63 @@ impl FocusMode {
     }
 }
 
+/// The side panel's tabs: which notes its sections list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SideTab {
+    /// The notes edited or opened most recently.
+    Recent,
+    /// The notes linked to the main note.
+    #[default]
+    Linked,
+    /// The other notes in the main note's group on the map, while it is
+    /// in one.
+    Group,
+}
+
+/// The most sections a tab shows in full; the rest are titlebars.
+pub const MAX_SIDE_PANELS: usize = 3;
+/// The most notes pinned to the side panel at a time.
+pub const MAX_SIDE_PINS: usize = 3;
+
+impl SideTab {
+    /// The tabs, left to right.
+    pub const ALL: [SideTab; 3] = [SideTab::Recent, SideTab::Linked, SideTab::Group];
+
+    /// The tab's name, as its link reads and as `notegraph.state` keeps
+    /// it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            SideTab::Recent => "recent",
+            SideTab::Linked => "linked",
+            SideTab::Group => "group",
+        }
+    }
+
+    /// The tab a saved name reads as; one this build does not know reads
+    /// as the default, `Linked`.
+    fn from_name(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|tab| tab.name() == name)
+            .unwrap_or_default()
+    }
+}
+
+/// Pins or unpins `note` in the side panel's `pins`: pinned notes show in
+/// full whichever tab is chosen. Returns false, changing nothing, when
+/// `note` is not pinned and [`MAX_SIDE_PINS`] already are.
+pub fn toggle_side_pin(pins: &mut Vec<NodeId>, note: &NodeId) -> bool {
+    if let Some(at) = pins.iter().position(|p| p == note) {
+        pins.remove(at);
+        true
+    } else if pins.len() < MAX_SIDE_PINS {
+        pins.push(note.clone());
+        true
+    } else {
+        false
+    }
+}
+
 /// The right panel's expanded section: a link from paragraph `main_line`
 /// of the main note to paragraph `line` of `page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +167,6 @@ pub struct Expanded {
     pub page: NodeId,
     pub main_line: usize,
     pub line: usize,
-    pub pinned: bool,
 }
 
 /// A note pinned on the map's screen: it stays at `at`, its top left
@@ -150,6 +206,10 @@ pub struct Session {
     pub pins: Vec<Pin>,
     /// The editor's focus mode, while it is on.
     pub focus: FocusMode,
+    /// The side panel's chosen tab.
+    pub side_tab: SideTab,
+    /// Notes pinned to the side panel, in the order pinned.
+    pub side_pins: Vec<NodeId>,
 }
 
 impl Session {
@@ -170,7 +230,6 @@ impl Session {
                 page: NodeId::from(e.get("page")?.as_str()?),
                 main_line: e.get("main_line")?.as_u64()? as usize,
                 line: e.get("line")?.as_u64()? as usize,
-                pinned: e.get("pinned").and_then(Value::as_bool).unwrap_or(false),
             })
         });
         let map = get("map").and_then(|m| {
@@ -216,6 +275,18 @@ impl Session {
             focus: get("focus")
                 .and_then(Value::as_str)
                 .map_or(FocusMode::Off, FocusMode::from_name),
+            side_tab: get("side_tab")
+                .and_then(Value::as_str)
+                .map_or(SideTab::Linked, SideTab::from_name),
+            side_pins: get("side_pins")
+                .and_then(Value::as_array)
+                .map(|pins| {
+                    pins.iter()
+                        .filter_map(|p| Some(NodeId::from(p.as_str()?)))
+                        .take(MAX_SIDE_PINS)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -229,14 +300,11 @@ impl Session {
             out.insert("cursor".into(), cursor_value(cursor));
         }
         if let Some(e) = &self.expanded {
-            let mut expanded = json!({
+            let expanded = json!({
                 "page": e.page.as_str(),
                 "main_line": e.main_line,
                 "line": e.line,
             });
-            if e.pinned {
-                expanded["pinned"] = true.into();
-            }
             out.insert("expanded".into(), expanded);
         }
         if let Some(m) = &self.map {
@@ -271,6 +339,13 @@ impl Session {
         if let Some(focus) = self.focus.name() {
             out.insert("focus".into(), focus.into());
         }
+        if self.side_tab != SideTab::default() {
+            out.insert("side_tab".into(), self.side_tab.name().into());
+        }
+        if !self.side_pins.is_empty() {
+            let pins: Vec<Value> = self.side_pins.iter().map(|p| p.as_str().into()).collect();
+            out.insert("side_pins".into(), Value::Array(pins));
+        }
         Value::Object(out)
     }
 }
@@ -301,7 +376,6 @@ mod tests {
                 page: NodeId::from("b"),
                 main_line: 2,
                 line: 1,
-                pinned: true,
             }),
             map: Some(MapView {
                 centre: (120.5, -40.0),
@@ -315,7 +389,31 @@ mod tests {
                 at: (0.25, 0.5),
             }],
             focus: FocusMode::On,
+            side_tab: SideTab::Group,
+            side_pins: vec![NodeId::from("b"), NodeId::from("c")],
         }
+    }
+
+    #[test]
+    fn side_pins_toggle_and_stop_at_three() {
+        let ids: Vec<NodeId> = ["a", "b", "c", "d"].map(NodeId::from).to_vec();
+        let mut pins = Vec::new();
+        for id in &ids[..3] {
+            assert!(toggle_side_pin(&mut pins, id));
+        }
+        assert!(!toggle_side_pin(&mut pins, &ids[3]));
+        assert_eq!(pins, ids[..3]);
+        assert!(toggle_side_pin(&mut pins, &ids[1]));
+        assert_eq!(pins, [ids[0].clone(), ids[2].clone()]);
+        assert!(toggle_side_pin(&mut pins, &ids[3]));
+        assert_eq!(pins, [ids[0].clone(), ids[2].clone(), ids[3].clone()]);
+    }
+
+    #[test]
+    fn an_unknown_side_tab_reads_as_linked() {
+        let session = Session::from_value(&json!({"side_tab": "someday"}));
+        assert_eq!(session.side_tab, SideTab::Linked);
+        assert!(session.is_fresh());
     }
 
     #[test]

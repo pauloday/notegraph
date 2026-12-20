@@ -196,13 +196,19 @@ focused.
   Esc cancels. The title and empty
   paragraphs cannot be linked. Esc on a still-empty page deletes it;
   empty pages are also discarded when you leave them.
-- The right panel lists every page linked to the note: those linked to
-  the current paragraph first, then those linked to the whole note
-  (these share the panel, each centred on its linked paragraph), then
-  the rest as titlebars, paragraph by paragraph. Each titlebar reads
-  `title | label`. Beside each editor the border takes its note's color. A `focus` link in a section's
+- The right panel has tabs across its top: `recent` (the notes edited
+  or opened last), `linked` (the default) and, while the note is in a
+  group on the map, `group` (the group's other notes). The linked tab
+  lists every page linked to the note: those linked to the current
+  paragraph first, then those linked to the whole note, then the rest,
+  paragraph by paragraph. A tab shows up to three notes in full (sharing
+  the panel, each centred on its linked paragraph), the rest as
+  titlebars. Each titlebar reads `title | label`. Beside each editor the
+  border takes its note's color. A `focus` link in a section's
   titlebar shows only that one (the rest as titlebars), and its
-  `context` link goes back. Click a section to edit it in place: its label
+  `context` link goes back. A titlebar's `pin` link pins its note: it
+  stays in full at the top of the panel whichever tab is chosen, until
+  its `unpin`. Up to three notes can be pinned at a time. Click a section to edit it in place: its label
   moves to a bar at the top. Click beside a paragraph on either side to move that end
   there (the title links the whole note), or beside the linked end to
   remove the link. Clicking the main panel or Esc collapses the section.

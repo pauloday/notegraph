@@ -52,6 +52,8 @@ fn scene<'a>(doc: &'a Document, ws: &'a Workspace, m: &'a Metrics, theme: &'a Th
         keys: Box::leak(Box::default()),
         run_keys: &[],
         side_focus: None,
+        side_tab: notegraph_core::session::SideTab::Linked,
+        side_pins: &[],
         current_file: "test.canvas",
         canvases: &[],
         canvas_slots: &[],
@@ -78,7 +80,6 @@ fn expanded(doc: &Document, child: &NodeId) -> Expanded {
         link: Some(doc.links()[0].id),
         main_line: 1,
         line: 0,
-        pinned: false,
     }
 }
 
@@ -3614,7 +3615,6 @@ fn an_expanded_section_keeps_its_place_and_the_other_headers_lose_their_links() 
         link: shown[1].link.clone().and_then(|l| l.doc()),
         main_line: 1,
         line: 0,
-        pinned: false,
     };
     scene.expanded = Some(&expanded);
     let mut screen = Screen::default();
@@ -3625,7 +3625,12 @@ fn an_expanded_section_keeps_its_place_and_the_other_headers_lose_their_links() 
     assert!(sections[1].expanded && sections[0].rect.y < sections[1].rect.y);
     assert!(sections[0].header.h > 0.0, "the other's header, above");
     assert!(sections[0].body.h == 0.0, "a titlebar only");
-    let pins: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
+    let pins: Vec<_> = screen
+        .pins
+        .iter()
+        .map(|(hit, _)| hit.clone())
+        .filter(|hit| !matches!(hit, Hit::Tab(_)))
+        .collect();
     assert_eq!(pins, [Hit::TogglePin], "only the top bar's");
 }
 
@@ -3953,7 +3958,11 @@ fn headers_have_focus_and_pin_links_and_the_top_bar_a_pin_link() {
     // Linked to the current paragraph: a focus link before the pin; no
     // edit link (double-click opens the note).
     let hits: Vec<_> = screen.pins.iter().map(|(hit, _)| hit.clone()).collect();
-    assert_eq!(hits, [Hit::Pin(0), Hit::Focus(0)]);
+    assert_eq!(
+        hits,
+        [Hit::Pin(0), Hit::Focus(0), Hit::Tab(SideTab::Recent)],
+        "and the tab not chosen"
+    );
     let focus = screen.pins[1].1;
     assert!(focus.right() < rect.x, "before the pin");
     assert_eq!(
@@ -3961,14 +3970,12 @@ fn headers_have_focus_and_pin_links_and_the_top_bar_a_pin_link() {
         Hit::Focus(0)
     );
 
-    let open = |pinned| Expanded {
-        pinned,
-        ..expanded(&doc, &child)
-    };
-    let states = [open(false), open(true)];
+    let open = expanded(&doc, &child);
+    let pinned = [child.clone()];
     let mut widths = Vec::new();
-    for expanded in &states {
-        scene.expanded = Some(expanded);
+    for pins in [&[][..], &pinned[..]] {
+        scene.expanded = Some(&open);
+        scene.side_pins = pins;
         render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
         let top = scene.layout().top.unwrap();
         let n = screen.pins.len();
@@ -4205,7 +4212,6 @@ fn only_the_expanded_label_shows_while_one_is_expanded() {
         link: Some(link),
         main_line: 1,
         line: 0,
-        pinned: false,
     };
     scene.expanded = Some(&expanded);
     let layout = scene.layout();
@@ -4969,7 +4975,7 @@ fn focus_mode_shows_only_the_focused_note_and_context_goes_back() {
     let m = Metrics::new(&mut fonts, 1.0);
     let theme = Theme::default();
     let base = scene(&doc, &ws, &m, &theme);
-    let focused = base.shown()[2].link.clone().unwrap();
+    let focused = base.shown()[2].key();
     let scene = Scene {
         side_focus: Some(&focused),
         ..base.clone()
@@ -4996,7 +5002,7 @@ fn focus_mode_shows_only_the_focused_note_and_context_goes_back() {
         .collect();
     assert!(widths[2] > widths[0], "\"context\" is the longer word");
     // A focus not at the current paragraph is context mode.
-    let other = base.shown()[3].link.clone().unwrap();
+    let other = base.shown()[3].key();
     let stale = Scene {
         side_focus: Some(&other),
         ..base
@@ -5061,6 +5067,161 @@ fn the_outline_takes_each_notes_color_all_round_and_nothing_else() {
         assert!(
             !any_in(&pixels, scene.width, column, color),
             "no link dashes"
+        );
+    }
+}
+
+/// A document whose main note (`root`) is linked to five notes from its
+/// current paragraph, so more than three would show in full.
+fn many_linked_document() -> (Document, NodeId, Vec<NodeId>) {
+    let mut doc = Document::new();
+    let root = doc.pages()[0].id().clone();
+    let page = doc.page_mut(&root).unwrap();
+    page.insert("Root\none");
+    page.set_cursor(Cursor { line: 1, col: 0 });
+    let notes: Vec<NodeId> = (0..5)
+        .map(|i| {
+            let id = doc.create_page();
+            doc.page_mut(&id).unwrap().insert(&format!("N{i}\ntext"));
+            doc.add_link((&root, 1), (&id, 0), "").unwrap();
+            id
+        })
+        .collect();
+    (doc, root, notes)
+}
+
+#[test]
+fn a_tab_shows_at_most_three_sections_in_full_and_the_rest_as_titlebars() {
+    let (doc, root, _) = many_linked_document();
+    let ws = workspace(&doc, &root);
+    let mut fonts = fonts();
+    let m = Metrics::new(&mut fonts, 1.0);
+    let theme = Theme::default();
+    let scene = scene(&doc, &ws, &m, &theme);
+    let mut screen = Screen::default();
+    render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+    let sections = screen.sections(&scene, &scene.layout());
+    let full: Vec<bool> = sections.iter().map(|s| s.body.h > 0.0).collect();
+    assert_eq!(full, [true, true, true, false, false]);
+}
+
+#[test]
+fn the_tabs_sit_above_the_sections_and_group_is_offered_only_in_a_group() {
+    let (mut doc, root, notes) = many_linked_document();
+    let ws = workspace(&doc, &root);
+    let mut fonts = fonts();
+    let m = Metrics::new(&mut fonts, 1.0);
+    let theme = Theme::default();
+    {
+        let scene = scene(&doc, &ws, &m, &theme);
+        assert_eq!(scene.side_tabs(), [SideTab::Recent, SideTab::Linked]);
+        let layout = scene.layout();
+        let (tabs, right) = (layout.tabs.unwrap(), layout.right.unwrap());
+        assert_eq!(tabs.bottom(), right.y, "the sections start below the tabs");
+        // A group tab chosen without a group shows the linked notes.
+        let scene = Scene {
+            side_tab: SideTab::Group,
+            ..scene
+        };
+        assert_eq!(scene.side_tab(), SideTab::Linked);
+        let mut screen = Screen::default();
+        render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let (hit, rect) = screen
+            .pins
+            .iter()
+            .find(|(hit, _)| *hit == Hit::Tab(SideTab::Recent))
+            .cloned()
+            .unwrap();
+        assert!(tabs.contains(rect.x, rect.y));
+        assert_eq!(screen.hit(&scene, rect.x + 1.0, rect.y + rect.h / 2.0), hit);
+        assert!(
+            !screen
+                .pins
+                .iter()
+                .any(|(h, _)| *h == Hit::Tab(SideTab::Linked)),
+            "the chosen tab is not a link"
+        );
+    }
+    let cells = notegraph_core::grid::cells(&doc);
+    notegraph_core::grid::add_group(&mut doc, cells[&root], cells[&notes[1]]);
+    let grouped = notegraph_core::grid::notes_in_group(&doc, &doc.groups()[0]);
+    let ws = workspace(&doc, &root);
+    let scene = Scene {
+        side_tab: SideTab::Group,
+        ..scene(&doc, &ws, &m, &theme)
+    };
+    assert_eq!(
+        scene.side_tabs(),
+        [SideTab::Recent, SideTab::Linked, SideTab::Group]
+    );
+    let shown: Vec<NodeId> = scene.shown().into_iter().map(|s| s.page).collect();
+    let others: Vec<NodeId> = grouped.into_iter().filter(|id| *id != root).collect();
+    assert!(!others.is_empty());
+    assert_eq!(shown, others, "the group's other notes");
+}
+
+#[test]
+fn the_recent_tab_lists_the_last_notes_but_the_main_one() {
+    let (doc, root, notes) = many_linked_document();
+    let edited = [notes[3].clone(), root.clone(), notes[0].clone()];
+    let ws = Workspace::new(&doc, std::slice::from_ref(&root), &edited);
+    let (m, theme) = (test_metrics(), Theme::default());
+    let scene = Scene {
+        side_tab: SideTab::Recent,
+        ..scene(&doc, &ws, &m, &theme)
+    };
+    let shown = scene.shown();
+    let pages: Vec<&NodeId> = shown.iter().map(|s| &s.page).collect();
+    assert_eq!(&pages[..2], [&notes[3], &notes[0]], "most recent first");
+    assert_eq!(pages.len(), 5, "every other note");
+    assert!(shown.iter().all(|s| s.link.is_none()));
+    let full: Vec<bool> = shown.iter().map(|s| s.current).collect();
+    assert_eq!(full, [true, true, true, false, false]);
+}
+
+#[test]
+fn pinned_notes_come_first_in_full_whichever_tab_is_chosen() {
+    let (doc, root, notes) = many_linked_document();
+    let ws = workspace(&doc, &root);
+    let mut fonts = fonts();
+    let m = Metrics::new(&mut fonts, 1.0);
+    let theme = Theme::default();
+    let pins = [notes[4].clone()];
+    for tab in [SideTab::Linked, SideTab::Recent] {
+        let scene = Scene {
+            side_tab: tab,
+            side_pins: &pins,
+            ..scene(&doc, &ws, &m, &theme)
+        };
+        let shown = scene.shown();
+        assert_eq!(shown[0].page, notes[4], "{tab:?}");
+        assert!(shown[0].pinned && shown[0].current);
+        assert_eq!(
+            shown.iter().filter(|s| s.page == notes[4]).count(),
+            1,
+            "not listed again by the tab"
+        );
+        // The pin and three of the tab's in full.
+        assert_eq!(shown.iter().filter(|s| s.current).count(), 4);
+        assert!(shown[0].link.is_some(), "kept on its link to the main note");
+        let mut screen = Screen::default();
+        render(&scene, &mut fonts, &mut screen, &Hit::Nothing);
+        let (_, rect) = screen
+            .pins
+            .iter()
+            .find(|(hit, _)| *hit == Hit::Pin(0))
+            .cloned()
+            .unwrap();
+        let (_, pin) = screen
+            .pins
+            .iter()
+            .find(|(hit, _)| *hit == Hit::Pin(1))
+            .cloned()
+            .unwrap();
+        assert!(rect.w > pin.w, "the pinned one reads unpin");
+        assert!(
+            !screen.pins.iter().any(|(h, _)| *h == Hit::Focus(0)),
+            "a pinned section has no focus link"
         );
     }
 }

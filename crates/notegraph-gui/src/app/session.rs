@@ -46,7 +46,6 @@ impl App {
                 page: e.page.clone(),
                 main_line: e.main_line,
                 line: e.line,
-                pinned: e.pinned,
             }),
             map: map.map(|view| view.session(&self.scene(), self.map_note.clone())),
             settings_cursor: match &self.mode {
@@ -55,6 +54,13 @@ impl App {
             },
             pins: self.live_pins(),
             focus: self.focus_mode,
+            side_tab: self.side_tab,
+            side_pins: self
+                .side_pins
+                .iter()
+                .filter(|id| self.file.document.page(id).is_some())
+                .cloned()
+                .collect(),
         }
     }
 
@@ -64,6 +70,10 @@ impl App {
         self.pins = session.pins.clone();
         self.pins = self.live_pins();
         self.focus_mode = session.focus;
+        self.side_tab = session.side_tab;
+        self.side_pins = session.side_pins.clone();
+        self.side_pins
+            .retain(|id| self.file.document.page(id).is_some());
         let primary = self.workspace.primary().cloned();
         if let (Some(cursor), Some(primary)) = (session.cursor, &primary) {
             if let Some(page) = self.file.document.page_mut(primary) {
@@ -84,7 +94,6 @@ impl App {
                     link,
                     main_line: e.main_line,
                     line: e.line,
-                    pinned: e.pinned,
                 });
                 self.sync_expanded();
             }
